@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../../domain/prompt_language.dart';
@@ -184,6 +185,11 @@ class AppLlmRequestProviderRoute {
 }
 
 class AppSettingsSnapshot {
+  static const fontSizeRange = (min: 14.0, max: 28.0, initial: 18.0);
+  static const lineHeightRange = (min: 1.4, max: 2.4, initial: 1.75);
+  static const maxWidthRange = (min: 560.0, max: 960.0, initial: 740.0);
+  static const paragraphSpacingRange = (min: 0.0, max: 32.0, initial: 12.0);
+
   const AppSettingsSnapshot({
     required this.providerName,
     required this.baseUrl,
@@ -198,6 +204,13 @@ class AppSettingsSnapshot {
     this.providerProfiles = const [],
     this.requestProviderRoutes = const [],
     this.promptLanguage = PromptLanguage.zh,
+    this.editorFontSize = 18.0,
+    this.editorLineHeight = 1.75,
+    this.editorMaxWidth = 740.0,
+    this.editorParagraphSpacing = 12.0,
+    this.defaultFocusTier = 'standard',
+    this.enabledPluginIds = const <String>{},
+    this.disabledPluginIds = const <String>{},
   }) : _timeout = timeout,
        _timeoutMs = timeoutMs;
 
@@ -214,11 +227,74 @@ class AppSettingsSnapshot {
   final List<AppLlmProviderProfile> providerProfiles;
   final List<AppLlmRequestProviderRoute> requestProviderRoutes;
   final PromptLanguage promptLanguage;
+  final double editorFontSize;
+  final double editorLineHeight;
+  final double editorMaxWidth;
+  final double editorParagraphSpacing;
+  final String defaultFocusTier;
+  final Set<String> enabledPluginIds;
+  final Set<String> disabledPluginIds;
 
   AppLlmTimeoutConfig get timeout =>
       _timeout ?? AppLlmTimeoutConfig.uniform(_timeoutMs);
 
   int get timeoutMs => timeout.receiveTimeoutMs;
+
+  Object get _scalarValues => (
+    providerName,
+    baseUrl,
+    model,
+    apiKey,
+    timeout.connectTimeoutMs,
+    timeout.sendTimeoutMs,
+    timeout.receiveTimeoutMs,
+    timeout.idleTimeoutMs,
+    maxConcurrentRequests,
+    maxTokens,
+    hasApiKey,
+    themePreference,
+    promptLanguage,
+    editorFontSize,
+    editorLineHeight,
+    editorMaxWidth,
+    editorParagraphSpacing,
+    defaultFocusTier,
+  );
+
+  List<Object> get _profileValues => [
+    for (final profile in providerProfiles)
+      (
+        profile.id,
+        profile.providerName,
+        profile.baseUrl,
+        profile.model,
+        profile.apiKey,
+      ),
+  ];
+
+  List<Object> get _routeValues => [
+    for (final route in requestProviderRoutes)
+      (route.traceNamePattern, route.providerProfileId),
+  ];
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AppSettingsSnapshot &&
+          _scalarValues == other._scalarValues &&
+          listEquals(_profileValues, other._profileValues) &&
+          listEquals(_routeValues, other._routeValues) &&
+          setEquals(enabledPluginIds, other.enabledPluginIds) &&
+          setEquals(disabledPluginIds, other.disabledPluginIds);
+
+  @override
+  int get hashCode => Object.hash(
+    _scalarValues,
+    Object.hashAll(_profileValues),
+    Object.hashAll(_routeValues),
+    Object.hashAllUnordered(enabledPluginIds),
+    Object.hashAllUnordered(disabledPluginIds),
+  );
 
   AppSettingsSnapshot copyWith({
     String? providerName,
@@ -233,6 +309,13 @@ class AppSettingsSnapshot {
     List<AppLlmProviderProfile>? providerProfiles,
     List<AppLlmRequestProviderRoute>? requestProviderRoutes,
     PromptLanguage? promptLanguage,
+    double? editorFontSize,
+    double? editorLineHeight,
+    double? editorMaxWidth,
+    double? editorParagraphSpacing,
+    String? defaultFocusTier,
+    Set<String>? enabledPluginIds,
+    Set<String>? disabledPluginIds,
   }) {
     return AppSettingsSnapshot(
       providerName: providerName ?? this.providerName,
@@ -249,6 +332,29 @@ class AppSettingsSnapshot {
       requestProviderRoutes:
           requestProviderRoutes ?? this.requestProviderRoutes,
       promptLanguage: promptLanguage ?? this.promptLanguage,
+      editorFontSize: _editorPreference(
+        editorFontSize ?? this.editorFontSize,
+        fontSizeRange,
+      ),
+      editorLineHeight: _editorPreference(
+        editorLineHeight ?? this.editorLineHeight,
+        lineHeightRange,
+      ),
+      editorMaxWidth: _editorPreference(
+        editorMaxWidth ?? this.editorMaxWidth,
+        maxWidthRange,
+      ),
+      editorParagraphSpacing: _editorPreference(
+        editorParagraphSpacing ?? this.editorParagraphSpacing,
+        paragraphSpacingRange,
+      ),
+      defaultFocusTier: _focusTier(defaultFocusTier ?? this.defaultFocusTier),
+      enabledPluginIds: Set.unmodifiable(
+        enabledPluginIds ?? this.enabledPluginIds,
+      ),
+      disabledPluginIds: Set.unmodifiable(
+        disabledPluginIds ?? this.disabledPluginIds,
+      ),
     );
   }
 
@@ -283,6 +389,14 @@ class AppSettingsSnapshot {
         for (final route in requestProviderRoutes) route.toJson(),
       ],
       'promptLanguage': promptLanguage.name,
+      'editorFontSize': editorFontSize,
+      'editorLineHeight': editorLineHeight,
+      'editorMaxWidth': editorMaxWidth,
+      'editorParagraphSpacing': editorParagraphSpacing,
+      'defaultFocusTier': defaultFocusTier,
+      'enabledPluginIds': enabledPluginIds.toList()..sort(),
+      if (disabledPluginIds.isNotEmpty)
+        'disabledPluginIds': disabledPluginIds.toList()..sort(),
     };
   }
 
@@ -336,8 +450,36 @@ class AppSettingsSnapshot {
       ),
       requestProviderRoutes: requestProviderRoutes,
       promptLanguage: promptLanguage,
+      editorFontSize: _editorPreference(json['editorFontSize'], fontSizeRange),
+      editorLineHeight: _editorPreference(
+        json['editorLineHeight'],
+        lineHeightRange,
+      ),
+      editorMaxWidth: _editorPreference(json['editorMaxWidth'], maxWidthRange),
+      editorParagraphSpacing: _editorPreference(
+        json['editorParagraphSpacing'],
+        paragraphSpacingRange,
+      ),
+      defaultFocusTier: _focusTier(json['defaultFocusTier']),
+      enabledPluginIds: _pluginIdsFromJson(json['enabledPluginIds']),
+      disabledPluginIds: _pluginIdsFromJson(json['disabledPluginIds']),
     );
   }
+}
+
+double _editorPreference(
+  Object? value,
+  ({double min, double max, double initial}) range,
+) {
+  if (value is! num || value.isNaN) return range.initial;
+  return value.clamp(range.min, range.max).toDouble();
+}
+
+String _focusTier(Object? value) => value == 'deep' ? 'deep' : 'standard';
+
+Set<String> _pluginIdsFromJson(Object? value) {
+  if (value is! List) return const <String>{};
+  return Set.unmodifiable(value.whereType<String>());
 }
 
 List<AppLlmProviderProfile> _providerProfilesFromJson(Object? raw) {

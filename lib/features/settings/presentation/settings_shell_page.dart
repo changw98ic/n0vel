@@ -134,6 +134,7 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final settingsStore = ref.watch(appSettingsStoreProvider);
+    final pluginHost = ref.watch(workbenchPluginHostProvider);
     final settings = settingsStore.snapshot;
     final feedback = settingsStore.feedback;
     final connectionTestState = settingsStore.connectionTestState;
@@ -212,33 +213,42 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
           showBackButton: true,
         ),
         body: LayoutBuilder(
-        builder: (context, constraints) {
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const SizedBox(width: 16),
-              Expanded(
-                child: ListView(
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  children: [
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 720),
-                      child: providerPanel,
-                    ),
-                  ],
+          builder: (context, constraints) {
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const SizedBox(width: 16),
+                Expanded(
+                  child: ListView(
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    children: [
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 720),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            providerPanel,
+                            const SizedBox(height: 12),
+                            SettingsWorkbenchPreferences(store: settingsStore),
+                            const SizedBox(height: 12),
+                            SettingsPluginManagement(host: pluginHost),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            ],
-          );
-        },
+              ],
+            );
+          },
+        ),
+        statusBar: DesktopStatusStrip(
+          leftText: statusTitle ?? '配置保存在本地 · 导出包不包含接口密钥',
+          rightText: settings.themePreference == AppThemePreference.dark
+              ? '深色模式'
+              : '浅色模式',
+        ),
       ),
-      statusBar: DesktopStatusStrip(
-        leftText: statusTitle ?? '配置保存在本地 · 导出包不包含接口密钥',
-        rightText: settings.themePreference == AppThemePreference.dark
-            ? '深色模式'
-            : '浅色模式',
-      ),
-    ),
     );
   }
 

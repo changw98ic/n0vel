@@ -1,4 +1,5 @@
 import '../events/app_event_bus.dart';
+import '../plugins/workbench_plugin_host.dart';
 import '../state/app_scene_context_store.dart';
 import '../state/app_settings_store.dart';
 import '../state/app_workspace_store.dart';
@@ -14,11 +15,20 @@ import '../../features/story_generation/data/generation_ledger.dart';
 import '../../features/story_generation/data/generation_ledger_candidate_finalizer.dart';
 import '../../features/story_generation/data/generation_outbox_worker.dart';
 import '../../features/story_generation/data/story_prompt_registry.dart';
+import '../../features/story_generation/plugin/multi_agent_story_studio_plugin.dart';
 import '../state/app_draft_store.dart';
 import '../state/story_generation_run_store.dart';
 import 'service_registry.dart';
 
+WorkbenchPluginHost createWorkbenchPluginHost(ServiceRegistry registry) =>
+    WorkbenchPluginHost(
+      settingsStore: registry.resolve<AppSettingsStore>(),
+      registry: registry,
+      plugins: [MultiAgentStoryStudioPlugin()],
+    );
+
 void registerFeatureServices(ServiceRegistry registry) {
+  registry.registerFactory<WorkbenchPluginHost>(createWorkbenchPluginHost);
   registry.registerFactory<StoryGenerationRunStore>(
     (r) => StoryGenerationRunStore(
       settingsStore: r.resolve<AppSettingsStore>(),

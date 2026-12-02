@@ -8,6 +8,7 @@ import '../events/app_event_bus.dart';
 import '../logging/app_event_log.dart';
 import '../llm/app_llm_client.dart';
 import '../llm/app_llm_request_pool.dart';
+import '../plugins/workbench_plugin_host.dart';
 import '../state/app_ai_history_store.dart';
 import '../state/app_draft_store.dart';
 import '../state/app_scene_context_store.dart';
@@ -19,6 +20,7 @@ import '../state/story_generation_run_store.dart';
 import '../state/story_generation_store.dart';
 import '../state/story_outline_store.dart';
 import '../state/story_arc_store.dart';
+import 'feature_registrations.dart';
 import 'service_registry.dart';
 
 /// Root provider that holds the [ServiceRegistry] reference.
@@ -163,6 +165,27 @@ class ReviewTaskStoreNotifier extends RegistryStoreNotifier<ReviewTaskStore> {}
 
 class StoryGenerationRunStoreNotifier
     extends RegistryStoreNotifier<StoryGenerationRunStore> {}
+
+class WorkbenchPluginHostNotifier
+    extends RegistryStoreNotifier<WorkbenchPluginHost> {
+  @override
+  WorkbenchPluginHost build() {
+    final registry = ref.watch(serviceRegistryProvider);
+    if (registry.isRegistered<WorkbenchPluginHost>()) return super.build();
+
+    // Lightweight registry overrides can supply only the core stores.
+    final host = createWorkbenchPluginHost(registry);
+    void listener() => state = host;
+    host.addListener(listener);
+    ref.onDispose(host.dispose);
+    return host;
+  }
+}
+
+final workbenchPluginHostProvider =
+    NotifierProvider<WorkbenchPluginHostNotifier, WorkbenchPluginHost>(
+      WorkbenchPluginHostNotifier.new,
+    );
 
 final authorFeedbackStoreProvider =
     NotifierProvider<AuthorFeedbackStoreNotifier, AuthorFeedbackStore>(

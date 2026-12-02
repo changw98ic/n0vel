@@ -63,7 +63,7 @@ class AppSettingsStore extends AppStoreListenable
       eventLog: _eventLog,
       failoverGatewayProvider: failoverGatewayProvider,
     );
-    _restore();
+    _restoreFuture = _restore().whenComplete(() => _restoreFinished = true);
   }
 
   final AppSettingsStorage _storage;
@@ -83,6 +83,8 @@ class AppSettingsStore extends AppStoreListenable
   String? _activePersistenceSummary;
   String? _activePersistenceDetail;
   bool _hasLocalMutations = false;
+  late final Future<void> _restoreFuture;
+  bool _restoreFinished = false;
 
   Future<void> quiesceLlmDispatches() =>
       _aiRequestService.quiescePhysicalDispatches();
@@ -185,6 +187,7 @@ class AppSettingsStore extends AppStoreListenable
   PromptLanguage get promptLanguage => _snapshot.promptLanguage;
 
   AppSettingsSnapshot get snapshot => _snapshot;
+  Set<String> get enabledPluginIds => _snapshot.enabledPluginIds;
   AppSettingsFeedback get feedback => _feedback;
   AppSettingsConnectionTestState get connectionTestState =>
       _connectionTestState;
@@ -269,6 +272,50 @@ class AppSettingsStore extends AppStoreListenable
   ) async {
     _hasLocalMutations = true;
     _snapshot = _snapshot.copyWith(promptLanguage: language);
+    notifyListeners();
+    return _persist();
+  }
+
+  Future<AppSettingsSaveResult> updateEditorTypography({
+    double? fontSize,
+    double? lineHeight,
+    double? maxWidth,
+    double? paragraphSpacing,
+  }) => _updateWorkspacePreferences(
+    (snapshot) => snapshot.copyWith(
+      editorFontSize: fontSize,
+      editorLineHeight: lineHeight,
+      editorMaxWidth: maxWidth,
+      editorParagraphSpacing: paragraphSpacing,
+    ),
+  );
+
+  Future<AppSettingsSaveResult> setDefaultFocusTier(String tier) =>
+      _updateWorkspacePreferences(
+        (snapshot) => snapshot.copyWith(defaultFocusTier: tier),
+      );
+
+  bool isPluginEnabled(String pluginId) => enabledPluginIds.contains(pluginId);
+
+  Future<AppSettingsSaveResult> setPluginEnabled(
+    String pluginId,
+    bool enabled,
+  ) => _updateWorkspacePreferences((snapshot) {
+    final enabledIds = {...snapshot.enabledPluginIds}..remove(pluginId);
+    final disabledIds = {...snapshot.disabledPluginIds}..remove(pluginId);
+    (enabled ? enabledIds : disabledIds).add(pluginId);
+    return snapshot.copyWith(
+      enabledPluginIds: enabledIds,
+      disabledPluginIds: disabledIds,
+    );
+  });
+
+  Future<AppSettingsSaveResult> _updateWorkspacePreferences(
+    AppSettingsSnapshot Function(AppSettingsSnapshot) update,
+  ) async {
+    if (!_restoreFinished) await _restoreFuture;
+    _hasLocalMutations = true;
+    _snapshot = update(_snapshot);
     notifyListeners();
     return _persist();
   }

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -11,6 +12,30 @@ class SaveVersionIntent extends Intent {
 
 class ToggleMenuDrawerIntent extends Intent {
   const ToggleMenuDrawerIntent();
+}
+
+class ToggleChapterDrawerIntent extends Intent {
+  const ToggleChapterDrawerIntent();
+}
+
+class OpenCommandPaletteIntent extends Intent {
+  const OpenCommandPaletteIntent();
+}
+
+class ToggleDeepFocusIntent extends Intent {
+  const ToggleDeepFocusIntent();
+}
+
+class FindInChapterIntent extends Intent {
+  const FindInChapterIntent();
+}
+
+class ReplaceInChapterIntent extends Intent {
+  const ReplaceInChapterIntent();
+}
+
+class OpenVersionHistoryIntent extends Intent {
+  const OpenVersionHistoryIntent();
 }
 
 class ToggleResourcesPanelIntent extends Intent {
@@ -49,19 +74,40 @@ class SelectNextSceneIntent extends Intent {
 // Shortcut maps
 // ─────────────────────────────────────────────
 
-final Map<ShortcutActivator, Intent>
-workbenchShortcutMap = <ShortcutActivator, Intent>{
+final Map<SingleActivator, Intent> workbenchShortcutMap = {
   // Save version: Ctrl+S / Cmd+S
   const SingleActivator(LogicalKeyboardKey.keyS, meta: true):
       const SaveVersionIntent(),
   const SingleActivator(LogicalKeyboardKey.keyS, control: true):
       const SaveVersionIntent(),
 
-  // Toggle menu drawer: Ctrl+M / Cmd+M
-  const SingleActivator(LogicalKeyboardKey.keyM, meta: true):
-      const ToggleMenuDrawerIntent(),
-  const SingleActivator(LogicalKeyboardKey.keyM, control: true):
-      const ToggleMenuDrawerIntent(),
+  const SingleActivator(LogicalKeyboardKey.backslash, meta: true):
+      const ToggleChapterDrawerIntent(),
+  const SingleActivator(LogicalKeyboardKey.backslash, control: true):
+      const ToggleChapterDrawerIntent(),
+
+  const SingleActivator(LogicalKeyboardKey.keyK, meta: true):
+      const OpenCommandPaletteIntent(),
+  const SingleActivator(LogicalKeyboardKey.keyK, control: true):
+      const OpenCommandPaletteIntent(),
+  const SingleActivator(LogicalKeyboardKey.keyF, meta: true, shift: true):
+      const ToggleDeepFocusIntent(),
+  const SingleActivator(LogicalKeyboardKey.keyF, control: true, shift: true):
+      const ToggleDeepFocusIntent(),
+  const SingleActivator(LogicalKeyboardKey.keyF, meta: true):
+      const FindInChapterIntent(),
+  const SingleActivator(LogicalKeyboardKey.keyF, control: true):
+      const FindInChapterIntent(),
+  const SingleActivator(LogicalKeyboardKey.keyH, meta: true):
+      const ReplaceInChapterIntent(),
+  const SingleActivator(LogicalKeyboardKey.keyH, control: true):
+      const ReplaceInChapterIntent(),
+  const SingleActivator(LogicalKeyboardKey.keyF, meta: true, alt: true):
+      const ReplaceInChapterIntent(),
+  const SingleActivator(LogicalKeyboardKey.keyH, meta: true, shift: true):
+      const OpenVersionHistoryIntent(),
+  const SingleActivator(LogicalKeyboardKey.keyH, control: true, shift: true):
+      const OpenVersionHistoryIntent(),
 
   // Toggle resources panel: Ctrl+Shift+P / Cmd+Shift+P
   const SingleActivator(LogicalKeyboardKey.keyP, meta: true, shift: true):
@@ -97,20 +143,26 @@ workbenchShortcutMap = <ShortcutActivator, Intent>{
   const SingleActivator(LogicalKeyboardKey.escape):
       const CloseActivePanelIntent(),
 
-  // Previous scene: Ctrl+Shift+Up / Cmd+Shift+Up
-  const SingleActivator(LogicalKeyboardKey.arrowUp, meta: true, shift: true):
+  // Scene navigation leaves the document-selection shortcuts to the editor.
+  const SingleActivator(LogicalKeyboardKey.arrowUp, meta: true, alt: true):
       const SelectPreviousSceneIntent(),
-  const SingleActivator(LogicalKeyboardKey.arrowUp, control: true, shift: true):
+  const SingleActivator(LogicalKeyboardKey.arrowUp, control: true, alt: true):
       const SelectPreviousSceneIntent(),
-
-  // Next scene: Ctrl+Shift+Down / Cmd+Shift+Down
-  const SingleActivator(LogicalKeyboardKey.arrowDown, meta: true, shift: true):
+  const SingleActivator(LogicalKeyboardKey.arrowDown, meta: true, alt: true):
       const SelectNextSceneIntent(),
-  const SingleActivator(
-    LogicalKeyboardKey.arrowDown,
-    control: true,
-    shift: true,
-  ): const SelectNextSceneIntent(),
+  const SingleActivator(LogicalKeyboardKey.arrowDown, control: true, alt: true):
+      const SelectNextSceneIntent(),
+};
+
+// macOS uses Control combinations such as Control+F for editing text.
+final _macWorkbenchShortcuts = {
+  for (final entry in workbenchShortcutMap.entries)
+    if (!entry.key.control) entry.key: entry.value,
+};
+
+final _controlWorkbenchShortcuts = {
+  for (final entry in workbenchShortcutMap.entries)
+    if (!entry.key.meta) entry.key: entry.value,
 };
 
 // ─────────────────────────────────────────────
@@ -118,6 +170,17 @@ workbenchShortcutMap = <ShortcutActivator, Intent>{
 // ─────────────────────────────────────────────
 
 typedef WorkbenchShortcutCallback = void Function();
+
+CallbackAction<T> _shortcutAction<T extends Intent>(
+  WorkbenchShortcutCallback callback,
+) {
+  return CallbackAction<T>(
+    onInvoke: (_) {
+      callback();
+      return null;
+    },
+  );
+}
 
 class WorkbenchShortcutActions extends StatelessWidget {
   const WorkbenchShortcutActions({
@@ -133,6 +196,12 @@ class WorkbenchShortcutActions extends StatelessWidget {
     required this.onCloseActivePanel,
     required this.onSelectPreviousScene,
     required this.onSelectNextScene,
+    this.onOpenCommandPalette,
+    this.onToggleChapterDrawer,
+    this.onToggleDeepFocus,
+    this.onFindInChapter,
+    this.onReplaceInChapter,
+    this.onOpenVersionHistory,
   });
 
   final Widget child;
@@ -146,73 +215,72 @@ class WorkbenchShortcutActions extends StatelessWidget {
   final WorkbenchShortcutCallback onCloseActivePanel;
   final WorkbenchShortcutCallback onSelectPreviousScene;
   final WorkbenchShortcutCallback onSelectNextScene;
+  final WorkbenchShortcutCallback? onOpenCommandPalette;
+  final WorkbenchShortcutCallback? onToggleChapterDrawer;
+  final WorkbenchShortcutCallback? onToggleDeepFocus;
+  final WorkbenchShortcutCallback? onFindInChapter;
+  final WorkbenchShortcutCallback? onReplaceInChapter;
+  final WorkbenchShortcutCallback? onOpenVersionHistory;
 
   @override
   Widget build(BuildContext context) {
-    return Actions(
-      actions: <Type, Action<Intent>>{
-        SaveVersionIntent: CallbackAction<SaveVersionIntent>(
-          onInvoke: (_) {
-            onSaveVersion();
-            return null;
-          },
-        ),
-        ToggleMenuDrawerIntent: CallbackAction<ToggleMenuDrawerIntent>(
-          onInvoke: (_) {
-            onToggleMenuDrawer();
-            return null;
-          },
-        ),
-        ToggleResourcesPanelIntent: CallbackAction<ToggleResourcesPanelIntent>(
-          onInvoke: (_) {
-            onToggleResourcesPanel();
-            return null;
-          },
-        ),
-        ToggleAiPanelIntent: CallbackAction<ToggleAiPanelIntent>(
-          onInvoke: (_) {
-            onToggleAiPanel();
-            return null;
-          },
-        ),
-        ToggleSettingsPanelIntent: CallbackAction<ToggleSettingsPanelIntent>(
-          onInvoke: (_) {
-            onToggleSettingsPanel();
-            return null;
-          },
-        ),
-        OpenReadingModeIntent: CallbackAction<OpenReadingModeIntent>(
-          onInvoke: (_) {
-            onOpenReadingMode();
-            return null;
-          },
-        ),
-        CreateSceneIntent: CallbackAction<CreateSceneIntent>(
-          onInvoke: (_) {
-            onCreateScene();
-            return null;
-          },
-        ),
-        CloseActivePanelIntent: CallbackAction<CloseActivePanelIntent>(
-          onInvoke: (_) {
-            onCloseActivePanel();
-            return null;
-          },
-        ),
-        SelectPreviousSceneIntent: CallbackAction<SelectPreviousSceneIntent>(
-          onInvoke: (_) {
-            onSelectPreviousScene();
-            return null;
-          },
-        ),
-        SelectNextSceneIntent: CallbackAction<SelectNextSceneIntent>(
-          onInvoke: (_) {
-            onSelectNextScene();
-            return null;
-          },
-        ),
-      },
-      child: Shortcuts(shortcuts: workbenchShortcutMap, child: child),
+    return Shortcuts(
+      shortcuts: defaultTargetPlatform == TargetPlatform.macOS
+          ? _macWorkbenchShortcuts
+          : _controlWorkbenchShortcuts,
+      child: Actions(
+        actions: <Type, Action<Intent>>{
+          SaveVersionIntent: _shortcutAction<SaveVersionIntent>(onSaveVersion),
+          ToggleMenuDrawerIntent: _shortcutAction<ToggleMenuDrawerIntent>(
+            onToggleMenuDrawer,
+          ),
+          ToggleChapterDrawerIntent: _shortcutAction<ToggleChapterDrawerIntent>(
+            onToggleChapterDrawer ?? onToggleMenuDrawer,
+          ),
+          ToggleResourcesPanelIntent:
+              _shortcutAction<ToggleResourcesPanelIntent>(
+                onToggleResourcesPanel,
+              ),
+          ToggleAiPanelIntent: _shortcutAction<ToggleAiPanelIntent>(
+            onToggleAiPanel,
+          ),
+          ToggleSettingsPanelIntent: _shortcutAction<ToggleSettingsPanelIntent>(
+            onToggleSettingsPanel,
+          ),
+          OpenReadingModeIntent: _shortcutAction<OpenReadingModeIntent>(
+            onOpenReadingMode,
+          ),
+          CreateSceneIntent: _shortcutAction<CreateSceneIntent>(onCreateScene),
+          CloseActivePanelIntent: _shortcutAction<CloseActivePanelIntent>(
+            onCloseActivePanel,
+          ),
+          SelectPreviousSceneIntent: _shortcutAction<SelectPreviousSceneIntent>(
+            onSelectPreviousScene,
+          ),
+          SelectNextSceneIntent: _shortcutAction<SelectNextSceneIntent>(
+            onSelectNextScene,
+          ),
+          if (onOpenCommandPalette case final callback?)
+            OpenCommandPaletteIntent: _shortcutAction<OpenCommandPaletteIntent>(
+              callback,
+            ),
+          if (onToggleDeepFocus case final callback?)
+            ToggleDeepFocusIntent: _shortcutAction<ToggleDeepFocusIntent>(
+              callback,
+            ),
+          if (onFindInChapter case final callback?)
+            FindInChapterIntent: _shortcutAction<FindInChapterIntent>(callback),
+          if (onReplaceInChapter case final callback?)
+            ReplaceInChapterIntent: _shortcutAction<ReplaceInChapterIntent>(
+              callback,
+            ),
+          if (onOpenVersionHistory case final callback?)
+            OpenVersionHistoryIntent: _shortcutAction<OpenVersionHistoryIntent>(
+              callback,
+            ),
+        },
+        child: child,
+      ),
     );
   }
 }
