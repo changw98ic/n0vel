@@ -1,0 +1,355 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:novel_writer/app/llm/acp/agy_acp_llm_client.dart' as platform;
+import 'package:novel_writer/app/llm/acp/agy_acp_llm_client_io.dart';
+import 'package:novel_writer/app/llm/acp/agy_acp_process_manager.dart';
+import 'package:novel_writer/app/llm/app_llm_client_types.dart';
+
+void main() {
+  late Directory fixture;
+  late File script;
+  late String dart;
+
+  setUp(() async {
+    fixture = await Directory.systemTemp.createTemp('n0vel-acp-test-');
+    addTearDown(() => fixture.delete(recursive: true));
+    script = await File('${fixture.path}/agent.dart').writeAsString(_agent);
+    final executable = File(Platform.resolvedExecutable);
+    final dartName = Platform.isWindows ? 'dart.exe' : 'dart';
+    dart = executable.uri.pathSegments.last == dartName
+        ? executable.path
+        : File.fromUri(
+            executable.uri.resolve('../../../dart-sdk/bin/$dartName'),
+          ).path;
+  });
+
+  ({
+    AgyAcpLlmClient client,
+    AgyAcpProcessManager manager,
+    Future<Process> child,
+    Future<Directory> cwd,
+  })
+  launch(String mode) {
+    final child = Completer<Process>();
+    final cwd = Completer<Directory>();
+    final manager = AgyAcpProcessManager(
+      customPath: dart,
+      processStarter: (executable, arguments, {workingDirectory}) async {
+        expect(executable, dart);
+        expect(arguments, [
+          'acp',
+          '--stdio',
+          '--sandbox',
+          '--disable-telemetry',
+        ]);
+        final isolated = Directory(workingDirectory!);
+        expect(await isolated.list().toList(), isEmpty);
+        expect(isolated.path, isNot(Directory.current.path));
+        final process = await Process.start(executable, [
+          script.path,
+          mode,
+          fixture.path,
+        ], workingDirectory: isolated.path);
+        cwd.complete(isolated);
+        child.complete(process);
+        return process;
+      },
+    );
+    final client = AgyAcpLlmClient.withProcessManager(manager);
+    addTearDown(client.shutdownPhysicalDispatches);
+    return (
+      client: client,
+      manager: manager,
+      child: child.future,
+      cwd: cwd.future,
+    );
+  }
+
+  test(
+    'probes models and streams permitted text while rejecting tool requests',
+    () async {
+      final run = launch('writing');
+      final probe = await run.manager.probeConnection();
+      expect(probe.available, isTrue);
+      expect(probe.executablePath, dart);
+      expect(probe.authenticated, isTrue);
+      expect(probe.models, ['initial-model', 'test-model']);
+
+      const parts = ['夜色', '降临。'];
+      expect(await run.client.chatStream(_request()).toList(), parts);
+      final progress = <String>[];
+      final result = await run.client.chat(
+        _request(onPartialText: progress.add),
+      );
+      expect(progress, parts);
+      expect(result.text, parts.join());
+      expect(result.promptTokens, 3);
+      expect(result.completionTokens, 2);
+      expect(result.totalTokens, 5);
+      final permissions = File('${fixture.path}/permissions');
+      expect(await permissions.readAsLines(), [
+        'edit',
+        'execute',
+        'edit',
+        'execute',
+      ]);
+      expect(await (await run.cwd).list().toList(), isEmpty);
+    },
+  );
+
+  test('times out and sends a session/cancel notification', () async {
+    final run = launch('timeout');
+    expect((await run.manager.probeConnection()).authenticated, isTrue);
+
+    final result = await run.client.chat(_request(timeoutMs: 300));
+    expect(result.failureKind, AppLlmFailureKind.timeout);
+    expect(await _waitForFile(File('${fixture.path}/cancelled')), isNotEmpty);
+    expect((await run.manager.probeConnection()).authenticated, isTrue);
+  });
+
+  test(
+    'cancels on stream unsubscribe and reaps an unresponsive process',
+    () async {
+      final run = launch('unresponsive');
+      final iterator = StreamIterator(run.client.chatStream(_request()));
+      addTearDown(iterator.cancel);
+      expect(await iterator.moveNext(), isTrue);
+      expect(iterator.current, '等待');
+      await iterator.cancel();
+
+      expect(await _waitForFile(File('${fixture.path}/cancelled')), isNotEmpty);
+      final child = await run.child;
+      await child.exitCode.timeout(const Duration(seconds: 8));
+      await run.client.shutdownPhysicalDispatches();
+      expect(await (await run.cwd).exists(), isFalse);
+    },
+  );
+
+  test('reports required login through the probe, chat and stream', () async {
+    final run = launch('unauthorized');
+    final probe = await run.manager.probeConnection();
+    expect(probe.available, isTrue);
+    expect(probe.authenticated, isFalse);
+    expect(probe.detail, '请先在终端运行 agy acp --login 完成登录');
+
+    final result = await run.client.chat(_request());
+    expect(result.failureKind, AppLlmFailureKind.unauthorized);
+    expect(result.detail, contains('agy acp --login'));
+    await expectLater(
+      run.client.chatStream(_request()),
+      emitsError(
+        isA<AppLlmStreamException>().having(
+          (error) => error.failureKind,
+          'failure kind',
+          AppLlmFailureKind.unauthorized,
+        ),
+      ),
+    );
+  });
+
+  test(
+    'shutdown waits for the process to exit and removes its isolated cwd',
+    () async {
+      final run = launch(Platform.isWindows ? 'writing' : 'ignore-sigterm');
+      expect((await run.manager.probeConnection()).authenticated, isTrue);
+      final child = await run.child;
+      final cwd = await run.cwd;
+
+      await run.client.shutdownPhysicalDispatches();
+      final exit = await child.exitCode;
+      if (!Platform.isWindows) {
+        expect(exit, -ProcessSignal.sigkill.signalNumber);
+        expect(await File('${fixture.path}/sigterm').exists(), isTrue);
+      }
+      expect(await cwd.exists(), isFalse);
+    },
+  );
+
+  test(
+    'returns a structured install error when the executable is missing',
+    () async {
+      final missing = '${fixture.path}/missing-agy';
+      final manager = AgyAcpProcessManager(customPath: missing);
+      final client = platform.AgyAcpLlmClient(customPath: missing);
+      addTearDown(client.shutdownPhysicalDispatches);
+
+      final result = await client.chat(_request());
+      expect(result.failureKind, AppLlmFailureKind.network);
+      expect(result.detail, contains('请安装 agy'));
+      final probe = await manager.probeConnection();
+      expect(probe.available, isFalse);
+      expect(probe.executablePath, isNull);
+      expect(probe.authenticated, isNull);
+    },
+  );
+}
+
+AppLlmChatRequest _request({
+  int timeoutMs = 10000,
+  void Function(String)? onPartialText,
+}) => AppLlmChatRequest(
+  baseUrl: '',
+  apiKey: '',
+  model: 'test-model',
+  timeoutMs: timeoutMs,
+  onPartialText: onPartialText,
+  messages: const [
+    AppLlmChatMessage(role: 'system', content: '保留叙述人称。'),
+    AppLlmChatMessage(role: 'user', content: '接着写。'),
+    AppLlmChatMessage(role: 'assistant', content: '灯熄了。'),
+  ],
+);
+
+Future<String> _waitForFile(File file) async {
+  final watch = Stopwatch()..start();
+  while (!await file.exists() && watch.elapsed < const Duration(seconds: 3)) {
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
+  return file.readAsString();
+}
+
+const _agent = r'''
+import 'dart:convert';
+import 'dart:io';
+
+void send(Map<String, Object?> frame) {
+  stdout.writeln(jsonEncode({'jsonrpc': '2.0', ...frame}));
+}
+
+void require(bool condition, String message) {
+  if (!condition) throw StateError(message);
+}
+
+Future<void> main(List<String> args) async {
+  final mode = args[0];
+  final fixture = args[1];
+  if (mode == 'ignore-sigterm') {
+    ProcessSignal.sigterm.watch().listen((_) {
+      File('$fixture/sigterm').writeAsStringSync('received');
+    });
+  }
+  var initialized = false;
+  var sessionCount = 0;
+  final models = <String, String>{};
+  final active = <String, Object?>{};
+  final permissions = <String, (String, String)>{};
+
+  void update(String session, Map<String, Object?> text) {
+    send({
+      'method': 'session/update',
+      'params': {
+        'sessionId': session,
+        'update': {'sessionUpdate': 'agent_message_chunk', ...text},
+      },
+    });
+  }
+
+  void ask(String session, String kind) {
+    final id = '$session:$kind';
+    permissions[id] = (session, kind);
+    send({
+      'id': id,
+      'method': 'session/request_permission',
+      'params': {
+        'sessionId': session,
+        'toolCall': {'toolCallId': id, 'title': kind, 'kind': kind},
+        'options': [
+          {'optionId': 'allow', 'name': 'Allow', 'kind': 'allow_once'},
+        ],
+      },
+    });
+  }
+
+  void finish(String session, Map<String, Object?> result) {
+    send({'id': active.remove(session), 'result': result});
+  }
+
+  await for (final line in stdin.transform(utf8.decoder).transform(const LineSplitter())) {
+    final frame = jsonDecode(line) as Map<String, dynamic>;
+    require(frame['jsonrpc'] == '2.0', 'missing protocol marker');
+    final params = frame['params'];
+    final id = frame['id'];
+    switch (frame['method']) {
+      case 'initialize':
+        require(!initialized, 'initialized more than once');
+        require(params['protocolVersion'] == 1, 'protocol version');
+        require(params['clientInfo']['name'] == 'n0vel', 'client name');
+        require(params['clientInfo']['version'] == '1.0.0', 'client version');
+        require(params['clientCapabilities'].isEmpty, 'client capabilities');
+        initialized = true;
+        send({'id': id, 'result': {'protocolVersion': 1}});
+      case 'session/new':
+        require(initialized, 'initialize must precede new session');
+        require(Directory(params['cwd']).resolveSymbolicLinksSync() == Directory.current.resolveSymbolicLinksSync(), 'isolated cwd');
+        require(params['mcpServers'].isEmpty, 'MCP servers must be disabled');
+        if (mode == 'unauthorized') {
+          send({'id': id, 'error': {'code': -32000, 'message': 'Login required'}});
+          continue;
+        }
+        if (params.containsKey('model')) {
+          require(params['model'] == 'test-model', 'requested model');
+        }
+        final session = 'session-${++sessionCount}';
+        models[session] = 'initial-model';
+        send({
+          'id': id,
+          'result': {
+            'sessionId': session,
+            'models': {
+              'currentModelId': 'initial-model',
+              'availableModels': [
+                {'modelId': 'initial-model'},
+                {'modelId': 'test-model'},
+              ],
+            },
+          },
+        });
+      case 'session/set_model':
+        require(models.containsKey(params['sessionId']), 'known session');
+        models[params['sessionId']] = params['modelId'];
+        send({'id': id, 'result': {}});
+      case 'session/prompt':
+        final session = params['sessionId'] as String;
+        require(models[session] == 'test-model', 'model switch must precede prompt');
+        final content = params['prompt'].single;
+        final text = content['text'] as String;
+        require(content['type'] == 'text', 'prompt content type');
+        require(text.startsWith('你是小说写作助手。只输出纯文本。禁止调用任何工具'), 'writing instruction');
+        require(text.contains('[system]\n保留叙述人称。\n\n[user]\n接着写。\n\n[assistant]\n灯熄了。'), 'compiled turns');
+        active[session] = id;
+        if (mode == 'unresponsive') {
+          update(session, {'delta': '等待'});
+        } else if (mode != 'timeout') {
+          update(session, {'content': {'type': 'text', 'text': '夜色'}});
+          ask(session, 'edit');
+        }
+      case 'session/cancel':
+        final session = params['sessionId'] as String;
+        require(!frame.containsKey('id'), 'cancel must be a notification');
+        require(active.containsKey(session), 'cancel must address active prompt');
+        File('$fixture/cancelled').writeAsStringSync(session);
+        if (mode != 'unresponsive') {
+          finish(session, {'stopReason': 'cancelled'});
+        }
+      case null:
+        final (session, kind) = permissions.remove(id)!;
+        require(frame['result']['outcome']['outcome'] == 'cancelled', 'permission must be denied');
+        File('$fixture/permissions').writeAsStringSync('$kind\n', mode: FileMode.append);
+        if (kind == 'edit') {
+          ask(session, 'execute');
+        } else {
+          update(session, {'delta': '降临。'});
+          finish(session, {
+            'stopReason': 'end_turn',
+            'usage': {'inputTokens': 3, 'outputTokens': 2, 'totalTokens': 5},
+          });
+        }
+      default:
+        throw StateError('Unexpected method: ${frame['method']}');
+    }
+    await stdout.flush();
+  }
+}
+''';

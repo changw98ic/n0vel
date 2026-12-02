@@ -1,0 +1,264 @@
+import 'dart:async';
+import 'dart:io';
+
+import '../app_llm_client_contract.dart';
+import '../app_llm_client_types.dart';
+import 'acp_json_rpc_codec.dart';
+import 'agy_acp_process_manager.dart';
+import 'agy_acp_protocol_client.dart';
+
+typedef _AcpTurn = ({AcpJsonObject reply, String? providerModel});
+
+final class AgyAcpLlmClient
+    implements AppLlmClient, AppLlmPhysicalDispatchLifecycle {
+  AgyAcpLlmClient({String? customPath})
+    : this.withProcessManager(AgyAcpProcessManager(customPath: customPath));
+
+  AgyAcpLlmClient.withProcessManager(this._processManager);
+
+  final AgyAcpProcessManager _processManager;
+
+  @override
+  Future<AppLlmChatResult> chat(AppLlmChatRequest request) async {
+    final interrupted = Completer<void>();
+    final callback = request.onPartialText;
+    if (callback == null) return _run(request, interrupted, null);
+
+    final progress = StreamController<String>(
+      onCancel: () {
+        if (!interrupted.isCompleted) interrupted.complete();
+      },
+    );
+    final delivery = progress.stream.forEach(callback);
+    final work = _run(request, interrupted, progress.add).whenComplete(() {
+      unawaited(progress.close());
+    });
+    final results = await Future.wait<Object?>([work, delivery]);
+    return results.first as AppLlmChatResult;
+  }
+
+  @override
+  Stream<String> chatStream(AppLlmChatRequest request) =>
+      Stream.multi((stream) {
+        final interrupted = Completer<void>();
+        var finished = false;
+        stream.onCancel = () {
+          if (!finished && !interrupted.isCompleted) interrupted.complete();
+        };
+        unawaited(
+          _run(request, interrupted, stream.add)
+              .then<void>((result) {
+                final failure = result.failureKind;
+                if (failure != null) {
+                  stream.addError(
+                    AppLlmStreamException(
+                      failureKind: failure,
+                      detail: result.detail,
+                    ),
+                  );
+                }
+              }, onError: stream.addError)
+              .whenComplete(() {
+                finished = true;
+                unawaited(stream.close());
+              }),
+        );
+      });
+
+  Future<AppLlmChatResult> _run(
+    AppLlmChatRequest request,
+    Completer<void> interrupted,
+    void Function(String)? onChunk,
+  ) async {
+    if (!Platform.isMacOS && !Platform.isLinux && !Platform.isWindows) {
+      return const AppLlmChatResult.failure(
+        failureKind: AppLlmFailureKind.unsupportedPlatform,
+        detail: 'AGY ACP 本地连接仅支持桌面系统。',
+      );
+    }
+    validateAppLlmSinglePhysicalDispatchCapability(
+      client: this,
+      request: request,
+    );
+
+    final prompt = [
+      '你是小说写作助手。只输出纯文本。禁止调用任何工具，包括读写文件和执行终端命令。',
+      for (final message in request.messages)
+        '[${message.role}]\n${message.content}',
+    ].join('\n\n');
+    final duration = Duration(milliseconds: request.timeoutMs);
+    final timer = Timer(duration, () {
+      if (!interrupted.isCompleted) interrupted.complete();
+    });
+    final stopwatch = Stopwatch()..start();
+    final text = StringBuffer();
+    final work = _processManager.withConnection((connection) {
+      return _turn(
+        connection,
+        request.model.isEmpty ? null : request.model,
+        prompt,
+        interrupted,
+        (chunk) {
+          if (!interrupted.isCompleted) {
+            text.write(chunk);
+            onChunk?.call(chunk);
+          }
+        },
+      );
+    });
+
+    try {
+      final turn = await Future.any<_AcpTurn?>([
+        work,
+        interrupted.future.then((_) => null),
+      ]);
+      if (turn == null) {
+        return AppLlmChatResult.failure(
+          failureKind: AppLlmFailureKind.timeout,
+          detail: 'AGY ACP 请求在 ${request.timeoutMs} 毫秒内未完成。',
+        );
+      }
+      return _result(turn, text.toString(), stopwatch.elapsedMilliseconds);
+    } on AcpRpcError catch (error) {
+      return AppLlmChatResult.failure(
+        failureKind: error.requiresLogin
+            ? AppLlmFailureKind.unauthorized
+            : AppLlmFailureKind.server,
+        detail: error.requiresLogin
+            ? '$agyAcpLoginGuidance。$error'
+            : error.toString(),
+      );
+    } on AcpInvalidResponse catch (error) {
+      return AppLlmChatResult.failure(
+        failureKind: AppLlmFailureKind.invalidResponse,
+        detail: error.detail,
+      );
+    } on AcpTransportFailure catch (error) {
+      return AppLlmChatResult.failure(
+        failureKind: AppLlmFailureKind.network,
+        detail: error.detail,
+      );
+    } on IOException catch (error) {
+      return AppLlmChatResult.failure(
+        failureKind: AppLlmFailureKind.network,
+        detail: '无法使用 AGY ACP：$error',
+      );
+    } finally {
+      timer.cancel();
+    }
+  }
+
+  Future<_AcpTurn?> _turn(
+    AgyAcpConnection connection,
+    String? model,
+    String prompt,
+    Completer<void> interrupted,
+    void Function(String) onChunk,
+  ) async {
+    if (interrupted.isCompleted) return null;
+    final protocol = connection.protocol;
+    String? sessionId;
+    var cancelSent = false;
+
+    void cancel() {
+      final id = sessionId;
+      if (id != null && !cancelSent) {
+        cancelSent = true;
+        protocol.cancelSession(id);
+      }
+    }
+
+    Future<_AcpTurn?> dispatch() async {
+      final initialized = await protocol.initialize();
+      if (interrupted.isCompleted) return null;
+      if (acpAuthenticationStatus(initialized) == false) {
+        await connection.close();
+        throw const AcpRpcError(-32000, 'Authentication required');
+      }
+
+      final session = await protocol.newSession(connection.cwd, model: model);
+      final id = session['sessionId'] as String;
+      sessionId = id;
+      if (interrupted.isCompleted) {
+        cancel();
+        return null;
+      }
+      final currentModel = switch (session['models']) {
+        {'currentModelId': final String currentModel} => currentModel,
+        _ => null,
+      };
+      final changeModel =
+          model != null && currentModel != null && model != currentModel;
+      if (changeModel) {
+        await protocol.setModel(id, model);
+        if (interrupted.isCompleted) return null;
+      }
+      final turn = protocol.prompt(id, prompt);
+      final streamed = turn.chunks.forEach(onChunk);
+      final results = await Future.wait<Object?>([turn.result, streamed]);
+      return (
+        reply: results.first as AcpJsonObject,
+        providerModel: changeModel ? null : currentModel,
+      );
+    }
+
+    final work = dispatch();
+    final result = await Future.any<_AcpTurn?>([
+      work,
+      interrupted.future.then((_) => null),
+    ]);
+    if (interrupted.isCompleted) {
+      cancel();
+      await work.timeout(
+        agyAcpShutdownGrace,
+        onTimeout: () async {
+          await connection.close();
+          return null;
+        },
+      );
+    }
+    return result;
+  }
+
+  AppLlmChatResult _result(_AcpTurn turn, String text, int latencyMs) {
+    switch (turn.reply['stopReason']) {
+      case 'end_turn' || 'max_tokens' || 'max_turn_requests':
+        break;
+      case 'cancelled':
+        return const AppLlmChatResult.failure(
+          failureKind: AppLlmFailureKind.server,
+          detail: 'AGY ACP 取消了这次写作请求。',
+        );
+      case 'refusal':
+        return const AppLlmChatResult.failure(
+          failureKind: AppLlmFailureKind.server,
+          detail: 'AGY ACP 拒绝了这次写作请求。',
+        );
+      default:
+        throw const AcpInvalidResponse('AGY ACP 返回了无效的结束原因');
+    }
+    final usage = turn.reply['usage'];
+    if (usage != null && usage is! AcpJsonObject) {
+      throw const AcpInvalidResponse('AGY ACP 返回了无效的用量数据');
+    }
+    final counts = usage as AcpJsonObject?;
+    return AppLlmChatResult.success(
+      text: text,
+      latencyMs: latencyMs,
+      providerModel: turn.providerModel,
+      promptTokens: _tokenCount(counts, 'inputTokens'),
+      completionTokens: _tokenCount(counts, 'outputTokens'),
+      totalTokens: _tokenCount(counts, 'totalTokens'),
+      tokenUsage: counts,
+    );
+  }
+
+  int? _tokenCount(AcpJsonObject? counts, String key) {
+    final value = counts?[key];
+    if (value == null || value is int) return value as int?;
+    throw AcpInvalidResponse('AGY ACP 返回了无效的 $key');
+  }
+
+  @override
+  Future<void> shutdownPhysicalDispatches() => _processManager.shutdown();
+}
