@@ -172,14 +172,14 @@ class DesktopModalDialog extends StatelessWidget {
     super.key,
     required this.title,
     this.description,
-    required this.body,
+    this.body,
     required this.actions,
     this.width = 720,
   });
 
   final String title;
   final String? description;
-  final Widget body;
+  final Widget? body;
   final List<Widget> actions;
   final double width;
 
@@ -209,9 +209,12 @@ class DesktopModalDialog extends StatelessWidget {
               const SizedBox(height: AppDesignTokens.space12),
               Text(description!, style: theme.textTheme.bodyMedium),
             ],
-            const SizedBox(height: AppDesignTokens.space16),
-            Flexible(child: body),
-            const SizedBox(height: AppDesignTokens.space16),
+            if (body case final content?) ...[
+              const SizedBox(height: AppDesignTokens.space16),
+              Flexible(child: content),
+              const SizedBox(height: AppDesignTokens.space16),
+            ] else
+              const SizedBox(height: AppDesignTokens.space12),
             Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [Wrap(spacing: 10, runSpacing: 10, children: actions)],

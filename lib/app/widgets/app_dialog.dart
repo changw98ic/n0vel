@@ -34,7 +34,7 @@ Future<bool> showAppConfirmDialog({
   required BuildContext context,
   required String title,
   String? description,
-  required Widget body,
+  Widget? body,
   String cancelText = '取消',
   String confirmText = '确认',
   bool isDestructive = false,

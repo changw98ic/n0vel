@@ -7,6 +7,7 @@ import '../../../app/theme/app_design_tokens.dart';
 import '../../../app/widgets/app_dialog.dart';
 import '../../../app/widgets/app_scrollbar.dart';
 import '../../../app/widgets/desktop_shell.dart';
+import '../../workbench/editor/workbench_word_counter.dart';
 import '../../workbench/presentation/workbench_ai_diff_dialog.dart';
 
 class VersionHistoryPage extends ConsumerStatefulWidget {
@@ -20,6 +21,7 @@ class VersionHistoryPage extends ConsumerStatefulWidget {
 
 class _VersionHistoryPageState extends ConsumerState<VersionHistoryPage> {
   int _selectedIndex = 0;
+  bool _isRestoring = false;
   final ScrollController _listScrollController = ScrollController();
   final ScrollController _detailScrollController = ScrollController();
 
@@ -46,22 +48,49 @@ class _VersionHistoryPageState extends ConsumerState<VersionHistoryPage> {
     }
     final selectedIndex = _selectedIndex.clamp(0, entries.length - 1);
     final selectedEntry = entries[selectedIndex];
-    final hasRestorableHistory = entries.length > 1;
+    final draftStore = ref.watch(appDraftStoreProvider);
+    final scopeId = draftStore.activeProjectId;
+    final currentDraftText = draftStore.snapshot.text;
+    final canRestore =
+        !_isRestoring && selectedEntry.content != currentDraftText;
 
     Future<void> restoreSelected() async {
       final confirmed = await showAppConfirmDialog(
         context: context,
         title: '恢复版本',
         description: '确定要恢复到此版本吗？当前草稿内容会被替换。',
-        body: const SizedBox.shrink(),
         confirmText: '恢复',
       );
-      if (!confirmed || !context.mounted) return;
+      if (!confirmed || !mounted || draftStore.activeProjectId != scopeId) {
+        return;
+      }
+      final previousDraft = draftStore.snapshot.text;
+      if (_isRestoring || previousDraft == selectedEntry.content) return;
 
-      ref.read(appDraftStoreProvider).updateText(selectedEntry.content);
-      versionStore.restoreEntry(selectedEntry);
-      setState(() => _selectedIndex = 0);
-      _detailScrollController.jumpTo(0);
+      setState(() => _isRestoring = true);
+      try {
+        await versionStore.captureSnapshotAndPersist(
+          label: '恢复前保护',
+          content: previousDraft,
+          kind: VersionSnapshotKind.restore,
+          force: true,
+        );
+        if (!context.mounted || draftStore.activeProjectId != scopeId) return;
+        if (draftStore.snapshot.text != previousDraft) {
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(const SnackBar(content: Text('草稿已变化，请重新确认要恢复的版本。')));
+          return;
+        }
+        await draftStore.updateTextAndPersist(selectedEntry.content);
+        if (!mounted || draftStore.activeProjectId != scopeId) return;
+        setState(
+          () => _selectedIndex = versionStore.entries.indexOf(selectedEntry),
+        );
+        _detailScrollController.jumpTo(0);
+      } finally {
+        if (mounted) setState(() => _isRestoring = false);
+      }
     }
 
     return DesktopShellFrame(
@@ -105,7 +134,7 @@ class _VersionHistoryPageState extends ConsumerState<VersionHistoryPage> {
                           style: TextButton.styleFrom(
                             padding: const EdgeInsets.symmetric(
                               horizontal: AppDesignTokens.space12,
-                              vertical: 10,
+                              vertical: AppDesignTokens.space8,
                             ),
                             backgroundColor: isSelected
                                 ? palette.subtle
@@ -118,9 +147,37 @@ class _VersionHistoryPageState extends ConsumerState<VersionHistoryPage> {
                             ),
                             alignment: Alignment.centerLeft,
                           ),
-                          child: Text(
-                            entry.label,
-                            style: Theme.of(context).textTheme.bodyMedium,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                entry.label,
+                                style: Theme.of(context).textTheme.bodyMedium,
+                              ),
+                              const SizedBox(height: AppDesignTokens.space4),
+                              Wrap(
+                                spacing: AppDesignTokens.space8,
+                                runSpacing: AppDesignTokens.space4,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  WorkbenchSnapshotKindBadge(kind: entry.kind),
+                                  Text(
+                                    formatVersionSnapshotTime(
+                                      entry.createdAtMs,
+                                    ),
+                                    style: Theme.of(
+                                      context,
+                                    ).textTheme.bodySmall,
+                                  ),
+                                  Text(
+                                    '${countEffectiveWords(entry.content)} 字',
+                                    style: Theme.of(
+                                      context,
+                                    ).textTheme.bodySmall,
+                                  ),
+                                ],
+                              ),
+                            ],
                           ),
                         );
                       },
@@ -145,56 +202,13 @@ class _VersionHistoryPageState extends ConsumerState<VersionHistoryPage> {
                       padding: EdgeInsets.zero,
                       children: [
                         Text(
-                          '版本信息',
+                          '版本预览',
                           style: Theme.of(context).textTheme.titleMedium,
                         ),
                         const SizedBox(height: AppDesignTokens.space12),
-                        Text(
-                          '来源：${selectedEntry.label}',
+                        SelectableText(
+                          selectedEntry.content,
                           style: Theme.of(context).textTheme.bodyMedium,
-                        ),
-                        const SizedBox(height: AppDesignTokens.space4),
-                        Wrap(
-                          spacing: AppDesignTokens.space8,
-                          runSpacing: AppDesignTokens.space4,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            WorkbenchSnapshotKindBadge(
-                              kind: selectedEntry.kind,
-                            ),
-                            Text(
-                              formatVersionSnapshotTime(
-                                selectedEntry.createdAtMs,
-                              ),
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: AppDesignTokens.space12),
-                        if (!hasRestorableHistory) ...[
-                          Text(
-                            '当前章节只有 1 个版本',
-                            style: Theme.of(context).textTheme.titleSmall,
-                          ),
-                          const SizedBox(height: AppDesignTokens.space4),
-                          Text(
-                            '保存更多版本后可以恢复历史版本。',
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                          const SizedBox(height: AppDesignTokens.space12),
-                        ],
-                        Container(
-                          padding: const EdgeInsets.all(
-                            AppDesignTokens.space16,
-                          ),
-                          decoration: appPanelDecoration(
-                            context,
-                            color: desktopPalette(context).elevated,
-                          ),
-                          child: Text(
-                            selectedEntry.content,
-                            style: Theme.of(context).textTheme.bodyMedium,
-                          ),
                         ),
                       ],
                     ),
@@ -209,26 +223,15 @@ class _VersionHistoryPageState extends ConsumerState<VersionHistoryPage> {
                       onPressed: () => showVersionDiffDialog(
                         context: context,
                         snapshot: selectedEntry,
-                        currentText: ref
-                            .read(appDraftStoreProvider)
-                            .snapshot
-                            .text,
-                        onRestore: hasRestorableHistory
-                            ? restoreSelected
-                            : null,
+                        currentText: currentDraftText,
+                        onRestore: canRestore ? restoreSelected : null,
                       ),
-                      child: const Text('与当前正文对比 Diff'),
+                      child: const Text('对比当前正文'),
                     ),
-                    if (hasRestorableHistory)
-                      FilledButton(
-                        onPressed: restoreSelected,
-                        child: const Text('恢复此版本'),
-                      )
-                    else
-                      const OutlinedButton(
-                        onPressed: null,
-                        child: Text('暂不可恢复'),
-                      ),
+                    FilledButton(
+                      onPressed: canRestore ? restoreSelected : null,
+                      child: Text(_isRestoring ? '正在恢复…' : '恢复此版本'),
+                    ),
                   ],
                 ),
               ],
@@ -260,7 +263,7 @@ class _VersionHistoryPageState extends ConsumerState<VersionHistoryPage> {
       ),
       statusBar: const DesktopStatusStrip(
         leftText: '每场最多保留 ${AppVersionStore.maxEntriesPerScene} 个恢复点',
-        rightText: '本地恢复不会自动覆盖未保存草稿',
+        rightText: '恢复前会自动保存当前草稿的保护快照',
       ),
     );
   }

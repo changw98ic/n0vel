@@ -367,10 +367,11 @@ void main() {
     expect(editor.text, '旧词 旧词');
   });
 
-  testWidgets('version history compares the snapshot with the live draft', (
+  testWidgets('version history compares and restores a single saved snapshot', (
     tester,
   ) async {
-    final versionStore = AppVersionStore(storage: InMemoryAppVersionStorage());
+    final versionStorage = InMemoryAppVersionStorage();
+    final versionStore = AppVersionStore(storage: versionStorage);
     final draftStore = AppDraftStore(storage: InMemoryAppDraftStorage());
     final registry = ServiceRegistry()
       ..registerSingleton<AppSettingsStore>(
@@ -402,27 +403,30 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('早期快照'), findsOneWidget);
     expect(find.text('手动'), findsOneWidget);
-    expect(find.text('暂不可恢复'), findsOneWidget);
-    await tester.tap(find.text('与当前正文对比 Diff'));
+    expect(find.text('2 字'), findsOneWidget);
+    expect(find.widgetWithText(SelectableText, '旧词'), findsOneWidget);
+    expect(find.text('恢复前会自动保存当前草稿的保护快照'), findsOneWidget);
+    final restoreButton = find.widgetWithText(FilledButton, '恢复此版本');
+    expect(tester.widget<FilledButton>(restoreButton).onPressed, isNotNull);
+
+    await tester.tap(find.text('对比当前正文'));
     await tester.pumpAndSettle();
     expect(find.text('有效字数变化 +1 字'), findsOneWidget);
-    expect(find.text('恢复此版本'), findsNothing);
-    await tester.tap(find.text('返回'));
-    await tester.pumpAndSettle();
-
-    versionStore.captureSnapshot(label: '第二稿', content: '新句子。');
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('第一稿'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('与当前正文对比 Diff'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, '恢复此版本').hitTestable());
+    await tester.tap(restoreButton.hitTestable());
     await tester.pumpAndSettle();
     expect(find.text('确定要恢复到此版本吗？当前草稿内容会被替换。'), findsOneWidget);
     await tester.tap(find.widgetWithText(FilledButton, '恢复'));
     await tester.pumpAndSettle();
     expect(draftStore.snapshot.text, '旧词');
-    expect(versionStore.entries.first.label, '恢复版本');
+    expect(versionStore.entries, hasLength(2));
+    final protected = versionStore.entries.first;
+    expect(protected.kind, VersionSnapshotKind.restore);
+    expect(protected.content, '新句子。');
+    final saved = await versionStorage.load(
+      projectId: versionStore.activeProjectId,
+    );
+    expect((saved!['entries'] as List).first, protected.toJson());
+    expect(tester.widget<FilledButton>(restoreButton).onPressed, isNull);
   });
 
   for (final brightness in Brightness.values) {

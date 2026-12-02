@@ -278,9 +278,14 @@ void main() {
               builder: (context, ref, _) {
                 final host = ref.watch(workbenchPluginHostProvider);
                 commands = host.activeCommandPaletteEntries(context, ref);
+                final panels = host.activeWorkbenchPanels();
                 return Scaffold(
                   body: Column(
-                    children: host.buildWorkbenchOverlayBanners(context, ref),
+                    children: [
+                      ...host.buildWorkbenchOverlayBanners(context, ref),
+                      for (final panel in panels)
+                        Expanded(child: panel.builder(context, ref)),
+                    ],
                   ),
                 );
               },
@@ -296,10 +301,7 @@ void main() {
       expect(settings.snapshot.enabledPluginIds.contains(_pluginId), isTrue);
       expect((await storage.load())!['enabledPluginIds'], [_pluginId]);
       expect(host.activeWorkbenchPanels().single.id, 'multi_agent_studio');
-      expect(commands.map((command) => command.title), [
-        '打开沙盒监控',
-        '打开多 Agent 试写面板',
-      ]);
+      expect(commands.map((command) => command.title), ['打开沙盒监控']);
       expect(
         find.byKey(WorkbenchShellPage.runRecoveryPromptKey),
         findsOneWidget,
@@ -314,8 +316,6 @@ void main() {
       );
       expect(find.text('检测到未完成的 AI 试写'), findsOneWidget);
 
-      commands.last.onExecute();
-      await tester.pumpAndSettle();
       expect(find.text('启动多 Agent 试写'), findsOneWidget);
 
       final pendingDisable = host.setPluginEnabled(_pluginId, false);
@@ -367,7 +367,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(settings.snapshot.editorFontSize, 21.0);
 
-    final deepFocus = find.text('深度专注');
+    final deepFocus = find.text('极致专注');
     await tester.ensureVisible(deepFocus);
     await tester.pumpAndSettle();
     await tester.tap(deepFocus);

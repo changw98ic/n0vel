@@ -249,7 +249,7 @@ class AppTheme {
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           backgroundColor: c.buttonPrimaryFill,
-          foregroundColor: const Color(0xFFFFFFFF),
+          foregroundColor: c.foregroundInverse,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(AppDesignTokens.radiusFull),
           ),

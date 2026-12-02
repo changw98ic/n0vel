@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../../../app/plugins/workbench_plugin_host.dart';
 import '../../../app/state/app_settings_storage.dart';
 import '../../../app/state/app_settings_store.dart';
+import '../../../app/theme/app_design_tokens.dart';
 import '../../../app/widgets/desktop_shell.dart';
 
 class SettingsFieldInputBox extends StatelessWidget {
@@ -36,7 +37,7 @@ class SettingsFieldInputBox extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(label, style: Theme.of(context).textTheme.bodySmall),
-        const SizedBox(height: 6),
+        const SizedBox(height: AppDesignTokens.space8),
         TextField(
           key: fieldKey,
           controller: controller,
@@ -50,7 +51,7 @@ class SettingsFieldInputBox extends StatelessWidget {
                 ? IconButton(
                     icon: Icon(
                       obscureText ? Icons.visibility_off : Icons.visibility,
-                      size: 20,
+                      size: AppDesignTokens.iconMedium,
                     ),
                     onPressed: onToggleObscure,
                     tooltip: obscureText ? '显示密钥' : '隐藏密钥',
@@ -66,13 +67,13 @@ class SettingsFieldInputBox extends StatelessWidget {
 class SettingsGroup extends StatelessWidget {
   const SettingsGroup({
     required this.title,
-    required this.subtitle,
+    this.subtitle,
     required this.children,
     super.key,
   });
 
   final String title;
-  final String subtitle;
+  final String? subtitle;
   final List<Widget> children;
 
   @override
@@ -81,19 +82,26 @@ class SettingsGroup extends StatelessWidget {
     final palette = desktopPalette(context);
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(AppDesignTokens.space16),
       decoration: BoxDecoration(
-        color: palette.elevated,
-        borderRadius: BorderRadius.circular(10),
+        color: palette.subtle,
+        borderRadius: AppDesignTokens.borderRadiusLarge,
         border: Border.all(color: palette.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(title, style: theme.textTheme.titleSmall),
-          const SizedBox(height: 4),
-          Text(subtitle, style: theme.textTheme.bodySmall),
-          const SizedBox(height: 12),
+          if (subtitle case final detail?) ...[
+            const SizedBox(height: AppDesignTokens.space4),
+            Text(
+              detail,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: palette.foregroundPrimary,
+              ),
+            ),
+          ],
+          const SizedBox(height: AppDesignTokens.space12),
           ...children,
         ],
       ),
@@ -117,35 +125,45 @@ class SettingsWorkbenchPreferences extends StatelessWidget {
           label: '字号',
           value: snapshot.editorFontSize,
           range: AppSettingsSnapshot.fontSizeRange,
-          divisions: 28,
+          divisions: 14,
+          unit: ' px',
           onChanged: (value) => store.updateEditorTypography(fontSize: value),
         ),
         _SettingsPreferenceSlider(
           label: '行高',
           value: snapshot.editorLineHeight,
           range: AppSettingsSnapshot.lineHeightRange,
-          divisions: 100,
+          divisions: 20,
+          unit: '×',
           onChanged: (value) => store.updateEditorTypography(lineHeight: value),
         ),
         _SettingsPreferenceSlider(
           label: '正文宽度',
           value: snapshot.editorMaxWidth,
           range: AppSettingsSnapshot.maxWidthRange,
-          divisions: 80,
+          divisions: 20,
+          unit: ' px',
           onChanged: (value) => store.updateEditorTypography(maxWidth: value),
         ),
         Text('默认专注档位', style: Theme.of(context).textTheme.bodySmall),
-        const SizedBox(height: 8),
-        SegmentedButton<String>(
-          segments: const [
-            ButtonSegment(value: 'standard', label: Text('标准专注')),
-            ButtonSegment(value: 'deep', label: Text('深度专注')),
+        const SizedBox(height: AppDesignTokens.space8),
+        Wrap(
+          spacing: AppDesignTokens.space8,
+          runSpacing: AppDesignTokens.space8,
+          children: [
+            for (final (tier, label) in const [
+              ('standard', '标准专注'),
+              ('deep', '极致专注'),
+            ])
+              SettingsChoiceButton(
+                label: label,
+                selected: snapshot.defaultFocusTier == tier,
+                onTap: () => _saveWorkbenchPreference(
+                  context,
+                  store.setDefaultFocusTier(tier),
+                ),
+              ),
           ],
-          selected: {snapshot.defaultFocusTier},
-          onSelectionChanged: (selected) => _saveWorkbenchPreference(
-            context,
-            store.setDefaultFocusTier(selected.single),
-          ),
         ),
       ],
     );
@@ -158,6 +176,7 @@ class _SettingsPreferenceSlider extends StatefulWidget {
     required this.value,
     required this.range,
     required this.divisions,
+    required this.unit,
     required this.onChanged,
   });
 
@@ -165,6 +184,7 @@ class _SettingsPreferenceSlider extends StatefulWidget {
   final double value;
   final ({double min, double max, double initial}) range;
   final int divisions;
+  final String unit;
   final Future<AppSettingsSaveResult> Function(double value) onChanged;
 
   @override
@@ -178,7 +198,9 @@ class _SettingsPreferenceSliderState extends State<_SettingsPreferenceSlider> {
   @override
   Widget build(BuildContext context) {
     final value = _dragValue ?? widget.value;
-    final label = value.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
+    String formatValue(double value) =>
+        '${value.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '')}${widget.unit}';
+    final label = formatValue(value);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -193,7 +215,7 @@ class _SettingsPreferenceSliderState extends State<_SettingsPreferenceSlider> {
           divisions: widget.divisions,
           label: label,
           semanticFormatterCallback: (value) =>
-              '${widget.label} ${value.toStringAsFixed(2)}',
+              '${widget.label} ${formatValue(value)}',
           onChanged: (value) => setState(() => _dragValue = value),
           onChangeEnd: (value) async {
             setState(() => _dragValue = null);
@@ -225,16 +247,13 @@ class SettingsPluginManagement extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SettingsGroup(
     title: '插件管理',
-    subtitle: '为工作台启用所需的扩展功能。',
     children: [
       for (final plugin in host.plugins)
         SwitchListTile(
           key: ValueKey('settings-plugin-${plugin.id}'),
           contentPadding: EdgeInsets.zero,
           title: Text(plugin.displayName),
-          subtitle: Text(
-            '${plugin.defaultEnabled ? '默认开启' : '默认关闭'} · ${plugin.description}',
-          ),
+          subtitle: Text(plugin.description),
           value: host.isEnabled(plugin.id),
           onChanged: (enabled) async {
             try {
@@ -252,16 +271,16 @@ class SettingsPluginManagement extends StatelessWidget {
   );
 }
 
-class SettingsThemeButton extends StatelessWidget {
-  const SettingsThemeButton({
-    required this.buttonKey,
+class SettingsChoiceButton extends StatelessWidget {
+  const SettingsChoiceButton({
+    this.buttonKey,
     required this.label,
     required this.selected,
     required this.onTap,
     super.key,
   });
 
-  final Key buttonKey;
+  final Key? buttonKey;
   final String label;
   final bool selected;
   final VoidCallback onTap;
@@ -293,10 +312,10 @@ class SettingsProviderCatalogCard extends StatelessWidget {
     final palette = desktopPalette(context);
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(AppDesignTokens.space12),
       decoration: BoxDecoration(
         color: palette.elevated,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: AppDesignTokens.borderRadiusMedium,
         border: Border.all(color: palette.border),
       ),
       child: Column(
@@ -316,27 +335,30 @@ class SettingsProviderCatalogCard extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 4),
+          const SizedBox(height: AppDesignTokens.space4),
           Text(entry.summary, style: theme.textTheme.bodySmall),
-          const SizedBox(height: 4),
+          const SizedBox(height: AppDesignTokens.space4),
           Text(
             entry.baseUrl,
             style: theme.textTheme.bodySmall,
             overflow: TextOverflow.ellipsis,
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: AppDesignTokens.space12),
           Wrap(
-            spacing: 8,
-            runSpacing: 8,
+            spacing: AppDesignTokens.space8,
+            runSpacing: AppDesignTokens.space8,
             children: [
               FilledButton.icon(
                 onPressed: onAdd,
-                icon: const Icon(Icons.add, size: 18),
+                icon: const Icon(Icons.add, size: AppDesignTokens.iconMedium),
                 label: const Text('添加'),
               ),
               OutlinedButton.icon(
                 onPressed: onSetPrimary,
-                icon: const Icon(Icons.radio_button_checked, size: 18),
+                icon: const Icon(
+                  Icons.radio_button_checked,
+                  size: AppDesignTokens.iconMedium,
+                ),
                 label: const Text('设为默认'),
               ),
             ],
@@ -369,10 +391,10 @@ class SettingsProfileCard extends StatelessWidget {
     final palette = desktopPalette(context);
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(AppDesignTokens.space12),
       decoration: BoxDecoration(
         color: palette.elevated,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: AppDesignTokens.borderRadiusLarge,
         border: Border.all(color: palette.border),
       ),
       child: Row(
@@ -385,7 +407,7 @@ class SettingsProfileCard extends StatelessWidget {
                   '${profile.providerName} · ${profile.model}',
                   style: theme.textTheme.bodyMedium,
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: AppDesignTokens.space4),
                 Text(
                   profile.baseUrl,
                   style: theme.textTheme.bodySmall,
@@ -396,25 +418,37 @@ class SettingsProfileCard extends StatelessWidget {
           ),
           if (onTest != null)
             IconButton(
-              icon: const Icon(Icons.wifi_tethering, size: 20),
+              icon: const Icon(
+                Icons.wifi_tethering,
+                size: AppDesignTokens.iconMedium,
+              ),
               onPressed: onTest,
               tooltip: '测试连接',
             ),
           if (onSetPrimary != null)
             IconButton(
-              icon: const Icon(Icons.radio_button_checked, size: 20),
+              icon: const Icon(
+                Icons.radio_button_checked,
+                size: AppDesignTokens.iconMedium,
+              ),
               onPressed: onSetPrimary,
               tooltip: '设为默认',
             ),
           if (onEdit != null)
             IconButton(
-              icon: const Icon(Icons.edit_outlined, size: 20),
+              icon: const Icon(
+                Icons.edit_outlined,
+                size: AppDesignTokens.iconMedium,
+              ),
               onPressed: onEdit,
               tooltip: '编辑',
             ),
           if (onDelete != null)
             IconButton(
-              icon: const Icon(Icons.delete_outline, size: 20),
+              icon: const Icon(
+                Icons.delete_outline,
+                size: AppDesignTokens.iconMedium,
+              ),
               onPressed: onDelete,
               tooltip: '删除',
             ),
@@ -435,7 +469,7 @@ class SettingsRouteCard extends StatelessWidget {
 
   final AppLlmRequestProviderRoute route;
   final List<AppLlmProviderProfile> profiles;
-  final VoidCallback? onEdit;
+  final VoidCallback onEdit;
   final VoidCallback onDelete;
 
   @override
@@ -450,10 +484,10 @@ class SettingsRouteCard extends StatelessWidget {
         route.providerProfileId;
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(AppDesignTokens.space12),
       decoration: BoxDecoration(
         color: palette.elevated,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: AppDesignTokens.borderRadiusLarge,
         border: Border.all(color: palette.border),
       ),
       child: Row(
@@ -462,11 +496,14 @@ class SettingsRouteCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  tracePatternLabel(route.traceNamePattern),
-                  style: theme.textTheme.bodyMedium,
+                Tooltip(
+                  message: route.traceNamePattern,
+                  child: Text(
+                    tracePatternLabel(route.traceNamePattern),
+                    style: theme.textTheme.bodyMedium,
+                  ),
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: AppDesignTokens.space4),
                 Text(
                   profileName,
                   style: theme.textTheme.bodySmall,
@@ -475,14 +512,19 @@ class SettingsRouteCard extends StatelessWidget {
               ],
             ),
           ),
-          if (onEdit != null)
-            IconButton(
-              icon: const Icon(Icons.edit_outlined, size: 20),
-              onPressed: onEdit,
-              tooltip: '编辑',
-            ),
           IconButton(
-            icon: const Icon(Icons.delete_outline, size: 20),
+            icon: const Icon(
+              Icons.edit_outlined,
+              size: AppDesignTokens.iconMedium,
+            ),
+            onPressed: onEdit,
+            tooltip: '编辑',
+          ),
+          IconButton(
+            icon: const Icon(
+              Icons.delete_outline,
+              size: AppDesignTokens.iconMedium,
+            ),
             onPressed: onDelete,
             tooltip: '删除',
           ),
@@ -508,10 +550,10 @@ const kRoutePatternOptions = <(String, String)>[
 
 String tracePatternLabel(String pattern) {
   for (final (value, label) in kRoutePatternOptions) {
-    if (pattern == value) return '$label ($value)';
-    if (!value.endsWith('*') && pattern.startsWith(value)) {
-      return '$label* ($pattern)';
+    if (pattern == value ||
+        (!value.endsWith('*') && pattern.startsWith(value))) {
+      return label;
     }
   }
-  return pattern;
+  return '自定义请求';
 }

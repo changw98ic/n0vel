@@ -131,6 +131,11 @@ class DesktopPalette extends ThemeExtension<DesktopPalette> {
 
   final Color darkPanel;
   final Color darkPanelBorder;
+  final Color darkPanelForeground = const Color(0xFFF5F3EE);
+  final Color darkPanelMuted = const Color(0xFFDDE5D8);
+  final Color darkPanelDanger = const Color(0xFFFFB4AB);
+  final Color darkPanelControlFill = const Color(0xFFFBFAF6);
+  final Color darkPanelControlBorder = const Color(0xFFB2C0AE);
   final Color navGlass;
   final Color navBorder;
   final Color navActive;

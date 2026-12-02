@@ -67,6 +67,9 @@ void main() {
   group('multi-provider section', () {
     testWidgets('shows empty state when no profiles exist', (tester) async {
       await pumpSettingsPage(tester);
+      final panel = find.byKey(SettingsShellPage.providerConfigKey);
+      expect(tester.getSize(panel).width, 720);
+      expect(tester.getCenter(panel).dx, 720);
       await scrollProviderPanel(tester, 600);
 
       expect(find.text('多模型服务配置'), findsOneWidget);
@@ -232,7 +235,8 @@ void main() {
 
       expect(find.byType(DesktopModalDialog), findsNothing);
       expect(find.text('暂无路由规则。'), findsNothing);
-      expect(find.text('散文生成 (scene_prose_generation)'), findsOneWidget);
+      expect(find.text('散文生成'), findsOneWidget);
+      expect(find.byTooltip('scene_prose_generation'), findsOneWidget);
       expect(find.textContaining('智谱 GLM'), findsWidgets);
     });
   });
