@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -116,9 +117,16 @@ class SettingsGroup extends StatelessWidget {
 }
 
 class SettingsAiConnectionSection extends ConsumerStatefulWidget {
-  const SettingsAiConnectionSection({required this.store, super.key});
+  const SettingsAiConnectionSection({
+    required this.store,
+    required this.agyPathController,
+    required this.agyModelController,
+    super.key,
+  });
 
   final AppSettingsStore store;
+  final TextEditingController agyPathController;
+  final TextEditingController agyModelController;
 
   @override
   ConsumerState<SettingsAiConnectionSection> createState() =>
@@ -129,24 +137,15 @@ class _SettingsAiConnectionSectionState
     extends ConsumerState<SettingsAiConnectionSection> {
   static const _loginCommand = 'agy acp --login';
 
-  late final _path = TextEditingController(
-    text: widget.store.snapshot.agyAcpExecutablePath,
-  );
-  late final _model = TextEditingController(
-    text: widget.store.snapshot.agyAcpModel,
-  );
   Future<AgyAcpProbeResult>? _probe;
-
-  @override
-  void dispose() {
-    _path.dispose();
-    _model.dispose();
-    super.dispose();
-  }
 
   void _probeConnection() {
     final manager = ref.read(agyAcpProbeManagerProvider);
-    setState(() => _probe = manager.probeConnection(customPath: _path.text));
+    setState(() {
+      _probe = manager.probeConnection(
+        customPath: widget.agyPathController.text,
+      );
+    });
   }
 
   @override
@@ -164,11 +163,11 @@ class _SettingsAiConnectionSectionState
               (AiConnectionMode.agyAcp, 'AGY ACP 本地'),
               (AiConnectionMode.n0velAccountFree, 'n0vel 免费账号'),
             ])
-              ChoiceChip(
-                label: Text(label),
+              SettingsChoiceButton(
+                label: label,
                 selected: mode == value,
-                onSelected: (selected) {
-                  if (selected) {
+                onTap: () {
+                  if (mode != value) {
                     _saveSettingsPreference(
                       context,
                       widget.store.setAiConnectionMode(value),
@@ -200,35 +199,67 @@ class _SettingsAiConnectionSectionState
       builder: (context, probe) {
         final probing = probe.connectionState == ConnectionState.waiting;
         final result = probe.data;
+        final palette = desktopPalette(context);
+        final model = widget.agyModelController;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             SettingsFieldInputBox(
               label: 'AGY 可执行文件',
-              controller: _path,
+              controller: widget.agyPathController,
               placeholder: '留空时从 PATH 自动查找',
             ),
             const SizedBox(height: AppDesignTokens.space12),
             SettingsFieldInputBox(
               label: 'AGY 模型',
-              controller: _model,
+              controller: model,
               placeholder: '留空时使用 AGY 默认模型',
             ),
-            if (!probing && result != null && result.models.isNotEmpty)
+            if (!probing && result != null && result.models.isNotEmpty) ...[
+              const SizedBox(height: AppDesignTokens.space8),
               PopupMenuButton<String>(
                 tooltip: '选择已检测到的模型',
-                onSelected: (model) => _model.text = model,
+                initialValue: model.text.trim(),
+                onSelected: (value) => model.text = value,
                 itemBuilder: (context) => [
-                  for (final model in result.models)
-                    PopupMenuItem(value: model, child: Text(model)),
+                  for (final value in result.models)
+                    PopupMenuItem(value: value, child: Text(value)),
                 ],
-                child: const Padding(
-                  padding: EdgeInsets.symmetric(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppDesignTokens.space12,
                     vertical: AppDesignTokens.space8,
                   ),
-                  child: Text('选择已检测到的模型'),
+                  decoration: BoxDecoration(
+                    color: palette.buttonSecondaryFill,
+                    border: Border.all(color: palette.buttonSecondaryBorder),
+                    borderRadius: const BorderRadius.all(
+                      Radius.circular(AppDesignTokens.radiusFull),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          result.models.contains(model.text.trim())
+                              ? model.text.trim()
+                              : '选择已检测到的模型',
+                          style: Theme.of(context).textTheme.labelMedium,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      const SizedBox(width: AppDesignTokens.space8),
+                      Icon(
+                        Icons.keyboard_arrow_down,
+                        color: palette.secondaryText,
+                        size: AppDesignTokens.iconMedium,
+                      ),
+                    ],
+                  ),
                 ),
               ),
+            ],
             const SizedBox(height: AppDesignTokens.space12),
             Wrap(
               spacing: AppDesignTokens.space8,
@@ -242,8 +273,8 @@ class _SettingsAiConnectionSectionState
                   onPressed: () => _saveSettingsPreference(
                     context,
                     widget.store.updateAgyAcpSettings(
-                      executablePath: _path.text,
-                      model: _model.text,
+                      executablePath: widget.agyPathController.text,
+                      model: model.text,
                     ),
                     failureMessage: '无法保存 AGY 设置。',
                   ),
@@ -261,16 +292,22 @@ class _SettingsAiConnectionSectionState
                       : result!.detail ?? 'AGY 已连接。',
                   style: TextStyle(
                     color: probe.hasError || result?.authenticated != true
-                        ? desktopPalette(context).danger
-                        : desktopPalette(context).success,
+                        ? palette.danger
+                        : palette.success,
                   ),
                 ),
               ),
               if (result?.authenticated == false)
                 TextButton.icon(
-                  onPressed: () => Clipboard.setData(
-                    const ClipboardData(text: _loginCommand),
-                  ),
+                  onPressed: () async {
+                    await Clipboard.setData(
+                      const ClipboardData(text: _loginCommand),
+                    );
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('已复制登录命令：$_loginCommand')),
+                    );
+                  },
                   icon: const Icon(Icons.copy, size: AppDesignTokens.iconSmall),
                   label: const Text('复制 $_loginCommand'),
                 ),
@@ -404,7 +441,11 @@ class SettingsWorkbenchPreferences extends StatelessWidget {
         ),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
-          title: const Text('按住 Alt 悬停显示实体资料卡'),
+          title: Text(
+            defaultTargetPlatform == TargetPlatform.macOS
+                ? '按住 Option (⌥) 悬停显示实体资料卡'
+                : '按住 Alt 悬停显示实体资料卡',
+          ),
           value: snapshot.hoverCardRequiresAlt,
           onChanged: (enabled) => _saveSettingsPreference(
             context,

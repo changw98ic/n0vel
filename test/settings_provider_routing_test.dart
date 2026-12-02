@@ -1,8 +1,17 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:novel_writer/app/llm/acp/agy_acp_probe_manager.dart';
+import 'package:novel_writer/app/llm/acp/agy_acp_probe_manager_io.dart';
+import 'package:novel_writer/app/state/app_settings_storage.dart';
+import 'package:novel_writer/app/state/app_settings_store.dart';
 import 'package:novel_writer/app/widgets/desktop_shell.dart';
 import 'package:novel_writer/main.dart';
+import 'test_support/app_settings_fake_storages.dart';
 import 'test_support/test_registry.dart';
 
 void main() {
@@ -14,10 +23,34 @@ void main() {
     NovelWriterApp.debugRegistryOverride = null;
   });
 
-  Future<void> pumpSettingsPage(WidgetTester tester) async {
+  Future<void> pumpSettingsPage(
+    WidgetTester tester, {
+    bool withBackRoute = false,
+  }) async {
     await tester.binding.setSurfaceSize(const Size(1440, 900));
-    await tester.pumpWidget(const NovelWriterApp(home: SettingsShellPage()));
+    await tester.pumpWidget(
+      NovelWriterApp(
+        home: withBackRoute
+            ? Builder(
+                builder: (context) => Scaffold(
+                  body: TextButton(
+                    onPressed: () => Navigator.of(context).push<void>(
+                      MaterialPageRoute(
+                        builder: (_) => const SettingsShellPage(),
+                      ),
+                    ),
+                    child: const Text('打开设置'),
+                  ),
+                ),
+              )
+            : const SettingsShellPage(),
+      ),
+    );
     await tester.pump();
+    if (withBackRoute) {
+      await tester.tap(find.text('打开设置'));
+      await tester.pumpAndSettle();
+    }
   }
 
   /// Scroll the first ListView (provider panel) down by [delta] pixels.
@@ -63,6 +96,182 @@ void main() {
     await tester.tap(dialogSaveButton());
     await tester.pumpAndSettle();
   }
+
+  group('AI connection modes', () {
+    const desktop = TargetPlatformVariant({TargetPlatform.macOS});
+
+    for (final mode in [
+      AiConnectionMode.agyAcp,
+      AiConnectionMode.n0velAccountFree,
+    ]) {
+      testWidgets('${mode.name} shows and retries a persistence error', (
+        tester,
+      ) async {
+        final store = AppSettingsStore(
+          storage: _RecoveringConnectionStorage(mode),
+        );
+        NovelWriterApp.debugRegistryOverride!.registerSingleton(store);
+        await pumpSettingsPage(tester);
+        await tester.pumpAndSettle();
+
+        expect(store.hasPersistenceIssue, isTrue);
+        expect(find.textContaining('无法读取本地配置文件'), findsWidgets);
+        expect(
+          find.byKey(SettingsShellPage.copyDiagnosticButtonKey),
+          findsOneWidget,
+        );
+        expect(find.byKey(SettingsShellPage.saveButtonKey), findsNothing);
+
+        await tapVisibleKey(
+          tester,
+          SettingsShellPage.retrySecureStoreButtonKey,
+        );
+
+        expect(store.hasPersistenceIssue, isFalse);
+        expect(store.snapshot.aiConnectionMode, mode);
+        expect(find.text('本地配置文件已重新读取，当前配置已同步。'), findsOneWidget);
+      });
+    }
+
+    testWidgets('settings can close while an AGY recovery is pending', (
+      tester,
+    ) async {
+      final retry = Completer<void>();
+      final store = AppSettingsStore(
+        storage: _RecoveringConnectionStorage(
+          AiConnectionMode.agyAcp,
+          retryGate: retry.future,
+        ),
+      );
+      NovelWriterApp.debugRegistryOverride!.registerSingleton(store);
+      await pumpSettingsPage(tester, withBackRoute: true);
+      await tapVisibleKey(tester, SettingsShellPage.retrySecureStoreButtonKey);
+
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      expect(find.byType(SettingsShellPage), findsNothing);
+      retry.complete();
+      await tester.pumpAndSettle();
+
+      expect(store.snapshot.apiKey, 'sk-recovered-key');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+      'Back checks AGY edits and ignores hidden drafts in free mode',
+      (tester) async {
+        await pumpSettingsPage(tester, withBackRoute: true);
+        await tester.enterText(
+          find.byKey(SettingsShellPage.modelFieldKey),
+          'gpt-5.4',
+        );
+        await tester.tap(find.text('AGY ACP 本地'));
+        await tester.pumpAndSettle();
+
+        final path = find.widgetWithText(TextField, '留空时从 PATH 自动查找');
+        final model = find.widgetWithText(TextField, '留空时使用 AGY 默认模型');
+        for (final (field, value) in [
+          (path, '/usr/local/bin/agy'),
+          (model, 'agy-model'),
+        ]) {
+          await tester.enterText(field, value);
+          await tester.pump();
+          await tester.tap(find.byType(BackButton));
+          await tester.pumpAndSettle();
+          expect(find.text('未保存的修改'), findsOneWidget);
+          await tester.tap(find.text('继续编辑'));
+          await tester.pumpAndSettle();
+          await tester.enterText(field, '');
+        }
+
+        await tester.enterText(model, 'agy-model');
+        await tester.tap(find.text('n0vel 免费账号'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byType(BackButton));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(SettingsShellPage), findsNothing);
+        expect(find.text('未保存的修改'), findsNothing);
+      },
+      variant: desktop,
+    );
+
+    testWidgets(
+      'AGY offers detected models and confirms copying the login command',
+      (tester) async {
+        final fixture = Directory.systemTemp.createTempSync(
+          'settings-agy-test-',
+        );
+        addTearDown(() => fixture.delete(recursive: true));
+        final script = File('${fixture.path}/agent.dart')
+          ..writeAsStringSync(_loggedOutAgy);
+        final executable = File(Platform.resolvedExecutable);
+        final dartName = Platform.isWindows ? 'dart.exe' : 'dart';
+        final dart = executable.uri.pathSegments.last == dartName
+            ? executable.path
+            : File.fromUri(
+                executable.uri.resolve('../../../dart-sdk/bin/$dartName'),
+              ).path;
+        NovelWriterApp.debugRegistryOverride!.registerSingleton(
+          AgyAcpProcessManager(
+            customPath: dart,
+            processStarter: (executable, _, {workingDirectory}) =>
+                Process.start(executable, [
+                  script.path,
+                ], workingDirectory: workingDirectory),
+          ),
+        );
+        String? clipboard;
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          (call) async {
+            if (call.method == 'Clipboard.setData') {
+              clipboard = (call.arguments as Map)['text'] as String;
+            }
+            return null;
+          },
+        );
+        addTearDown(
+          () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            SystemChannels.platform,
+            null,
+          ),
+        );
+
+        await pumpSettingsPage(tester);
+        await tester.tap(find.text('AGY ACP 本地'));
+        await tester.pumpAndSettle();
+        await tester.runAsync(() async {
+          await tester.tap(find.text('检测连接与模型'));
+          await tester.pump();
+          final probe = tester.widget<FutureBuilder<AgyAcpProbeResult>>(
+            find.byType(FutureBuilder<AgyAcpProbeResult>),
+          );
+          await probe.future;
+        });
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byIcon(Icons.keyboard_arrow_down));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('agy-model'));
+        await tester.pumpAndSettle();
+        expect(
+          find.widgetWithText(PopupMenuButton<String>, 'agy-model'),
+          findsOneWidget,
+        );
+
+        await tester.tap(find.text('复制 agy acp --login'));
+        await tester.pumpAndSettle();
+
+        expect(clipboard, 'agy acp --login');
+        expect(
+          find.widgetWithText(SnackBar, '已复制登录命令：agy acp --login'),
+          findsOneWidget,
+        );
+      },
+      variant: desktop,
+    );
+  });
 
   group('multi-provider section', () {
     testWidgets('shows empty state when no profiles exist', (tester) async {
@@ -304,3 +513,37 @@ void main() {
     });
   });
 }
+
+class _RecoveringConnectionStorage extends RecoveringReadStorage {
+  _RecoveringConnectionStorage(this.mode, {this.retryGate});
+
+  final AiConnectionMode mode;
+  final Future<void>? retryGate;
+
+  @override
+  Future<Map<String, Object?>?> load() async {
+    final data = (await super.load())!;
+    if (lastLoadIssue == AppSettingsPersistenceIssue.none) await retryGate;
+    return {...data, 'aiConnectionMode': mode.name};
+  }
+}
+
+const _loggedOutAgy = r'''
+import 'dart:convert';
+import 'dart:io';
+
+Future<void> main() async {
+  final request = jsonDecode(stdin.readLineSync()!) as Map<String, dynamic>;
+  stdout.writeln(jsonEncode({
+    'jsonrpc': '2.0',
+    'id': request['id'],
+    'result': {
+      'protocolVersion': 1,
+      'authStatus': false,
+      'models': ['agy-model'],
+    },
+  }));
+  await stdout.flush();
+  stdin.readLineSync();
+}
+''';

@@ -164,6 +164,7 @@ void main() {
           endOffset: original.length,
         );
         await tester.enterText(_field, '雨停了。');
+        await tester.pump(const Duration(milliseconds: 300));
         await _shortcut(tester, LogicalKeyboardKey.keyJ, shift: true);
         final label = find.text('锚点需修复');
         final color = tester.widget<Text>(label).style!.color!;
@@ -191,6 +192,75 @@ void main() {
   }
 
   testWidgets(
+    'batch review resolves checked unchanged blocks and stays behind another route',
+    (tester) async {
+      const original = '柳溪推开旧门。沈渡扶住椅背。';
+      final later = Completer<AppLlmChatResult>();
+      var requests = 0;
+      final llm = FakeAppLlmClient(
+        responder: (_) => switch (requests++) {
+          0 => const AppLlmChatResult.success(text: '旧门'),
+          1 => const AppLlmChatResult.success(text: '椅背'),
+          _ => later.future,
+        },
+      );
+      final registry = await _start(tester, original, llm: llm, aiReady: true);
+      final marks = registry.resolve<QuickMarkStore>();
+      for (final excerpt in ['旧门', '椅背']) {
+        final start = original.indexOf(excerpt);
+        await marks.addAnnotation(
+          category: QuickMarkCategory.typo,
+          documentText: original,
+          startOffset: start,
+          endOffset: start + excerpt.length,
+        );
+      }
+      await _shortcut(tester, LogicalKeyboardKey.keyJ, shift: true);
+      await _tap(tester, find.text('全选待处理'));
+      await _tap(tester, find.text('AI 批量修订'));
+      final review = find.byType(WorkbenchAiReviewDialog);
+      await _tap(
+        tester,
+        find.descendant(of: review, matching: find.byType(Checkbox)).last,
+      );
+      await _tap(tester, find.text('接受变更'));
+      expect(_controller(tester).text, original);
+      expect(marks.annotations.map((mark) => mark.status), [
+        QuickMarkStatus.resolved,
+        QuickMarkStatus.open,
+      ]);
+      expect(
+        tester.widget<WorkbenchEditor>(_editor).focusNode.hasFocus,
+        isTrue,
+      );
+
+      await _tap(tester, find.text('全选待处理'));
+      await _tap(tester, find.text('AI 批量修订'));
+      expect(llm.requests, hasLength(3));
+      final navigator = Navigator.of(
+        tester.element(find.byType(WorkbenchShellPage)),
+      );
+      unawaited(
+        navigator.push<void>(
+          MaterialPageRoute<void>(
+            builder: (_) => const Scaffold(body: Text('另一个页面')),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      later.complete(const AppLlmChatResult.success(text: '栏杆'));
+      await tester.pumpAndSettle();
+      expect(find.text('另一个页面'), findsOneWidget);
+      expect(review, findsNothing);
+      navigator.pop();
+      await tester.pumpAndSettle();
+      expect(review, findsNothing);
+      expect(_controller(tester).text, original);
+      expect(marks.openAnnotations.single.anchor.quotedText, '椅背');
+    },
+  );
+
+  testWidgets(
     'macOS control-click opens a quick mark picker at the clicked clause',
     (tester) async {
       const original = '柳溪推开门。地板响了一声。';
@@ -203,25 +273,97 @@ void main() {
           )!
           .center;
       _controller(tester).selection = const TextSelection.collapsed(offset: 0);
-      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-      final mouse = await tester.startGesture(
-        point,
-        kind: PointerDeviceKind.mouse,
-        buttons: kSecondaryMouseButton,
-      );
-      await mouse.up();
-      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-      await tester.pumpAndSettle();
-      await _tap(tester, find.text('剧情逻辑问题'));
-      expect(
-        registry
-            .resolve<QuickMarkStore>()
-            .openAnnotations
-            .single
-            .anchor
-            .quotedText,
+      var clickTime = 0;
+      Future<void> controlClick(Offset position, int buttons) async {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        final pointer = await tester.createGesture(
+          kind: PointerDeviceKind.mouse,
+          buttons: buttons,
+        );
+        await pointer.down(
+          position,
+          timeStamp: Duration(milliseconds: ++clickTime),
+        );
+        await pointer.up(timeStamp: Duration(milliseconds: ++clickTime));
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pumpAndSettle();
+      }
+
+      await controlClick(point.translate(220, 0), kPrimaryMouseButton);
+      expect(find.text('剧情逻辑问题'), findsNothing);
+      for (final buttons in [kPrimaryMouseButton, kSecondaryMouseButton]) {
+        _controller(tester).selection = const TextSelection.collapsed(
+          offset: 0,
+        );
+        await controlClick(point, buttons);
+        expect(find.text('快速标注'), findsNothing);
+        expect(_controller(tester).selection.textInside(original), '地板响了一声。');
+        await _tap(tester, find.text('剧情逻辑问题'));
+      }
+      final marks = registry.resolve<QuickMarkStore>().openAnnotations;
+      expect(marks.map((mark) => mark.anchor.quotedText), [
         '地板响了一声。',
-      );
+        '地板响了一声。',
+      ]);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.macOS}),
+  );
+
+  testWidgets('quick mark selects the preceding clause at its end', (
+    tester,
+  ) async {
+    const original = '旧门关上了。新门打开了。\n\n雨停了。';
+    final registry = await _start(tester, original);
+    final controller = _controller(tester);
+    controller.selection = TextSelection.collapsed(
+      offset: original.indexOf('\n\n') + 1,
+    );
+    await _shortcut(tester, LogicalKeyboardKey.keyM, shift: true);
+    expect(find.text('错别字'), findsNothing);
+
+    controller.selection = TextSelection.collapsed(
+      offset: original.indexOf('新门'),
+    );
+    await _shortcut(tester, LogicalKeyboardKey.keyM, shift: true);
+    expect(controller.selection.textInside(original), '旧门关上了。');
+    await _tap(tester, find.text('错别字'));
+    final marks = registry.resolve<QuickMarkStore>();
+    expect(marks.openAnnotations.single.anchor.quotedText, '旧门关上了。');
+    final workspace = registry.resolve<AppWorkspaceStore>();
+    final scene = workspace.currentSceneOrNull!;
+    await tester.enterText(_field, '昨$original');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    workspace.createScene('下一场');
+    await tester.pumpAndSettle();
+    expect(marks.openAnnotations, isEmpty);
+    workspace.updateCurrentScene(
+      sceneId: scene.id,
+      recentLocation: scene.displayLocation,
+    );
+    await tester.pumpAndSettle();
+    expect(marks.openAnnotations.single.anchor.effectiveStart, 1);
+  });
+
+  testWidgets(
+    'macOS Option brackets leave dialogue navigation to F8',
+    (tester) async {
+      const original = '“请等一下。”\n“水位开始涨了。”';
+      await _start(tester, original);
+      final controller = _controller(tester);
+      controller.selection = const TextSelection.collapsed(offset: 0);
+      await _shortcut(tester, LogicalKeyboardKey.keyD, shift: true);
+      for (final key in [
+        LogicalKeyboardKey.bracketLeft,
+        LogicalKeyboardKey.bracketRight,
+      ]) {
+        await _shortcut(tester, key, main: false, alt: true);
+        expect(controller.selection, const TextSelection.collapsed(offset: 0));
+      }
+      await _shortcut(tester, LogicalKeyboardKey.f8, main: false);
+      expect(controller.selection.textInside(original), '“请等一下。”');
+      await _shortcut(tester, LogicalKeyboardKey.f8, main: false, shift: true);
+      expect(controller.selection.textInside(original), '“水位开始涨了。”');
     },
     variant: const TargetPlatformVariant({TargetPlatform.macOS}),
   );
@@ -283,7 +425,20 @@ void main() {
       '温舟',
     );
 
+    await _tap(tester, find.byKey(WorkbenchShellPage.aiToolButtonKey));
+    expect(panel, findsNothing);
+    expect(
+      _styledText(tester).where((span) => span.style?.backgroundColor != null),
+      isEmpty,
+    );
+    await _shortcut(tester, LogicalKeyboardKey.escape, main: false);
+    expect(find.byKey(WorkbenchShellPage.toolWindowKey), findsNothing);
+    final selection = _controller(tester).selection;
+    await _shortcut(tester, LogicalKeyboardKey.f8, main: false);
+    expect(_controller(tester).selection, selection);
     await _shortcut(tester, LogicalKeyboardKey.keyD, shift: true);
+    expect(panel, findsOneWidget);
+    await _shortcut(tester, LogicalKeyboardKey.escape, main: false);
     expect(panel, findsNothing);
     expect(
       _styledText(tester).where((span) => span.style?.backgroundColor != null),
@@ -308,8 +463,17 @@ void main() {
       );
       await _runPaletteAction(tester, '运行本地快检（0 Token）');
       expect(_studio, findsOneWidget);
-      expect(find.text('重复标点'), findsOneWidget);
       expect(find.text('设定冲突'), findsOneWidget);
+      final punctuation = find.text('重复标点');
+      await tester.scrollUntilVisible(
+        punctuation,
+        160,
+        scrollable: find.descendant(
+          of: _studio,
+          matching: find.byType(Scrollable),
+        ),
+      );
+      expect(punctuation, findsOneWidget);
       expect(
         _styledText(tester).any(
           (span) =>
@@ -332,7 +496,11 @@ void main() {
     (tester) async {
       const original = '柳溪打开塔门。“把钥匙还给我，风太大了。”';
       final response = Completer<AppLlmChatResult>();
-      final llm = FakeAppLlmClient(responder: (_) => response.future);
+      final rerating = Completer<AppLlmChatResult>();
+      var requests = 0;
+      final llm = FakeAppLlmClient(
+        responder: (_) => requests++ == 0 ? response.future : rerating.future,
+      );
       final registry = await _start(tester, original, llm: llm, aiReady: true);
       final settings = registry.resolve<AppSettingsStore>();
       expect(settings.snapshot.autoChapterRatingEnabled, isTrue);
@@ -413,6 +581,7 @@ void main() {
       await _tap(tester, find.text('章节评分 (V2)'));
 
       await tester.enterText(_field, '$original 她关上了门。');
+      await tester.pump(const Duration(milliseconds: 300));
       await tester.pumpAndSettle();
       expect(reports.latestReport!.status, QualityReportStatus.stale);
       expect(find.text('正文已更新，报告待重评'), findsOneWidget);
@@ -420,15 +589,55 @@ void main() {
         _styledText(tester).where(
           (span) => span.style?.decorationStyle == TextDecorationStyle.wavy,
         ),
-        isEmpty,
+        isNotEmpty,
       );
+
+      const edited = '昨$original';
+      await tester.enterText(_field, edited);
+      await _tap(tester, find.text('重新评分'));
+      expect(find.text('后台评分中…'), findsOneWidget);
+      expect(llm.requests, hasLength(2));
+      expect(find.byType(LinearProgressIndicator), findsNWidgets(7));
+      final rate = find.widgetWithText(FilledButton, '重新评分');
+      expect(tester.widget<FilledButton>(rate).onPressed, isNull);
+      expect(
+        _styledText(tester).any(
+          (span) =>
+              span.text == '柳溪' &&
+              span.style?.decorationStyle == TextDecorationStyle.wavy,
+        ),
+        isTrue,
+      );
+      final finding = find.text('保留这处开场措辞。');
+      await tester.scrollUntilVisible(
+        finding,
+        160,
+        scrollable: find.descendant(
+          of: _studio,
+          matching: find.byType(Scrollable),
+        ),
+      );
+      await _tap(tester, finding);
+      expect(_controller(tester).selection.baseOffset, 1);
+      expect(_controller(tester).selection.textInside(edited), '柳溪');
+      rerating.complete(
+        const AppLlmChatResult.failure(
+          failureKind: AppLlmFailureKind.unauthorized,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('评分失败'), findsOneWidget);
+      await tester.enterText(_field, '  ');
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      expect(tester.widget<FilledButton>(rate).onPressed, isNull);
     },
   );
 
   testWidgets(
     'point-in-time context, hover and quiet foreshadowing use stored story data',
     (tester) async {
-      const original = '温舟握住船票，沿台阶走下去。';
+      const original = '温舟看到船票上的记号，沿台阶走下去。';
       await _start(
         tester,
         original,
@@ -498,6 +707,14 @@ void main() {
 
       await _tap(tester, find.byTooltip('关闭伏笔提示'));
       expect(find.byType(WorkbenchForeshadowingHintBanner), findsNothing);
+      await tester.enterText(
+        _field,
+        [original, ...List.filled(40, '海面无风。')].join('\n'),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      final scroll = tester.widget<WorkbenchEditor>(_editor).scrollController;
+      scroll.jumpTo(0);
+      await tester.pump();
       final editor = tester.state<WorkbenchEditorState>(_editor);
       final character = editor.boundingBoxForRange(
         const TextRange(start: 0, end: 2),
@@ -510,6 +727,14 @@ void main() {
       await pointer.moveTo(character.centerLeft + const Offset(2, 0));
       await tester.pump(const Duration(seconds: 1));
       await tester.pumpAndSettle();
+      expect(find.byType(WorkbenchEntityHoverCard), findsOneWidget);
+      scroll.jumpTo(120);
+      await tester.pump();
+      expect(find.byType(WorkbenchEntityHoverCard), findsNothing);
+      scroll.jumpTo(0);
+      await tester.pump();
+      await pointer.moveTo(character.center);
+      await tester.pump(const Duration(seconds: 1));
       expect(find.byType(WorkbenchEntityHoverCard), findsOneWidget);
       await pointer.moveTo(tester.getCenter(find.text('查看详情')));
       await tester.pump(const Duration(milliseconds: 300));
@@ -555,7 +780,12 @@ void main() {
       final registry = await _start(tester, '港口的夜色。', theme: AppTheme.dark());
       final settings = registry.resolve<AppSettingsStore>();
       await _shortcut(tester, LogicalKeyboardKey.comma, shift: true);
-      expect(find.text('BYOK · 尚未连接可用模型'), findsOneWidget);
+      expect(
+        find.text(
+          '${settings.snapshot.providerName} · ${settings.snapshot.model}',
+        ),
+        findsOneWidget,
+      );
 
       await settings.setAiConnectionMode(AiConnectionMode.agyAcp);
       await settings.updateAgyAcpSettings(model: 'fixture-agy');
@@ -564,7 +794,7 @@ void main() {
 
       await settings.setAiConnectionMode(AiConnectionMode.n0velAccountFree);
       await tester.pumpAndSettle();
-      expect(find.text('n0vel 免费账号 · 登录或检查额度'), findsOneWidget);
+      expect(find.text('n0vel 免费账号'), findsOneWidget);
 
       await _shortcut(tester, LogicalKeyboardKey.keyJ, shift: true);
       await _tap(tester, find.text('章节评分 (V2)'));

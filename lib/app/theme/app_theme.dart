@@ -82,6 +82,9 @@ class _ThemeColors {
   final Color buttonSecondaryBorder;
 }
 
+const _lightSecondaryText = Color(0xFF536C57);
+const _lightTertiaryText = Color(0xFF60695F);
+
 const _lightColors = _ThemeColors(
   brightness: Brightness.light,
   canvas: appCanvasColor,
@@ -92,11 +95,11 @@ const _lightColors = _ThemeColors(
   border: appBorderColor,
   borderStrong: appBorderStrongColor,
   primary: appPrimaryColor,
-  secondaryText: appSecondaryTextColor,
-  tertiaryText: appTertiaryTextColor,
-  success: appSuccessColor,
+  secondaryText: _lightSecondaryText,
+  tertiaryText: _lightTertiaryText,
+  success: Color(0xFF4C694D),
   danger: appDangerColor,
-  info: appInfoColor,
+  info: Color(0xFF52647A),
   sidebar: Color(0xFFEEE6DA),
   splitHandle: Color(0xFFD8D2C6),
   glassPanel: Color(0xB8FFFFFF),
@@ -109,17 +112,20 @@ const _lightColors = _ThemeColors(
   navGlass: Color(0xA8FFFFFF),
   navBorder: Color(0x80FFFFFF),
   navActive: Color(0xFF243226),
-  navInactive: Color(0xFF6E746A),
+  navInactive: _lightTertiaryText,
   accentPrimary: Color(0xFF2D5E3A),
   borderSubtle: Color(0xFFD6DDD0),
   surfaceInverse: Color(0xFF1B3A28),
   foregroundPrimary: Color(0xFF1B3A28),
-  foregroundMuted: Color(0xFF7A9A80),
+  foregroundMuted: _lightSecondaryText,
   foregroundInverse: Color(0xFFFFFFFF),
   buttonPrimaryFill: Color(0xFF243226),
   buttonSecondaryFill: Color(0xFFF3EFE6),
   buttonSecondaryBorder: Color(0xFFD8D2C6),
 );
+
+const _darkTertiaryText = Color(0xFFA0ADA2);
+const _darkPrimary = Color(0xFF92AF9A);
 
 const _darkColors = _ThemeColors(
   brightness: Brightness.dark,
@@ -130,12 +136,12 @@ const _darkColors = _ThemeColors(
   subtle: Color(0xFF343D38),
   border: Color(0xFF4A554E),
   borderStrong: Color(0xFF6B7A72),
-  primary: Color(0xFF8DAA95),
+  primary: _darkPrimary,
   secondaryText: Color(0xFFA3B8A0),
-  tertiaryText: Color(0xFF7A897E),
+  tertiaryText: _darkTertiaryText,
   success: Color(0xFF8FB08E),
-  danger: Color(0xFFC27D6D),
-  info: Color(0xFF8CA0B8),
+  danger: Color(0xFFD89A89),
+  info: Color(0xFF99AAC0),
   sidebar: Color(0xFF1E2420),
   splitHandle: Color(0xFF3A433E),
   glassPanel: Color(0xBF2A3230),
@@ -148,14 +154,14 @@ const _darkColors = _ThemeColors(
   navGlass: Color(0xA8222924),
   navBorder: Color(0x80FFFFFF),
   navActive: Color(0xFFC8D6C4),
-  navInactive: Color(0xFF7A897E),
-  accentPrimary: Color(0xFF8DAA95),
+  navInactive: _darkTertiaryText,
+  accentPrimary: _darkPrimary,
   borderSubtle: Color(0xFF4A554E),
   surfaceInverse: Color(0xFFF1E9DE),
   foregroundPrimary: Color(0xFFF1E9DE),
   foregroundMuted: Color(0xFFA3B8A0),
   foregroundInverse: Color(0xFF1B1F1C),
-  buttonPrimaryFill: Color(0xFF8DAA95),
+  buttonPrimaryFill: _darkPrimary,
   buttonSecondaryFill: Color(0xFF2A3230),
   buttonSecondaryBorder: Color(0xFF4A554E),
 );
@@ -169,7 +175,7 @@ class AppTheme {
     final colorScheme = ColorScheme(
       brightness: c.brightness,
       primary: c.primary,
-      onPrimary: const Color(0xFFFFFFFF),
+      onPrimary: c.foregroundInverse,
       secondary: c.info,
       onSecondary: c.surface,
       error: c.danger,

@@ -72,7 +72,11 @@ Future<({QuickMarkCategory category, String note})?> showQuickMarkPickerPopover(
     return (category: category, note: '');
   }
   if (!context.mounted) return null;
-  final note = await showQuickMarkNoteDialog(context, title: category.label);
+  final note = await showQuickMarkNoteDialog(
+    context,
+    title: category.label,
+    requireNonEmpty: true,
+  );
   return note == null ? null : (category: category, note: note);
 }
 
@@ -80,31 +84,43 @@ Future<String?> showQuickMarkNoteDialog(
   BuildContext context, {
   String title = '编辑标注说明',
   String initialNote = '',
+  bool requireNonEmpty = false,
 }) {
-  final field = GlobalKey<FormFieldState<String>>();
+  var value = initialNote.trim();
   return showDialog<String>(
     context: context,
-    builder: (context) {
-      void confirm() => Navigator.of(context).pop(field.currentState!.value);
+    builder: (context) => StatefulBuilder(
+      builder: (context, setState) {
+        final canConfirm = !requireNonEmpty || value.isNotEmpty;
+        void confirm() {
+          if (!requireNonEmpty || value.isNotEmpty) {
+            Navigator.of(context).pop(value);
+          }
+        }
 
-      return DesktopModalDialog(
-        title: title,
-        width: DesktopLayoutTokens.workbenchToolWindowWidth,
-        body: TextFormField(
-          key: field,
-          initialValue: initialNote,
-          autofocus: true,
-          onFieldSubmitted: (_) => confirm(),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('取消'),
+        return DesktopModalDialog(
+          title: title,
+          width: DesktopLayoutTokens.workbenchToolWindowWidth,
+          body: TextFormField(
+            initialValue: initialNote,
+            autofocus: true,
+            decoration: const InputDecoration(hintText: '输入说明…'),
+            onChanged: (text) => setState(() => value = text.trim()),
+            onFieldSubmitted: (_) => confirm(),
           ),
-          FilledButton(onPressed: confirm, child: const Text('确认')),
-        ],
-      );
-    },
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: canConfirm ? confirm : null,
+              child: const Text('确认'),
+            ),
+          ],
+        );
+      },
+    ),
   );
 }
 
@@ -175,7 +191,12 @@ Widget buildWorkbenchSelectionContextMenu(
               ),
               child: Align(
                 alignment: AlignmentDirectional.centerStart,
-                child: Text('配置 AI 后可用', style: theme.textTheme.labelMedium),
+                child: Text(
+                  '配置 AI 后可用',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: palette.tertiaryText,
+                  ),
+                ),
               ),
             ),
         ],

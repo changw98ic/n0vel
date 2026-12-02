@@ -158,6 +158,7 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
       _runDraftOperation(() async {
         final scopeId = _draftStore.activeProjectId;
         if (await _confirmDraftNavigation() && _isActiveScope(scopeId)) {
+          if (_revisionToolsAvailable) _flushDraftReview();
           await navigate();
         }
       });
@@ -236,8 +237,16 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
   void _openRoute(String route) => _navigateAfterSaving(() {
     final anchor = _captureReturnAnchor();
     unawaited(
-      AppNavigator.push(context, route).then((_) {
-        if (mounted) return _restoreReturnAnchor(anchor);
+      AppNavigator.push(context, route).then((_) async {
+        if (!mounted) return;
+        if (_revisionToolsAvailable &&
+            (route == AppRoutes.workSettingsHub ||
+                route == AppRoutes.characters ||
+                route == AppRoutes.scenes)) {
+          _storySources = null;
+          unawaited(_refreshStoryContext());
+        }
+        await _restoreReturnAnchor(anchor);
       }),
     );
   });
@@ -730,6 +739,7 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
     final prompt = _aiPromptController.text.trim();
     final scopeId = _draftStore.activeProjectId;
     final text = _draftController.text;
+    if (_revisionToolsAvailable) _flushDraftReview();
     try {
       final command = await _orb.prepareAiGeneration(prompt);
       if (command == null ||
@@ -798,6 +808,7 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
     _aiPromptController.selection = TextSelection.collapsed(
       offset: entry.prompt.length,
     );
+    if (_revisionToolsAvailable) _flushDraftReview();
     try {
       final command = await _orb.prepareAiReplay(entry);
       if (command == null ||
@@ -866,14 +877,53 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
     );
   }
 
-  void _refreshReviewForDraft() {
+  void _refreshReviewForDraft({bool defer = false}) {
     _activeDialogueIndex = null;
     _dismissEntityHover();
-    final scope = _draftStore.activeProjectId;
-    final text = _draftController.text;
-    final marks = ref.read(quickMarkStoreProvider);
-    if (marks.activeProjectId == scope) marks.relocateForText(text);
+    _draftReviewTimer?.cancel();
+    if (defer) {
+      _draftReviewTimer = Timer(_WorkbenchShellPageState._draftReviewDelay, () {
+        _draftReviewTimer = null;
+        _relocateQuickMarks();
+        _updateView(_refreshForeshadowingHints);
+      });
+    } else {
+      _draftReviewTimer = null;
+      _relocateQuickMarks();
+      _refreshForeshadowingHints();
+    }
     _scheduleReviewDecorations();
+  }
+
+  void _relocateQuickMarks() {
+    if (_quickMarkStore.activeProjectId != _activeDraftScopeId) return;
+    _pendingQuickMarkRestoreScope = null;
+    _quickMarkStore.relocateForText(_draftController.text);
+  }
+
+  void _flushRatingDraft() {
+    _ratingDraftTimer?.cancel();
+    _ratingDraftTimer = null;
+    if (_pendingRatingDraft case final event?) {
+      _pendingRatingDraft = null;
+      _chapterQualityEngine.onDraftContentChanged(
+        event.sceneScopeId,
+        event.currentText,
+      );
+    }
+  }
+
+  void _flushDraftReview({bool refreshHints = true}) {
+    if (_draftReviewTimer != null) {
+      _draftReviewTimer!.cancel();
+      _draftReviewTimer = null;
+      _relocateQuickMarks();
+      if (refreshHints) {
+        _updateView(_refreshForeshadowingHints);
+        _scheduleReviewDecorations();
+      }
+    }
+    _flushRatingDraft();
   }
 
   void _scheduleReviewDecorations() {
@@ -890,24 +940,53 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
     for (final character in _orb.workspaceStore.characters) character.name,
   ];
 
-  List<DialogueSegment> get _dialogueSegments => !_orb.isDialogueModeActive
-      ? const []
-      : const DialogueParser().parse(
-          _draftController.text,
-          knownCharacterNames: _knownCharacterNames,
-          manualOverrides: ref.read(dialogueSpeakerStoreProvider).overrides,
-        );
+  List<DialogueSegment> get _dialogueSegments {
+    if (!_orb.isDialogueModeActive) return const [];
+    final text = _draftController.text;
+    final names = _knownCharacterNames;
+    final revision = _dialogueOverridesRevision;
+    final cached = _dialogueCache;
+    if (cached != null &&
+        cached.text == text &&
+        cached.overridesRevision == revision &&
+        listEquals(cached.names, names)) {
+      return cached.segments;
+    }
+    const parser = DialogueParser();
+    final segments = parser.parse(
+      text,
+      knownCharacterNames: names,
+      manualOverrides: ref.read(dialogueSpeakerStoreProvider).overrides,
+    );
+    _dialogueCache = (
+      text: text,
+      names: names,
+      overridesRevision: revision,
+      segments: segments,
+      diagnostics: parser.detectIssues(segments),
+    );
+    return segments;
+  }
 
   List<QuickMarkAnnotation> get _openAnchoredAnnotations => [
     for (final mark in ref.read(quickMarkStoreProvider).openAnnotations)
-      if (mark.anchor.isResolved) mark,
+      if (mark.anchor.isResolved &&
+          mark.anchor.effectiveStart! >= 0 &&
+          mark.anchor.effectiveStart! < mark.anchor.effectiveEnd! &&
+          mark.anchor.effectiveEnd! <= _draftController.text.length)
+        mark,
   ];
 
   List<({String id, TextRange range, bool isError})> _findingRanges() {
     final text = _draftController.text;
-    final quality = ref.read(chapterQualityReportStoreProvider).latestReport;
+    final quality = ref
+        .read(chapterQualityReportStoreProvider)
+        .latestReadyReport;
     final result = quality?.layeredResult;
     final local = _localProofreadReport;
+    final key = (text, local, quality);
+    final cached = _findingCache;
+    if (cached != null && cached.key == key) return cached.ranges;
     final localAnchors = local == null
         ? const <String, ReviewAnchor>{}
         : {
@@ -916,7 +995,7 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
             ], currentText: text))
               relocation.anchor.id: relocation.anchor,
           };
-    return [
+    final ranges = <({String id, TextRange range, bool isError})>[
       if (local != null)
         for (final finding in local.findings)
           if (localAnchors[finding.id] case final anchor?
@@ -929,7 +1008,7 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
               ),
               isError: finding.severity == LocalProofreadSeverity.error,
             ),
-      if (quality?.status == QualityReportStatus.ready && result != null)
+      if (result != null)
         for (final finding in result.findings)
           for (final (index, span) in finding.evidence.indexed)
             if (_qualityEvidenceRange(span) case final range?)
@@ -939,6 +1018,8 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
                 isError: finding.findingClass == QualityFindingClass.hardError,
               ),
     ];
+    _findingCache = (key: key, ranges: ranges);
+    return ranges;
   }
 
   void _refreshReviewDecorations() {
@@ -1034,6 +1115,7 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
   }
 
   void _jumpReviewIssue(int step) {
+    _flushDraftReview();
     final ranges =
         {
           for (final mark in _openAnchoredAnnotations)
@@ -1078,11 +1160,17 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
 
   TextRange? _qualityEvidenceRange(TextEvidenceSpan span) {
     final text = _draftController.text;
-    if (span.endOffset > text.length ||
-        text.substring(span.startOffset, span.endOffset) != span.localExcerpt) {
-      return null;
+    final excerpt = span.localExcerpt;
+    if (span.startOffset >= 0 &&
+        span.startOffset <= span.endOffset &&
+        span.endOffset <= text.length &&
+        text.substring(span.startOffset, span.endOffset) == excerpt) {
+      return TextRange(start: span.startOffset, end: span.endOffset);
     }
-    return TextRange(start: span.startOffset, end: span.endOffset);
+    if (excerpt.isEmpty) return null;
+    final start = text.indexOf(excerpt);
+    if (start == -1 || text.indexOf(excerpt, start + 1) != -1) return null;
+    return TextRange(start: start, end: start + excerpt.length);
   }
 
   void _jumpToQualityEvidence(TextEvidenceSpan span) {
@@ -1102,12 +1190,14 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
     unawaited(_editorKey.currentState?.scrollToOffset(start));
   }
 
-  void _handleQuickMarkPointer(QuickMarkPointerTrigger trigger) =>
-      _openQuickMarkPicker(
-        selection: trigger.selection,
-        hitOffset: trigger.hitOffset,
-        position: trigger.globalPosition,
-      );
+  void _handleQuickMarkPointer(QuickMarkPointerTrigger trigger) {
+    if (trigger.hitOffset == null && trigger.selection.isCollapsed) return;
+    _openQuickMarkPicker(
+      selection: trigger.selection,
+      hitOffset: trigger.hitOffset,
+      position: trigger.globalPosition,
+    );
+  }
 
   Future<void> _openQuickMarkPicker({
     TextSelection? selection,
@@ -1117,6 +1207,7 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
     final scope = _draftStore.activeProjectId;
     final text = _draftController.text;
     final selected = selection ?? _draftController.selection;
+    if (text.isEmpty || (hitOffset == null && !selected.isValid)) return;
     final range = selected.isValid && !selected.isCollapsed
         ? selected
         : _quickMarkClause(text, hitOffset ?? selected.extentOffset);
@@ -1124,6 +1215,10 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
       _showWorkbenchMessage('请先选中要标注的正文。');
       return;
     }
+    _draftController.selection = TextSelection(
+      baseOffset: range.start,
+      extentOffset: range.end,
+    );
     final editor = _editorKey.currentState;
     final anchor = editor?.boundingBoxForRange(range);
     final picked = await showQuickMarkPickerPopover(
@@ -1137,17 +1232,27 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
   }
 
   TextRange? _quickMarkClause(String text, int offset) {
-    if (text.isEmpty) return null;
-    final point = offset.clamp(0, text.length - 1);
+    final point = offset.clamp(0, text.length);
+    final lineBreak = RegExp(r'[\r\n]');
+    final lineStart = point == 0
+        ? 0
+        : text.lastIndexOf(lineBreak, point - 1) + 1;
+    final lineEnd = text.indexOf(lineBreak, point);
+    final line = text.substring(
+      lineStart,
+      lineEnd == -1 ? text.length : lineEnd,
+    );
     TextRange? preceding;
-    final clauses = RegExp(r'[^，。！？；、,.!?;\r\n]+[，。！？；、,.!?;]*');
-    for (final match in clauses.allMatches(text)) {
+    final clauses = RegExp(r'[^，。！？；、,.!?;]+[，。！？；、,.!?;]*');
+    for (final match in clauses.allMatches(line)) {
       final raw = match.group(0)!;
-      final start = match.start + raw.length - raw.trimLeft().length;
-      final end = match.start + raw.trimRight().length;
+      final start =
+          lineStart + match.start + raw.length - raw.trimLeft().length;
+      final end = lineStart + match.start + raw.trimRight().length;
       if (start >= end) continue;
+      if (point < start && preceding != null) return preceding;
       final range = TextRange(start: start, end: end);
-      if (point < match.end) return range;
+      if (point <= lineStart + match.end) return range;
       preceding = range;
     }
     return preceding;
@@ -1162,7 +1267,7 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
       editor,
       onQuickMark: (category, note) =>
           _saveQuickMark(scope, text, selection, category, note),
-      onInlineAiPreset: (preset) => _runInlineAi(preset, selection),
+      onInlineAiPreset: (preset) => _runInlineAi(preset, selection, text),
       canRunInlineAi: () =>
           _orb.canGenerateAi &&
           !_revisionAiBusy &&
@@ -1227,7 +1332,11 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
   }
 
   Future<void> _editQuickMarkNote(QuickMarkAnnotation mark) async {
-    final note = await showQuickMarkNoteDialog(context, initialNote: mark.note);
+    final note = await showQuickMarkNoteDialog(
+      context,
+      initialNote: mark.note,
+      requireNonEmpty: mark.category == QuickMarkCategory.custom,
+    );
     if (note == null || !_isActiveScope(mark.sceneScopeId)) return;
     await _persistQuickMark('说明保存失败', () async {
       await ref
@@ -1277,31 +1386,58 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
         sceneContext: _orb.sceneContextStore.snapshot,
       );
 
-  Future<void> _runInlineAi(InlineAiPreset preset, TextSelection selection) =>
-      _runRevisionAi(
-        '${preset.label}失败',
-        () => runInlineSelectionAiAction(
-          context: context,
-          preset: preset,
-          selection: selection,
-          metadata: _revisionAiMetadata,
-          draftStore: _draftStore,
-          versionStore: _orb.versionStore,
-          historyStore: _orb.historyStore,
-          aiController: _orb.aiController,
-          onAccepted: _syncDraftFromStore,
-        ),
-      );
+  Future<void> _runInlineAi(
+    InlineAiPreset preset,
+    TextSelection selection,
+    String originalText,
+  ) => _runRevisionAi('${preset.label}失败', () async {
+    if (_draftController.text != originalText) {
+      _showWorkbenchMessage('正文已变化，请重新选择要修改的正文。');
+      return;
+    }
+    _syncDraftForRevision();
+    await runInlineSelectionAiAction(
+      context: context,
+      preset: preset,
+      selection: selection,
+      metadata: _revisionAiMetadata,
+      draftStore: _draftStore,
+      versionStore: _orb.versionStore,
+      historyStore: _orb.historyStore,
+      aiController: _orb.aiController,
+      onAccepted: () {
+        _syncDraftFromStore();
+        _draftFocusNode.requestFocus();
+      },
+    );
+  });
+
+  void _syncDraftForRevision() {
+    if (_draftController.text != _draftStore.snapshot.text) {
+      _draftStore.updateText(_draftController.text);
+    }
+    _flushDraftReview();
+  }
 
   Future<void> _batchReviseQuickMarks(
     List<QuickMarkAnnotation> annotations,
   ) => _runRevisionAi('批量修订失败', () async {
+    _syncDraftForRevision();
     final scope = _draftStore.activeProjectId;
-    final original = _draftController.text;
-    final sorted = [...annotations]
-      ..sort(
-        (a, b) => a.anchor.effectiveStart!.compareTo(b.anchor.effectiveStart!),
-      );
+    final original = _draftStore.snapshot.text;
+    final selectedIds = {for (final mark in annotations) mark.id};
+    final sorted =
+        _openAnchoredAnnotations
+            .where((mark) => selectedIds.contains(mark.id))
+            .toList()
+          ..sort(
+            (a, b) =>
+                a.anchor.effectiveStart!.compareTo(b.anchor.effectiveStart!),
+          );
+    if (sorted.length != annotations.length) {
+      _showWorkbenchMessage('所选标注的位置已变化，请重新定位后再修订。');
+      return;
+    }
     final selections = [
       for (final mark in sorted)
         WorkbenchAiSelectionDraft(
@@ -1322,12 +1458,12 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
       metadata,
       null,
     );
-    if (!mounted) return;
-    if (!_isActiveScope(scope) || _draftController.text != original) {
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+    if (!_isActiveScope(scope) || _draftStore.snapshot.text != original) {
       _showWorkbenchMessage('正文已变化，请重新生成批量修订。');
       return;
     }
-    String? accepted;
+    List<int> acceptedIndices = const [];
     await showAiReviewDialog(
       context: context,
       reviewTitle: 'AI 批量修订',
@@ -1352,18 +1488,18 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
         }
         return null;
       },
+      onAcceptedBlockIndices: (indices) => acceptedIndices = indices,
       onAccepted: () {
-        accepted = _draftStore.snapshot.text;
         _syncDraftFromStore();
         _updateView(() => _selectedAnnotationIds = {});
+        _draftFocusNode.requestFocus();
       },
     );
-    if (accepted case final text? when _isActiveScope(scope)) {
-      final marks = ref.read(quickMarkStoreProvider);
+    if (acceptedIndices.isNotEmpty && _isActiveScope(scope)) {
       await _persistQuickMark('正文已保存，标注状态更新失败', () async {
-        for (final index in _acceptedQuickMarkBlocks(original, blocks, text)) {
+        for (final index in acceptedIndices) {
           if (!_isActiveScope(scope)) break;
-          await marks.updateAnnotation(
+          await _quickMarkStore.updateAnnotation(
             id: sorted[index].id,
             status: QuickMarkStatus.resolved,
           );
@@ -1371,42 +1507,6 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
       });
     }
   });
-
-  Set<int> _acceptedQuickMarkBlocks(
-    String original,
-    List<WorkbenchAiReviewBlock> blocks,
-    String accepted,
-  ) {
-    var paths = <int, Set<int>>{0: {}};
-    var originalOffset = 0;
-    for (final (index, block) in blocks.indexed) {
-      final selection = block.selection!;
-      final unchanged = original.substring(originalOffset, selection.start);
-      final next = <int, Set<int>>{};
-      void extend(int offset, String text, Set<int> confirmed) {
-        if (!accepted.startsWith(text, offset)) return;
-        final end = offset + text.length;
-        next.update(
-          end,
-          (other) => other.intersection(confirmed),
-          ifAbsent: () => confirmed,
-        );
-      }
-
-      for (final MapEntry(key: offset, value: confirmed) in paths.entries) {
-        if (!accepted.startsWith(unchanged, offset)) continue;
-        final start = offset + unchanged.length;
-        extend(start, block.originalText, confirmed);
-        extend(start, block.suggestionText, {...confirmed, index});
-      }
-      paths = next;
-      originalOffset = selection.end;
-    }
-
-    final tail = original.substring(originalOffset);
-    final confirmed = paths[accepted.length - tail.length];
-    return accepted.endsWith(tail) && confirmed != null ? confirmed : {};
-  }
 
   List<StoryMemoryChunk> _canonMemories(AppWorkspaceStore workspace) {
     final projectId = workspace.currentProjectId;
@@ -1447,23 +1547,19 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
     final scene = workspace.currentSceneOrNull;
     if (scene == null) return;
     final scope = _draftStore.activeProjectId;
-    final text = _draftController.text;
-    final proofreader = ref.read(localFastProofreaderProvider);
-    final canon = _canonMemories(workspace);
-    final index = workspace.scenes.indexWhere((item) => item.id == scene.id);
-    final recent = [
-      if (index > 0)
-        await _draftStore.readTextForScope(
-          '${workspace.currentProjectId}::${workspace.scenes[index - 1].id}',
-        ),
-    ];
+    _flushDraftReview();
+    final recent = await _readRecentSceneTexts(workspace, scene);
     if (!_isActiveScope(scope)) return;
-    final report = proofreader.check(
-      sceneScopeId: scope,
-      documentText: text,
-      recentSceneTexts: recent,
-      canonMemories: canon,
-    );
+    _flushDraftReview();
+    final canon = _canonMemories(workspace);
+    final report = ref
+        .read(localFastProofreaderProvider)
+        .check(
+          sceneScopeId: scope,
+          documentText: _draftController.text,
+          recentSceneTexts: recent,
+          canonMemories: canon,
+        );
     _updateView(() {
       _localProofreadReport = report;
       _showReviewRequest++;
@@ -1489,27 +1585,56 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
     }
   }
 
-  void _triggerChapterRating() {
+  Future<List<String>> _readRecentSceneTexts(
+    AppWorkspaceStore workspace,
+    SceneRecord scene,
+  ) async {
+    final index = workspace.scenes.indexWhere((item) => item.id == scene.id);
+    if (index <= 0) return const [];
+    final previous = await _draftStore.readTextForScope(
+      '${workspace.currentProjectId}::${workspace.scenes[index - 1].id}',
+    );
+    return previous.trim().isEmpty ? const [] : [previous];
+  }
+
+  Future<void> _triggerChapterRating() async {
     final workspace = _orb.workspaceStore;
     final scene = workspace.currentSceneOrNull;
     if (scene == null) return;
-    ref
-        .read(chapterQualityEngineProvider)
-        .enqueueEvaluation(
-          projectId: workspace.currentProjectId,
-          sceneScopeId: _draftStore.activeProjectId,
-          chapterKey: scene.chapterOnlyLabel,
-          prose: _draftController.text,
-          canonMemories: _canonMemories(workspace),
-          force: true,
-        );
+    if (_draftController.text.trim().isEmpty) {
+      _showWorkbenchMessage('请先写入正文再评分。');
+      return;
+    }
+    final scope = _draftStore.activeProjectId;
+    final recent = await _readRecentSceneTexts(workspace, scene);
+    if (!_isActiveScope(scope)) return;
+    final text = _draftController.text;
+    if (text.trim().isEmpty) {
+      _showWorkbenchMessage('请先写入正文再评分。');
+      return;
+    }
+    _flushDraftReview();
+    _chapterQualityEngine.enqueueEvaluation(
+      projectId: workspace.currentProjectId,
+      sceneScopeId: scope,
+      chapterKey: scene.chapterOnlyLabel,
+      prose: text,
+      recentSceneTexts: recent,
+      canonMemories: _canonMemories(workspace),
+      force: true,
+    );
   }
 
   Future<void> _refreshStoryContext() async {
     final workspace = _orb.workspaceStore;
     final scene = workspace.currentSceneOrNull;
     if (scene == null) {
-      if (_storyContext != null) _updateView(() => _storyContext = null);
+      if (_storyContext != null) {
+        _updateView(() {
+          _storyContext = null;
+          _foreshadowingCache = null;
+        });
+      }
       return;
     }
     final scope = _draftStore.activeProjectId;
@@ -1566,10 +1691,16 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
             : const [],
         priorSummaries: sources.summaries,
       );
-      _updateView(() => _storyContext = next);
+      _updateView(() {
+        _storyContext = next;
+        _refreshForeshadowingHints();
+      });
     } catch (error) {
       if (_isActiveScope(scope)) {
-        _updateView(() => _storyContext = null);
+        _updateView(() {
+          _storyContext = null;
+          _foreshadowingCache = null;
+        });
         _showWorkbenchMessage('故事上下文读取失败：$error');
       }
     }
@@ -1584,18 +1715,34 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
       _storySources = null;
     }
     final registry = ref.read(serviceRegistryProvider);
-    return _storySources ??= (
-      registry.isRegistered<ChapterContextBridgeService>()
-          ? registry
-                .resolve<ChapterContextBridgeService>()
-                .loadChapterSummaries(projectId)
-          : Future.value(const <ChapterSummary>[]),
-      registry.isRegistered<CharacterRelationStorage>()
-          ? registry.resolve<CharacterRelationStorage>().loadByProject(
-              projectId,
-            )
-          : Future.value(const <CharacterRelationRecord>[]),
-    ).wait.then((sources) => (summaries: sources.$1, relations: sources.$2));
+    if (_storySources case final cached?) return cached;
+    late final Future<
+      ({
+        List<ChapterSummary> summaries,
+        List<CharacterRelationRecord> relations,
+      })
+    >
+    loading;
+    loading =
+        (
+          registry.isRegistered<ChapterContextBridgeService>()
+              ? registry
+                    .resolve<ChapterContextBridgeService>()
+                    .loadChapterSummaries(projectId)
+              : Future.value(const <ChapterSummary>[]),
+          registry.isRegistered<CharacterRelationStorage>()
+              ? registry.resolve<CharacterRelationStorage>().loadByProject(
+                  projectId,
+                )
+              : Future.value(const <CharacterRelationRecord>[]),
+        ).wait.then(
+          (sources) => (summaries: sources.$1, relations: sources.$2),
+          onError: (Object error, StackTrace stackTrace) {
+            if (identical(_storySources, loading)) _storySources = null;
+            Error.throwWithStackTrace(error, stackTrace);
+          },
+        );
+    return _storySources = loading;
   }
 
   void _toggleStoryContext() {
@@ -1608,7 +1755,10 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
 
   void _openStoryContext([String? focusedEntityId]) {
     _dismissEntityHover();
-    _updateView(() => _focusedStoryEntityId = focusedEntityId);
+    _updateView(() {
+      _focusedStoryEntityId = focusedEntityId;
+      if (focusedEntityId != null) _storyFocusRequest++;
+    });
     _openWorkbenchPanel(WorkbenchToolPanel.resources);
     if (_revisionToolsAvailable) {
       _storySources = null;
@@ -1616,18 +1766,18 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
     }
   }
 
-  List<ForeshadowingTriggerHint> _foreshadowingHints() {
+  void _refreshForeshadowingHints() {
     final data = _storyContext;
-    if (data == null ||
-        _dismissedForeshadowingScopes.contains(_draftStore.activeProjectId)) {
-      return const [];
-    }
-    return ref
+    if (data == null) return;
+    final scope = _activeDraftScopeId;
+    if (_dismissedForeshadowingScopes.contains(scope)) return;
+    final text = _draftController.text;
+    final key = (scope, text, data);
+    if (_foreshadowingCache?.key == key) return;
+    final hints = ref
         .read(storyContextIndexServiceProvider)
-        .detectForeshadowingTriggers(
-          currentText: _draftController.text,
-          context: data,
-        );
+        .detectForeshadowingTriggers(currentText: text, context: data);
+    _foreshadowingCache = (key: key, hints: hints);
   }
 
   void _handleEntityHover(EditorHoverHit? hit) {

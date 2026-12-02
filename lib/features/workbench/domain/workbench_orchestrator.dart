@@ -126,7 +126,6 @@ class WorkbenchOrchestrator extends AppStoreListenable {
   );
 
   WorkbenchToolPanel? _activeToolPanel;
-  bool _isDialogueModeActive = false;
   AiToolMode _aiToolMode = AiToolMode.rewrite;
   bool _isGeneratingAi = false;
   final List<WorkbenchAiSelectionDraft> _aiSelections = [];
@@ -140,7 +139,8 @@ class WorkbenchOrchestrator extends AppStoreListenable {
   String? _activePluginPanelId;
 
   WorkbenchToolPanel? get activeToolPanel => _activeToolPanel;
-  bool get isDialogueModeActive => _isDialogueModeActive;
+  bool get isDialogueModeActive =>
+      _activeToolPanel == WorkbenchToolPanel.dialogue;
   AiToolMode get aiToolMode => _aiToolMode;
   bool get isGeneratingAi => _isGeneratingAi;
   List<WorkbenchAiSelectionDraft> get aiSelections =>
@@ -165,21 +165,10 @@ class WorkbenchOrchestrator extends AppStoreListenable {
     notifyListeners();
   }
 
-  void toggleDialogueMode() {
-    _isDialogueModeActive = !_isDialogueModeActive;
-    if (_isDialogueModeActive ||
-        _activeToolPanel == WorkbenchToolPanel.dialogue) {
-      toggleToolPanel(WorkbenchToolPanel.dialogue);
-    } else {
-      notifyListeners();
-    }
-  }
+  void toggleDialogueMode() => toggleToolPanel(WorkbenchToolPanel.dialogue);
 
   void closeToolPanel() {
     if (_activeToolPanel == null) return;
-    if (_activeToolPanel == WorkbenchToolPanel.dialogue) {
-      _isDialogueModeActive = false;
-    }
     _activeToolPanel = null;
     notifyListeners();
   }

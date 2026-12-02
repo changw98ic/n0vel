@@ -124,7 +124,8 @@ void registerWorkbenchReviewServices(ServiceRegistry registry) {
         return switch (snapshot.aiConnectionMode) {
           AiConnectionMode.byok => snapshot.model,
           AiConnectionMode.agyAcp => snapshot.agyAcpModel,
-          AiConnectionMode.n0velAccountFree => '',
+          AiConnectionMode.n0velAccountFree =>
+            settings.storeManagedAccountModel,
         };
       },
       proofreader: r.resolve<LocalFastProofreader>(),

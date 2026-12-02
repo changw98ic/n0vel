@@ -21,12 +21,14 @@ class WorkbenchStoryContextDrawer extends StatefulWidget {
     super.key,
     required this.contextData,
     this.initialFocusedEntityId,
+    this.focusRequest = 0,
     required this.onClose,
     this.onOpenCharacters,
   });
 
   final PointInTimeStoryContext? contextData;
   final String? initialFocusedEntityId;
+  final int focusRequest;
   final VoidCallback onClose;
   final VoidCallback? onOpenCharacters;
 
@@ -50,6 +52,7 @@ class _WorkbenchStoryContextDrawerState
   void didUpdateWidget(WorkbenchStoryContextDrawer oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.initialFocusedEntityId != widget.initialFocusedEntityId ||
+        oldWidget.focusRequest != widget.focusRequest ||
         (oldWidget.contextData == null && widget.contextData != null)) {
       _focusEntity();
     }
@@ -154,7 +157,12 @@ class _WorkbenchStoryContextDrawerState
                     for (final tab in _ContextTab.values)
                       ButtonSegment(
                         value: tab,
-                        label: Text(tab.label, textAlign: TextAlign.center),
+                        label: Text(
+                          tab.label,
+                          textAlign: TextAlign.center,
+                          softWrap: false,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                   ],
                   selected: {_tab},

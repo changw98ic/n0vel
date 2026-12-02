@@ -38,15 +38,42 @@ class WorkbenchDialoguePanel extends StatefulWidget {
 
 class _WorkbenchDialoguePanelState extends State<WorkbenchDialoguePanel> {
   ({String? speaker})? _filter;
+  final _segmentKeys = Expando<GlobalKey>();
+  bool _revealUnbuiltSegment = false;
 
   @override
   void didUpdateWidget(WorkbenchDialoguePanel oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final activeChanged =
+        widget.activeSegmentIndex != oldWidget.activeSegmentIndex;
     if (_filter case (speaker: final speaker)) {
-      if (!widget.segments.any((segment) => segment.speaker == speaker)) {
+      if (!widget.segments.any((segment) => segment.speaker == speaker) ||
+          (activeChanged &&
+              widget.segments.any(
+                (segment) =>
+                    segment.index == widget.activeSegmentIndex &&
+                    segment.speaker != speaker,
+              ))) {
         _filter = null;
       }
     }
+    if (!activeChanged) return;
+    _revealUnbuiltSegment = false;
+    final activeIndex = widget.activeSegmentIndex;
+    final active = widget.segments
+        .where((segment) => segment.index == activeIndex)
+        .firstOrNull;
+    if (active == null) return;
+    _revealUnbuiltSegment = _segmentKeys[active]?.currentContext == null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || widget.activeSegmentIndex != activeIndex) return;
+      if (_segmentKeys[active]?.currentContext case final activeContext?) {
+        Scrollable.ensureVisible(activeContext);
+      }
+      if (_revealUnbuiltSegment) {
+        setState(() => _revealUnbuiltSegment = false);
+      }
+    });
   }
 
   @override
@@ -61,6 +88,12 @@ class _WorkbenchDialoguePanelState extends State<WorkbenchDialoguePanel> {
             widget.segments,
             filter.speaker,
           );
+    Widget row(DialogueSegment segment) => Column(
+      children: [
+        Divider(color: palette.border),
+        _buildSegment(segment),
+      ],
+    );
 
     return SizedBox(
       width: DesktopLayoutTokens.workbenchToolWindowWidth,
@@ -98,13 +131,21 @@ class _WorkbenchDialoguePanelState extends State<WorkbenchDialoguePanel> {
               Expanded(
                 child: widget.segments.isEmpty && widget.diagnostics.isEmpty
                     ? const Center(child: Text('本场暂无对白'))
-                    : ListView.separated(
-                        itemCount: segments.length + 1,
-                        separatorBuilder: (_, _) =>
-                            Divider(color: palette.border),
-                        itemBuilder: (context, index) => index == 0
-                            ? _buildFilters(speakers)
-                            : _buildSegment(segments[index - 1]),
+                    : CustomScrollView(
+                        slivers: [
+                          SliverToBoxAdapter(child: _buildFilters(speakers)),
+                          if (_revealUnbuiltSegment)
+                            SliverToBoxAdapter(
+                              child: Column(
+                                children: segments.map(row).toList(),
+                              ),
+                            )
+                          else
+                            SliverList.builder(
+                              itemCount: segments.length,
+                              itemBuilder: (_, index) => row(segments[index]),
+                            ),
+                        ],
                       ),
               ),
             ],
@@ -135,6 +176,7 @@ class _WorkbenchDialoguePanelState extends State<WorkbenchDialoguePanel> {
       children: [
         Wrap(
           spacing: AppDesignTokens.space8,
+          runSpacing: AppDesignTokens.space8,
           children: [
             filterChip('全部', null),
             for (final speaker in speakers.whereType<String>())
@@ -176,6 +218,7 @@ class _WorkbenchDialoguePanelState extends State<WorkbenchDialoguePanel> {
     final active = widget.activeSegmentIndex == segment.index;
 
     return Ink(
+      key: _segmentKeys[segment] ??= GlobalKey(),
       decoration: active
           ? BoxDecoration(
               color: palette.subtle,
@@ -273,10 +316,13 @@ class _WorkbenchDialoguePanelState extends State<WorkbenchDialoguePanel> {
       case final String name:
         await widget.onAssignSpeaker(segment, name);
       case _SpeakerEdit.custom:
-        final name = await showQuickMarkNoteDialog(context, title: '自定义说话人');
-        final trimmed = name?.trim();
-        if (mounted && trimmed != null && trimmed.isNotEmpty) {
-          await widget.onAssignSpeaker(segment, trimmed);
+        final name = await showQuickMarkNoteDialog(
+          context,
+          title: '自定义说话人',
+          requireNonEmpty: true,
+        );
+        if (mounted && name != null) {
+          await widget.onAssignSpeaker(segment, name);
         }
       case _SpeakerEdit.clear:
         await widget.onClearManualSpeaker(segment);

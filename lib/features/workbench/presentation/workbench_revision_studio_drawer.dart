@@ -18,6 +18,8 @@ class WorkbenchRevisionStudioDrawer extends StatefulWidget {
     required this.selectedAnnotationIds,
     required this.localReport,
     required this.qualityReport,
+    this.readyReport,
+    this.isProseEmpty = false,
     required this.comparison,
     required this.canGenerateAi,
     required this.isGeneratingAi,
@@ -39,6 +41,8 @@ class WorkbenchRevisionStudioDrawer extends StatefulWidget {
   final Set<String> selectedAnnotationIds;
   final LocalProofreadReport? localReport;
   final ChapterQualityReportRecord? qualityReport;
+  final ChapterQualityReportRecord? readyReport;
+  final bool isProseEmpty;
   final ChapterQualityComparison? comparison;
   final bool canGenerateAi;
   final bool isGeneratingAi;
@@ -173,6 +177,7 @@ class _WorkbenchRevisionStudioDrawerState
     final local = widget.localReport;
     return [
       Text('快速标注', style: theme.textTheme.titleSmall),
+      const SizedBox(height: AppDesignTokens.space8),
       Text(
         '待处理 ${open.length} · 已解决 ${widget.annotations.length - open.length}',
         style: theme.textTheme.bodySmall,
@@ -203,7 +208,10 @@ class _WorkbenchRevisionStudioDrawerState
       ),
       if (!widget.canGenerateAi)
         Text('配置可用的 AI 连接后即可批量修订。', style: theme.textTheme.bodySmall),
-      if (widget.annotations.isEmpty) const Text('本章暂无标注'),
+      if (widget.annotations.isEmpty) ...[
+        const SizedBox(height: AppDesignTokens.space8),
+        const Text('本章暂无标注'),
+      ],
       for (final item in widget.annotations) ...[
         Divider(color: palette.border),
         _annotationRow(context, item, selected, eligible.contains(item.id)),
@@ -373,12 +381,18 @@ class _WorkbenchRevisionStudioDrawerState
         ),
         if (report?.errorSummary case final error?)
           Text(error, style: theme.textTheme.bodySmall),
+        const SizedBox(height: AppDesignTokens.space8),
         FilledButton(
-          onPressed: widget.canGenerateAi
+          onPressed:
+              widget.canGenerateAi &&
+                  !widget.isProseEmpty &&
+                  status != QualityReportStatus.queued &&
+                  status != QualityReportStatus.running
               ? widget.onTriggerQualityRating
               : null,
           child: Text(report == null ? '立即评分' : '重新评分'),
         ),
+        const SizedBox(height: AppDesignTokens.space8),
         if (!widget.canGenerateAi)
           Text('配置可用的 AI 连接后即可评分。', style: theme.textTheme.bodySmall),
       ],
@@ -388,7 +402,7 @@ class _WorkbenchRevisionStudioDrawerState
   List<Widget> _rating(BuildContext context) {
     final theme = Theme.of(context);
     final palette = desktopPalette(context);
-    final report = widget.qualityReport;
+    final report = widget.readyReport ?? widget.qualityReport;
     final result = report?.layeredResult;
     final comparison = widget.comparison;
     return [
@@ -414,15 +428,18 @@ class _WorkbenchRevisionStudioDrawerState
               if (comparison != null)
                 Padding(
                   padding: const EdgeInsets.only(right: AppDesignTokens.space8),
-                  child: Text(_delta(comparison.dimensionDeltas[key]!)),
+                  child: Text(_delta(comparison.dimensionDeltas[key] ?? 0.0)),
                 ),
-              Text(result.craft.dimensions[key]!.toStringAsFixed(1)),
+              Text((result.craft.dimensions[key] ?? 0.0).toStringAsFixed(1)),
             ],
           ),
           const SizedBox(height: AppDesignTokens.space4),
           LinearProgressIndicator(
             semanticsLabel: _dimensions[key]!,
-            value: result.craft.dimensions[key]! / 100,
+            value: ((result.craft.dimensions[key] ?? 0.0) / 100).clamp(
+              0.0,
+              1.0,
+            ),
             color: palette.primary,
             backgroundColor: palette.subtle,
           ),

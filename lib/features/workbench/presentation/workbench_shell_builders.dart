@@ -15,10 +15,14 @@ Widget _buildShellBody(_WorkbenchShellPageState state, BuildContext context) {
   if (reviewAvailable) {
     ref.listen(quickMarkStoreProvider, (_, store) {
       if (store.activeProjectId == draftStore.activeProjectId) {
+        if (state._pendingQuickMarkRestoreScope == store.activeProjectId) {
+          state._relocateQuickMarks();
+        }
         state._scheduleReviewDecorations();
       }
     });
     ref.listen(dialogueSpeakerStoreProvider, (_, _) {
+      state._dialogueOverridesRevision++;
       state._scheduleReviewDecorations();
     });
     ref.listen(chapterQualityReportStoreProvider, (_, _) {
@@ -34,7 +38,10 @@ Widget _buildShellBody(_WorkbenchShellPageState state, BuildContext context) {
       });
     }
   }
-  final hints = state._foreshadowingHints();
+  final hints =
+      state._dismissedForeshadowingScopes.contains(draftStore.activeProjectId)
+      ? const <ForeshadowingTriggerHint>[]
+      : state._foreshadowingCache?.hints ?? const <ForeshadowingTriggerHint>[];
   final isDeep = orb.focusTier == FocusTier.deep;
   final settings = settingsStore.snapshot;
   final pluginPanel = pluginHost
@@ -110,6 +117,20 @@ Widget _buildShellBody(_WorkbenchShellPageState state, BuildContext context) {
             DesktopLayoutTokens.workbenchChapterSidebarWidth,
           );
           final sceneScopeId = draftStore.activeProjectId;
+          final rightInset = toolDrawer != null || orb.isSnapshotDrawerOpen
+              ? drawerWidth
+              : 0.0;
+          final leftInset = orb.isChapterDrawerOpen ? chapterWidth : 0.0;
+          final canvasWidth = math.max(
+            0.0,
+            constraints.maxWidth - leftInset - rightInset,
+          );
+          final findBesideDrawer =
+              constraints.maxWidth - rightInset >=
+              AppDesignTokens.space48 * 4 +
+                  AppDesignTokens.space12 +
+                  AppDesignTokens.space8 * 2;
+          final findRight = findBesideDrawer ? rightInset : 0.0;
           return WorkbenchEditorPane(
             scene: scene,
             persistenceStatus: draftStore.persistenceStatus,
@@ -171,8 +192,6 @@ Widget _buildShellBody(_WorkbenchShellPageState state, BuildContext context) {
                     ),
                   ),
             canvasOverlays: [
-              if (state._hoverMatch case final match?)
-                Positioned.fill(child: _buildEntityHoverOverlay(state, match)),
               if (orb.isChapterDrawerOpen)
                 Positioned.fill(
                   child: GestureDetector(
@@ -254,12 +273,24 @@ Widget _buildShellBody(_WorkbenchShellPageState state, BuildContext context) {
                       : toolDrawer,
                 ),
               ),
+              if (state._hoverMatch case final match?
+                  when canvasWidth >= AppDesignTokens.space48 * 3)
+                Positioned.fill(
+                  child: _buildEntityHoverOverlay(
+                    state,
+                    match,
+                    leftInset: leftInset,
+                    rightInset: rightInset,
+                  ),
+                ),
               if (orb.isFindBarOpen)
                 Positioned(
-                  top: 0,
-                  right: 0,
+                  top: rightInset > 0 && !findBesideDrawer
+                      ? AppDesignTokens.space48
+                      : 0,
+                  right: findRight,
                   width: math.min(
-                    constraints.maxWidth,
+                    constraints.maxWidth - findRight,
                     WorkbenchFindReplaceBar.maxWidth + AppDesignTokens.space12,
                   ),
                   child: IgnorePointer(
@@ -361,6 +392,7 @@ Widget _buildRightDrawer(
     WorkbenchToolPanel.resources => WorkbenchStoryContextDrawer(
       contextData: state._storyContext,
       initialFocusedEntityId: state._focusedStoryEntityId,
+      focusRequest: state._storyFocusRequest,
       onOpenCharacters: () => state._openRoute(AppRoutes.characters),
       onClose: state._closeRightDrawer,
     ),
@@ -478,8 +510,8 @@ Widget _buildDialogueDrawer(_WorkbenchShellPageState state) {
   final segments = state._dialogueSegments;
   return WorkbenchDialoguePanel(
     segments: segments,
-    diagnostics: const DialogueParser().detectIssues(segments),
-    knownCharacterNames: state._knownCharacterNames,
+    diagnostics: state._dialogueCache!.diagnostics,
+    knownCharacterNames: state._dialogueCache!.names,
     activeSegmentIndex: state._activeDialogueIndex,
     onSelectSegment: state._selectDialogue,
     onAssignSpeaker: state._assignSpeaker,
@@ -498,6 +530,8 @@ Widget _buildRevisionStudio(_WorkbenchShellPageState state) {
     selectedAnnotationIds: state._selectedAnnotationIds,
     localReport: state._localProofreadReport,
     qualityReport: rating.latestReport,
+    readyReport: rating.latestReadyReport,
+    isProseEmpty: state._draftController.text.trim().isEmpty,
     comparison: rating.comparison,
     canGenerateAi: state._orb.canGenerateAi,
     isGeneratingAi: state._orb.isGeneratingAi || state._revisionAiBusy,
@@ -519,8 +553,10 @@ Widget _buildRevisionStudio(_WorkbenchShellPageState state) {
 
 Widget _buildEntityHoverOverlay(
   _WorkbenchShellPageState state,
-  ContextEntityHoverMatch match,
-) => Builder(
+  ContextEntityHoverMatch match, {
+  required double leftInset,
+  required double rightInset,
+}) => Builder(
   builder: (context) {
     final range = TextRange(start: match.startOffset, end: match.endOffset);
     final bounds = state._editorKey.currentState?.boundingBoxForRange(range);
@@ -535,6 +571,8 @@ Widget _buildEntityHoverOverlay(
           viewport.globalToLocal(bounds.topLeft),
           viewport.globalToLocal(bounds.bottomRight),
         ),
+        leftInset: leftInset,
+        rightInset: rightInset,
       ),
       child: MouseRegion(
         onEnter: (_) {

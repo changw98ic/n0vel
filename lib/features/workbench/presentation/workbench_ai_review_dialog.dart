@@ -28,7 +28,8 @@ class WorkbenchAiReviewDialog extends StatefulWidget {
   final AiRequestMetadata metadata;
   final String original;
   final bool continueMode;
-  final Future<String?> Function(String acceptedText) onAccept;
+  final Future<String?> Function(String acceptedText, List<int> indices)
+  onAccept;
   final VoidCallback onReject;
 
   @override
@@ -59,7 +60,10 @@ class _WorkbenchAiReviewDialogState extends State<WorkbenchAiReviewDialog> {
         _included,
         continueMode: widget.continueMode,
       );
-      final error = await widget.onAccept(acceptedText);
+      final error = await widget.onAccept(acceptedText, [
+        for (var i = 0; i < _included.length; i++)
+          if (_included[i]) i,
+      ]);
       if (mounted) setState(() => _saveErrorMessage = error);
     } finally {
       if (mounted) setState(() => _isSaving = false);
@@ -228,6 +232,7 @@ Future<void> showAiReviewDialog({
   required WorkbenchAiController aiController,
   required VoidCallback onAccepted,
   Future<String?> Function()? onBeforeAccept,
+  ValueChanged<List<int>>? onAcceptedBlockIndices,
   VoidCallback? onRejected,
   String? correlationId,
 }) async {
@@ -257,7 +262,11 @@ Future<void> showAiReviewDialog({
       ),
     },
   );
-  if (!context.mounted) return;
+  if (!context.mounted ||
+      !hasOriginalDraft() ||
+      ModalRoute.of(context)?.isCurrent == false) {
+    return;
+  }
 
   await showDialog<void>(
     context: context,
@@ -272,7 +281,7 @@ Future<void> showAiReviewDialog({
         onRejected?.call();
         if (dialogContext.mounted) Navigator.of(dialogContext).pop();
       },
-      onAccept: (acceptedText) async {
+      onAccept: (acceptedText, indices) async {
         if (!hasOriginalDraft()) return staleDraft;
         if (onBeforeAccept != null) {
           final error = await onBeforeAccept();
@@ -305,6 +314,7 @@ Future<void> showAiReviewDialog({
           return '恢复点保存失败，已恢复原正文：$saveError';
         }
         try {
+          onAcceptedBlockIndices?.call(indices);
           onAccepted();
         } finally {
           if (dialogContext.mounted) Navigator.of(dialogContext).pop();

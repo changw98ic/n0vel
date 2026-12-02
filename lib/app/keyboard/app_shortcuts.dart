@@ -203,7 +203,12 @@ final Map<SingleActivator, Intent> workbenchShortcutMap = {
 // macOS uses Control combinations such as Control+F for editing text.
 final _macWorkbenchShortcuts = {
   for (final entry in workbenchShortcutMap.entries)
-    if (!entry.key.control) entry.key: entry.value,
+    if (!entry.key.control &&
+        !(entry.key.alt &&
+            !entry.key.meta &&
+            (entry.key.trigger == LogicalKeyboardKey.bracketLeft ||
+                entry.key.trigger == LogicalKeyboardKey.bracketRight)))
+      entry.key: entry.value,
 };
 
 final _controlWorkbenchShortcuts = {

@@ -51,9 +51,28 @@ class WorkbenchAiController {
     required AppSceneContextSnapshot sceneContext,
     AppSimulationSnapshot? simulation,
   }) {
-    final baseUrl = settings.baseUrl.trim();
-    final host = Uri.tryParse(baseUrl)?.host;
-    final endpoint = host != null && host.isNotEmpty ? host : baseUrl;
+    final (providerSummary, endpoint) = switch (settings.aiConnectionMode) {
+      AiConnectionMode.byok => () {
+        final baseUrl = settings.baseUrl.trim();
+        final host = Uri.tryParse(baseUrl)?.host;
+        return (
+          '${settings.providerName} · ${settings.model}',
+          host != null && host.isNotEmpty ? host : baseUrl,
+        );
+      }(),
+      AiConnectionMode.agyAcp => (
+        'AGY ACP · ${settings.agyAcpModel.trim().isEmpty ? '默认模型' : settings.agyAcpModel.trim()}',
+        '本地 AGY ACP',
+      ),
+      AiConnectionMode.n0velAccountFree => () {
+        final gatewayUrl = settings.accountGatewayUrl.trim();
+        final host = Uri.tryParse(gatewayUrl)?.host;
+        return (
+          'n0vel 免费账号',
+          host != null && host.isNotEmpty ? host : gatewayUrl,
+        );
+      }(),
+    };
     final simulationSummary = switch (simulation) {
       null => '',
       AppSimulationSnapshot(status: SimulationStatus.none) => '还没有 AI 试写记录',
@@ -67,7 +86,7 @@ class WorkbenchAiController {
         '$headline · $summary',
     };
     return AiRequestMetadata(
-      providerSummary: '${settings.providerName} · ${settings.model}',
+      providerSummary: providerSummary,
       endpointLabel: endpoint,
       styleSummary: activeStyleSummary(),
       sceneSummary: sceneContext.sceneSummary,

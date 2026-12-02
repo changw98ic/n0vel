@@ -104,16 +104,22 @@ class _ChapterListPanel extends StatelessWidget {
 }
 
 class _EntityHoverLayout extends SingleChildLayoutDelegate {
-  const _EntityHoverLayout(this.anchor);
+  const _EntityHoverLayout(
+    this.anchor, {
+    required this.leftInset,
+    required this.rightInset,
+  });
 
   final Rect anchor;
+  final double leftInset;
+  final double rightInset;
 
   @override
   BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
       BoxConstraints.loose(
         Size(
           math.min(
-            constraints.maxWidth,
+            math.max(0.0, constraints.maxWidth - leftInset - rightInset),
             DesktopLayoutTokens.projectDetailWidth,
           ),
           constraints.maxHeight,
@@ -127,12 +133,21 @@ class _EntityHoverLayout extends SingleChildLayoutDelegate {
         ? below
         : anchor.top - childSize.height - AppDesignTokens.space4;
     return Offset(
-      anchor.left.clamp(0, size.width - childSize.width),
-      preferredY.clamp(0, size.height - childSize.height),
+      anchor.left.clamp(
+        leftInset,
+        leftInset +
+            math.max(
+              0.0,
+              size.width - leftInset - rightInset - childSize.width,
+            ),
+      ),
+      preferredY.clamp(0.0, math.max(0.0, size.height - childSize.height)),
     );
   }
 
   @override
   bool shouldRelayout(_EntityHoverLayout oldDelegate) =>
-      oldDelegate.anchor != anchor;
+      oldDelegate.anchor != anchor ||
+      oldDelegate.leftInset != leftInset ||
+      oldDelegate.rightInset != rightInset;
 }

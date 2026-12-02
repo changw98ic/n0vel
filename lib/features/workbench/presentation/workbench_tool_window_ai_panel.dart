@@ -82,6 +82,11 @@ Widget _buildAiPanel(ToolWindowPanel panel, BuildContext context) {
                             : palette.darkPanelDanger,
                       ),
                     ),
+                    const SizedBox(height: AppDesignTokens.space4),
+                    Text(
+                      _activeConnectionSummary(panel.settings),
+                      style: caption,
+                    ),
                     if (warning != null) ...[
                       if (panel.settingsFeedback.message
                           case final message?) ...[
@@ -114,12 +119,7 @@ Widget _buildAiPanel(ToolWindowPanel panel, BuildContext context) {
                             ),
                         ],
                       ),
-                    ] else if (panel.canGenerateAi) ...[
-                      if (panel.settings.model.isNotEmpty) ...[
-                        const SizedBox(height: AppDesignTokens.space4),
-                        Text(panel.settings.model, style: caption),
-                      ],
-                    ] else
+                    ] else if (!panel.canGenerateAi)
                       TextButton(
                         onPressed: panel.onOpenSettings,
                         child: const Text('前往设置'),

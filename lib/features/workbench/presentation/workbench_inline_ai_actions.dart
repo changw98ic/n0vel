@@ -51,7 +51,7 @@ Future<void> runInlineSelectionAiAction({
     metadata,
     correlationId,
   );
-  if (!context.mounted) return;
+  if (!context.mounted || ModalRoute.of(context)?.isCurrent != true) return;
   if (draftStore.activeProjectId != sceneId ||
       draftStore.snapshot.text != originalText) {
     throw StateError('正文内容已变更，请重新生成选区建议。');

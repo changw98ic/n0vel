@@ -566,10 +566,22 @@ void main() {
           find.descendant(of: dialog, matching: find.text('调整语气与节奏')),
           findsOneWidget,
         );
-        expect(find.textContaining('本地测试服务 · test-model'), findsNothing);
+        expect(
+          find.descendant(
+            of: dialog,
+            matching: find.textContaining('本地测试服务 · test-model'),
+          ),
+          findsNothing,
+        );
         await tester.tap(find.text('请求详情'));
         await tester.pumpAndSettle();
-        expect(find.textContaining('本地测试服务 · test-model'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: dialog,
+            matching: find.textContaining('本地测试服务 · test-model'),
+          ),
+          findsOneWidget,
+        );
         await tester.tap(find.byType(Checkbox));
         await tester.pumpAndSettle();
         expect(

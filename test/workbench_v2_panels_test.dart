@@ -135,6 +135,45 @@ double _contrast(Color first, Color second) {
 }
 
 void main() {
+  testWidgets('dialogue scrolls to a newly active offscreen segment', (
+    tester,
+  ) async {
+    final segments = [
+      for (var index = 1; index <= 20; index++)
+        DialogueSegment(
+          index: index,
+          startOffset: (index - 1) * 7,
+          endOffset: index * 7,
+          quoteText: '「第 $index 条」',
+          innerText: '第 $index 条',
+          paragraphIndex: index,
+        ),
+    ];
+    Widget panel(int active) => _host(
+      AppTheme.light(),
+      SizedBox(
+        height: 300,
+        child: WorkbenchDialoguePanel(
+          segments: segments,
+          diagnostics: const [],
+          knownCharacterNames: const [],
+          activeSegmentIndex: active,
+          onSelectSegment: (_) {},
+          onAssignSpeaker: (_, _) async {},
+          onClearManualSpeaker: (_) async {},
+          onSelectDiagnostic: (_) {},
+          onClose: () {},
+        ),
+      ),
+    );
+    final last = find.text('第 20 条').hitTestable();
+    await tester.pumpWidget(panel(1));
+    expect(last, findsNothing);
+    await tester.pumpWidget(panel(20));
+    await tester.pumpAndSettle();
+    expect(last, findsOneWidget);
+  });
+
   for (final (label, theme) in [
     ('light', AppTheme.light()),
     ('dark', AppTheme.dark()),
@@ -186,7 +225,16 @@ void main() {
 
         await _tap(tester, find.text('选择标注'));
         await _tap(tester, find.text(QuickMarkCategory.custom.label));
-        await tester.enterText(find.byType(TextField), '交代船票来源');
+        final confirm = find.widgetWithText(FilledButton, '确认');
+        expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
+        await tester.enterText(find.byType(TextField), '    ');
+        await tester.pump();
+        expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await tester.pumpAndSettle();
+        expect(confirm, findsOneWidget);
+        await tester.enterText(find.byType(TextField), '  交代船票来源  ');
+        await tester.pump();
         await _tap(tester, find.text('确认'));
         expect(result, (category: QuickMarkCategory.custom, note: '交代船票来源'));
 
@@ -371,6 +419,7 @@ void main() {
         await _tap(tester, find.byTooltip('指定第 2 条对白的说话人'));
         await _tap(tester, find.text('自定义说话人…'));
         await tester.enterText(find.byType(TextField), '码头守夜人');
+        await tester.pump();
         await _tap(tester, find.text('确认'));
         expect(assignments, [(pending, '周十'), (pending, '码头守夜人')]);
 
@@ -406,6 +455,10 @@ void main() {
           tester.getSize(find.byType(WorkbenchEntityHoverCard)).width,
           lessThanOrEqualTo(320),
         );
+        expect(
+          tester.getSize(find.byType(WorkbenchEntityHoverCard)).height,
+          lessThanOrEqualTo(360),
+        );
         for (final text in [
           '人物',
           _character.title,
@@ -424,7 +477,11 @@ void main() {
         }
         expect(find.text('封存的账簿'), findsNothing);
         expect(find.text('怕黑'), findsNothing);
+        await tester.ensureVisible(find.text('查看详情'));
+        await tester.pump();
         await _tap(tester, find.text('查看详情'));
+        await tester.ensureVisible(find.byTooltip('关闭资料卡'));
+        await tester.pump();
         await _tap(tester, find.byTooltip('关闭资料卡'));
         expect(opened && dismissed, isTrue);
 
@@ -443,9 +500,11 @@ void main() {
         WorkbenchStoryContextDrawer drawer({
           PointInTimeStoryContext? data = _story,
           String? focusedId,
+          int focusRequest = 0,
         }) => WorkbenchStoryContextDrawer(
           contextData: data,
           initialFocusedEntityId: focusedId,
+          focusRequest: focusRequest,
           onClose: () => closed = true,
           onOpenCharacters: () => opened = true,
         );
@@ -475,6 +534,14 @@ void main() {
         await _tap(tester, find.text('前情记忆'));
         expect(find.text(_continuity.title), findsOneWidget);
         await tester.pumpWidget(_host(theme, drawer(focusedId: _worldRule.id)));
+        await tester.pumpAndSettle();
+        expect(find.text(_worldRule.title).hitTestable(), findsOneWidget);
+        expect(find.text(_continuity.title), findsNothing);
+        await _tap(tester, find.text('前情记忆'));
+        expect(find.text(_continuity.title), findsOneWidget);
+        await tester.pumpWidget(
+          _host(theme, drawer(focusedId: _worldRule.id, focusRequest: 1)),
+        );
         await tester.pumpAndSettle();
         expect(find.text(_worldRule.title).hitTestable(), findsOneWidget);
         expect(find.text(_continuity.title), findsNothing);

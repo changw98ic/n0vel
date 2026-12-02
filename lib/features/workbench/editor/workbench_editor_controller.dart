@@ -28,6 +28,20 @@ class WorkbenchTextEditingController extends TextEditingController {
         final priority = a.$2.priority.compareTo(b.$2.priority);
         return priority == 0 ? a.$1.compareTo(b.$1) : priority;
       });
+    final existing = _layers[layer];
+    if (existing != null &&
+        existing.length == ordered.length &&
+        ordered.asMap().entries.every((entry) {
+          final before = existing[entry.key];
+          final after = entry.value.$2;
+          return before.id == after.id &&
+              before.start == after.start &&
+              before.end == after.end &&
+              before.style == after.style &&
+              before.layer == after.layer;
+        })) {
+      return;
+    }
     _layers[layer] = [for (final entry in ordered) entry.$2];
     _decorationsChanged();
   }

@@ -173,6 +173,36 @@ void main() {
   );
 
   testWidgets(
+    'equivalent layer spans keep the cached text span and notify once',
+    (tester) async {
+      await tester.pumpWidget(const SizedBox());
+      final context = tester.element(find.byType(SizedBox));
+      final controller = WorkbenchTextEditingController(text: '正文');
+      addTearDown(controller.dispose);
+      var notifications = 0;
+      controller.addListener(() => notifications++);
+      TextDecorationSpan span(int end) => TextDecorationSpan(
+        id: 'annotation',
+        layer: DecorationLayer.annotation,
+        start: 0,
+        end: end,
+        style: const TextStyle(decoration: TextDecoration.underline),
+      );
+      TextSpan rendered() =>
+          controller.buildTextSpan(context: context, withComposing: false);
+
+      controller.setLayerDecorations(DecorationLayer.annotation, [span(1)]);
+      final cached = rendered();
+      controller.setLayerDecorations(DecorationLayer.annotation, [span(1)]);
+      expect(notifications, 1);
+      expect(rendered(), same(cached));
+      controller.setLayerDecorations(DecorationLayer.annotation, [span(2)]);
+      expect(notifications, 2);
+      expect(rendered(), isNot(same(cached)));
+    },
+  );
+
+  testWidgets(
     'Chinese composing retains its underline over layered highlights',
     (tester) async {
       await tester.pumpWidget(const SizedBox());
@@ -420,7 +450,7 @@ void main() {
   );
 
   testWidgets(
-    'macOS Ctrl + click opens one context menu with the existing selection',
+    'macOS Ctrl + click triggers one quick mark with the existing selection',
     (tester) async {
       final triggers = <QuickMarkPointerTrigger>[];
       final menuSelections = <TextSelection>[];
@@ -448,10 +478,11 @@ void main() {
       );
       await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
       await tester.pumpAndSettle();
-      expect(find.text('Quick Mark menu'), findsOneWidget);
+      expect(find.text('Quick Mark menu'), findsNothing);
       expect(editor.controller.selection, selection);
-      expect(menuSelections, [selection]);
-      expect(triggers, isEmpty);
+      expect(menuSelections, isEmpty);
+      expect(triggers.single.selection, selection);
+      expect(triggers.single.viaSecondaryClick, isTrue);
     },
     variant: const TargetPlatformVariant({TargetPlatform.macOS}),
   );

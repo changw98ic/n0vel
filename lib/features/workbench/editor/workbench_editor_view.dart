@@ -208,9 +208,6 @@ class WorkbenchEditorState extends State<WorkbenchEditor>
 
   _EditorPointerAction? _actionForButtons(int buttons) {
     if (_isControlClick(buttons)) {
-      if (_isMac && widget.contextMenuBuilder != null) {
-        return _EditorPointerAction.menu;
-      }
       if (widget.onQuickMarkTrigger != null) {
         return _EditorPointerAction.quickMark;
       }
@@ -227,7 +224,7 @@ class WorkbenchEditorState extends State<WorkbenchEditor>
     final action = _actionForButtons(event.buttons);
     if (action == null) return;
 
-    if (_isMac && _isControlClick(event.buttons)) {
+    if (_isMac && action == _EditorPointerAction.quickMark) {
       final previous = _lastMacControlClick;
       _lastMacControlClick = event;
       if (previous != null &&
@@ -241,6 +238,7 @@ class WorkbenchEditorState extends State<WorkbenchEditor>
 
     switch (action) {
       case _EditorPointerAction.quickMark:
+        _editable?.hideToolbar();
         widget.onQuickMarkTrigger!(
           QuickMarkPointerTrigger(
             selection: selection,
@@ -316,12 +314,20 @@ class WorkbenchEditorState extends State<WorkbenchEditor>
                         AppDesignTokens.space24,
                       ),
                     ),
-                    contextMenuBuilder:
-                        widget.contextMenuBuilder ??
-                        (_, editable) =>
-                            AdaptiveTextSelectionToolbar.editableText(
-                              editableTextState: editable,
-                            ),
+                    contextMenuBuilder: (context, editable) {
+                      if (_isMac &&
+                          widget.onQuickMarkTrigger != null &&
+                          _isControlClick(kPrimaryButton)) {
+                        return const SizedBox.shrink();
+                      }
+                      return widget.contextMenuBuilder?.call(
+                            context,
+                            editable,
+                          ) ??
+                          AdaptiveTextSelectionToolbar.editableText(
+                            editableTextState: editable,
+                          );
+                    },
                   ),
                   // Claim these mouse gestures before the field's own tap
                   // recognizers can move the caret or replace the selection.

@@ -71,6 +71,8 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
   final _sendTimeoutController = TextEditingController();
   final _receiveTimeoutController = TextEditingController();
   final _maxConcurrentRequestsController = TextEditingController();
+  final _agyPathController = TextEditingController();
+  final _agyModelController = TextEditingController();
   bool _hydratedFromStore = false;
   bool _apiKeyVisible = false;
 
@@ -83,6 +85,8 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
     _sendTimeoutController,
     _receiveTimeoutController,
     _maxConcurrentRequestsController,
+    _agyPathController,
+    _agyModelController,
   ];
 
   void _handleFormChanged() {
@@ -112,6 +116,8 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
     final settings = settingsStore.snapshot;
     if (!_hydratedFromStore) {
       _synchronizeControllers(settings);
+      _agyPathController.text = settings.agyAcpExecutablePath;
+      _agyModelController.text = settings.agyAcpModel;
       for (final controller in _controllers) {
         controller.addListener(_handleFormChanged);
       }
@@ -133,16 +139,16 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
     );
     final canSaveConfigurationUi =
         _modelController.text.trim().isEmpty || hasSupportedModel;
-    final statusTitle =
-        connectionTestState.status == AppSettingsConnectionTestStatus.idle
-        ? feedback.title
-        : connectionTestState.title;
-    final statusMessage =
-        connectionTestState.status == AppSettingsConnectionTestStatus.idle
-        ? feedback.message
-        : connectionTestState.message;
-    final showPersistenceOverlay =
-        settingsStore.hasPersistenceIssue && diagnosticReport != null;
+    final showConnectionTestStatus =
+        settings.aiConnectionMode == AiConnectionMode.byok &&
+        !settingsStore.hasPersistenceIssue &&
+        connectionTestState.status != AppSettingsConnectionTestStatus.idle;
+    final statusTitle = showConnectionTestStatus
+        ? connectionTestState.title
+        : feedback.title;
+    final statusMessage = showConnectionTestStatus
+        ? connectionTestState.message
+        : feedback.message;
 
     final providerPanel = _buildProviderPanel(
       context: context,
@@ -158,7 +164,6 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
       statusTitle: statusTitle,
       statusMessage: statusMessage,
       diagnosticReport: diagnosticReport,
-      showPersistenceOverlay: showPersistenceOverlay,
     );
 
     return PopScope(
@@ -227,13 +232,17 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
     required String? statusTitle,
     required String? statusMessage,
     required String? diagnosticReport,
-    required bool showPersistenceOverlay,
   }) {
+    final showByok = settings.aiConnectionMode == AiConnectionMode.byok;
     return Column(
       key: SettingsShellPage.providerConfigKey,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SettingsAiConnectionSection(store: settingsStore),
+        SettingsAiConnectionSection(
+          store: settingsStore,
+          agyPathController: _agyPathController,
+          agyModelController: _agyModelController,
+        ),
         const SizedBox(height: AppDesignTokens.space12),
         SettingsGroup(
           title: '外观',
@@ -267,7 +276,7 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
             ),
           ],
         ),
-        if (settings.aiConnectionMode == AiConnectionMode.byok) ...[
+        if (showByok) ...[
           const SizedBox(height: AppDesignTokens.space12),
           SettingsGroup(
             title: '默认模型',
@@ -484,8 +493,13 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
               ),
             ],
           ),
+        ],
+        if (showByok ||
+            settingsStore.hasPersistenceIssue ||
+            statusTitle != null) ...[
           const SizedBox(height: AppDesignTokens.space16),
           _buildConnectionActions(
+            showSave: showByok,
             feedbackColor: feedbackColor,
             canSaveConfigurationUi: canSaveConfigurationUi,
             parsedConnectTimeout: parsedConnectTimeout,
@@ -494,17 +508,20 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
             statusTitle: statusTitle,
             diagnosticReport: diagnosticReport,
           ),
-          if (!showPersistenceOverlay &&
-              statusMessage != null &&
-              statusMessage.isNotEmpty) ...[
-            const SizedBox(height: AppDesignTokens.space8),
-            Text(
+        ],
+        if (diagnosticReport == null &&
+            statusMessage != null &&
+            statusMessage.isNotEmpty) ...[
+          const SizedBox(height: AppDesignTokens.space8),
+          Semantics(
+            liveRegion: true,
+            child: Text(
               statusMessage,
               style: theme.textTheme.bodySmall?.copyWith(
                 color: statusTitle == null ? null : feedbackColor,
               ),
             ),
-          ],
+          ),
         ],
         const SizedBox(height: AppDesignTokens.space16),
         SettingsWorkbenchPreferences(store: settingsStore),
@@ -515,6 +532,7 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
   }
 
   Widget _buildConnectionActions({
+    required bool showSave,
     required Color feedbackColor,
     required bool canSaveConfigurationUi,
     required int parsedConnectTimeout,
@@ -529,38 +547,39 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
       runSpacing: AppDesignTokens.space8,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        AppLoadingButton(
-          key: SettingsShellPage.saveButtonKey,
-          onPressed: canSaveConfigurationUi
-              ? () async {
-                  final currentTimeout = AppLlmTimeoutConfig(
-                    connectTimeoutMs: parsedConnectTimeout,
-                    sendTimeoutMs: parsedSendTimeout,
-                    receiveTimeoutMs: parsedReceiveTimeout,
-                  );
-                  final currentMaxConcurrentRequests =
-                      int.tryParse(
-                        _maxConcurrentRequestsController.text.trim(),
-                      ) ??
-                      0;
-                  await ref
-                      .read(appSettingsStoreProvider)
-                      .saveWithFeedback(
-                        providerName: _providerController.text.trim(),
-                        baseUrl: _baseUrlController.text.trim(),
-                        model: _modelController.text.trim(),
-                        apiKey: _apiKeyController.text.trim(),
-                        timeout: currentTimeout,
-                        maxConcurrentRequests: currentMaxConcurrentRequests,
-                      );
-                  if (!mounted) return;
-                  _synchronizeControllers(
-                    ref.read(appSettingsStoreProvider).snapshot,
-                  );
-                }
-              : null,
-          child: const Text('保存配置'),
-        ),
+        if (showSave)
+          AppLoadingButton(
+            key: SettingsShellPage.saveButtonKey,
+            onPressed: canSaveConfigurationUi
+                ? () async {
+                    final currentTimeout = AppLlmTimeoutConfig(
+                      connectTimeoutMs: parsedConnectTimeout,
+                      sendTimeoutMs: parsedSendTimeout,
+                      receiveTimeoutMs: parsedReceiveTimeout,
+                    );
+                    final currentMaxConcurrentRequests =
+                        int.tryParse(
+                          _maxConcurrentRequestsController.text.trim(),
+                        ) ??
+                        0;
+                    await ref
+                        .read(appSettingsStoreProvider)
+                        .saveWithFeedback(
+                          providerName: _providerController.text.trim(),
+                          baseUrl: _baseUrlController.text.trim(),
+                          model: _modelController.text.trim(),
+                          apiKey: _apiKeyController.text.trim(),
+                          timeout: currentTimeout,
+                          maxConcurrentRequests: currentMaxConcurrentRequests,
+                        );
+                    if (!mounted) return;
+                    _synchronizeControllers(
+                      ref.read(appSettingsStoreProvider).snapshot,
+                    );
+                  }
+                : null,
+            child: const Text('保存配置'),
+          ),
         if (ref.read(appSettingsStoreProvider).canRetrySecureStoreAccess)
           OutlinedButton(
             key: SettingsShellPage.retrySecureStoreButtonKey,
@@ -594,8 +613,24 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
     }
 
     if (issue == AppSettingsPersistenceIssue.fileReadFailed) {
+      final previous = settingsStore.snapshot;
       await settingsStore.retrySecureStoreAccess();
-      _synchronizeRecoveredApiKey(settingsStore.snapshot);
+      if (!mounted) return;
+      final recovered = settingsStore.snapshot;
+      _synchronizeRecoveredApiKey(recovered);
+      if (_agyPathController.text.trim() == previous.agyAcpExecutablePath &&
+          recovered.agyAcpExecutablePath != previous.agyAcpExecutablePath) {
+        _agyPathController.text = recovered.agyAcpExecutablePath;
+      }
+      if (_agyModelController.text.trim() == previous.agyAcpModel &&
+          recovered.agyAcpModel != previous.agyAcpModel) {
+        _agyModelController.text = recovered.agyAcpModel;
+      }
+      return;
+    }
+
+    if (settingsStore.snapshot.aiConnectionMode != AiConnectionMode.byok) {
+      await settingsStore.retrySecureStoreAccess();
       return;
     }
 
@@ -617,18 +652,25 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
   }
 
   bool _isFormDirty(AppSettingsSnapshot settings) {
-    return _providerController.text.trim() != settings.providerName ||
-        _baseUrlController.text.trim() != settings.baseUrl ||
-        _modelController.text.trim() != settings.model ||
-        _apiKeyController.text.trim() != settings.apiKey ||
-        _connectTimeoutController.text.trim() !=
-            settings.timeout.connectTimeoutMs.toString() ||
-        _sendTimeoutController.text.trim() !=
-            settings.timeout.sendTimeoutMs.toString() ||
-        _receiveTimeoutController.text.trim() !=
-            settings.timeout.receiveTimeoutMs.toString() ||
-        _maxConcurrentRequestsController.text.trim() !=
-            settings.maxConcurrentRequests.toString();
+    return switch (settings.aiConnectionMode) {
+      AiConnectionMode.n0velAccountFree => false,
+      AiConnectionMode.agyAcp =>
+        _agyPathController.text.trim() != settings.agyAcpExecutablePath ||
+            _agyModelController.text.trim() != settings.agyAcpModel,
+      AiConnectionMode.byok =>
+        _providerController.text.trim() != settings.providerName ||
+            _baseUrlController.text.trim() != settings.baseUrl ||
+            _modelController.text.trim() != settings.model ||
+            _apiKeyController.text.trim() != settings.apiKey ||
+            _connectTimeoutController.text.trim() !=
+                settings.timeout.connectTimeoutMs.toString() ||
+            _sendTimeoutController.text.trim() !=
+                settings.timeout.sendTimeoutMs.toString() ||
+            _receiveTimeoutController.text.trim() !=
+                settings.timeout.receiveTimeoutMs.toString() ||
+            _maxConcurrentRequestsController.text.trim() !=
+                settings.maxConcurrentRequests.toString(),
+    };
   }
 
   void _synchronizeControllers(AppSettingsSnapshot settings) {

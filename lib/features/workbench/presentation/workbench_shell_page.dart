@@ -32,6 +32,7 @@ import '../../story_generation/domain/literary_quality_models.dart';
 import '../../story_generation/domain/memory_models.dart';
 import '../../story_generation/domain/story_pipeline_interfaces.dart';
 import '../../../app/state/story_arc_store.dart';
+import '../data/chapter_quality_engine.dart';
 import '../data/quick_mark_store.dart';
 import '../domain/chapter_quality_report_models.dart';
 import '../domain/dialogue_parser.dart';
@@ -175,15 +176,42 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
   bool _syncingDraft = false;
   bool _savingManualSnapshot = false;
   late final bool _revisionToolsAvailable;
+  late final QuickMarkStore _quickMarkStore;
+  late final ChapterQualityEngine _chapterQualityEngine;
   bool _revisionAiBusy = false;
   bool _decorationsScheduled = false;
+  static const _draftReviewDelay = Duration(milliseconds: 300);
   StreamSubscription<DraftUpdatedEvent>? _draftUpdateSubscription;
+  Timer? _draftReviewTimer;
+  Timer? _ratingDraftTimer;
+  DraftUpdatedEvent? _pendingRatingDraft;
+  String? _pendingQuickMarkRestoreScope;
+  int _dialogueOverridesRevision = 0;
+  ({
+    String text,
+    List<String> names,
+    int overridesRevision,
+    List<DialogueSegment> segments,
+    List<DialogueDiagnostic> diagnostics,
+  })?
+  _dialogueCache;
+  ({
+    (String, LocalProofreadReport?, ChapterQualityReportRecord?) key,
+    List<({String id, TextRange range, bool isError})> ranges,
+  })?
+  _findingCache;
+  ({
+    (String, String, PointInTimeStoryContext) key,
+    List<ForeshadowingTriggerHint> hints,
+  })?
+  _foreshadowingCache;
   Set<String> _selectedAnnotationIds = {};
   LocalProofreadReport? _localProofreadReport;
   int _showReviewRequest = 0;
   int? _activeDialogueIndex;
   PointInTimeStoryContext? _storyContext;
   String? _focusedStoryEntityId;
+  int _storyFocusRequest = 0;
   final _dismissedForeshadowingScopes = <String>{};
   ContextEntityHoverMatch? _hoverMatch;
   Timer? _hoverExitTimer;
@@ -202,21 +230,34 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
   void initState() {
     super.initState();
     _draftStore = ref.read(appDraftStoreProvider);
+    _editorScrollController.addListener(_dismissEntityHover);
     _revisionToolsAvailable = ref
         .read(serviceRegistryProvider)
         .isRegistered<QuickMarkStore>();
+    _lastDraftText = _draftStore.snapshot.text;
+    _activeDraftScopeId = _draftStore.activeProjectId;
+    _draftController = WorkbenchTextEditingController(text: _lastDraftText)
+      ..addListener(_onEditorChanged);
     if (_revisionToolsAvailable) {
-      ref.read(quickMarkStoreProvider);
+      _quickMarkStore = ref.read(quickMarkStoreProvider);
       ref.read(dialogueSpeakerStoreProvider);
-      final rating = ref.read(chapterQualityEngineProvider);
+      _chapterQualityEngine = ref.read(chapterQualityEngineProvider);
       _draftUpdateSubscription = ref
           .read(appEventBusProvider)
           .listen<DraftUpdatedEvent>((event) {
             if (event.previousText != event.currentText) {
-              rating.onDraftContentChanged(
-                event.sceneScopeId,
-                event.currentText,
-              );
+              if (event.sceneScopeId == _activeDraftScopeId &&
+                  event.currentText == _draftController.text) {
+                _pendingRatingDraft = event;
+                _ratingDraftTimer?.cancel();
+                _ratingDraftTimer = Timer(_draftReviewDelay, _flushRatingDraft);
+              } else {
+                _flushRatingDraft();
+                _chapterQualityEngine.onDraftContentChanged(
+                  event.sceneScopeId,
+                  event.currentText,
+                );
+              }
             }
           });
     }
@@ -230,10 +271,6 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
       authorFeedbackStore: ref.read(authorFeedbackStoreProvider),
       eventLog: ref.read(appEventLogProvider),
     )..addListener(_onOrchestratorChanged);
-    _lastDraftText = _draftStore.snapshot.text;
-    _activeDraftScopeId = _draftStore.activeProjectId;
-    _draftController = WorkbenchTextEditingController(text: _lastDraftText)
-      ..addListener(_onEditorChanged);
     _draftStore.addListener(_syncDraftFromStore);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && ModalRoute.of(context)?.isCurrent == true) {
@@ -270,7 +307,7 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
     _lastDraftText = _draftController.text;
     _orb.clearSelections();
     _draftStore.updateText(_lastDraftText);
-    if (_revisionToolsAvailable) _refreshReviewForDraft();
+    if (_revisionToolsAvailable) _refreshReviewForDraft(defer: true);
   }
 
   void _syncDraftFromStore() {
@@ -282,7 +319,14 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
     _syncingDraft = true;
     try {
       if (changedScene) {
+        if (_revisionToolsAvailable) {
+          _flushDraftReview(refreshHints: false);
+          _pendingQuickMarkRestoreScope = scopeId;
+        }
         _activeDraftScopeId = scopeId;
+        _dialogueCache = null;
+        _findingCache = null;
+        _foreshadowingCache = null;
         _selectedAnnotationIds = {};
         _localProofreadReport = null;
         _focusedStoryEntityId = null;
@@ -322,6 +366,7 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
 
   @override
   void dispose() {
+    if (_revisionToolsAvailable) _flushDraftReview(refreshHints: false);
     _hoverExitTimer?.cancel();
     unawaited(_draftUpdateSubscription?.cancel());
     _draftStore.removeListener(_syncDraftFromStore);
@@ -330,7 +375,9 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
     _aiPromptController.dispose();
     _draftFocusNode.dispose();
     _findFocusNode.dispose();
-    _editorScrollController.dispose();
+    _editorScrollController
+      ..removeListener(_dismissEntityHover)
+      ..dispose();
     _draftController.dispose();
     _undoController.dispose();
     super.dispose();

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -25,16 +27,15 @@ void main() {
       expect(palette, isNotNull);
       expect(palette!.primary, appPrimaryColor);
       expect(palette.canvas, appCanvasColor);
-      expect(palette.success, appSuccessColor);
       expect(palette.danger, appDangerColor);
-      expect(palette.info, appInfoColor);
+      expect(palette.info, theme.colorScheme.secondary);
     });
 
     test('dark theme has DesktopPalette extension', () {
       final theme = AppTheme.dark();
       final palette = theme.extension<DesktopPalette>();
       expect(palette, isNotNull);
-      expect(palette!.primary, const Color(0xFF8DAA95));
+      expect(palette!.primary, theme.colorScheme.primary);
       expect(palette.canvas, const Color(0xFF1B1F1C));
     });
 
@@ -77,6 +78,56 @@ void main() {
       expect(input.filled, isTrue);
       expect(input.fillColor, palette.elevated);
     });
+
+    for (final (name, buildTheme) in [
+      ('light', AppTheme.light),
+      ('dark', AppTheme.dark),
+    ]) {
+      test('$name theme meets WCAG AA for normal text', () {
+        final theme = buildTheme();
+        final palette = theme.extension<DesktopPalette>()!;
+        final textColors = {
+          'foregroundPrimary': palette.foregroundPrimary,
+          'foregroundMuted': palette.foregroundMuted,
+          'secondaryText': palette.secondaryText,
+          'tertiaryText': palette.tertiaryText,
+          'danger': palette.danger,
+          'success': palette.success,
+          'info': palette.info,
+          'primary': palette.primary,
+          'accentPrimary': palette.accentPrimary,
+          'navActive': palette.navActive,
+          'navInactive': palette.navInactive,
+          'bodySmall': theme.textTheme.bodySmall!.color!,
+          'labelMedium': theme.textTheme.labelMedium!.color!,
+          'labelSmall': theme.textTheme.labelSmall!.color!,
+        };
+
+        for (final (name, background) in [
+          ('surface', palette.surface),
+          ('subtle', palette.subtle),
+        ]) {
+          for (final MapEntry(key: token, value: color) in textColors.entries) {
+            _expectAaContrast(color, background, '$token on $name');
+          }
+
+          final darkPanel = Color.alphaBlend(palette.darkPanel, background);
+          _expectAaContrast(palette.darkPanelForeground, darkPanel, 'AI text');
+          _expectAaContrast(palette.darkPanelMuted, darkPanel, 'AI caption');
+          _expectAaContrast(palette.darkPanelDanger, darkPanel, 'AI error');
+        }
+
+        final scheme = theme.colorScheme;
+        _expectAaContrast(scheme.onPrimary, scheme.primary, 'primary label');
+        _expectAaContrast(scheme.onSecondary, scheme.secondary, 'info label');
+        _expectAaContrast(scheme.onError, scheme.error, 'error label');
+        _expectAaContrast(
+          Color.alphaBlend(palette.darkPanel, palette.darkPanelControlFill),
+          palette.darkPanelControlFill,
+          'AI control label',
+        );
+      });
+    }
   });
 
   group('DesktopPalette lerp', () {
@@ -198,4 +249,23 @@ void main() {
       expect(captured.primary, appPrimaryColor);
     });
   });
+}
+
+void _expectAaContrast(Color text, Color background, String pair) {
+  double luminance(Color color) {
+    double linear(double channel) => channel <= 0.04045
+        ? channel / 12.92
+        : math.pow((channel + 0.055) / 1.055, 2.4).toDouble();
+
+    return 0.2126 * linear(color.r) +
+        0.7152 * linear(color.g) +
+        0.0722 * linear(color.b);
+  }
+
+  final textLuminance = luminance(text);
+  final backgroundLuminance = luminance(background);
+  final contrast =
+      (math.max(textLuminance, backgroundLuminance) + 0.05) /
+      (math.min(textLuminance, backgroundLuminance) + 0.05);
+  expect(contrast, greaterThanOrEqualTo(4.5), reason: pair);
 }

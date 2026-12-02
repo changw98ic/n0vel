@@ -77,17 +77,10 @@ class ToolWindowPanel extends StatelessWidget {
               children: [
                 Text('模型服务', style: theme.textTheme.titleSmall),
                 const SizedBox(height: AppDesignTokens.space8),
-                Text(switch (settings.aiConnectionMode) {
-                  AiConnectionMode.byok when canGenerateAi =>
-                    'BYOK · ${settings.providerName} · ${settings.model}',
-                  AiConnectionMode.byok => 'BYOK · 尚未连接可用模型',
-                  AiConnectionMode.agyAcp when canGenerateAi =>
-                    'AGY ACP · ${settings.agyAcpModel.isEmpty ? '自动选择模型' : settings.agyAcpModel}',
-                  AiConnectionMode.agyAcp => 'AGY ACP · 连接不可用',
-                  AiConnectionMode.n0velAccountFree when canGenerateAi =>
-                    'n0vel 免费账号 · 可用',
-                  AiConnectionMode.n0velAccountFree => 'n0vel 免费账号 · 登录或检查额度',
-                }, style: theme.textTheme.bodySmall),
+                Text(
+                  _activeConnectionSummary(settings),
+                  style: theme.textTheme.bodySmall,
+                ),
                 if (settingsFeedback.message != null &&
                     settingsFeedback.message!.trim().isNotEmpty) ...[
                   const SizedBox(height: AppDesignTokens.space8),
@@ -132,4 +125,17 @@ class ToolWindowPanel extends StatelessWidget {
 
     return _buildAiPanel(this, context);
   }
+}
+
+String _activeConnectionSummary(AppSettingsSnapshot settings) {
+  final agyModel = settings.agyAcpModel.trim();
+  return switch (settings.aiConnectionMode) {
+    AiConnectionMode.byok =>
+      settings.model.isEmpty
+          ? '尚未配置模型'
+          : '${settings.providerName} · ${settings.model}',
+    AiConnectionMode.agyAcp =>
+      'AGY ACP · ${agyModel.isEmpty ? '默认模型' : agyModel}',
+    AiConnectionMode.n0velAccountFree => 'n0vel 免费账号',
+  };
 }

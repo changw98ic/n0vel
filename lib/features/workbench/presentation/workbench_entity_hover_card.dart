@@ -34,6 +34,7 @@ class WorkbenchEntityHoverCard extends StatelessWidget {
     return ConstrainedBox(
       constraints: const BoxConstraints(
         maxWidth: DesktopLayoutTokens.projectDetailWidth,
+        maxHeight: 360,
       ),
       child: Material(
         color: palette.elevated,
