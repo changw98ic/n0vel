@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import '../llm/app_llm_client.dart';
+import '../llm/app_llm_connection_router.dart';
 import '../llm/app_llm_call_site_inventory.dart';
 import '../llm/app_llm_canonical_hash.dart';
 import '../llm/app_llm_prompt_release.dart';
@@ -38,6 +39,11 @@ class AiRequestService {
   final _AppLlmDispatchAdmissionGate _dispatchAdmissionGate =
       _AppLlmDispatchAdmissionGate();
   Future<void>? _physicalDispatchShutdown;
+
+  AppLlmClient get _byokClient => switch (_llmClient) {
+    AppLlmConnectionRouter(:final byokClient) => byokClient,
+    final client => client,
+  };
 
   bool get supportsSinglePhysicalDispatch =>
       appLlmPlatformSupportsFormalDispatch();
@@ -339,7 +345,7 @@ class AiRequestService {
 
       final chain = LlmFailoverChain(
         endpoints: allEndpoints,
-        delegate: _llmClient,
+        delegate: _byokClient,
         strategy: FailoverStrategy.configOrder,
         gatewayProvider: _gatewayForEndpoint,
         physicalDispatchRunner:
@@ -435,7 +441,7 @@ class AiRequestService {
     );
     try {
       // llm-call-site: boundary.settings.connection-probe
-      return await _llmClient.chat(
+      return await _byokClient.chat(
         AppLlmChatRequest(
           baseUrl: baseUrl.trim(),
           apiKey: apiKey.trim(),
@@ -637,7 +643,18 @@ class AiRequestService {
       key,
       () =>
           _failoverGatewayProvider?.call(endpoint) ??
-          AppLlmClientGateway(delegate: _llmClient),
+          AppLlmClientGateway(delegate: _byokClient),
+    );
+  }
+
+  Future<void> quiesceFailoverGateways() async {
+    final gateways = _failoverGateways.values.toSet();
+    _failoverGateways.clear();
+    await Future.wait<void>(
+      gateways.map((gateway) {
+        gateway.dispose();
+        return gateway.quiesceReconnect();
+      }),
     );
   }
 

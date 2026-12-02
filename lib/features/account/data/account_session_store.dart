@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:io' show FileSystemException;
 
 import '../../../app/state/app_store_listenable.dart';
+import '../../../app/state/settings_json_cipher.dart';
 import '../domain/account_models.dart';
 import 'account_auth_service.dart';
 import 'account_token_storage.dart';
@@ -39,7 +41,7 @@ class AccountSessionStore extends AppStoreListenable {
   late final Future<void> ready;
   late AccountSessionSnapshot _snapshot;
   AccountAuthTokens? _tokens;
-  Future<String?>? _refreshInFlight;
+  ({int revision, Future<String?> result})? _refreshInFlight;
   Future<void>? _pendingMutation;
   int _sessionRevision = 0;
 
@@ -53,24 +55,83 @@ class AccountSessionStore extends AppStoreListenable {
   int get sessionRevision => _sessionRevision;
 
   Future<void> _restore({required bool useStoredGateway}) async {
-    final data = await _storage.load();
-    if (data == null) return;
-    final restored = AccountSessionSnapshot.fromJson(
-      data['session'] as Map<String, Object?>,
-    );
-    final gateway = normalizeAccountGatewayBaseUrl(restored.gatewayBaseUrl);
-    if (gateway != snapshot.gatewayBaseUrl) {
-      if (!useStoredGateway) {
+    final restoreRevision = _sessionRevision;
+    final AccountSessionSnapshot restored;
+    final AccountAuthTokens tokens;
+    final String gateway;
+    try {
+      final data = await _storage.load();
+      if (data == null || restoreRevision != _sessionRevision) return;
+      restored = AccountSessionSnapshot.fromJson(
+        data['session'] as Map<String, Object?>,
+      );
+      gateway =
+          tryNormalizeAccountGatewayBaseUrl(
+            restored.gatewayBaseUrl,
+            allowHttpLoopback: true,
+          ) ??
+          (throw const FormatException('账号网关地址无效。'));
+      if (gateway != snapshot.gatewayBaseUrl && !useStoredGateway) {
         await _storage.clear();
         return;
       }
-      _auth = _auth.forGateway(gateway);
+      tokens = AccountAuthTokens.fromJson(
+        data['tokens'] as Map<String, Object?>,
+      );
+    } catch (error) {
+      if (error is! SettingsJsonCipherException &&
+          error is! FormatException &&
+          error is! FileSystemException &&
+          error is! TypeError) {
+        rethrow;
+      }
+      _signOut(lastError: '无法读取已保存的账号凭证，请重新登录。');
+      try {
+        await _storage.clear();
+      } catch (_) {}
+      return;
     }
-    _tokens = AccountAuthTokens.fromJson(
-      data['tokens'] as Map<String, Object?>,
+
+    _tokens = tokens;
+    if (gateway != _auth.gatewayBaseUrl) _auth = _auth.forGateway(gateway);
+    final revision = ++_sessionRevision;
+    _publish(
+      AccountSessionSnapshot(
+        status: restored.status,
+        gatewayBaseUrl: gateway,
+        user: restored.user,
+        quota: restored.quota,
+        quotaResetsAtIso: restored.quotaResetsAtIso,
+        lastError: restored.lastError,
+      ),
     );
-    _sessionRevision++;
-    _publish(restored);
+    if (revision != _sessionRevision) return;
+    final resetsAt = DateTime.tryParse(snapshot.quotaResetsAtIso ?? '');
+    if (snapshot.status == AccountAuthStatus.signedIn ||
+        (snapshot.status == AccountAuthStatus.quotaExhausted &&
+            (resetsAt == null || !resetsAt.isAfter(DateTime.now())))) {
+      unawaited(
+        refreshQuota().then<void>(
+          (_) {},
+          onError: (Object error) {
+            if (revision != _sessionRevision) return;
+            final current = snapshot;
+            _publish(
+              AccountSessionSnapshot(
+                status: current.status,
+                gatewayBaseUrl: current.gatewayBaseUrl,
+                user: current.user,
+                quota: current.quota,
+                quotaResetsAtIso: current.quotaResetsAtIso,
+                lastError: error is AccountAuthException
+                    ? error.message
+                    : '无法更新免费 AI 额度（${error.runtimeType}）。',
+              ),
+            );
+          },
+        ),
+      );
+    }
   }
 
   Future<void> setGatewayBaseUrl(String url) => _mutate(() async {
@@ -175,28 +236,41 @@ class AccountSessionStore extends AppStoreListenable {
       return tokens.accessToken;
     }
 
-    final refresh = _refreshInFlight ??= _mutate(() async {
+    final inFlight = _refreshInFlight;
+    if (inFlight != null && inFlight.revision == revision) {
+      return inFlight.result;
+    }
+    final refresh = _mutate(() async {
+      final current = _tokens;
+      if (current == null || revision != _sessionRevision) return null;
+      if (rejectedAccessToken != null &&
+          current.accessToken != rejectedAccessToken) {
+        return current.accessToken;
+      }
+      final AccountAuthTokens refreshed;
+      try {
+        refreshed = await _auth.refresh(refreshToken: current.refreshToken);
+      } on AccountAuthException catch (error) {
+        if ((error.statusCode == 401 || error.statusCode == 403) &&
+            revision == _sessionRevision) {
+          try {
+            await _storage.clear();
+          } finally {
+            _signOut(lastError: error.message);
+          }
+        }
+        rethrow;
+      }
       if (revision != _sessionRevision) return null;
-      final refreshed = await _auth.refresh(refreshToken: tokens.refreshToken);
       _tokens = refreshed;
       await _persist(snapshot, refreshed);
       return refreshed.accessToken;
     });
+    _refreshInFlight = (revision: revision, result: refresh);
     try {
       return await refresh;
-    } on AccountAuthException catch (error) {
-      if (error.statusCode == 401 || rejectedAccessToken != null) {
-        await _mutate(() async {
-          if (revision != _sessionRevision || !identical(tokens, _tokens)) {
-            return;
-          }
-          await _storage.clear();
-          _signOut(lastError: error.message);
-        });
-      }
-      rethrow;
     } finally {
-      if (identical(_refreshInFlight, refresh)) _refreshInFlight = null;
+      if (identical(_refreshInFlight?.result, refresh)) _refreshInFlight = null;
     }
   }
 
@@ -205,15 +279,27 @@ class AccountSessionStore extends AppStoreListenable {
     final revision = sessionRevision;
     final auth = _auth;
     final token = await ensureValidAccessToken();
-    if (token == null || revision != sessionRevision) {
-      throw const AccountAuthException(
-        code: 'unauthorized',
-        message: '请先登录 n0vel 账号。',
-        statusCode: 401,
-      );
-    }
+    const signInRequired = AccountAuthException(
+      code: 'unauthorized',
+      message: '请先登录 n0vel 账号。',
+      statusCode: 401,
+    );
+    if (token == null || revision != sessionRevision) throw signInRequired;
 
-    final quota = await auth.fetchQuota(accessToken: token);
+    FreeQuotaSnapshot quota;
+    try {
+      quota = await auth.fetchQuota(accessToken: token);
+    } on AccountAuthException catch (error) {
+      if (error.statusCode != 401) rethrow;
+      final refreshed = await refreshAccessToken(
+        rejectedAccessToken: token,
+        sessionRevision: revision,
+      );
+      if (refreshed == null || revision != sessionRevision) {
+        throw signInRequired;
+      }
+      quota = await auth.fetchQuota(accessToken: refreshed);
+    }
     await _mutate(() async {
       if (revision != sessionRevision) return;
       final updated = AccountSessionSnapshot(
@@ -223,6 +309,7 @@ class AccountSessionStore extends AppStoreListenable {
         gatewayBaseUrl: snapshot.gatewayBaseUrl,
         user: snapshot.user,
         quota: quota,
+        quotaResetsAtIso: quota.isExhausted ? quota.resetsAtIso : null,
       );
       await _persist(updated, _tokens!);
       _publish(updated);
@@ -300,5 +387,12 @@ class AccountSessionStore extends AppStoreListenable {
   void _publish(AccountSessionSnapshot value) {
     _snapshot = value;
     notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _sessionRevision++;
+    _auth.dispose();
+    super.dispose();
   }
 }

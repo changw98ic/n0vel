@@ -14,6 +14,15 @@ import '../domain/story_context_models.dart';
 class StoryContextIndexService {
   const StoryContextIndexService();
 
+  static const _namedEntityKinds = {
+    ContextEntityKind.character,
+    ContextEntityKind.prop,
+    ContextEntityKind.location,
+    ContextEntityKind.worldRule,
+  };
+  static final _labelWhitespace = RegExp(r'\s+');
+  static final _terminalPunctuation = RegExp(r'\p{P}+$', unicode: true);
+
   PointInTimeStoryContext buildPointInTimeContext({
     required List<SceneRecord> orderedScenes,
     required String targetSceneId,
@@ -24,7 +33,7 @@ class StoryContextIndexService {
     required List<CharacterMemoryDelta> committedMemoriesUpToScene,
     required List<Foreshadowing> foreshadowings,
     required List<ChapterSummary> priorSummaries,
-    Map<CharacterMemoryDelta, String> memorySourceSceneIds = const {},
+    Map<String, String> memorySourceSceneIds = const {},
     Map<String, int> sceneConfirmedAtMs = const {},
     Set<String> authorForeshadowingIds = const {},
   }) {
@@ -40,10 +49,20 @@ class StoryContextIndexService {
         '${scene.chapterLabel}/${scene.id}': index,
       for (final (index, scene) in orderedScenes.indexed) scene.id: index,
     };
+    int? sceneIndexFor(String? sourceSceneId) {
+      if (sourceSceneId == null) return null;
+      return sceneIndices[sourceSceneId] ??
+          sceneIndices[sourceSceneId.substring(
+            sourceSceneId.lastIndexOf('/') + 1,
+          )];
+    }
+
     final chapterEndIndices = <String, int>{};
     for (final (index, scene) in orderedScenes.indexed) {
-      chapterEndIndices[scene.chapterLabel] = index;
-      chapterEndIndices[scene.chapterOnlyLabel] = index;
+      final label = _normalizeChapterLabel(scene.chapterLabel);
+      if (label.isEmpty) continue;
+      chapterEndIndices[label] = index;
+      chapterEndIndices[_normalizeChapterLabel(scene.chapterOnlyLabel)] = index;
     }
 
     String sceneLabel(int index) {
@@ -70,7 +89,7 @@ class StoryContextIndexService {
     final latestProps =
         <String, ({NarrativeContinuityLedgerEntry entry, int sceneIndex})>{};
     for (final entry in committedPropsUpToScene) {
-      final index = sceneIndices[entry.sourceSceneId];
+      final index = sceneIndexFor(entry.sourceSceneId);
       if (index == null || index > targetIndex) continue;
       final previous = latestProps[entry.entityId];
       if (previous == null || previous.sceneIndex <= index) {
@@ -81,7 +100,7 @@ class StoryContextIndexService {
     final memoriesByCharacter =
         <String, List<({CharacterMemoryDelta delta, int sceneIndex})>>{};
     for (final delta in committedMemoriesUpToScene) {
-      final index = sceneIndices[memorySourceSceneIds[delta]];
+      final index = sceneIndexFor(memorySourceSceneIds[delta.deltaId]);
       if (!delta.accepted || index == null || index > targetIndex) continue;
       (memoriesByCharacter[delta.characterId] ??= []).add((
         delta: delta,
@@ -94,9 +113,9 @@ class StoryContextIndexService {
     final overdue = <ContextEntityCard>[];
     final foreshadowingCards = <ContextEntityCard>[];
     for (final item in foreshadowings) {
-      final plantedIndex = sceneIndices[item.plantedInScene];
+      final plantedIndex = sceneIndexFor(item.plantedInScene);
       if (plantedIndex == null || plantedIndex > targetIndex) continue;
-      final resolvedIndex = sceneIndices[item.resolvedInScene];
+      final resolvedIndex = sceneIndexFor(item.resolvedInScene);
       final isResolved = resolvedIndex != null && resolvedIndex <= targetIndex;
       final isOverdue =
           !isResolved && (targetIndex - plantedIndex >= 5 || item.urgency >= 2);
@@ -268,7 +287,8 @@ class StoryContextIndexService {
 
     final summaries = <ContextEntityCard>[];
     for (final summary in priorSummaries) {
-      final index = chapterEndIndices[summary.chapterId];
+      final index =
+          chapterEndIndices[_normalizeChapterLabel(summary.chapterId)];
       if (index == null || index >= targetIndex) continue;
       summaries.add(
         ContextEntityCard(
@@ -322,19 +342,23 @@ class StoryContextIndexService {
     if (offset < 0 || offset >= text.length) return null;
     ContextEntityHoverMatch? best;
     for (final card in context.entities) {
+      if (!_namedEntityKinds.contains(card.kind)) continue;
       for (final name in [card.title, ...card.aliases]) {
         if (name.length <= (best?.matchedText.length ?? 0)) continue;
-        final start = (offset - name.length + 1).clamp(0, offset);
-        final end = (offset + name.length).clamp(offset + 1, text.length);
-        final hit = text
-            .substring(start, end)
-            .lastIndexOf(name, offset - start);
-        if (hit == -1) continue;
+        final firstStart = (offset - name.length + 1).clamp(0, offset);
+        final Pattern pattern = _latin.hasMatch(name)
+            ? _latinNamePattern(name)
+            : name;
+        var hit = offset;
+        while (hit >= firstStart && !text.startsWith(pattern, hit)) {
+          hit--;
+        }
+        if (hit < firstStart) continue;
         best = ContextEntityHoverMatch(
           card: card,
-          startOffset: start + hit,
-          endOffset: start + hit + name.length,
-          matchedText: name,
+          startOffset: hit,
+          endOffset: hit + name.length,
+          matchedText: text.substring(hit, hit + name.length),
         );
       }
     }
@@ -346,6 +370,12 @@ class StoryContextIndexService {
     required PointInTimeStoryContext context,
   }) {
     final currentKeywords = _keywords(currentText);
+    final mentionedNames = {
+      for (final entity in context.entities)
+        if (_namedEntityKinds.contains(entity.kind))
+          for (final name in [entity.title, ...entity.aliases])
+            if (name.length >= 2 && _mentionsName(currentText, name)) name,
+    };
     final overdueIds = {
       for (final card in context.overdueForeshadowing) card.id,
     };
@@ -353,10 +383,24 @@ class StoryContextIndexService {
     for (final card in context.unresolvedForeshadowing) {
       final plantedIndex = card.provenance.sourceSceneIndex;
       if (plantedIndex == null || plantedIndex >= context.sceneIndex) continue;
-      final matchedKeywords = _keywords(
-        '${card.title} ${card.summary}',
-      ).where(currentKeywords.contains).toList();
-      if (matchedKeywords.isEmpty) continue;
+      final clue = '${card.title} ${card.summary}';
+      final clueKeywords = _keywords(clue);
+      final matchedKeywords = clueKeywords
+          .where(currentKeywords.contains)
+          .toList();
+      if (matchedKeywords.length < 2 &&
+          !(clueKeywords.length == 1 &&
+              matchedKeywords.length == 1 &&
+              matchedKeywords.single.length >= 3 &&
+              _mentionsName(currentText, matchedKeywords.single))) {
+        final matchingName = mentionedNames
+            .where((name) => _mentionsName(clue, name))
+            .firstOrNull;
+        if (matchingName == null) continue;
+        if (!matchedKeywords.contains(matchingName.toLowerCase())) {
+          matchedKeywords.add(matchingName);
+        }
+      }
       hints.add(
         ForeshadowingTriggerHint(
           foreshadowingId: card.id,
@@ -397,11 +441,13 @@ class StoryContextIndexService {
   }
 
   static String? _worldRuleConflict(WorldNodeRecord node) {
-    final statements = [
-      node.detail,
-      node.ruleSummary,
-      node.summary,
-    ].where((statement) => statement.isNotEmpty).toList();
+    final statements = [node.detail, node.ruleSummary, node.summary]
+        .map(
+          (statement) =>
+              statement.trim().replaceFirst(_terminalPunctuation, ''),
+        )
+        .where((statement) => statement.isNotEmpty)
+        .toList();
     for (final (index, statement) in statements.indexed) {
       for (final other in statements.skip(index + 1)) {
         final issues = const CanonKeeper().checkConsistency(
@@ -426,21 +472,45 @@ class StoryContextIndexService {
   static bool _mentionsName(String text, String name) {
     if (name.isEmpty) return false;
     if (!_latin.hasMatch(name)) return text.contains(name);
-    return RegExp(
-      '(?<!\\p{Script=Latin})${RegExp.escape(name)}(?!\\p{Script=Latin})',
-      unicode: true,
-      caseSensitive: false,
-    ).hasMatch(text);
+    return _latinNamePattern(name).hasMatch(text);
   }
+
+  static RegExp _latinNamePattern(String name) => RegExp(
+    '(?<!\\p{Script=Latin})${RegExp.escape(name)}(?!\\p{Script=Latin})',
+    unicode: true,
+    caseSensitive: false,
+  );
+
+  static String _normalizeChapterLabel(String label) =>
+      label.replaceAll(_labelWhitespace, '');
 
   static final _latin = RegExp(r'\p{Script=Latin}', unicode: true);
   static final _keywordRuns = RegExp(
     r'[\u3400-\u4dbf\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]+|\p{Script=Latin}+',
     unicode: true,
   );
-  static final _cjkStopPhrases = RegExp(
-    r'一个|一把|一些|这个|那个|他们|她们|看到|看见|发现|找到|出现|说过|提到|后来|已经|还是|线索|伏笔|回收',
-  );
+  static const _cjkStopWords = {
+    '一个',
+    '一把',
+    '一些',
+    '这个',
+    '那个',
+    '他们',
+    '她们',
+    '看到',
+    '看见',
+    '发现',
+    '找到',
+    '出现',
+    '说过',
+    '提到',
+    '后来',
+    '已经',
+    '还是',
+    '线索',
+    '伏笔',
+    '回收',
+  };
   static const _latinStopWords = {
     'an',
     'the',
@@ -484,11 +554,13 @@ class StoryContextIndexService {
   };
 
   static Set<String> _keywords(String text) {
-    final keywordsText = text.replaceAll(_cjkStopPhrases, ' ');
     return {
-      for (final run in _keywordRuns.allMatches(keywordsText))
+      for (final run in _keywordRuns.allMatches(text))
         for (final word in tokenizeForOverlap(run.group(0)!))
-          if (word.length >= 2 && !_latinStopWords.contains(word)) word,
+          if (word.length >= 2 &&
+              !_latinStopWords.contains(word) &&
+              !_cjkStopWords.contains(word))
+            word,
     };
   }
 }

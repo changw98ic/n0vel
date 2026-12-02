@@ -33,6 +33,113 @@ const _request = AppLlmChatRequest(
 );
 
 void main() {
+  test('rejects a signed-in snapshot with no profile', () {
+    expect(
+      () => AccountSessionSnapshot.fromJson({
+        'status': 'signedIn',
+        'gatewayBaseUrl': defaultAccountGatewayBaseUrl,
+        'user': null,
+      }),
+      throwsFormatException,
+    );
+  });
+
+  test(
+    'clears a corrupted credential file and remains able to sign in',
+    () async {
+      final gateway = await _Gateway.start();
+      final directory = await Directory.systemTemp.createTemp(
+        'novel-corrupt-account-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final file = File.fromUri(
+        directory.uri.resolve('account_session.enc.json'),
+      );
+      await file.writeAsString('{"accessToken":"unexpected plaintext"}');
+      final store = gateway.createStore(
+        storage: FileAccountTokenStorage(file: file),
+      );
+
+      await store.ready;
+      expect(store.snapshot.status, AccountAuthStatus.signedOut);
+      expect(store.snapshot.lastError, contains('无法读取'));
+      expect(await file.exists(), isFalse);
+      await store.login(email: _user.email, codeOrPassword: _verificationCode);
+      expect(store.isSignedIn, isTrue);
+      expect(await file.exists(), isTrue);
+    },
+  );
+
+  test(
+    'keeps the session on 503 after a chat 401 with malformed bytes',
+    () async {
+      final gateway = await _Gateway.start();
+      final storage = InMemoryAccountTokenStorage();
+      final store = gateway.createStore(storage: storage);
+      await store.login(email: _user.email, codeOrPassword: _verificationCode);
+      final originalToken = store.currentAccessToken;
+      final saved = await storage.load();
+      gateway.rejectNextChat = true;
+      gateway.sendMalformedUnauthorizedBody = true;
+      gateway.rejectRefreshStatus = HttpStatus.serviceUnavailable;
+
+      final result = await gateway.createClient(store).chat(_request);
+      expect(result.failureKind, AppLlmFailureKind.server);
+      expect(result.statusCode, 503);
+      expect(gateway.refreshes, 1);
+      expect(gateway.chatAttempts, 1);
+      expect(store.snapshot.status, AccountAuthStatus.signedIn);
+      expect(store.currentAccessToken, originalToken);
+      expect(await storage.load(), saved);
+    },
+  );
+
+  test(
+    'restores expired quota and refreshes once if the quota GET returns 401',
+    () async {
+      final gateway = await _Gateway.start();
+      final storage = InMemoryAccountTokenStorage();
+      final first = gateway.createStore(storage: storage);
+      await first.login(email: _user.email, codeOrPassword: _verificationCode);
+      await first.markQuotaExhausted('2000-01-01T00:00:00Z');
+      gateway.rejectNextQuota = true;
+      final store = gateway.createStore(storage: storage);
+      final updated = Completer<void>();
+      store.addListener(() {
+        if (store.snapshot.quota != null) updated.complete();
+      });
+
+      await store.ready;
+      expect(store.snapshot.status, AccountAuthStatus.quotaExhausted);
+      await updated.future;
+      expect(store.snapshot.status, AccountAuthStatus.signedIn);
+      expect(store.snapshot.quota!.remainingRequests, 18);
+      expect(gateway.refreshes, 1);
+      expect(gateway.quotaRequests, 2);
+    },
+  );
+
+  test(
+    'times out when the managed SSE connection stops sending data',
+    () async {
+      final gateway = await _Gateway.start();
+      final store = gateway.createStore();
+      await store.login(email: _user.email, codeOrPassword: _verificationCode);
+      final secondChunk = gateway.allowSecondChunk = Completer<void>();
+      addTearDown(secondChunk.complete);
+      final request = AppLlmChatRequest(
+        baseUrl: _request.baseUrl,
+        apiKey: '',
+        model: _request.model,
+        messages: _request.messages,
+        timeout: const AppLlmTimeoutConfig.uniform(500),
+      );
+      final result = await gateway.createClient(store).chat(request);
+      expect(result.failureKind, AppLlmFailureKind.timeout);
+      expect(gateway.sentSecondChunk, isFalse);
+    },
+  );
+
   test(
     'registers, restores encrypted credentials, chats and revokes on logout',
     () async {
@@ -111,6 +218,9 @@ void main() {
       );
       expect(streamed.text, '你好， 作者！');
       expect(partials, ['你好，', ' 作者！']);
+      expect(streamed.providerResponseId, 'stream-completion-1');
+      expect(streamed.providerModel, 'novel-test');
+      expect(streamed.totalTokens, 7);
 
       await restored.logout();
       expect(gateway.logouts, 1);
@@ -165,7 +275,7 @@ void main() {
       );
 
       gateway.rejectNextChat = true;
-      gateway.rejectRefresh = true;
+      gateway.rejectRefreshStatus = HttpStatus.unauthorized;
       final client = gateway.createClient(store);
       final result = await client.chat(_request);
       expect(result.failureKind, AppLlmFailureKind.unauthorized);
@@ -298,6 +408,7 @@ void main() {
         status: AccountAuthStatus.quotaExhausted,
         gatewayBaseUrl: defaultAccountGatewayBaseUrl,
         user: _user,
+        quotaResetsAtIso: _reset,
         quota: FreeQuotaSnapshot(
           plan: 'free',
           dailyLimit: 20,
@@ -428,7 +539,10 @@ class _Gateway {
   var refreshes = 0;
   var logouts = 0;
   var rejectNextChat = false;
-  var rejectRefresh = false;
+  var sendMalformedUnauthorizedBody = false;
+  int? rejectRefreshStatus;
+  var rejectNextQuota = false;
+  var quotaRequests = 0;
   var sentSecondChunk = false;
   int? quotaStatus;
   Completer<void>? allowSecondChunk;
@@ -498,8 +612,9 @@ class _Gateway {
         await _json(response, {'user': _user.toJson(), ..._issueTokens()});
       case ('POST', '/v1/auth/refresh'):
         refreshes++;
-        if (rejectRefresh ||
-            refreshToken == null ||
+        if (rejectRefreshStatus case final status?) {
+          await _json(response, {'errorCode': 'refresh_failed'}, status);
+        } else if (refreshToken == null ||
             body!['refreshToken'] != refreshToken) {
           await _json(response, {'errorCode': 'token_revoked'}, 401);
         } else {
@@ -513,7 +628,13 @@ class _Gateway {
         response.statusCode = HttpStatus.noContent;
         await response.close();
       case ('GET', '/v1/account/quota'):
+        quotaRequests++;
         expect(authorized, isTrue);
+        if (rejectNextQuota) {
+          rejectNextQuota = false;
+          await _json(response, {'errorCode': 'token_expired'}, 401);
+          return;
+        }
         await _json(response, {
           'plan': 'free',
           'dailyLimit': 20,
@@ -526,7 +647,13 @@ class _Gateway {
         chatAttempts++;
         if (!authorized || rejectNextChat) {
           rejectNextChat = false;
-          await _json(response, {'errorCode': 'token_expired'}, 401);
+          if (sendMalformedUnauthorizedBody) {
+            response.statusCode = 401;
+            response.add([0xff]);
+            await response.close();
+          } else {
+            await _json(response, {'errorCode': 'token_expired'}, 401);
+          }
         } else if (quotaStatus case final status?) {
           await _json(response, {
             'errorCode': 'quota_exceeded',
@@ -592,6 +719,15 @@ class _Gateway {
 
   void _writeChunk(HttpResponse response, String text) {
     final chunk = {
+      'error': null,
+      'id': 'stream-completion-1',
+      'model': 'novel-test',
+      if (text == ' 作者！')
+        'usage': {
+          'prompt_tokens': 3,
+          'completion_tokens': 4,
+          'total_tokens': 7,
+        },
       'choices': [
         {
           'delta': {'content': text},

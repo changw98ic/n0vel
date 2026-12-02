@@ -4,8 +4,12 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:novel_writer/app/llm/acp/agy_acp_llm_client.dart' as platform;
 import 'package:novel_writer/app/llm/acp/agy_acp_llm_client_io.dart';
-import 'package:novel_writer/app/llm/acp/agy_acp_process_manager.dart';
+import 'package:novel_writer/app/llm/acp/agy_acp_probe_manager_io.dart';
+import 'package:novel_writer/app/llm/app_llm_connection_router.dart';
 import 'package:novel_writer/app/llm/app_llm_client_types.dart';
+import 'package:novel_writer/app/state/settings/settings_models.dart';
+
+import 'test_support/fake_app_llm_client.dart';
 
 void main() {
   late Directory fixture;
@@ -31,7 +35,7 @@ void main() {
     Future<Process> child,
     Future<Directory> cwd,
   })
-  launch(String mode) {
+  launch(String mode, {String? reconnectMode}) {
     final child = Completer<Process>();
     final cwd = Completer<Directory>();
     final manager = AgyAcpProcessManager(
@@ -49,11 +53,13 @@ void main() {
         expect(isolated.path, isNot(Directory.current.path));
         final process = await Process.start(executable, [
           script.path,
-          mode,
+          child.isCompleted ? reconnectMode ?? mode : mode,
           fixture.path,
         ], workingDirectory: isolated.path);
-        cwd.complete(isolated);
-        child.complete(process);
+        if (!child.isCompleted) {
+          cwd.complete(isolated);
+          child.complete(process);
+        }
         return process;
       },
     );
@@ -109,22 +115,61 @@ void main() {
     expect((await run.manager.probeConnection()).authenticated, isTrue);
   });
 
+  test('ignores blank output lines and rejects an empty end_turn', () async {
+    final run = launch('empty');
+    expect((await run.manager.probeConnection()).authenticated, isTrue);
+    final result = await run.client.chat(_request());
+    expect(result.failureKind, AppLlmFailureKind.invalidResponse);
+    expect(result.detail, contains('未返回正文'));
+  });
+
   test(
     'cancels on stream unsubscribe and reaps an unresponsive process',
     () async {
-      final run = launch('unresponsive');
+      final run = launch('unresponsive', reconnectMode: 'writing');
       final iterator = StreamIterator(run.client.chatStream(_request()));
       addTearDown(iterator.cancel);
       expect(await iterator.moveNext(), isTrue);
       expect(iterator.current, '等待');
+      final otherRequest = run.client.chat(_request());
       await iterator.cancel();
 
       expect(await _waitForFile(File('${fixture.path}/cancelled')), isNotEmpty);
       final child = await run.child;
       await child.exitCode.timeout(const Duration(seconds: 8));
+      expect((await otherRequest).text, '夜色降临。');
       await run.client.shutdownPhysicalDispatches();
       expect(await (await run.cwd).exists(), isFalse);
     },
+  );
+
+  test(
+    'router reconnects while an old path closes and after shutdown',
+    () async {
+      final run = launch('ignore-sigterm', reconnectMode: 'writing');
+      final router = AppLlmConnectionRouter(
+        byokClient: FakeAppLlmClient(),
+        agyAcpClient: run.client,
+        managedAccountClient: FakeAppLlmClient(),
+        connectionMode: () => AiConnectionMode.agyAcp,
+        agyAcpModel: () => 'test-model',
+        agyAcpExecutablePath: () => ' $dart ',
+      );
+      expect((await run.manager.probeConnection()).authenticated, isTrue);
+      var closed = false;
+      final closing = router
+          .shutdownAgyAcpPath(dart)
+          .then((_) => closed = true);
+      expect(await _waitForFile(File('${fixture.path}/sigterm')), 'received');
+      expect((await router.chat(_request())).text, '夜色降临。');
+      expect(closed, isFalse);
+      await closing;
+
+      await router.shutdownPhysicalDispatches();
+      expect((await router.chat(_request())).text, '夜色降临。');
+      await router.shutdownPhysicalDispatches();
+    },
+    skip: Platform.isWindows,
   );
 
   test('reports required login through the probe, chat and stream', () async {
@@ -279,6 +324,7 @@ Future<void> main(List<String> args) async {
         require(params['clientInfo']['version'] == '1.0.0', 'client version');
         require(params['clientCapabilities'].isEmpty, 'client capabilities');
         initialized = true;
+        if (mode == 'empty') stdout.writeln('   ');
         send({'id': id, 'result': {'protocolVersion': 1}});
       case 'session/new':
         require(initialized, 'initialize must precede new session');
@@ -319,7 +365,9 @@ Future<void> main(List<String> args) async {
         require(text.startsWith('你是小说写作助手。只输出纯文本。禁止调用任何工具'), 'writing instruction');
         require(text.contains('[system]\n保留叙述人称。\n\n[user]\n接着写。\n\n[assistant]\n灯熄了。'), 'compiled turns');
         active[session] = id;
-        if (mode == 'unresponsive') {
+        if (mode == 'empty') {
+          finish(session, {'stopReason': 'end_turn'});
+        } else if (mode == 'unresponsive') {
           update(session, {'delta': '等待'});
         } else if (mode != 'timeout') {
           update(session, {'content': {'type': 'text', 'text': '夜色'}});

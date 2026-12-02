@@ -139,8 +139,11 @@ final class ChapterQualityReportRecord {
 
 final class ChapterQualityComparison {
   ChapterQualityComparison({required this.previous, required this.current}) {
-    final previousResult = previous.layeredResult!;
-    final currentResult = current.layeredResult!;
+    final previousResult = previous.layeredResult;
+    final currentResult = current.layeredResult;
+    if (previousResult == null || currentResult == null) {
+      throw ArgumentError('Both reports must contain a quality result');
+    }
     overallDelta =
         currentResult.craft.craftOverall - previousResult.craft.craftOverall;
     dimensionDeltas = Map.unmodifiable({
@@ -149,12 +152,8 @@ final class ChapterQualityComparison {
             currentResult.craft.dimensions[dimension]! -
             previousResult.craft.dimensions[dimension]!,
     });
-    final before = previousResult.findings
-        .map((finding) => finding.findingId)
-        .toSet();
-    final after = currentResult.findings
-        .map((finding) => finding.findingId)
-        .toSet();
+    final before = previousResult.findings.map(_findingKey).toSet();
+    final after = currentResult.findings.map(_findingKey).toSet();
     resolvedFindingsCount = before.difference(after).length;
     newFindingsCount = after.difference(before).length;
   }
@@ -165,4 +164,22 @@ final class ChapterQualityComparison {
   late final Map<String, double> dimensionDeltas;
   late final int resolvedFindingsCount;
   late final int newFindingsCount;
+
+  static (QualityFindingClass, QualityAxis, String, String) _findingKey(
+    QualityFinding finding,
+  ) => (
+    finding.findingClass,
+    finding.axis,
+    finding.code,
+    _normalizeFindingKey(finding),
+  );
+
+  static String _normalizeFindingKey(QualityFinding finding) {
+    String normalize(String text) =>
+        text.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+    final excerpts = {
+      for (final span in finding.evidence) normalize(span.localExcerpt),
+    }.toList()..sort();
+    return [normalize(finding.claim), ...excerpts].join('\n');
+  }
 }

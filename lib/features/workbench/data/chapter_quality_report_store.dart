@@ -19,17 +19,19 @@ final class ChapterQualityReportStore extends AppProjectScopedStore {
   List<ChapterQualityReportRecord> get reports => _reports;
   ChapterQualityReportRecord? get latestReport => _reports.firstOrNull;
 
-  ChapterQualityReportRecord? get previousReadyReport => _reports
-      .skip(1)
-      .where((report) => report.layeredResult != null)
-      .firstOrNull;
+  Iterable<ChapterQualityReportRecord> get _scoredReports =>
+      _reports.where((report) => report.layeredResult != null);
+
+  ChapterQualityReportRecord? get latestReadyReport =>
+      _scoredReports.firstOrNull;
+  ChapterQualityReportRecord? get previousReadyReport =>
+      _scoredReports.skip(1).firstOrNull;
 
   ChapterQualityComparison? get comparison {
-    final current = latestReport;
-    final previous = previousReadyReport;
-    return current?.layeredResult == null || previous == null
+    final reports = _scoredReports.take(2).toList();
+    return reports.length < 2
         ? null
-        : ChapterQualityComparison(previous: previous, current: current!);
+        : ChapterQualityComparison(previous: reports[1], current: reports[0]);
   }
 
   ChapterQualityReportRecord? findByDedupKey(
@@ -45,6 +47,11 @@ final class ChapterQualityReportStore extends AppProjectScopedStore {
     final saved = _storage.save(report, requireExisting: requireExisting);
     if (saved && report.sceneScopeId == activeProjectId) _reload();
     return saved;
+  }
+
+  void removeReport(String sceneScopeId, String id) {
+    _storage.deleteById(sceneScopeId, id);
+    if (sceneScopeId == activeProjectId) _reload();
   }
 
   void markStaleIfContentChanged(
@@ -76,7 +83,7 @@ final class ChapterQualityReportStore extends AppProjectScopedStore {
   }
 
   @override
-  Future<void> onRestore() async => _reload();
+  Future<void> onRestore() async => _load();
 
   @override
   Future<void> clearDeletedProjectScope(String projectId) async {

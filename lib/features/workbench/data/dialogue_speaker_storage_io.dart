@@ -80,8 +80,8 @@ class SqliteDialogueSpeakerStorage implements DialogueSpeakerStorage {
   void clearProject(String projectId) => withAuthoringDb(
     _dbPath,
     (db) => db.execute(
-      'DELETE FROM workbench_dialogue_speakers WHERE instr(scene_scope_id, ?) = 1',
-      ['$projectId::'],
+      'DELETE FROM workbench_dialogue_speakers WHERE scene_scope_id >= ? AND scene_scope_id < ?',
+      ['$projectId::', '$projectId:;'],
     ),
   );
 }

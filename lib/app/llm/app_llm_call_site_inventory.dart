@@ -127,7 +127,7 @@ final class AppLlmCallSiteInventory {
   );
 
   static const String expectedContentHash =
-      'sha256:8eb9babf0ca56cb650a328c19b255b87f6668ae563c552ed35095c8113f59d86';
+      'sha256:e3842d017662a8a1e1fda433039c55caa06de87c659b5aa435eea831f91372b7';
 
   final List<AppLlmCallSiteInventoryEntry> entries;
 
@@ -338,6 +338,18 @@ AppLlmCallSiteInventoryEntry _productPrompt(
 
 const List<AppLlmCallSiteInventoryEntry>
 _boundaryEntries = <AppLlmCallSiteInventoryEntry>[
+  AppLlmCallSiteInventoryEntry(
+    id: 'boundary.connection-router.chat-dispatch',
+    sourcePath: 'lib/app/llm/app_llm_connection_router.dart',
+    disposition: AppLlmCallSiteDisposition.infrastructureBoundary,
+    reason: 'Routes an authorized chat request to the selected connection.',
+  ),
+  AppLlmCallSiteInventoryEntry(
+    id: 'boundary.connection-router.stream',
+    sourcePath: 'lib/app/llm/app_llm_connection_router.dart',
+    disposition: AppLlmCallSiteDisposition.infrastructureBoundary,
+    reason: 'Routes an authorized stream request to the selected connection.',
+  ),
   AppLlmCallSiteInventoryEntry(
     id: 'boundary.gateway.primary',
     sourcePath: 'lib/app/llm/app_llm_client_gateway.dart',

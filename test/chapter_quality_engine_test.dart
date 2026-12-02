@@ -15,11 +15,13 @@ import 'package:novel_writer/features/story_generation/domain/contracts/settings
 import 'package:novel_writer/features/story_generation/domain/literary_quality_models.dart';
 import 'package:novel_writer/features/story_generation/domain/memory_models.dart';
 import 'package:novel_writer/features/workbench/data/chapter_quality_engine.dart';
+import 'package:novel_writer/features/workbench/data/chapter_quality_report_storage.dart';
 import 'package:novel_writer/features/workbench/data/chapter_quality_report_storage_io.dart';
 import 'package:novel_writer/features/workbench/data/chapter_quality_report_store.dart';
 import 'package:novel_writer/features/workbench/domain/chapter_quality_report_models.dart';
 import 'package:novel_writer/features/workbench/domain/local_fast_proofreader.dart';
 import 'package:novel_writer/features/workbench/domain/review_anchor.dart';
+import 'package:sqlite3/sqlite3.dart';
 
 import 'test_support/literary_quality_test_data.dart';
 
@@ -41,6 +43,39 @@ const _canon = StoryMemoryChunk(
 
 void main() {
   group('local proofreading', () {
+    test(
+      'anchors short sentences separated by NEL and skips escaped quotes',
+      () {
+        const run = '她推门。\u0085灯熄灭。人走远。风变冷。去哪里';
+        final report = const LocalFastProofreader().check(
+          sceneScopeId: _scope,
+          documentText: '第一段。\n$run。\n${r'He wrote \" once.'}',
+        );
+        expect(
+          report.findings
+              .singleWhere((finding) => finding.title == '连续短句')
+              .anchor
+              ?.quotedText,
+          run,
+        );
+        expect(
+          report.findings.map((finding) => finding.title),
+          isNot(contains('引号未闭合')),
+        );
+      },
+    );
+
+    test('keeps cross-scene findings whose excerpt cannot be located', () {
+      final report = const LocalFastProofreader().check(
+        sceneScopeId: _scope,
+        documentText: '海上的信号灯 current 沿着漫长的 堤岸 recent9依次亮了起来。',
+        recentSceneTexts: const ['海上的信号灯；current「沿着漫长的堤岸」；recent-9「依次亮了起来」。'],
+      );
+      final finding = report.findings.singleWhere(
+        (finding) => finding.title == '跨场景重复片段',
+      );
+      expect(finding.anchor, isNull);
+    });
     test(
       'anchors cliches, canon conflicts, quotes and punctuation in prose',
       () {
@@ -306,6 +341,10 @@ void main() {
         expect(_complete(engine, _prose), isNull);
         ready = true;
         expect(_complete(engine, '  \n'), isNull);
+        expect(
+          () => _enqueue(engine, '  \n', force: true),
+          throwsArgumentError,
+        );
         expect(store.reports, isEmpty);
         expect(settings.calls, 0);
 
@@ -327,6 +366,71 @@ void main() {
         expect(
           store.latestReport!.layeredResult!.deterministicGate.passed,
           isTrue,
+        );
+      },
+    );
+
+    test(
+      'undo restores the cached report without another model request',
+      () async {
+        final settings = _TestSettings((_) => _reply());
+        final engine = _engine(store, settings);
+        final first = _enqueue(engine, _prose, force: false);
+        await engine.waitForIdle();
+        engine.onDraftContentChanged(_scope, _revisedProse);
+        expect(store.latestReport!.status, QualityReportStatus.stale);
+        engine.onDraftContentChanged(_scope, _prose);
+        expect(store.latestReport!.status, QualityReportStatus.ready);
+        expect(_enqueue(engine, _prose, force: false).id, first.id);
+        await engine.waitForIdle();
+        expect(settings.calls, 1);
+      },
+    );
+
+    test('model and canon changes invalidate the saved rating', () async {
+      var model = _model;
+      final settings = _TestSettings((_) => _reply(providerModel: model));
+      final engine = _engine(store, settings, modelRelease: () => model);
+      final first = _enqueue(engine, _prose, force: false);
+      await engine.waitForIdle();
+      model = 'revised-model';
+      final second = _enqueue(engine, _prose, force: false);
+      await engine.waitForIdle();
+      final third = _enqueue(
+        engine,
+        _prose,
+        force: false,
+        canon: const [_canon],
+      );
+      await engine.waitForIdle();
+      expect({
+        first.evaluatorVersion,
+        second.evaluatorVersion,
+        third.evaluatorVersion,
+      }, hasLength(3));
+      expect(settings.calls, 3);
+      expect(
+        _enqueue(engine, _prose, force: false, canon: const [_canon]).id,
+        third.id,
+      );
+      expect(
+        store.reports.map((report) => report.status),
+        everyElement(QualityReportStatus.ready),
+      );
+    });
+
+    test(
+      'standalone reviews use the requested model when the provider omits its model',
+      () async {
+        final settings = _TestSettings((_) => _reply(providerModel: '  '));
+        final engine = _engine(store, settings);
+        _complete(engine, _prose);
+        await engine.waitForIdle();
+        final report = store.latestReadyReport!;
+        expect(report.tokenUsage!.providerModel, _model);
+        expect(
+          report.layeredResult!.evaluatorVerdicts.single.evaluatorRelease,
+          _model,
         );
       },
     );
@@ -371,9 +475,18 @@ void main() {
           (call) => call == 1
               ? _reply(
                   scores: previousScores,
-                  findings: ['resolved', 'persistent'],
+                  findings: {
+                    'f1': 'Resolved wording.',
+                    'f2': 'Opening wording.',
+                  },
                 )
-              : _reply(scores: currentScores, findings: ['persistent', 'new']),
+              : _reply(
+                  scores: currentScores,
+                  findings: {
+                    'f1': '  opening   wording. ',
+                    'f2': 'New phrasing.',
+                  },
+                ),
         );
         final engine = _engine(store, settings);
         final first = _complete(engine, _prose)!;
@@ -414,6 +527,13 @@ void main() {
         expect(comparison.overallDelta, closeTo(3.73, 0.000001));
         expect(comparison.resolvedFindingsCount, 1);
         expect(comparison.newFindingsCount, 1);
+        expect(
+          () => ChapterQualityComparison(
+            previous: comparison.previous,
+            current: comparison.current.copyWith(layeredResult: null),
+          ),
+          throwsArgumentError,
+        );
       },
     );
 
@@ -449,10 +569,92 @@ void main() {
         };
         expect(history[first.id]!.status, QualityReportStatus.stale);
         expect(history[first.id]!.layeredResult, isNotNull);
-        expect(history[middle.id]!.status, QualityReportStatus.stale);
-        expect(history[middle.id]!.layeredResult, isNull);
+        expect(history, isNot(contains(middle.id)));
         expect(history[newest.id]!.status, QualityReportStatus.ready);
         expect(store.latestReport!.id, newest.id);
+      },
+    );
+
+    test(
+      'keeps the latest score and comparison while rerating and after a failure',
+      () async {
+        final started = Completer<void>();
+        final reply = Completer<AppLlmChatResult>();
+        final settings = _TestSettings((call) {
+          if (call < 3) return _reply();
+          started.complete();
+          return reply.future;
+        });
+        final engine = _engine(store, settings);
+        final first = _enqueue(engine, _prose, force: false);
+        await engine.waitForIdle();
+        final second = _enqueue(engine, _revisedProse, force: false);
+        await engine.waitForIdle();
+        final rerate = _enqueue(engine, _revisedProse, force: true);
+        expect(
+          storage
+              .loadForScene(_scope)
+              .singleWhere((report) => report.id == rerate.id)
+              .status,
+          QualityReportStatus.queued,
+        );
+        expect(store.latestReadyReport!.id, second.id);
+        await started.future;
+        expect(store.comparison!.current.id, second.id);
+        expect(store.previousReadyReport!.id, first.id);
+        reply.complete(
+          const AppLlmChatResult.failure(
+            failureKind: AppLlmFailureKind.unauthorized,
+          ),
+        );
+        await engine.waitForIdle();
+        expect(
+          storage
+              .loadForScene(_scope)
+              .singleWhere((report) => report.id == rerate.id)
+              .status,
+          QualityReportStatus.failed,
+        );
+        expect(store.latestReadyReport!.id, second.id);
+        expect(store.comparison!.previous.id, first.id);
+        expect(_enqueue(engine, _revisedProse, force: false).id, second.id);
+      },
+    );
+
+    test(
+      'a SQLite lock while saving failure leaves newer evaluations runnable',
+      () async {
+        final lockedStorage = _LockFailedWriteStorage(storage, dbPath);
+        final lockedStore = ChapterQualityReportStore(
+          storage: lockedStorage,
+          fallbackProjectId: _scope,
+        );
+        addTearDown(lockedStore.dispose);
+        final started = Completer<void>();
+        final reply = Completer<AppLlmChatResult>();
+        final settings = _TestSettings((call) {
+          if (call == 2) return _reply();
+          started.complete();
+          return reply.future;
+        });
+        final engine = _engine(lockedStore, settings);
+        final first = _enqueue(engine, _prose, force: false);
+        await started.future;
+        final next = _enqueue(engine, _revisedProse, force: false);
+        reply.complete(
+          const AppLlmChatResult.failure(
+            failureKind: AppLlmFailureKind.unauthorized,
+          ),
+        );
+        await engine.waitForIdle();
+
+        final reports = {
+          for (final report in storage.loadForScene(_scope)) report.id: report,
+        };
+        expect(lockedStorage.failureWriteAttempts, 1);
+        expect(reports[first.id]!.status, QualityReportStatus.running);
+        expect(reports[next.id]!.status, QualityReportStatus.ready);
+        expect(settings.calls, 2);
       },
     );
 
@@ -579,11 +781,12 @@ ChapterQualityEngine _engine(
   _TestSettings settings, {
   bool Function()? enabled,
   bool Function()? ready,
+  String Function()? modelRelease,
 }) => ChapterQualityEngine(
   reportStore: store,
   evaluatorFactory: () =>
       SceneLiteraryQualityEvaluator(settingsStore: settings),
-  evaluatorModelRelease: () => _model,
+  evaluatorModelRelease: modelRelease ?? () => _model,
   proofreader: const LocalFastProofreader(),
   isAutoRatingEnabled: enabled ?? () => true,
   isAiReady: ready ?? () => true,
@@ -603,12 +806,14 @@ ChapterQualityReportRecord _enqueue(
   ChapterQualityEngine engine,
   String prose, {
   required bool force,
+  List<StoryMemoryChunk> canon = const [],
 }) => engine.enqueueEvaluation(
   projectId: _project,
   sceneScopeId: _scope,
   chapterKey: _chapter,
   prose: prose,
   force: force,
+  canonMemories: canon,
 );
 
 ChapterQualityReportRecord _storedReport(
@@ -629,8 +834,9 @@ ChapterQualityReportRecord _storedReport(
 
 AppLlmChatResult _reply({
   List<int>? scores,
-  List<String> findings = const [],
+  Map<String, String> findings = const {},
   bool withUsage = true,
+  String? providerModel = _model,
 }) {
   final output = cleanLiteraryQualityModelOutput();
   if (scores != null) {
@@ -639,14 +845,14 @@ AppLlmChatResult _reply({
     };
   }
   output['findings'] = [
-    for (final id in findings)
+    for (final MapEntry(key: id, value: claim) in findings.entries)
       {
         'findingId': id,
         'findingClass': 'styleChoice',
         'severity': 'note',
         'axis': 'prose',
         'code': 'workbench-test-note',
-        'claim': 'Check the opening wording.',
+        'claim': claim,
         'evidence': [
           {'startOffset': 0, 'endOffset': 2, 'localExcerpt': '柳溪'},
         ],
@@ -662,8 +868,53 @@ AppLlmChatResult _reply({
     promptTokens: withUsage ? 124 : null,
     completionTokens: withUsage ? 56 : null,
     totalTokens: withUsage ? 180 : null,
-    providerModel: _model,
+    providerModel: providerModel,
   );
+}
+
+final class _LockFailedWriteStorage implements ChapterQualityReportStorage {
+  _LockFailedWriteStorage(this.storage, this.dbPath);
+
+  final SqliteChapterQualityReportStorage storage;
+  final String dbPath;
+  int failureWriteAttempts = 0;
+
+  @override
+  bool save(ChapterQualityReportRecord report, {bool requireExisting = false}) {
+    if (report.status != QualityReportStatus.failed) {
+      return storage.save(report, requireExisting: requireExisting);
+    }
+    failureWriteAttempts++;
+    final lock = sqlite3.open(dbPath);
+    try {
+      lock.execute('BEGIN IMMEDIATE');
+      return storage.save(report, requireExisting: requireExisting);
+    } finally {
+      lock.dispose();
+    }
+  }
+
+  @override
+  List<ChapterQualityReportRecord> loadForScene(String sceneScopeId) =>
+      storage.loadForScene(sceneScopeId);
+
+  @override
+  ChapterQualityReportRecord? findByDedupKey(
+    String sceneScopeId,
+    String contentHash,
+    String evaluatorVersion,
+  ) => storage.findByDedupKey(sceneScopeId, contentHash, evaluatorVersion);
+
+  @override
+  bool markStaleForScene(String sceneScopeId, String currentContentHash) =>
+      storage.markStaleForScene(sceneScopeId, currentContentHash);
+
+  @override
+  void deleteById(String sceneScopeId, String id) =>
+      storage.deleteById(sceneScopeId, id);
+
+  @override
+  void clearProject(String projectId) => storage.clearProject(projectId);
 }
 
 final class _TestSettings implements StoryGenerationSettingsContract {

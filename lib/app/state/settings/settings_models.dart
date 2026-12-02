@@ -517,11 +517,15 @@ class AppSettingsSnapshot {
         'n0velAccountFree' => AiConnectionMode.n0velAccountFree,
         _ => AiConnectionMode.byok,
       },
-      agyAcpExecutablePath: (json['agyAcpExecutablePath'] as String?) ?? '',
-      agyAcpModel: (json['agyAcpModel'] as String?) ?? '',
-      accountGatewayUrl:
-          (json['accountGatewayUrl'] as String?) ??
-          defaultAccountGatewayBaseUrl,
+      agyAcpExecutablePath:
+          (json['agyAcpExecutablePath'] as String?)?.trim() ?? '',
+      agyAcpModel: (json['agyAcpModel'] as String?)?.trim() ?? '',
+      accountGatewayUrl: switch (json['accountGatewayUrl']) {
+        final String url =>
+          tryNormalizeAccountGatewayBaseUrl(url) ??
+              defaultAccountGatewayBaseUrl,
+        _ => defaultAccountGatewayBaseUrl,
+      },
       autoChapterRatingEnabled:
           (json['autoChapterRatingEnabled'] as bool?) ?? true,
       hoverCardRequiresAlt: (json['hoverCardRequiresAlt'] as bool?) ?? false,

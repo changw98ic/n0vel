@@ -24,6 +24,7 @@ import 'package:novel_writer/features/workbench/data/workbench_ai_controller.dar
 import 'package:novel_writer/features/workbench/presentation/workbench_inline_ai_actions.dart';
 
 import 'test_support/fake_app_llm_client.dart';
+import 'test_support/app_llm_authorized_request.dart';
 import 'test_support/test_registry.dart';
 
 const _emptyModelRequest = AppLlmChatRequest(
@@ -34,6 +35,89 @@ const _emptyModelRequest = AppLlmChatRequest(
 );
 
 void main() {
+  test(
+    'BYOK reconnect and manual probes stay on BYOK after a mode change',
+    () async {
+      var mode = AiConnectionMode.byok;
+      final reconnect = Completer<AppLlmChatRequest>();
+      final byok = FakeAppLlmClient(
+        responder: (request) {
+          if (request.messages.singleOrNull?.content == 'ping') {
+            reconnect.complete(request);
+            return const AppLlmChatResult.success(text: 'pong');
+          }
+          if (mode != AiConnectionMode.byok) {
+            return const AppLlmChatResult.success(text: 'BYOK probe');
+          }
+          return request.model == 'fallback-model'
+              ? const AppLlmChatResult.success(text: 'fallback response')
+              : const AppLlmChatResult.failure(
+                  failureKind: AppLlmFailureKind.network,
+                );
+        },
+      );
+      final agy = FakeAppLlmClient();
+      final account = FakeAppLlmClient();
+      final router = AppLlmConnectionRouter(
+        byokClient: byok,
+        agyAcpClient: agy,
+        managedAccountClient: account,
+        connectionMode: () => mode,
+        agyAcpModel: () => 'agy-model',
+      );
+      final store = AppSettingsStore(
+        storage: InMemoryAppSettingsStorage(),
+        eventLog: AppEventLog(storage: _MemoryEventLogStorage()),
+        llmClient: router,
+      );
+      addTearDown(() async {
+        await store.quiesceLlmDispatches();
+        store.dispose();
+      });
+      await store.save(
+        providerName: 'BYOK',
+        baseUrl: 'https://byok.example.test/v1',
+        model: 'gpt-4.1-mini',
+        apiKey: 'byok-key',
+      );
+      await store.upsertProviderProfile(
+        const AppLlmProviderProfile(
+          id: 'backup',
+          providerName: 'BYOK Backup',
+          baseUrl: 'https://fallback.example.test/v1',
+          model: 'fallback-model',
+          apiKey: 'backup-key',
+        ),
+      );
+      final result = await requestAuthorizedAiCompletionForTest(
+        store,
+        messages: _emptyModelRequest.messages,
+      );
+      expect(result.text, 'fallback response');
+
+      mode = AiConnectionMode.n0velAccountFree;
+      final ping = await reconnect.future.timeout(const Duration(seconds: 4));
+      expect(ping.apiKey, 'byok-key');
+      for (final nextMode in [
+        AiConnectionMode.n0velAccountFree,
+        AiConnectionMode.agyAcp,
+      ]) {
+        mode = nextMode;
+        await store.testConnection(
+          baseUrl: 'https://byok.example.test/v1',
+          model: 'gpt-4.1-mini',
+          apiKey: 'byok-key',
+        );
+        expect(
+          store.connectionTestState.status,
+          AppSettingsConnectionTestStatus.success,
+        );
+      }
+      expect(agy.requests, isEmpty);
+      expect(account.requests, isEmpty);
+    },
+  );
+
   test('routes chat and stream as the current mode changes', () async {
     var mode = AiConnectionMode.byok;
     final clients = {
@@ -81,16 +165,15 @@ void main() {
       final byok = _RoutedClient('byok');
       final agy = _RoutedClient('agy');
       final account = _RoutedClient('account');
+      final router = AppLlmConnectionRouter(
+        byokClient: byok,
+        agyAcpClient: agy,
+        managedAccountClient: account,
+        connectionMode: () => AiConnectionMode.byok,
+        agyAcpModel: () => '',
+      );
       final registry = ServiceRegistry()
-        ..registerSingleton<AppLlmClient>(
-          AppLlmConnectionRouter(
-            byokClient: byok,
-            agyAcpClient: agy,
-            managedAccountClient: account,
-            connectionMode: () => AiConnectionMode.byok,
-            agyAcpModel: () => '',
-          ),
-        );
+        ..registerSingleton<AppLlmClient>(router);
 
       final shutdown = registry.shutdown();
       await Future.wait([
@@ -98,6 +181,10 @@ void main() {
         agy.shutdownStarted.future,
         account.shutdownStarted.future,
       ]);
+      await expectLater(
+        router.chat(_emptyModelRequest),
+        throwsA(isA<AppLlmPhysicalDispatchPreflightException>()),
+      );
       byok.allowShutdown.complete();
       account.allowShutdown.complete();
       await Future<void>.delayed(Duration.zero);

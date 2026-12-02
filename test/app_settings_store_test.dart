@@ -12,11 +12,66 @@ import 'package:novel_writer/app/logging/app_event_log_storage.dart';
 import 'package:novel_writer/app/state/app_settings_storage.dart';
 import 'package:novel_writer/app/state/app_settings_store.dart';
 import 'package:novel_writer/domain/prompt_language.dart';
+import 'package:novel_writer/features/account/data/account_session_store.dart';
+import 'package:novel_writer/features/account/data/account_token_storage.dart';
+import 'package:novel_writer/features/account/domain/account_models.dart';
 import 'package:novel_writer/features/story_generation/data/story_prompt_templates.dart';
 import 'test_support/app_llm_authorized_request.dart';
 import 'test_support/app_settings_fake_storages.dart';
 
 void main() {
+  test('restores settings with an invalid account gateway URL', () async {
+    final storage = InMemoryAppSettingsStorage();
+    await storage.save({
+      'accountGatewayUrl': 'http://insecure.example.test',
+      'agyAcpExecutablePath': '  /opt/bin/agy  ',
+      'agyAcpModel': '  agy-model  ',
+    });
+    final account = AccountSessionStore(storage: InMemoryAccountTokenStorage());
+    final store = AppSettingsStore(
+      storage: storage,
+      accountSessionStore: account,
+    );
+    addTearDown(account.dispose);
+    addTearDown(store.dispose);
+
+    await store.setHoverCardRequiresAlt(true);
+    expect(store.isReady, isTrue);
+    expect(store.snapshot.accountGatewayUrl, defaultAccountGatewayBaseUrl);
+    expect(store.snapshot.agyAcpExecutablePath, '/opt/bin/agy');
+    expect(store.snapshot.agyAcpModel, 'agy-model');
+    await store.updateAgyAcpSettings(
+      executablePath: '  /bin/agy  ',
+      model: '  new-model  ',
+    );
+    expect(store.snapshot.agyAcpExecutablePath, '/bin/agy');
+    expect(store.snapshot.agyAcpModel, 'new-model');
+  });
+
+  test(
+    'serializes provider saves with in-flight workspace preferences',
+    () async {
+      final storage = _ControllableSettingsStorage();
+      final store = AppSettingsStore(storage: storage);
+      addTearDown(store.dispose);
+
+      final connectionMode = store.setAiConnectionMode(AiConnectionMode.agyAcp);
+      await storage.saveStarted.future;
+      final provider = store.save(
+        providerName: 'BYOK',
+        baseUrl: 'https://byok.example.test/v1',
+        model: 'test-model',
+        apiKey: 'test-key',
+      );
+      storage.completeSave(const AppSettingsSaveResult());
+      expect((await connectionMode).succeededWithoutWarnings, isTrue);
+      expect((await provider).succeededWithoutWarnings, isTrue);
+      expect(store.snapshot.aiConnectionMode, AiConnectionMode.agyAcp);
+      expect(store.snapshot.model, 'test-model');
+      expect(storage.savedData, store.snapshot.toJson());
+    },
+  );
+
   test('theme and prompt language changes wait for saved settings', () async {
     final storage = InMemoryAppSettingsStorage();
     await storage.save({

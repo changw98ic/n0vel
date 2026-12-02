@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:developer' as developer;
 import 'dart:io';
 
 import 'acp_json_rpc_codec.dart';
@@ -52,6 +53,7 @@ final class AgyAcpProtocolClient {
     _stdout = process.stdout
         .transform(utf8.decoder)
         .transform(const LineSplitter())
+        .where((line) => line.trim().isNotEmpty)
         .map(AcpJsonRpcCodec.decode)
         .listen(
           _receive,
@@ -139,7 +141,15 @@ final class AgyAcpProtocolClient {
 
   Future<void> close() async {
     _disconnect(const AcpTransportFailure('AGY ACP 连接已关闭'));
-    await Future.wait([_stdout.cancel(), _stderr.cancel(), _input.close()]);
+    await Future.wait([_stdout.cancel(), _stderr.cancel(), _closeInput()]);
+  }
+
+  Future<void> _closeInput() async {
+    try {
+      await _input.close();
+    } catch (error, stackTrace) {
+      developer.log('关闭 AGY ACP 输入失败', error: error, stackTrace: stackTrace);
+    }
   }
 
   Future<AcpJsonObject> _requestObject(

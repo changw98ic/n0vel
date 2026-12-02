@@ -4,7 +4,7 @@ import 'dart:io';
 import '../app_llm_client_contract.dart';
 import '../app_llm_client_types.dart';
 import 'acp_json_rpc_codec.dart';
-import 'agy_acp_process_manager.dart';
+import 'agy_acp_probe_manager_io.dart';
 import 'agy_acp_protocol_client.dart';
 
 typedef _AcpTurn = ({AcpJsonObject reply, String? providerModel});
@@ -14,9 +14,16 @@ final class AgyAcpLlmClient
   AgyAcpLlmClient({String? customPath})
     : this.withProcessManager(AgyAcpProcessManager(customPath: customPath));
 
-  AgyAcpLlmClient.withProcessManager(this._processManager);
+  AgyAcpLlmClient.withProcessManager(this._processManager, {String? customPath})
+    : _customPath = customPath;
 
   final AgyAcpProcessManager _processManager;
+  final String? _customPath;
+
+  AgyAcpLlmClient forPath(String path) =>
+      AgyAcpLlmClient.withProcessManager(_processManager, customPath: path);
+
+  Future<void> shutdownPath(String path) => _processManager.shutdownPath(path);
 
   @override
   Future<AppLlmChatResult> chat(AppLlmChatRequest request) async {
@@ -105,7 +112,7 @@ final class AgyAcpLlmClient
           }
         },
       );
-    });
+    }, customPath: _customPath);
 
     try {
       final turn = await Future.any<_AcpTurn?>([
@@ -157,16 +164,7 @@ final class AgyAcpLlmClient
   ) async {
     if (interrupted.isCompleted) return null;
     final protocol = connection.protocol;
-    String? sessionId;
-    var cancelSent = false;
-
-    void cancel() {
-      final id = sessionId;
-      if (id != null && !cancelSent) {
-        cancelSent = true;
-        protocol.cancelSession(id);
-      }
-    }
+    String? activeSession;
 
     Future<_AcpTurn?> dispatch() async {
       final initialized = await protocol.initialize();
@@ -178,11 +176,7 @@ final class AgyAcpLlmClient
 
       final session = await protocol.newSession(connection.cwd, model: model);
       final id = session['sessionId'] as String;
-      sessionId = id;
-      if (interrupted.isCompleted) {
-        cancel();
-        return null;
-      }
+      if (interrupted.isCompleted) return null;
       final currentModel = switch (session['models']) {
         {'currentModelId': final String currentModel} => currentModel,
         _ => null,
@@ -193,6 +187,7 @@ final class AgyAcpLlmClient
         await protocol.setModel(id, model);
         if (interrupted.isCompleted) return null;
       }
+      activeSession = id;
       final turn = protocol.prompt(id, prompt);
       final streamed = turn.chunks.forEach(onChunk);
       final results = await Future.wait<Object?>([turn.result, streamed]);
@@ -208,21 +203,29 @@ final class AgyAcpLlmClient
       interrupted.future.then((_) => null),
     ]);
     if (interrupted.isCompleted) {
-      cancel();
-      await work.timeout(
-        agyAcpShutdownGrace,
-        onTimeout: () async {
-          await connection.close();
-          return null;
-        },
-      );
+      try {
+        if (activeSession case final id?) protocol.cancelSession(id);
+        await work.timeout(
+          agyAcpShutdownGrace,
+          onTimeout: () async {
+            await connection.close();
+            return null;
+          },
+        );
+      } catch (_) {
+        await connection.close();
+      }
     }
     return result;
   }
 
   AppLlmChatResult _result(_AcpTurn turn, String text, int latencyMs) {
     switch (turn.reply['stopReason']) {
-      case 'end_turn' || 'max_tokens' || 'max_turn_requests':
+      case 'end_turn':
+        if (text.trim().isEmpty) {
+          throw const AcpInvalidResponse('AGY ACP 结束了请求但未返回正文');
+        }
+      case 'max_tokens' || 'max_turn_requests':
         break;
       case 'cancelled':
         return const AppLlmChatResult.failure(

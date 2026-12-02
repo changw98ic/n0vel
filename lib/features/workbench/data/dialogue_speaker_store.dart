@@ -4,6 +4,7 @@ import 'package:novel_writer/app/state/app_project_scoped_store.dart';
 
 import '../domain/dialogue_parser.dart';
 import '../domain/review_anchor.dart';
+import '../domain/review_anchor_relocator.dart';
 import 'dialogue_speaker_storage.dart';
 
 class DialogueSpeakerStore extends AppProjectScopedStore {
@@ -29,6 +30,14 @@ class DialogueSpeakerStore extends AppProjectScopedStore {
     required int startOffset,
     required int endOffset,
   }) async {
+    final name = speakerName.trim();
+    if (name.isEmpty) {
+      throw ArgumentError.value(
+        speakerName,
+        'speakerName',
+        'Speaker name is empty',
+      );
+    }
     final sceneScopeId = activeProjectId;
     if (sceneScopeId.isEmpty) throw StateError('No active scene');
     final segment = const DialogueParser()
@@ -48,7 +57,7 @@ class DialogueSpeakerStore extends AppProjectScopedStore {
     final override = DialogueSpeakerOverride(
       id: id,
       sceneScopeId: sceneScopeId,
-      speakerName: speakerName,
+      speakerName: name,
       anchor: ReviewAnchor.fromSelection(
         id: id,
         sceneScopeId: sceneScopeId,
@@ -58,6 +67,20 @@ class DialogueSpeakerStore extends AppProjectScopedStore {
       ),
       updatedAtMs: DateTime.now().millisecondsSinceEpoch,
     );
+    if (segment.speakerOverrideId != null && _overrides.length > 1) {
+      final relocated = const ReviewAnchorRelocator().relocateAll([
+        for (final old in _overrides.values)
+          if (old.id != id) old.anchor,
+      ], currentText: documentText);
+      for (final result in relocated) {
+        final anchor = result.anchor;
+        if (anchor.effectiveStart == startOffset &&
+            anchor.effectiveEnd == endOffset) {
+          _storage.remove(sceneScopeId, anchor.id);
+          _overrides.remove(anchor.id);
+        }
+      }
+    }
     _storage.save(override);
     _overrides[id] = override;
     notifyListeners();
@@ -85,10 +108,7 @@ class DialogueSpeakerStore extends AppProjectScopedStore {
   }
 
   @override
-  Future<void> onRestore() async {
-    _load();
-    notifyListeners();
-  }
+  Future<void> onRestore() async => _load();
 
   @override
   Future<void> clearDeletedProjectScope(String projectId) async {

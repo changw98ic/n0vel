@@ -259,6 +259,147 @@ void main() {
     ]);
   });
 
+  test('an unclosed straight quote cannot consume dialogue on later lines', () {
+    final segments = parser.parse(
+      '"Unfinished\r\nAlice said, "Ready?"\n"Yes," Ben replied.',
+      knownCharacterNames: ['Alice', 'Ben'],
+    );
+    expect(segments.map((segment) => segment.quoteText), [
+      '"Ready?"',
+      '"Yes,"',
+    ]);
+    expect(segments.map((segment) => segment.speaker), ['Alice', 'Ben']);
+  });
+
+  test('a multiline CJK quote can name its speaker on the closing line', () {
+    final segments = parser.parse(
+      '「下雨了。\n先在屋里等等。」陈雪说。\n\n“别开门。\n听我说完。”林默道。',
+      knownCharacterNames: ['陈雪', '林默'],
+    );
+    expect(segments.map((segment) => segment.speaker), ['陈雪', '林默']);
+    expect(segments.map((segment) => segment.paragraphIndex), [1, 3]);
+  });
+
+  test(
+    'manual speaker names are trimmed and blank names are rejected',
+    () async {
+      const text = '“先等等。”';
+      final store = speakers();
+      await expectLater(
+        store.setManualSpeaker(
+          speakerName: ' \t ',
+          documentText: text,
+          startOffset: 0,
+          endOffset: text.length,
+        ),
+        throwsArgumentError,
+      );
+      expect(store.overrides, isEmpty);
+      final saved = await store.setManualSpeaker(
+        speakerName: ' 陈雪 ',
+        documentText: text,
+        startOffset: 0,
+        endOffset: text.length,
+      );
+      expect(saved.speakerName, '陈雪');
+    },
+  );
+
+  test(
+    'changing a speaker removes older overrides for the same relocated quote',
+    () async {
+      const original = '“先等等。”';
+      const revised = '林默停步。$original';
+      final storage = SqliteDialogueSpeakerStorage(dbPath: dbPath);
+      for (final (id, text, time) in [
+        ('old', original, 1),
+        ('new', revised, 2),
+      ]) {
+        storage.save(
+          DialogueSpeakerOverride(
+            id: id,
+            sceneScopeId: sceneScopeId,
+            speakerName: '旧说话人',
+            anchor: ReviewAnchor.fromSelection(
+              id: id,
+              sceneScopeId: sceneScopeId,
+              documentText: text,
+              startOffset: text.indexOf(original),
+              endOffset: text.length,
+            ),
+            updatedAtMs: time,
+          ),
+        );
+      }
+      final store = speakers();
+      final changed = await store.setManualSpeaker(
+        speakerName: '陈雪',
+        documentText: revised,
+        startOffset: revised.indexOf(original),
+        endOffset: revised.length,
+      );
+      expect(changed.id, 'new');
+      expect(storage.load(sceneScopeId).map((override) => override.id), [
+        'new',
+      ]);
+      await store.clearManualSpeaker(changed.id);
+      expect(speakers().overrides, isEmpty);
+    },
+  );
+
+  test(
+    'quick marks load in creation order and both stores clear exact projects',
+    () async {
+      const text = '“先等等。”';
+      final marksStorage = SqliteQuickMarkStorage(dbPath: dbPath);
+      final speakerStorage = SqliteDialogueSpeakerStorage(dbPath: dbPath);
+      for (final (id, scope, time) in [
+        ('z', 'p1::scene', 1),
+        ('b', 'p1::scene', 2),
+        ('a', 'p1::scene', 2),
+        ('other', 'p10::scene', 1),
+      ]) {
+        marksStorage.insert(
+          QuickMarkAnnotation(
+            id: id,
+            sceneScopeId: scope,
+            category: QuickMarkCategory.dialogueRevision,
+            note: '',
+            status: QuickMarkStatus.open,
+            anchor: ReviewAnchor.fromSelection(
+              id: id,
+              sceneScopeId: scope,
+              documentText: text,
+              startOffset: 0,
+              endOffset: text.length,
+            ),
+            createdAtMs: time,
+            updatedAtMs: 10 - time,
+          ),
+        );
+      }
+      expect(marksStorage.load('p1::scene').map((mark) => mark.id), [
+        'z',
+        'a',
+        'b',
+      ]);
+      for (final scope in ['p1::scene', 'p10::scene']) {
+        await speakers(scope: scope).setManualSpeaker(
+          speakerName: '陈雪',
+          documentText: text,
+          startOffset: 0,
+          endOffset: text.length,
+        );
+      }
+      marksStorage.clearProject('p1');
+      speakerStorage.clearProject('p1');
+      expect(marksStorage.load('p1::scene'), isEmpty);
+      expect(speakerStorage.load('p1::scene'), isEmpty);
+      expect(marksStorage.load('p10::scene').single.id, 'other');
+      expect(speakerStorage.load('p10::scene').single.speakerName, '陈雪');
+    },
+  );
+
   test(
     'manual speaker persists, relocates, takes priority, and can be cleared',
     () async {

@@ -56,7 +56,7 @@ void main() {
       _dagger(
         status: 'held',
         holder: '林默',
-        sourceSceneId: '第 2 章 / 场景 01/scene-2',
+        sourceSceneId: '改名前的章节/旧场景名/scene-2',
       ),
       _dagger(status: 'destroyed', sourceSceneId: 'unknown-scene'),
     ];
@@ -94,19 +94,28 @@ void main() {
       accepted: false,
     );
     final sources = {
-      relieved: 'scene-8',
-      observing: 'scene-2',
-      worried: 'scene-3',
-      planning: 'scene-4',
-      convinced: 'scene-5',
-      proposed: 'scene-5',
+      relieved.deltaId: 'scene-8',
+      observing.deltaId: '旧章节/scene-2',
+      worried.deltaId: 'scene-3',
+      planning.deltaId: 'scene-4',
+      convinced.deltaId: 'scene-5',
+      proposed.deltaId: 'scene-5',
     };
+    final memories = [
+      for (final delta in [
+        relieved,
+        observing,
+        worried,
+        planning,
+        convinced,
+        proposed,
+        unsourced,
+      ])
+        CharacterMemoryDelta.fromJson(delta.toJson()),
+    ];
+    expect(identical(memories[1], observing), isFalse);
 
-    final scene5 = _buildContext(
-      5,
-      memorySources: sources,
-      unsourced: [unsourced],
-    );
+    final scene5 = _buildContext(5, memorySources: sources, memories: memories);
     final character = _card(scene5, 'lin-mo');
     expect(character.details, [
       '看法（第 5 章 / 场景 01）：船主熟悉旧码头',
@@ -117,7 +126,7 @@ void main() {
     expect(character.provenance.sourceSceneLabel, '第 5 章 / 场景 01');
     expect(character.provenance.kind, ContextProvenanceKind.committedProse);
 
-    final scene9 = _buildContext(9, memorySources: sources);
+    final scene9 = _buildContext(9, memorySources: sources, memories: memories);
     expect(_card(scene9, 'lin-mo').details, contains('情绪（第 8 章 / 场景 01）：如释重负'));
     expect(_card(scene9, 'lin-mo').details, isNot(contains(contains('担忧'))));
   });
@@ -183,7 +192,17 @@ void main() {
         ),
       ];
 
-      final scene5 = _buildContext(5, foreshadowings: foreshadowings);
+      final scene5 = _buildContext(
+        5,
+        foreshadowings: foreshadowings,
+        worldNodes: [
+          const WorldNodeRecord(
+            id: 'lantern',
+            title: 'Lantern',
+            type: 'location',
+          ),
+        ],
+      );
       expect(scene5.overdueForeshadowing.map((card) => card.id), [
         'key',
         'same-scene',
@@ -214,6 +233,27 @@ void main() {
       ]);
     },
   );
+
+  test('requires meaningful overlap or an exact short clue', () {
+    final context = _buildContext(
+      5,
+      foreshadowings: [
+        Foreshadowing(id: 'key', hint: '夜里铜钥匙', plantedInScene: 'scene-2'),
+        Foreshadowing(id: 'short', hint: 'Sapphire', plantedInScene: 'scene-2'),
+        Foreshadowing(id: 'two-chars', hint: '密信', plantedInScene: 'scene-2'),
+      ],
+    );
+    final hints = _service.detectForeshadowingTriggers(
+      currentText: '夜里找不到密信。A sapphire glittered.',
+      context: context,
+    );
+    expect(hints.map((hint) => hint.foreshadowingId), ['short']);
+    final key = _service
+        .detectForeshadowingTriggers(currentText: '她翻出铜钥匙。', context: context)
+        .single;
+    expect(key.foreshadowingId, 'key');
+    expect(key.matchedKeywords, unorderedEquals(['铜钥', '钥匙']));
+  });
 
   test('returns the longest name or alias covering the UTF-16 offset', () {
     final context = _buildContext(
@@ -273,8 +313,8 @@ void main() {
           id: 'gate',
           title: '城门规则',
           type: '规则',
-          detail: '城门开放',
-          ruleSummary: '城门不开放',
+          detail: '城门开放。',
+          ruleSummary: '城门不开放！',
         ),
       ],
     );
@@ -287,6 +327,55 @@ void main() {
     final world = _card(context, 'gate');
     expect(world.provenance.kind, ContextProvenanceKind.authorBible);
     expect(world.provenance.conflictNote, contains('城门不开放'));
+  });
+
+  test('hover ignores clue and chapter titles and checks Latin boundaries', () {
+    final context = _buildContext(
+      5,
+      characters: [
+        _linMo,
+        const CharacterRecord(id: 'al', name: 'Al'),
+      ],
+      foreshadowings: [
+        Foreshadowing(id: 'clue', hint: '林默几乎走了', plantedInScene: 'scene-2'),
+      ],
+      summaries: [
+        const ChapterSummary(
+          chapterId: '第2章',
+          chapterTitle: '林默几乎走了',
+          sceneCount: 1,
+          plotProgress: '林默出门',
+        ),
+      ],
+    );
+    const text = '林默几乎走了。He almost left before Al arrived.';
+    expect(context.continuitySummaries, hasLength(1));
+    expect(
+      _service
+          .findEntityHitAtOffset(text: text, offset: 0, context: context)
+          ?.card
+          .id,
+      'lin-mo',
+    );
+    expect(
+      _service.findEntityHitAtOffset(
+        text: text,
+        offset: text.indexOf('almost'),
+        context: context,
+      ),
+      isNull,
+    );
+    expect(
+      _service
+          .findEntityHitAtOffset(
+            text: text,
+            offset: text.indexOf('Al'),
+            context: context,
+          )
+          ?.card
+          .id,
+      'al',
+    );
   });
 
   test(
@@ -379,8 +468,8 @@ PointInTimeStoryContext _buildContext(
   List<CharacterRelationRecord> relations = const [],
   List<WorldNodeRecord> worldNodes = const [],
   List<NarrativeContinuityLedgerEntry> props = const [],
-  Map<CharacterMemoryDelta, String> memorySources = const {},
-  List<CharacterMemoryDelta> unsourced = const [],
+  Map<String, String> memorySources = const {},
+  List<CharacterMemoryDelta> memories = const [],
   List<Foreshadowing> foreshadowings = const [],
   List<ChapterSummary> summaries = const [],
   Map<String, int> confirmedAt = const {},
@@ -391,7 +480,7 @@ PointInTimeStoryContext _buildContext(
   relations: relations,
   worldNodes: worldNodes,
   committedPropsUpToScene: props,
-  committedMemoriesUpToScene: [...memorySources.keys, ...unsourced],
+  committedMemoriesUpToScene: memories,
   memorySourceSceneIds: memorySources,
   foreshadowings: foreshadowings,
   priorSummaries: summaries,

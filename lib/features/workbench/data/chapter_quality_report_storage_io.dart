@@ -61,7 +61,7 @@ final class SqliteChapterQualityReportStorage
           '''
           SELECT * FROM workbench_quality_reports
           WHERE scene_scope_id = ?
-          ORDER BY evaluated_at_ms DESC, rowid DESC
+          ORDER BY evaluated_at_ms DESC, id DESC
           ''',
           [sceneScopeId],
         );
@@ -78,7 +78,7 @@ final class SqliteChapterQualityReportStorage
       '''
       SELECT * FROM workbench_quality_reports
       WHERE scene_scope_id = ? AND content_hash = ? AND evaluator_version = ?
-      ORDER BY (status = 'ready') DESC, evaluated_at_ms DESC, rowid DESC
+      ORDER BY (status = 'ready') DESC, evaluated_at_ms DESC, id DESC
       LIMIT 1
       ''',
       [sceneScopeId, contentHash, evaluatorVersion],
@@ -91,14 +91,26 @@ final class SqliteChapterQualityReportStorage
       withAuthoringDb(_dbPath, (db) {
         db.execute(
           '''
-          UPDATE workbench_quality_reports SET status = 'stale'
-          WHERE scene_scope_id = ? AND content_hash <> ?
-            AND status IN ('ready', 'queued')
+          UPDATE workbench_quality_reports
+          SET status = CASE status WHEN 'ready' THEN 'stale' ELSE 'ready' END
+          WHERE scene_scope_id = ? AND (
+            (content_hash <> ? AND status = 'ready') OR
+            (content_hash = ? AND status = 'stale' AND layered_result_json IS NOT NULL)
+          )
           ''',
-          [sceneScopeId, currentContentHash],
+          [sceneScopeId, currentContentHash, currentContentHash],
         );
         return db.updatedRows != 0;
       });
+
+  @override
+  void deleteById(String sceneScopeId, String id) => withAuthoringDb(
+    _dbPath,
+    (db) => db.execute(
+      'DELETE FROM workbench_quality_reports WHERE scene_scope_id = ? AND id = ?',
+      [sceneScopeId, id],
+    ),
+  );
 
   @override
   void clearProject(String projectId) => withAuthoringDb(

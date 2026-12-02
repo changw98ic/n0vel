@@ -7,6 +7,28 @@ const defaultAccountGatewayBaseUrl = String.fromEnvironment(
   defaultValue: 'https://api.n0vel.app',
 );
 
+String? tryNormalizeAccountGatewayBaseUrl(
+  String url, {
+  bool allowHttpLoopback = false,
+}) {
+  final uri = Uri.tryParse(url.trim());
+  if (uri == null ||
+      uri.host.isEmpty ||
+      uri.userInfo.isNotEmpty ||
+      uri.hasQuery ||
+      uri.hasFragment) {
+    return null;
+  }
+  const loopbackHosts = {'localhost', '127.0.0.1', '::1'};
+  if (uri.scheme != 'https' &&
+      !(allowHttpLoopback &&
+          uri.scheme == 'http' &&
+          loopbackHosts.contains(uri.host))) {
+    return null;
+  }
+  return uri.toString().replaceFirst(RegExp(r'/+$'), '');
+}
+
 enum AccountAuthStatus { signedOut, signingIn, signedIn, quotaExhausted }
 
 @immutable
@@ -180,14 +202,22 @@ class AccountSessionSnapshot {
   });
 
   factory AccountSessionSnapshot.fromJson(Map<String, Object?> json) {
+    final status = AccountAuthStatus.values.asNameMap()[json['status']];
+    if (status == null) throw const FormatException('账号会话状态无效。');
+    final user = switch (json['user']) {
+      null => null,
+      final Map<String, Object?> user => N0velUserProfile.fromJson(user),
+      _ => throw const FormatException('账号资料格式无效。'),
+    };
+    if (user == null &&
+        (status == AccountAuthStatus.signedIn ||
+            status == AccountAuthStatus.quotaExhausted)) {
+      throw const FormatException('已登录的账号会话缺少账号资料。');
+    }
     return AccountSessionSnapshot(
-      status: AccountAuthStatus.values.byName(json['status'] as String),
+      status: status,
       gatewayBaseUrl: json['gatewayBaseUrl'] as String,
-      user: switch (json['user']) {
-        null => null,
-        final Map<String, Object?> user => N0velUserProfile.fromJson(user),
-        _ => throw const FormatException('账号资料格式无效。'),
-      },
+      user: user,
       quota: switch (json['quota']) {
         null => null,
         final Map<String, Object?> quota => FreeQuotaSnapshot.fromJson(quota),

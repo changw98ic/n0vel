@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:novel_writer/app/llm/app_llm_canonical_hash.dart';
+import 'package:novel_writer/app/logging/app_log.dart';
 
 import '../../story_generation/data/literary_quality_policy.dart';
 import '../../story_generation/data/scene_hard_gates.dart';
@@ -37,10 +38,41 @@ final class ChapterQualityEngine {
 
   late final String promptReleaseHash =
       _evaluator.promptInvocation.release.contentHash;
-  late final String evaluatorVersion = AppLlmCanonicalHash.domainHash(
-    'workbench-chapter-quality-evaluator-v1',
-    {'rubricVersion': rubricVersion, 'promptReleaseHash': promptReleaseHash},
+  String get evaluatorVersion => evaluatorVersionFor(
+    modelRelease: _currentModelRelease,
+    canonSnapshotHash: _canonSnapshotHash(const []),
   );
+
+  String evaluatorVersionFor({
+    required String modelRelease,
+    required String canonSnapshotHash,
+  }) =>
+      AppLlmCanonicalHash.domainHash('workbench-chapter-quality-evaluator-v1', {
+        'rubricVersion': rubricVersion,
+        'promptReleaseHash': promptReleaseHash,
+        'evaluatorModelRelease': modelRelease,
+        'gateRelease': sceneHardGateReleaseHash,
+        'canonHash': canonSnapshotHash,
+      });
+
+  String get _currentModelRelease {
+    final model = evaluatorModelRelease().trim();
+    return model.isEmpty ? 'workbench-active-model' : model;
+  }
+
+  static List<StoryMemoryChunk> _projectCanon(
+    String projectId,
+    List<StoryMemoryChunk> memories,
+  ) => [
+    for (final memory in memories)
+      if (memory.projectId == projectId && memory.tier == MemoryTier.canon)
+        memory,
+  ];
+
+  static String _canonSnapshotHash(List<StoryMemoryChunk> canon) =>
+      AppLlmCanonicalHash.domainHash('workbench-canon-snapshot-v1', {
+        for (final memory in canon) memory.id: memory.content,
+      });
 
   SceneLiteraryQualityEvaluationInput buildWorkbenchEvaluationInput({
     required String projectId,
@@ -49,18 +81,12 @@ final class ChapterQualityEngine {
     required String prose,
     List<String> recentSceneTexts = const [],
     List<StoryMemoryChunk> canonMemories = const [],
+    String? modelRelease,
   }) {
     const unspecified = 'No author-specified constraint for this review.';
     const inferFromProse = 'Assess the submitted chapter on its own terms.';
-    final canon = [
-      for (final memory in canonMemories)
-        if (memory.projectId == projectId && memory.tier == MemoryTier.canon)
-          memory,
-    ];
-    final ledgerHash = AppLlmCanonicalHash.domainHash(
-      'workbench-canon-snapshot-v1',
-      {for (final memory in canon) memory.id: memory.content},
-    );
+    final canon = _projectCanon(projectId, canonMemories);
+    final ledgerHash = _canonSnapshotHash(canon);
     final localReport = proofreader.check(
       sceneScopeId: sceneScopeId,
       documentText: prose,
@@ -214,9 +240,7 @@ final class ChapterQualityEngine {
           certificationId: 'workbench-uncalibrated',
           rubricVersion: rubricVersion,
           promptReleaseHash: promptReleaseHash,
-          evaluatorModelRelease: evaluatorModelRelease().trim().isEmpty
-              ? 'workbench-active-model'
-              : evaluatorModelRelease().trim(),
+          evaluatorModelRelease: modelRelease ?? _currentModelRelease,
           thresholdPolicyVersion: LiteraryQualityPolicy.thresholdPolicyVersion,
           status: EvaluatorPolicyCertificationStatus.development,
           calibrationArtifactHash: 'workbench-no-calibration-artifact',
@@ -264,21 +288,32 @@ final class ChapterQualityEngine {
     List<StoryMemoryChunk> canonMemories = const [],
     bool force = false,
   }) {
+    if (prose.trim().isEmpty) {
+      throw ArgumentError.value(prose, 'prose', '正文为空，无法评分');
+    }
     final hash = ReviewAnchor.hashDocument(prose);
-    _observeContent(sceneScopeId, hash);
+    final modelRelease = _currentModelRelease;
+    final canon = _projectCanon(projectId, canonMemories);
+    final version = evaluatorVersionFor(
+      modelRelease: modelRelease,
+      canonSnapshotHash: _canonSnapshotHash(canon),
+    );
+    _observeContent(sceneScopeId, hash, evaluatorVersion: version);
     final existingQueue = _queues[sceneScopeId];
     if (!force) {
-      final stored = reportStore.findByDedupKey(
-        sceneScopeId,
-        hash,
-        evaluatorVersion,
-      );
-      if (stored?.status == QualityReportStatus.ready) return stored!;
+      final stored = reportStore.findByDedupKey(sceneScopeId, hash, version);
+      if (stored != null && stored.status == QualityReportStatus.ready) {
+        return stored;
+      }
       final running = existingQueue?.running;
-      if (running?.contentHash == hash) return running!;
+      if (running != null &&
+          running.contentHash == hash &&
+          running.evaluatorVersion == version) {
+        return running;
+      }
     }
     final pending = existingQueue?.pending;
-    if (pending?.record.contentHash == hash) return pending!.record;
+    if (pending != null) return pending.record;
 
     final now = DateTime.now();
     final record = ChapterQualityReportRecord(
@@ -290,7 +325,7 @@ final class ChapterQualityEngine {
       sceneScopeId: sceneScopeId,
       chapterKey: chapterKey,
       contentHash: hash,
-      evaluatorVersion: evaluatorVersion,
+      evaluatorVersion: version,
       status: QualityReportStatus.queued,
       evaluatedAtMs: now.millisecondsSinceEpoch,
     );
@@ -299,7 +334,8 @@ final class ChapterQualityEngine {
       record: record,
       prose: prose,
       recentSceneTexts: List<String>.unmodifiable(recentSceneTexts),
-      canonMemories: List<StoryMemoryChunk>.unmodifiable(canonMemories),
+      canonMemories: canon,
+      modelRelease: modelRelease,
     );
     if (existingQueue != null) {
       existingQueue.pending = job;
@@ -315,11 +351,20 @@ final class ChapterQualityEngine {
   void onDraftContentChanged(String sceneScopeId, String prose) =>
       _observeContent(sceneScopeId, ReviewAnchor.hashDocument(prose));
 
-  void _observeContent(String sceneScopeId, String contentHash) {
+  void _observeContent(
+    String sceneScopeId,
+    String contentHash, {
+    String? evaluatorVersion,
+  }) {
     final queue = _queues[sceneScopeId];
     if (queue != null) {
       queue.contentHash = contentHash;
-      if (queue.pending?.record.contentHash != contentHash) {
+      final dropped = queue.pending;
+      if (dropped != null &&
+          (dropped.record.contentHash != contentHash ||
+              (evaluatorVersion != null &&
+                  dropped.record.evaluatorVersion != evaluatorVersion))) {
+        reportStore.removeReport(sceneScopeId, dropped.record.id);
         queue.pending = null;
       }
     }
@@ -335,7 +380,10 @@ final class ChapterQualityEngine {
         final job = queue.pending!;
         queue.pending = null;
         final record = job.record;
-        final running = record.copyWith(status: QualityReportStatus.running);
+        final running = record.copyWith(
+          status: QualityReportStatus.running,
+          evaluatedAtMs: DateTime.now().millisecondsSinceEpoch,
+        );
         queue.running = running;
         try {
           if (!reportStore.upsertReport(running, requireExisting: true)) {
@@ -349,6 +397,7 @@ final class ChapterQualityEngine {
               prose: job.prose,
               recentSceneTexts: job.recentSceneTexts,
               canonMemories: job.canonMemories,
+              modelRelease: job.modelRelease,
             ),
             standaloneWorkbenchReview: true,
           );
@@ -374,14 +423,22 @@ final class ChapterQualityEngine {
             requireExisting: true,
           );
         } catch (error) {
-          reportStore.upsertReport(
-            record.copyWith(
-              status: QualityReportStatus.failed,
-              errorSummary: error.toString(),
-              evaluatedAtMs: DateTime.now().millisecondsSinceEpoch,
-            ),
-            requireExisting: true,
-          );
+          try {
+            reportStore.upsertReport(
+              record.copyWith(
+                status: QualityReportStatus.failed,
+                errorSummary: error.toString(),
+                evaluatedAtMs: DateTime.now().millisecondsSinceEpoch,
+              ),
+              requireExisting: true,
+            );
+          } catch (writeError) {
+            AppLog.e(
+              'Could not save failed quality report ${record.id} after $error',
+              tag: 'ChapterQualityEngine',
+              error: writeError,
+            );
+          }
         } finally {
           queue.running = null;
         }
@@ -403,6 +460,7 @@ typedef _ChapterQualityJob = ({
   String prose,
   List<String> recentSceneTexts,
   List<StoryMemoryChunk> canonMemories,
+  String modelRelease,
 });
 
 final class _SceneQualityQueue {

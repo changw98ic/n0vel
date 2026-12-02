@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
@@ -9,12 +10,16 @@ import '../../../app/llm/app_llm_response_decoding.dart';
 import 'account_auth_service.dart';
 import 'account_session_store.dart';
 
-class N0velManagedLlmClient implements AppLlmClient {
+class N0velManagedLlmClient
+    implements AppLlmClient, AppLlmPhysicalDispatchLifecycle {
   N0velManagedLlmClient({required this.sessionStore, Dio? dio})
-    : _dio = dio ?? Dio();
+    : _dio = dio ?? Dio(),
+      _ownsDio = dio == null;
 
   final AccountSessionStore sessionStore;
   final Dio _dio;
+  final bool _ownsDio;
+  final _activeRequests = <CancelToken>{};
   final _adapter = OpenAiCompatibleAdapter();
 
   static const _signInRequired = AppLlmStreamException(
@@ -30,21 +35,12 @@ class N0velManagedLlmClient implements AppLlmClient {
     );
     final timer = Stopwatch()..start();
     final cancel = CancelToken();
+    _activeRequests.add(cancel);
     try {
       final response = await _open(request, request.preferStreaming, cancel);
-      final stream = _text(response.data!);
-      final String body;
-      if (request.preferStreaming) {
-        final events = StringBuffer();
-        await for (final event in _events(stream)) {
-          events.writeln(event.line);
-          if (event.text case final text?) request.onPartialText?.call(text);
-        }
-        body = events.toString();
-      } else {
-        body = await stream.join();
-      }
-      final decoded = _decode(body, streaming: request.preferStreaming);
+      final decoded = request.preferStreaming
+          ? await _decodeStream(response.data!, request)
+          : _decode(await _text(response.data!).join());
       if (!request.preferStreaming) request.onPartialText?.call(decoded.text);
       return AppLlmChatResult.success(
         text: decoded.text,
@@ -61,8 +57,13 @@ class N0velManagedLlmClient implements AppLlmClient {
         statusCode: error.statusCode,
         detail: error.detail,
       );
+    } on Exception catch (error) {
+      return AppLlmChatResult.failure(
+        failureKind: AppLlmFailureKind.server,
+        detail: '账号网关请求未能完成（${error.runtimeType}）。',
+      );
     } finally {
-      cancel.cancel();
+      _finishRequest(cancel);
     }
   }
 
@@ -74,16 +75,19 @@ class N0velManagedLlmClient implements AppLlmClient {
     );
     return Stream.multi((controller) {
       final cancel = CancelToken();
+      _activeRequests.add(cancel);
       final subscription = _chatStream(request, cancel).listen(
         controller.addSync,
         onError: controller.addErrorSync,
         onDone: () {
-          cancel.cancel();
+          _finishRequest(cancel);
           controller.closeSync();
         },
       );
+      controller.onPause = subscription.pause;
+      controller.onResume = subscription.resume;
       controller.onCancel = () {
-        cancel.cancel();
+        _finishRequest(cancel);
         return subscription.cancel();
       };
     });
@@ -95,14 +99,26 @@ class N0velManagedLlmClient implements AppLlmClient {
   ) async* {
     final response = await _open(request, true, cancel);
     var hasText = false;
-    await for (final event in _events(_text(response.data!))) {
-      if (event.text case final text?) {
-        hasText = true;
+    await for (final event in _events(response.data!, request.timeout)) {
+      if (_chunkText(event) case final text?) {
+        if (text.trim().isNotEmpty) hasText = true;
         request.onPartialText?.call(text);
         yield text;
       }
     }
     if (!hasText) throw _invalidResponse;
+  }
+
+  void _finishRequest(CancelToken cancel) {
+    if (_activeRequests.remove(cancel)) cancel.cancel();
+  }
+
+  @override
+  Future<void> shutdownPhysicalDispatches() async {
+    for (final cancel in _activeRequests.toList()) {
+      _finishRequest(cancel);
+    }
+    if (_ownsDio) _dio.close(force: true);
   }
 
   Future<Response<ResponseBody>> _open(
@@ -124,7 +140,7 @@ class N0velManagedLlmClient implements AppLlmClient {
     }
     var response = await _post(request, baseUrl, token, streaming, cancel);
     if (response.statusCode == 401) {
-      await _text(response.data!).drain<void>();
+      await _discardUnauthorizedBody(response.data!, request.timeout);
       if (cancel.cancelError case final error?) {
         throw _failure(AccountAuthException.fromDio(error));
       }
@@ -135,11 +151,7 @@ class N0velManagedLlmClient implements AppLlmClient {
           sessionRevision: revision,
         );
       } on AccountAuthException catch (error) {
-        throw AppLlmStreamException(
-          failureKind: AppLlmFailureKind.unauthorized,
-          statusCode: 401,
-          detail: error.message,
-        );
+        throw _failure(error);
       }
       if (refreshed == null || revision != sessionStore.sessionRevision) {
         throw _signInRequired;
@@ -151,7 +163,7 @@ class N0velManagedLlmClient implements AppLlmClient {
     if (status >= 200 && status < 300) return response;
     final error = AccountAuthException.fromHttp(
       status,
-      await _text(response.data!).join(),
+      await _text(response.data!, allowMalformed: true).join(),
     );
     if ((status == 402 || status == 429) && error.code == 'quota_exceeded') {
       await sessionStore.markQuotaExhausted(
@@ -167,6 +179,17 @@ class N0velManagedLlmClient implements AppLlmClient {
     throw _failure(error);
   }
 
+  Future<void> _discardUnauthorizedBody(
+    ResponseBody body,
+    AppLlmTimeoutConfig timeout,
+  ) async {
+    try {
+      await body.stream
+          .timeout(Duration(milliseconds: timeout.receiveTimeoutMs))
+          .drain<void>();
+    } catch (_) {}
+  }
+
   Future<Response<ResponseBody>> _post(
     AppLlmChatRequest request,
     String baseUrl,
@@ -175,6 +198,14 @@ class N0velManagedLlmClient implements AppLlmClient {
     CancelToken cancel,
   ) async {
     final timeout = request.timeout;
+    final model = request.model.trim();
+    final body = _adapter.buildBody(
+      model: model,
+      messages: request.messages,
+      stream: streaming,
+      maxTokens: request.maxTokens,
+    );
+    if (model.isEmpty) body.remove('model');
     final options =
         Options(
               method: 'POST',
@@ -192,12 +223,7 @@ class N0velManagedLlmClient implements AppLlmClient {
             .compose(
               _dio.options,
               '$baseUrl/v1/ai/${_adapter.endpointPath}',
-              data: _adapter.buildBody(
-                model: request.model,
-                messages: request.messages,
-                stream: streaming,
-                maxTokens: request.maxTokens,
-              ),
+              data: body,
               cancelToken: cancel,
             )
             .copyWith(
@@ -210,19 +236,36 @@ class N0velManagedLlmClient implements AppLlmClient {
     }
   }
 
-  Stream<String> _text(ResponseBody body) =>
-      utf8.decoder.bind(body.stream).handleError((Object error) {
-        if (error is FormatException) throw _invalidResponse;
-        if (error is DioException) {
-          throw _failure(AccountAuthException.fromDio(error));
-        }
-        throw const AppLlmStreamException(
-          failureKind: AppLlmFailureKind.network,
-          detail: '账号网关连接已中断。',
-        );
-      });
+  Stream<String> _text(ResponseBody body, {bool allowMalformed = false}) =>
+      Utf8Decoder(allowMalformed: allowMalformed).bind(body.stream).handleError(
+        (Object error) {
+          if (error is FormatException) throw _invalidResponse;
+          if (error is DioException) {
+            throw _failure(AccountAuthException.fromDio(error));
+          }
+          throw const AppLlmStreamException(
+            failureKind: AppLlmFailureKind.network,
+            detail: '账号网关连接已中断。',
+          );
+        },
+      );
 
-  Stream<({String line, String? text})> _events(Stream<String> stream) async* {
+  Stream<Map<String, Object?>> _events(
+    ResponseBody body,
+    AppLlmTimeoutConfig timeout,
+  ) async* {
+    final stream = _text(body).timeout(
+      Duration(milliseconds: timeout.effectiveIdleTimeoutMs),
+      onTimeout: (sink) {
+        sink.addError(
+          const AppLlmStreamException(
+            failureKind: AppLlmFailureKind.timeout,
+            detail: '等待账号网关继续返回 AI 回复超时。',
+          ),
+        );
+        sink.close();
+      },
+    );
     await for (final rawLine in stream.transform(const LineSplitter())) {
       final line = rawLine.trimLeft();
       if (!line.startsWith('data:')) continue;
@@ -235,25 +278,73 @@ class N0velManagedLlmClient implements AppLlmClient {
       } on FormatException {
         throw _invalidResponse;
       }
-      if (data is! Map<String, Object?> || data.containsKey('error')) {
+      if (data is! Map<String, Object?> || data['error'] != null) {
         throw _invalidResponse;
       }
-      final choices = data['choices'];
-      final first = choices is List && choices.isNotEmpty
-          ? choices.first
-          : null;
-      final delta = first is Map ? first['delta'] : null;
-      final text = delta is Map ? normalizeLlmContent(delta['content']) : null;
-      yield (line: line, text: text == null || text.isEmpty ? null : text);
+      yield data;
     }
   }
 
-  AppLlmDecodedResponse _decode(String body, {required bool streaming}) {
+  String? _chunkText(Map<String, Object?> data) {
+    final choices = data['choices'];
+    final first = choices is List && choices.isNotEmpty ? choices.first : null;
+    final delta = first is Map ? first['delta'] : null;
+    final text = delta is Map ? normalizeLlmContent(delta['content']) : null;
+    return text == null || text.isEmpty ? null : text;
+  }
+
+  Future<AppLlmDecodedResponse> _decodeStream(
+    ResponseBody body,
+    AppLlmChatRequest request,
+  ) async {
+    final text = StringBuffer();
+    String? model;
+    String? id;
+    int? promptTokens;
+    int? completionTokens;
+    int? totalTokens;
+    await for (final event in _events(body, request.timeout)) {
+      if (_chunkText(event) case final chunk?) {
+        text.write(chunk);
+        request.onPartialText?.call(chunk);
+      }
+      model = _nonEmptyString(event['model']) ?? model;
+      id = _nonEmptyString(event['id']) ?? id;
+      if (event['usage'] case final Map usage) {
+        promptTokens = _tokenCount(usage['prompt_tokens']) ?? promptTokens;
+        completionTokens =
+            _tokenCount(usage['completion_tokens']) ?? completionTokens;
+        totalTokens = _tokenCount(usage['total_tokens']) ?? totalTokens;
+      }
+    }
+    final result = text.toString().trim();
+    if (result.isEmpty) throw _invalidResponse;
+    return AppLlmDecodedResponse(
+      text: result,
+      providerModel: model,
+      providerResponseId: id,
+      promptTokens: promptTokens,
+      completionTokens: completionTokens,
+      totalTokens: totalTokens,
+    );
+  }
+
+  String? _nonEmptyString(Object? value) {
+    final text = value?.toString().trim();
+    return text == null || text.isEmpty ? null : text;
+  }
+
+  int? _tokenCount(Object? value) => switch (value) {
+    final int count => count,
+    final double count => count.toInt(),
+    final String count => int.tryParse(count),
+    _ => null,
+  };
+
+  AppLlmDecodedResponse _decode(String body) {
     final AppLlmDecodedResponse? decoded;
     try {
-      decoded = streaming
-          ? decodeOpenAiChatStreamBody(body, stripThinking: false)
-          : decodeOpenAiChatResponseBody(body);
+      decoded = decodeOpenAiChatResponseBody(body);
     } on FormatException {
       throw _invalidResponse;
     }

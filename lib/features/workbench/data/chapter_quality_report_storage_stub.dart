@@ -8,7 +8,6 @@ final class InMemoryChapterQualityReportStorage
   @override
   bool save(ChapterQualityReportRecord report, {bool requireExisting = false}) {
     if (requireExisting && !_reports.containsKey(report.id)) return false;
-    _reports.remove(report.id);
     _reports[report.id] = report;
     return true;
   }
@@ -19,14 +18,9 @@ final class InMemoryChapterQualityReportStorage
       for (final report in _reports.values)
         if (report.sceneScopeId == sceneScopeId) report,
     ];
-    final insertionOrder = {
-      for (final (index, report) in reports.indexed) report.id: index,
-    };
     return reports..sort((a, b) {
       final byTime = b.evaluatedAtMs.compareTo(a.evaluatedAtMs);
-      return byTime == 0
-          ? insertionOrder[b.id]!.compareTo(insertionOrder[a.id]!)
-          : byTime;
+      return byTime == 0 ? b.id.compareTo(a.id) : byTime;
     });
   }
 
@@ -51,16 +45,26 @@ final class InMemoryChapterQualityReportStorage
   bool markStaleForScene(String sceneScopeId, String currentContentHash) {
     var changed = false;
     _reports.updateAll((_, report) {
-      if (report.sceneScopeId != sceneScopeId ||
-          report.contentHash == currentContentHash ||
-          (report.status != QualityReportStatus.ready &&
-              report.status != QualityReportStatus.queued)) {
-        return report;
+      if (report.sceneScopeId != sceneScopeId) return report;
+      if (report.contentHash != currentContentHash &&
+          report.status == QualityReportStatus.ready) {
+        changed = true;
+        return report.copyWith(status: QualityReportStatus.stale);
       }
-      changed = true;
-      return report.copyWith(status: QualityReportStatus.stale);
+      if (report.contentHash == currentContentHash &&
+          report.status == QualityReportStatus.stale &&
+          report.layeredResult != null) {
+        changed = true;
+        return report.copyWith(status: QualityReportStatus.ready);
+      }
+      return report;
     });
     return changed;
+  }
+
+  @override
+  void deleteById(String sceneScopeId, String id) {
+    if (_reports[id]?.sceneScopeId == sceneScopeId) _reports.remove(id);
   }
 
   @override

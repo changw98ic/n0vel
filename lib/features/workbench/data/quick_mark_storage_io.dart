@@ -15,7 +15,10 @@ class SqliteQuickMarkStorage implements QuickMarkStorage {
   List<QuickMarkAnnotation> load(String sceneScopeId) =>
       withAuthoringDb(_dbPath, (db) {
         final rows = db.select(
-          'SELECT * FROM workbench_annotations WHERE scene_scope_id = ?',
+          '''
+          SELECT * FROM workbench_annotations WHERE scene_scope_id = ?
+          ORDER BY created_at_ms ASC, id ASC
+          ''',
           [sceneScopeId],
         );
         return [
@@ -92,8 +95,8 @@ class SqliteQuickMarkStorage implements QuickMarkStorage {
   void clearProject(String projectId) => withAuthoringDb(
     _dbPath,
     (db) => db.execute(
-      'DELETE FROM workbench_annotations WHERE instr(scene_scope_id, ?) = 1',
-      ['$projectId::'],
+      'DELETE FROM workbench_annotations WHERE scene_scope_id >= ? AND scene_scope_id < ?',
+      ['$projectId::', '$projectId:;'],
     ),
   );
 }

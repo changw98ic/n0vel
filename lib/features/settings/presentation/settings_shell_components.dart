@@ -146,11 +146,7 @@ class _SettingsAiConnectionSectionState
 
   void _probeConnection() {
     final manager = ref.read(agyAcpProbeManagerProvider);
-    setState(
-      () => _probe = manager
-          .probeConnection(customPath: _path.text)
-          .whenComplete(manager.shutdown),
-    );
+    setState(() => _probe = manager.probeConnection(customPath: _path.text));
   }
 
   @override

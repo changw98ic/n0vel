@@ -32,9 +32,11 @@ void registerInfrastructureServices(ServiceRegistry registry) {
   registry.registerFactory<AppEventBus>((_) => AppEventBus());
   registry.registerFactory<AppEventLog>((_) => AppEventLog());
   registry.registerFactory<AccountSessionStore>((_) => AccountSessionStore());
-  const createAgyAcpClient = AgyAcpLlmClient.new;
-  registry.registerFactory<AgyAcpLlmClient>((_) => createAgyAcpClient());
   registry.registerFactory<AgyAcpProcessManager>((_) => AgyAcpProcessManager());
+  registry.registerFactory<AgyAcpLlmClient>(
+    (r) =>
+        AgyAcpLlmClient.withProcessManager(r.resolve<AgyAcpProcessManager>()),
+  );
   registry.registerFactory<N0velManagedLlmClient>(
     (r) =>
         N0velManagedLlmClient(sessionStore: r.resolve<AccountSessionStore>()),
@@ -43,7 +45,6 @@ void registerInfrastructureServices(ServiceRegistry registry) {
     (r) => AppLlmConnectionRouter(
       byokClient: createCachedAppLlmClient(),
       agyAcpClient: r.resolve<AgyAcpLlmClient>(),
-      agyAcpProbeManager: r.resolve<AgyAcpProcessManager>(),
       managedAccountClient: r.resolve<N0velManagedLlmClient>(),
       connectionMode: () =>
           r.resolve<AppSettingsStore>().snapshot.aiConnectionMode,

@@ -1035,22 +1035,32 @@ final class SceneLiteraryQualityEvaluator {
         resolvedVariables: variables,
       ),
     );
-    if (!result.succeeded) {
+    if (result.failureKind != null) {
       throw SceneLiteraryQualityEvaluationException(
         'provider_failure',
         '${result.failureKind}: ${result.detail ?? 'no detail'}',
       );
     }
-    final providerModel = result.providerModel?.trim();
+    var providerModel = result.providerModel?.trim();
     if (providerModel == null || providerModel.isEmpty) {
+      if (!standaloneWorkbenchReview) {
+        throw const SceneLiteraryQualityEvaluationException(
+          'missing_provider_model',
+          'provider response did not bind the actual evaluator model',
+        );
+      }
+      providerModel = input.calibration.certification.evaluatorModelRelease;
+    }
+    final text = result.text;
+    if (text == null || text.isEmpty) {
       throw const SceneLiteraryQualityEvaluationException(
-        'missing_provider_model',
-        'provider response did not bind the actual evaluator model',
+        'empty_provider_output',
+        'provider response did not contain a quality evaluation',
       );
     }
     return (
       result: parser.parse(
-        rawOutput: result.text!,
+        rawOutput: text,
         input: input,
         promptReleaseHash: promptIdentity.release.contentHash,
         providerModel: providerModel,

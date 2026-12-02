@@ -56,6 +56,7 @@ void main() {
             'idx_workbench_dialogue_speakers_scope',
             'idx_workbench_quality_reports_scope',
             'idx_workbench_quality_reports_dedup',
+            'idx_workbench_quality_reports_project',
           ]),
         );
         expect(
@@ -63,6 +64,14 @@ void main() {
               .select('PRAGMA index_info(idx_workbench_quality_reports_dedup)')
               .map((row) => row['name']),
           ['scene_scope_id', 'content_hash', 'evaluator_version'],
+        );
+        expect(
+          db
+              .select(
+                'PRAGMA index_info(idx_workbench_quality_reports_project)',
+              )
+              .map((row) => row['name']),
+          ['project_id'],
         );
       },
     );

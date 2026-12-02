@@ -26,7 +26,6 @@ final class AppLlmConnectionRouter
   final String Function() agyAcpModel;
   final String Function()? agyAcpExecutablePath;
   final AgyAcpProcessManager? agyAcpProbeManager;
-  final _customAgyClients = <String, AgyAcpLlmClient>{};
   Future<void>? _shutdown;
 
   @override
@@ -37,16 +36,24 @@ final class AppLlmConnectionRouter
   @override
   Future<AppLlmChatResult> chat(AppLlmChatRequest request) async {
     final (client, routedRequest) = _route(request);
+    // llm-call-site: boundary.connection-router.chat-dispatch
     return client.chat(routedRequest);
   }
 
   @override
   Stream<String> chatStream(AppLlmChatRequest request) {
     final (client, routedRequest) = _route(request);
+    // llm-call-site: boundary.connection-router.stream
     return client.chatStream(routedRequest);
   }
 
   (AppLlmClient, AppLlmChatRequest) _route(AppLlmChatRequest request) {
+    if (_shutdown != null) {
+      throw const AppLlmPhysicalDispatchPreflightException(
+        'client-shutdown',
+        'AI 连接正在关闭，请稍后重试。',
+      );
+    }
     validateAppLlmSinglePhysicalDispatchCapability(
       client: this,
       request: request,
@@ -59,12 +66,11 @@ final class AppLlmConnectionRouter
   }
 
   AppLlmClient get _currentAgyClient {
-    final path = agyAcpExecutablePath?.call();
-    if (path == null || path.isEmpty) return agyAcpClient;
-    return _customAgyClients.putIfAbsent(
-      path,
-      () => AgyAcpLlmClient(customPath: path),
-    );
+    final path = agyAcpExecutablePath?.call().trim();
+    final client = agyAcpClient;
+    return client is AgyAcpLlmClient && path != null && path.isNotEmpty
+        ? client.forPath(path)
+        : client;
   }
 
   AppLlmChatRequest _withAgyModel(AppLlmChatRequest request) {
@@ -93,17 +99,18 @@ final class AppLlmConnectionRouter
   Future<void> shutdownPhysicalDispatches() => _shutdown ??= Future.wait<void>([
     shutdownAppLlmClientPhysicalDispatches(byokClient),
     shutdownAppLlmClientPhysicalDispatches(agyAcpClient),
-    for (final client in _customAgyClients.values)
-      client.shutdownPhysicalDispatches(),
     if (agyAcpProbeManager case final manager?) manager.shutdown(),
     shutdownAppLlmClientPhysicalDispatches(managedAccountClient),
-  ]);
+  ]).whenComplete(() => _shutdown = null);
 
   Future<void> shutdownAgyAcpPath(String path) async {
-    final client = path.isEmpty ? agyAcpClient : _customAgyClients.remove(path);
+    final client = agyAcpClient;
     await Future.wait<void>([
-      if (client != null) shutdownAppLlmClientPhysicalDispatches(client),
-      if (agyAcpProbeManager case final manager?) manager.shutdown(),
+      if (client is AgyAcpLlmClient)
+        client.shutdownPath(path)
+      else if (path.trim().isEmpty)
+        shutdownAppLlmClientPhysicalDispatches(client),
+      if (agyAcpProbeManager case final manager?) manager.shutdownPath(path),
     ]);
   }
 }

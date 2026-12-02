@@ -158,10 +158,7 @@ class QuickMarkStore extends AppProjectScopedStore {
   }
 
   @override
-  Future<void> onRestore() async {
-    _load();
-    notifyListeners();
-  }
+  Future<void> onRestore() async => _load();
 
   @override
   Future<void> clearDeletedProjectScope(String projectId) async {

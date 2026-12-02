@@ -103,14 +103,15 @@ final class LocalFastProofreader {
       );
     }
 
-    void addCliche(AiClicheFinding finding, int start, int end) => addFinding(
-      LocalProofreadSource.cliche,
-      LocalProofreadSeverity.warning,
-      finding.kind.label,
-      finding.context,
-      start: start,
-      end: end,
-    );
+    void addCliche(AiClicheFinding finding, [int? start, int? end]) =>
+        addFinding(
+          LocalProofreadSource.cliche,
+          LocalProofreadSeverity.warning,
+          finding.kind.label,
+          finding.context,
+          start: start,
+          end: end,
+        );
 
     final detector = AiClicheDetector();
     final cliches = detector.detect(documentText);
@@ -123,9 +124,27 @@ final class LocalFastProofreader {
       );
     }
 
-    if (cliches.findings.any(_isParagraphFinding)) {
+    final shortRunStarts = {
+      for (final finding in cliches.findings)
+        if (finding.kind == AiClicheKind.shortSentenceRun)
+          finding.matched.split('→').first,
+    };
+    final repeatedAdjectives = {
+      for (final finding in cliches.findings)
+        if (finding.kind == AiClicheKind.repeatedAdjective)
+          (finding.matched, finding.position),
+    };
+    if (shortRunStarts.isNotEmpty || repeatedAdjectives.isNotEmpty) {
       for (final paragraph in _paragraphs.allMatches(documentText)) {
         final text = paragraph.group(0)!;
+        if (!shortRunStarts.any(text.contains) &&
+            !repeatedAdjectives.any(
+              (adjective) =>
+                  adjective.$2 < text.length &&
+                  text.startsWith(adjective.$1, adjective.$2),
+            )) {
+          continue;
+        }
         final paragraphFindings = text == documentText
             ? cliches.findings
             : detector.detect(text).findings;
@@ -136,13 +155,17 @@ final class LocalFastProofreader {
           } else {
             final pattern = RegExp.escape(
               finding.matched,
-            ).replaceAll('→', r'(?:→|\s*(?:[。！？…；]\s*)+)');
-            final match = RegExp(pattern).firstMatch(text)!;
-            addCliche(
-              finding,
-              paragraph.start + match.start,
-              paragraph.start + match.end,
-            );
+            ).replaceAll('→', r'(?:→|[\s\u0085]*(?:[。！？…；][\s\u0085]*)+)');
+            final match = RegExp(pattern).firstMatch(text);
+            if (match == null) {
+              addCliche(finding);
+            } else {
+              addCliche(
+                finding,
+                paragraph.start + match.start,
+                paragraph.start + match.end,
+              );
+            }
           }
         }
       }
@@ -163,9 +186,13 @@ final class LocalFastProofreader {
         final excerpt = _currentSceneExcerpt
             .firstMatch(finding.context)
             ?.group(1);
-        if (excerpt == null) continue;
+        if (excerpt == null || excerpt.isEmpty) continue;
         final start = documentText.indexOf(excerpt);
-        addCliche(finding, start, start + excerpt.length);
+        if (start < 0) {
+          addCliche(finding);
+        } else {
+          addCliche(finding, start, start + excerpt.length);
+        }
       }
     }
 
@@ -241,6 +268,7 @@ final class LocalFastProofreader {
     final openQuotes = <(String, int)>[];
     for (final match in _quotes.allMatches(documentText)) {
       final quote = match.group(0)!;
+      if (quote == '"' && _isEscaped(documentText, match.start)) continue;
       if (openQuotes.isNotEmpty && _quotePairs[openQuotes.last.$1] == quote) {
         openQuotes.removeLast();
       } else if (_quotePairs.containsKey(quote)) {
@@ -298,6 +326,14 @@ final class LocalFastProofreader {
   static bool _isParagraphFinding(AiClicheFinding finding) =>
       finding.kind == AiClicheKind.repeatedAdjective ||
       finding.kind == AiClicheKind.shortSentenceRun;
+
+  static bool _isEscaped(String text, int offset) {
+    var start = offset;
+    while (start > 0 && text.codeUnitAt(start - 1) == 0x5c) {
+      start--;
+    }
+    return (offset - start).isOdd;
+  }
 
   static Iterable<({String text, int start})> _sentences(String text) sync* {
     var start = 0;

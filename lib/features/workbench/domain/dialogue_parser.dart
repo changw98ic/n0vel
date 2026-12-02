@@ -65,7 +65,7 @@ final class DialogueParser {
   const DialogueParser();
 
   static final _quotes = RegExp(
-    r'“[^“”]*”|「[^「」]*」|『[^『』]*』|"(?:\\.|[^"\\])*"',
+    r'“[^“”]*”|「[^「」]*」|『[^『』]*』|"(?:\\[^\r\n]|[^"\\\r\n])*"',
   );
   static final _paragraphs = RegExp(r'[^\r\n]+');
   static const _voice = r'(?:轻声|低声|冷声|沉声|柔声|大声|高声|小声|厉声|朗声|淡淡地|缓缓地|急忙|笑着)?';
@@ -112,6 +112,7 @@ final class DialogueParser {
     final overrides = _resolveOverrides(text, manualOverrides);
     final segments = <DialogueSegment>[];
     var paragraphIndex = 0;
+    var endParagraphIndex = 0;
     for (var index = 0; index < quotes.length; index++) {
       final quote = quotes[index];
       while (paragraphs[paragraphIndex].end <= quote.start) {
@@ -121,23 +122,26 @@ final class DialogueParser {
       final override = overrides[(quote.start, quote.end)];
       String? speaker = override?.speakerName;
       if (override == null && attributions.isNotEmpty) {
+        endParagraphIndex = max(endParagraphIndex, paragraphIndex);
+        while (paragraphs[endParagraphIndex].end < quote.end) {
+          endParagraphIndex++;
+        }
+        final endParagraph = paragraphs[endParagraphIndex];
         final beforeStart = index == 0
             ? paragraph.start
             : max(paragraph.start, quotes[index - 1].end);
         final afterEnd = index == quotes.length - 1
-            ? paragraph.end
-            : min(paragraph.end, quotes[index + 1].start);
+            ? endParagraph.end
+            : min(endParagraph.end, quotes[index + 1].start);
         final before = text.substring(beforeStart, quote.start);
-        final after = quote.end <= afterEnd
-            ? text.substring(quote.end, afterEnd)
-            : '';
+        final after = text.substring(quote.end, afterEnd);
         final candidates = {
           for (final attribution in attributions)
             if ((attribution.before.hasMatch(before) &&
                     (beforeStart == paragraph.start ||
                         !attribution.after.hasMatch(before))) ||
                 (attribution.after.hasMatch(after) &&
-                    (afterEnd == paragraph.end ||
+                    (afterEnd == endParagraph.end ||
                         !attribution.before.hasMatch(after))))
               attribution.name,
         };

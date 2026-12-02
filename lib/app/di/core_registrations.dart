@@ -1,3 +1,7 @@
+import '../../features/account/data/account_session_store.dart';
+import '../../features/workbench/data/chapter_quality_report_store.dart';
+import '../../features/workbench/data/dialogue_speaker_store.dart';
+import '../../features/workbench/data/quick_mark_store.dart';
 import '../logging/app_event_log.dart';
 import '../events/app_event_bus.dart';
 import '../llm/app_llm_client.dart';
@@ -42,6 +46,27 @@ void registerCoreServices(ServiceRegistry registry) {
         ]);
       },
       projectDeletionCleaners: [
+        (projectId) async {
+          if (r.isRegistered<QuickMarkStore>()) {
+            await r.resolve<QuickMarkStore>().clearDeletedProjectScope(
+              projectId,
+            );
+          }
+        },
+        (projectId) async {
+          if (r.isRegistered<DialogueSpeakerStore>()) {
+            await r.resolve<DialogueSpeakerStore>().clearDeletedProjectScope(
+              projectId,
+            );
+          }
+        },
+        (projectId) async {
+          if (r.isRegistered<ChapterQualityReportStore>()) {
+            await r
+                .resolve<ChapterQualityReportStore>()
+                .clearDeletedProjectScope(projectId);
+          }
+        },
         (projectId) =>
             r.resolve<RoleplaySessionStore>().clearProject(projectId),
         (projectId) =>
@@ -124,6 +149,7 @@ void registerCoreServices(ServiceRegistry registry) {
 
   registry.registerFactory<AppSettingsStore>(
     (r) => AppSettingsStore(
+      accountSessionStore: r.resolve<AccountSessionStore>(),
       llmClient: r.resolve<AppLlmClient>(),
       requestPool: r.resolve<AppLlmRequestPool>(),
       eventLog: r.resolve<AppEventLog>(),

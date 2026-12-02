@@ -11,6 +11,7 @@ abstract interface class ChapterQualityReportStorage {
     String evaluatorVersion,
   );
   bool markStaleForScene(String sceneScopeId, String currentContentHash);
+  void deleteById(String sceneScopeId, String id);
   void clearProject(String projectId);
 }
 

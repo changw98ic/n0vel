@@ -3,7 +3,6 @@ import 'dart:async';
 import '../../features/account/data/account_auth_service.dart';
 import '../../features/account/data/account_session_store.dart';
 import '../../features/account/data/account_token_storage.dart';
-import '../../features/account/data/n0vel_managed_llm_client.dart';
 import '../../features/account/domain/account_models.dart';
 import '../events/app_event_bus.dart';
 import '../logging/app_event_log.dart';
@@ -51,15 +50,7 @@ class AppSettingsStore extends AppStoreListenable
     AccountSessionStore? accountSessionStore,
   }) : _storage = storage ?? createDefaultAppSettingsStorage(),
        _llmClient = llmClient ?? createDefaultAppLlmClient(),
-       _accountSessionStore =
-           accountSessionStore ??
-           switch (llmClient) {
-             AppLlmConnectionRouter(
-               managedAccountClient: N0velManagedLlmClient(:final sessionStore),
-             ) =>
-               sessionStore,
-             _ => null,
-           },
+       _accountSessionStore = accountSessionStore,
        _requestPool = requestPool ?? AppLlmRequestPool(maxConcurrent: 3),
        _eventLog = eventLog ?? AppEventLog(),
        _eventBus = eventBus,
@@ -336,8 +327,8 @@ class AppSettingsStore extends AppStoreListenable
     String? model,
   }) => _updateWorkspacePreferences(
     (snapshot) => snapshot.copyWith(
-      agyAcpExecutablePath: executablePath,
-      agyAcpModel: model,
+      agyAcpExecutablePath: executablePath?.trim(),
+      agyAcpModel: model?.trim(),
     ),
     publishBeforeSave: false,
   );
@@ -388,50 +379,86 @@ class AppSettingsStore extends AppStoreListenable
   Future<AppSettingsSaveResult> _updateWorkspacePreferences(
     AppSettingsSnapshot Function(AppSettingsSnapshot) update, {
     bool publishBeforeSave = true,
-  }) async {
+  }) => _serializeSettingsSave(() async {
+    if (!_restoreFinished) await _restoreFuture;
+    final previous = _snapshot;
+    final next = update(previous);
+    final hadLocalMutations = _hasLocalMutations;
+    if (publishBeforeSave) {
+      _hasLocalMutations = true;
+      _snapshot = next;
+    }
+
+    var saved = false;
+    try {
+      if (publishBeforeSave) notifyListeners();
+      final result = await _persist(next);
+      saved = result.succeededWithoutWarnings;
+      if (saved) {
+        if (previous.accountGatewayUrl != next.accountGatewayUrl) {
+          await _accountSessionStore?.setGatewayBaseUrl(next.accountGatewayUrl);
+        }
+        if (!publishBeforeSave) _snapshot = next;
+        if (previous.aiConnectionMode == AiConnectionMode.byok &&
+            next.aiConnectionMode != AiConnectionMode.byok) {
+          await storeAiRequestService.quiesceFailoverGateways();
+        }
+        if (_llmClient case final AppLlmConnectionRouter router
+            when previous.aiConnectionMode == AiConnectionMode.agyAcp &&
+                (next.aiConnectionMode != AiConnectionMode.agyAcp ||
+                    previous.agyAcpExecutablePath !=
+                        next.agyAcpExecutablePath)) {
+          await router.shutdownAgyAcpPath(previous.agyAcpExecutablePath);
+        }
+      }
+      return result;
+    } finally {
+      if (!saved && publishBeforeSave) {
+        _snapshot = previous;
+        _hasLocalMutations = hadLocalMutations;
+      }
+      if (!saved || !publishBeforeSave) notifyListeners();
+    }
+  });
+
+  @override
+  Future<AppSettingsSaveResult> save({
+    required String providerName,
+    required String baseUrl,
+    required String model,
+    required String apiKey,
+    AppLlmTimeoutConfig? timeout,
+    int? timeoutMs,
+    int? maxConcurrentRequests,
+    int? maxTokens,
+    List<AppLlmProviderProfile>? providerProfiles,
+    List<AppLlmRequestProviderRoute>? requestProviderRoutes,
+    bool notify = true,
+  }) => _serializeSettingsSave(
+    () => super.save(
+      providerName: providerName,
+      baseUrl: baseUrl,
+      model: model,
+      apiKey: apiKey,
+      timeout: timeout,
+      timeoutMs: timeoutMs,
+      maxConcurrentRequests: maxConcurrentRequests,
+      maxTokens: maxTokens,
+      providerProfiles: providerProfiles,
+      requestProviderRoutes: requestProviderRoutes,
+      notify: notify,
+    ),
+  );
+
+  Future<AppSettingsSaveResult> _serializeSettingsSave(
+    Future<AppSettingsSaveResult> Function() action,
+  ) async {
     final pending = _pendingWorkspacePreferences;
     final completion = Completer<void>();
     _pendingWorkspacePreferences = completion.future;
     try {
-      if (!_restoreFinished) await _restoreFuture;
       if (pending != null) await pending;
-
-      final previous = _snapshot;
-      final next = update(previous);
-      final hadLocalMutations = _hasLocalMutations;
-      if (publishBeforeSave) {
-        _hasLocalMutations = true;
-        _snapshot = next;
-      }
-
-      var saved = false;
-      try {
-        if (publishBeforeSave) notifyListeners();
-        final result = await _persist(next);
-        saved = result.succeededWithoutWarnings;
-        if (saved) {
-          if (previous.accountGatewayUrl != next.accountGatewayUrl) {
-            await _accountSessionStore?.setGatewayBaseUrl(
-              next.accountGatewayUrl,
-            );
-          }
-          if (!publishBeforeSave) _snapshot = next;
-          if (_llmClient case final AppLlmConnectionRouter router
-              when previous.aiConnectionMode == AiConnectionMode.agyAcp &&
-                  (next.aiConnectionMode != AiConnectionMode.agyAcp ||
-                      previous.agyAcpExecutablePath !=
-                          next.agyAcpExecutablePath)) {
-            await router.shutdownAgyAcpPath(previous.agyAcpExecutablePath);
-          }
-        }
-        return result;
-      } finally {
-        if (!saved && publishBeforeSave) {
-          _snapshot = previous;
-          _hasLocalMutations = hadLocalMutations;
-        }
-        if (!saved || !publishBeforeSave) notifyListeners();
-      }
+      return await action();
     } finally {
       if (identical(_pendingWorkspacePreferences, completion.future)) {
         _pendingWorkspacePreferences = null;
@@ -446,24 +473,30 @@ class AppSettingsStore extends AppStoreListenable
       return;
     }
 
-    final hasLoadIssue =
-        _storage.lastLoadIssue != AppSettingsPersistenceIssue.none;
+    var loadIssue = _storage.lastLoadIssue;
+    var loadDetail = _storage.lastLoadDetail;
     if (!_hasLocalMutations) {
       _snapshot = AppSettingsSnapshot.fromJson(restored);
       _syncRequestPoolLimits();
-      if (restored['accountGatewayUrl'] != null &&
-          runtimeAccountGatewayBaseUrl == null) {
-        await _accountSessionStore?.setGatewayBaseUrl(
-          _snapshot.accountGatewayUrl,
-        );
+      final account = _accountSessionStore;
+      if (account != null &&
+          restored['accountGatewayUrl'] != null &&
+          runtimeAccountGatewayBaseUrl == null &&
+          !const bool.hasEnvironment('NOVEL_ACCOUNT_GATEWAY_URL')) {
+        try {
+          await account.setGatewayBaseUrl(_snapshot.accountGatewayUrl);
+        } catch (error) {
+          _snapshot = _snapshot.copyWith(
+            accountGatewayUrl: account.snapshot.gatewayBaseUrl,
+          );
+          loadIssue = AppSettingsPersistenceIssue.fileReadFailed;
+          loadDetail = '无法恢复账号网关设置（${error.runtimeType}）。';
+        }
       }
     }
 
-    if (hasLoadIssue) {
-      final loadFeedback = feedbackForLoadIssue(
-        _storage.lastLoadIssue,
-        _storage.lastLoadDetail,
-      );
+    if (loadIssue != AppSettingsPersistenceIssue.none) {
+      final loadFeedback = feedbackForLoadIssue(loadIssue, loadDetail);
       _activePersistenceIssue = loadFeedback.issue;
       _activePersistenceDetail = loadFeedback.detail;
       _activePersistenceSummary = loadFeedback.summary;

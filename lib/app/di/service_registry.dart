@@ -1,7 +1,9 @@
 import 'package:flutter/foundation.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
+import '../../features/workbench/data/chapter_quality_engine.dart';
 import '../events/app_event_bus.dart';
+import '../llm/acp/agy_acp_process_manager.dart';
 import '../llm/app_llm_client_contract.dart';
 import '../logging/app_event_log.dart';
 import '../state/app_store_listenable.dart';
@@ -184,15 +186,23 @@ class ServiceRegistry {
   /// session whose latest edit was not durable.
   Future<void> shutdown() async {
     try {
+      final quality = _instances[ChapterQualityEngine] as ChapterQualityEngine?;
+      await quality?.waitForIdle();
       await flushAll();
       await quiesceAll();
     } finally {
       try {
-        final client = _instances[AppLlmClient];
-        if (client is AppLlmClient &&
-            !_borrowedInstances.contains(AppLlmClient)) {
-          await shutdownAppLlmClientPhysicalDispatches(client);
+        final owned = Set<Object?>.identity();
+        for (final entry in _instances.entries) {
+          if (!_borrowedInstances.contains(entry.key)) owned.add(entry.value);
         }
+        await Future.wait<void>([
+          for (final instance in owned)
+            if (instance is AppLlmPhysicalDispatchLifecycle)
+              Future.sync(instance.shutdownPhysicalDispatches)
+            else if (instance is AgyAcpProcessManager)
+              Future.sync(instance.shutdown),
+        ]);
       } finally {
         disposeAll();
       }

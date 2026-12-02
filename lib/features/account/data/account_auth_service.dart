@@ -72,33 +72,28 @@ class AccountAuthException implements Exception {
   String toString() => message;
 }
 
-String normalizeAccountGatewayBaseUrl(String url) {
-  final uri = Uri.tryParse(url.trim());
-  if (uri == null ||
-      uri.host.isEmpty ||
-      uri.userInfo.isNotEmpty ||
-      uri.hasQuery ||
-      uri.hasFragment) {
-    throw ArgumentError('账号网关地址无效。');
-  }
-  const loopbackHosts = {'localhost', '127.0.0.1', '::1'};
-  if (uri.scheme != 'https' &&
-      !(uri.scheme == 'http' && loopbackHosts.contains(uri.host))) {
-    throw ArgumentError('账号网关须使用 HTTPS。本机测试地址可以使用 HTTP。');
-  }
-  return uri.toString().replaceFirst(RegExp(r'/+$'), '');
-}
+String normalizeAccountGatewayBaseUrl(String url) =>
+    tryNormalizeAccountGatewayBaseUrl(url, allowHttpLoopback: true) ??
+    (throw ArgumentError('账号网关地址无效。请使用 HTTPS，本机测试可以使用 HTTP。'));
 
 class AccountAuthService {
   AccountAuthService({required String gatewayBaseUrl, Dio? dio})
     : gatewayBaseUrl = normalizeAccountGatewayBaseUrl(gatewayBaseUrl),
-      _dio = dio ?? Dio();
+      _dio = dio ?? Dio(),
+      _ownsDio = dio == null;
+
+  AccountAuthService._(this.gatewayBaseUrl, this._dio, this._ownsDio);
 
   final String gatewayBaseUrl;
   final Dio _dio;
+  final bool _ownsDio;
 
   AccountAuthService forGateway(String url) =>
-      AccountAuthService(gatewayBaseUrl: url, dio: _dio);
+      AccountAuthService._(normalizeAccountGatewayBaseUrl(url), _dio, _ownsDio);
+
+  void dispose() {
+    if (_ownsDio) _dio.close(force: true);
+  }
 
   Future<void> sendVerificationCode({
     required String email,

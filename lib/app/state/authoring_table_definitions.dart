@@ -2967,5 +2967,7 @@ void createWorkbenchRevisionTables(Database db) {
     ON workbench_quality_reports(scene_scope_id, evaluated_at_ms DESC);
     CREATE INDEX IF NOT EXISTS idx_workbench_quality_reports_dedup
     ON workbench_quality_reports(scene_scope_id, content_hash, evaluator_version);
+    CREATE INDEX IF NOT EXISTS idx_workbench_quality_reports_project
+    ON workbench_quality_reports(project_id);
   ''');
 }

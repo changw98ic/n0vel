@@ -1,10 +1,16 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:novel_writer/app/state/authoring_db_schema.dart';
+import 'package:novel_writer/app/state/db_schema_manager.dart';
 import 'package:novel_writer/features/story_generation/data/chapter_context_bridge.dart';
 import 'package:novel_writer/features/story_generation/data/story_memory_storage.dart';
+import 'package:novel_writer/features/story_generation/data/story_memory_storage_io.dart';
 import 'package:novel_writer/features/story_generation/domain/memory_models.dart';
 import 'package:novel_writer/features/story_generation/domain/outline_plan_models.dart';
 import 'package:novel_writer/features/story_generation/domain/scene_models.dart';
+import 'package:sqlite3/sqlite3.dart';
 
 class _InMemoryStorage implements StoryMemoryStorage {
   final Map<String, List<StoryMemorySource>> _sources = {};
@@ -225,6 +231,111 @@ void main() {
     });
 
     group('saveChapterSummary / loadChapterSummaries', () {
+      test(
+        'SQLite keeps separate summary sources, revisions and heads for the same chapter ID',
+        () async {
+          final db = sqlite3.openInMemory();
+          addTearDown(db.dispose);
+          DatabaseSchemaManager(
+            migrations: authoringSchemaMigrations,
+          ).ensureSchema(db);
+          final realStorage = StoryMemoryStorageIO(db: db);
+          final sqliteBridge = ChapterContextBridge(
+            storage: realStorage,
+            authorityDb: db,
+          );
+          for (final (project, time) in [('p1', 101), ('p2', 202)]) {
+            final summary = ChapterSummary(
+              chapterId: 'chapter',
+              chapterTitle: project,
+              sceneCount: 1,
+              plotProgress: '剧情 $project',
+              createdAtMs: time,
+            );
+            await realStorage.saveSources(project, [
+              if (project == 'p1')
+                StoryMemorySource(
+                  id: 'cs_chapter',
+                  projectId: project,
+                  scopeId: '__chapter_summaries',
+                  kind: MemorySourceKind.sceneSummary,
+                  content: jsonEncode(summary.toJson()),
+                  tags: const ['chapter-summary'],
+                  createdAtMs: time,
+                ),
+            ]);
+            if (project == 'p1') {
+              expect(
+                (await sqliteBridge.loadChapterSummaries(
+                  project,
+                )).single.chapterTitle,
+                project,
+              );
+            }
+            await sqliteBridge.saveChapterSummary(project, summary);
+            await sqliteBridge.saveAuthoritativeSummaryRevision(
+              projectId: project,
+              sceneCommitSetHash: 'receipt-set',
+              summary: summary,
+              nowMs: time,
+            );
+          }
+
+          for (final (project, time) in [('p1', 101), ('p2', 202)]) {
+            expect(
+              (await sqliteBridge.loadChapterSummaries(
+                project,
+              )).single.plotProgress,
+              '剧情 $project',
+            );
+            final sources = await realStorage.loadSources(project);
+            expect(
+              sources.map((source) => source.id),
+              containsAll([
+                'cs_${project}_chapter',
+                'csh_${project}_chapter',
+                'csr_${project}_chapter_receipt-set',
+              ]),
+            );
+            final head = await sqliteBridge.loadAuthoritativeSummaryHead(
+              projectId: project,
+              chapterId: 'chapter',
+            );
+            expect(head!.summary.chapterTitle, project);
+            expect(head.createdAtMs, time);
+          }
+
+          final summary = (await sqliteBridge.loadChapterSummaries(
+            'p1',
+          )).single;
+          db.execute(
+            'INSERT INTO story_generation_summary_revisions VALUES (?, ?, ?, ?, ?, ?)',
+            [
+              'revision',
+              'p1',
+              'chapter',
+              'committed-set',
+              jsonEncode({
+                'summary': summary.toJson(),
+                'sceneCommitSetHash': 'committed-set',
+              }),
+              303,
+            ],
+          );
+          db.execute(
+            'INSERT INTO story_generation_summary_heads VALUES (?, ?, ?, ?)',
+            ['p1', 'chapter', 'revision', 404],
+          );
+          final authoritativeHead = await sqliteBridge
+              .loadAuthoritativeSummaryHead(
+                projectId: 'p1',
+                chapterId: 'chapter',
+              );
+          expect(authoritativeHead!.sceneCommitSetHash, 'committed-set');
+          expect(authoritativeHead.createdAtMs, 303);
+        },
+      );
+
       test('persists and loads chapter summaries', () async {
         const summary = ChapterSummary(
           chapterId: 'chapter-01',
