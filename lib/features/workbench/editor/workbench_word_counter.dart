@@ -23,9 +23,11 @@ final _effectiveWords = RegExp(
 final _nonWhitespace = RegExp(r'[^\s\u0085]', unicode: true);
 final _lineBreak = RegExp(r'\r\n|[\r\n\v\f\u0085\u2028\u2029]');
 
+int countEffectiveWords(String text) => _effectiveWords.allMatches(text).length;
+
 ManuscriptWordStats countEffectiveManuscriptWords(String text) {
   return ManuscriptWordStats(
-    effectiveWords: _effectiveWords.allMatches(text).length,
+    effectiveWords: countEffectiveWords(text),
     nonWhitespaceChars: _nonWhitespace.allMatches(text).length,
     totalChars: text.length,
     paragraphCount: text

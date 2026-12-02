@@ -29,6 +29,10 @@ abstract interface class WorkspaceProjectSceneFacade {
   void renameCurrentScene(String title);
   void updateCurrentSceneChapterLabel(String chapterLabel);
   void updateCurrentSceneSummary(String summary);
+  void updateSceneWritingStatus({
+    required String sceneId,
+    required SceneWritingStatus status,
+  });
   void moveCurrentSceneUp();
   void moveCurrentSceneDown();
   void deleteCurrentScene();
@@ -202,6 +206,12 @@ final class _AppWorkspaceProjectSceneFacade
   @override
   void updateCurrentSceneSummary(String summary) =>
       _store.updateCurrentSceneSummary(summary);
+
+  @override
+  void updateSceneWritingStatus({
+    required String sceneId,
+    required SceneWritingStatus status,
+  }) => _store.updateSceneWritingStatus(sceneId: sceneId, status: status);
 
   @override
   void moveCurrentSceneUp() => _store.moveCurrentSceneUp();

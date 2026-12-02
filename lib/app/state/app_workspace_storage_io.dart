@@ -254,10 +254,6 @@ class SqliteAppWorkspaceStorage implements AppWorkspaceStorage {
   Future<void> save(Map<String, Object?> data) =>
       StorageLock().synchronized(_dbPath, () => _writeToDatabase(data));
 
-  /// Writes [data] to the database without verification.
-  ///
-  /// Extracted as a separate method so [save] can wrap it with
-  /// write-after-verification.
   Future<void> _writeToDatabase(Map<String, Object?> data) async {
     final fingerprint = _fingerprint(data);
     if (_lastPersistedFingerprint == fingerprint) {

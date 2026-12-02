@@ -2,79 +2,14 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 
-import '../llm/app_llm_canonical_hash.dart';
 import 'app_project_scoped_store.dart';
+import 'app_version_models.dart';
 import 'app_version_storage.dart';
 import 'persist_guard.dart';
 import 'project_storage.dart';
 
-enum VersionSnapshotKind {
-  manual('manual'),
-  auto('auto'),
-  preAiBatch('pre_ai_batch'),
-  aiCommit('ai_commit'),
-  restore('restore');
+export 'app_version_models.dart';
 
-  const VersionSnapshotKind(this.wireValue);
-
-  final String wireValue;
-
-  static VersionSnapshotKind fromWireValue(Object? value) =>
-      values.firstWhere((kind) => kind.wireValue == value, orElse: () => auto);
-}
-
-class VersionEntry {
-  const VersionEntry({
-    required this.label,
-    required this.content,
-    this.createdAtMs = 0,
-    this.kind = VersionSnapshotKind.auto,
-    String? contentHash,
-  }) : _contentHash = contentHash;
-
-  final String label;
-  final String content;
-  final int createdAtMs;
-  final VersionSnapshotKind kind;
-  final String? _contentHash;
-
-  String get contentHash => switch (_contentHash) {
-    null || '' => hashContent(content),
-    final hash => hash,
-  };
-
-  static String hashContent(String content) =>
-      AppLlmCanonicalHash.domainHash('workbench.version.content.v1', content);
-
-  Map<String, Object?> toJson() {
-    return {
-      'label': label,
-      'content': content,
-      'createdAtMs': createdAtMs,
-      'kind': kind.wireValue,
-      'contentHash': contentHash,
-    };
-  }
-
-  static VersionEntry fromJson(Map<Object?, Object?> json) {
-    final label = json['label']?.toString().trim() ?? '';
-    final content = json['content']?.toString() ?? '';
-    final hash = json['contentHash'];
-    return VersionEntry(
-      label: label.isEmpty ? '自动保存版本' : label,
-      content: content,
-      createdAtMs: json['createdAtMs'] as int? ?? 0,
-      kind: VersionSnapshotKind.fromWireValue(json['kind']),
-      contentHash: hash is String && hash.isNotEmpty
-          ? hash
-          : hashContent(content),
-    );
-  }
-}
-
-const List<VersionEntry> _defaultVersionEntries = <VersionEntry>[
-  VersionEntry(label: '初始版本', content: ''),
-];
 const String _fallbackVersionProjectId =
     'project-yuechao::scene-05-witness-room';
 
@@ -105,25 +40,26 @@ class AppVersionStore extends AppProjectScopedStore {
     };
   }
 
-  void captureSnapshot({
+  bool captureSnapshot({
     required String label,
     required String content,
     VersionSnapshotKind kind = VersionSnapshotKind.auto,
     bool force = false,
   }) {
-    if (!_captureSnapshot(label, content, kind, force: force)) return;
+    if (!_captureSnapshot(label, content, kind, force: force)) return false;
     unawaited(safePersist(_persist, eventBus: eventBus));
     notifyListeners();
+    return true;
   }
 
-  Future<void> captureSnapshotAndPersist({
+  Future<bool> captureSnapshotAndPersist({
     required String label,
     required String content,
     VersionSnapshotKind kind = VersionSnapshotKind.auto,
     bool force = false,
   }) async {
     final previousEntries = _entries;
-    if (!_captureSnapshot(label, content, kind, force: force)) return;
+    if (!_captureSnapshot(label, content, kind, force: force)) return false;
     final capturedEntries = _entries;
     try {
       await _persist();
@@ -132,6 +68,7 @@ class AppVersionStore extends AppProjectScopedStore {
       if (identical(_entries, capturedEntries)) _entries = previousEntries;
       rethrow;
     }
+    return true;
   }
 
   bool _captureSnapshot(
@@ -144,17 +81,17 @@ class AppVersionStore extends AppProjectScopedStore {
     if (!force && _entries.isNotEmpty && _entries.first.contentHash == hash) {
       return false;
     }
+    final entry = VersionEntry(
+      label: label,
+      content: content,
+      createdAtMs: DateTime.now().millisecondsSinceEpoch,
+      kind: kind,
+      contentHash: hash,
+    );
+    final entries = _trimEntries([entry, ..._entries]);
+    if (!identical(entries.first, entry)) return false;
     markMutated();
-    _entries = _trimEntries([
-      VersionEntry(
-        label: label,
-        content: content,
-        createdAtMs: DateTime.now().millisecondsSinceEpoch,
-        kind: kind,
-        contentHash: hash,
-      ),
-      ...(_entries.isEmpty ? _defaultVersionEntries : _entries),
-    ]);
+    _entries = entries;
     return true;
   }
 
@@ -166,9 +103,20 @@ class AppVersionStore extends AppProjectScopedStore {
     required String label,
     required String content,
     int createdAtMs = 0,
+    String? contentHash,
   }) {
     if (sceneScopeId != activeProjectId) {
       return;
+    }
+    final hash = contentHash ?? VersionEntry.hashContent(content);
+    if (_entries.isNotEmpty) {
+      final newest = _entries.first;
+      if (newest.kind == VersionSnapshotKind.aiCommit &&
+          newest.createdAtMs == createdAtMs &&
+          newest.label == label &&
+          newest.contentHash == hash) {
+        return;
+      }
     }
     markMutated();
     _entries = _trimEntries([
@@ -177,7 +125,7 @@ class AppVersionStore extends AppProjectScopedStore {
         content: content,
         createdAtMs: createdAtMs,
         kind: VersionSnapshotKind.aiCommit,
-        contentHash: VersionEntry.hashContent(content),
+        contentHash: hash,
       ),
       ..._entries,
     ]);
@@ -210,16 +158,14 @@ class AppVersionStore extends AppProjectScopedStore {
         if (item is Map<Object?, Object?>) VersionEntry.fromJson(item),
     ];
     markMutated();
-    _entries = decoded.isEmpty
-        ? List<VersionEntry>.from(_defaultVersionEntries)
-        : _trimEntries(decoded);
+    _entries = _trimEntries(decoded);
     unawaited(safePersist(_persist, eventBus: eventBus));
     notifyListeners();
   }
 
   @override
   void onProjectScopeChanged(String previousProjectId, String nextProjectId) {
-    _entries = List<VersionEntry>.from(_defaultVersionEntries);
+    _entries = const [];
   }
 
   @override
@@ -236,9 +182,7 @@ class AppVersionStore extends AppProjectScopedStore {
         for (final item in entries)
           if (item is Map<Object?, Object?>) VersionEntry.fromJson(item),
       ];
-      if (decoded.isNotEmpty) {
-        _entries = _trimEntries(decoded);
-      }
+      _entries = _trimEntries(decoded);
     }
     notifyListeners();
   }

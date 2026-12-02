@@ -509,76 +509,13 @@ class AppWorkspaceStore extends AppStoreListenable
     required String sceneId,
     required SceneWritingStatus status,
   }) {
-    if (_setSceneWritingStatus(sceneId, status)) _commitMutation();
-  }
-
-  bool _setSceneWritingStatus(String sceneId, SceneWritingStatus status) {
     final scenes = _scenesForCurrentProject();
     final index = scenes.indexWhere((scene) => scene.id == sceneId);
-    if (index == -1 || scenes[index].writingStatus == status) return false;
+    if (index == -1 || scenes[index].writingStatus == status) return;
 
     scenes[index] = scenes[index].copyWith(writingStatus: status);
     _scenesByProjectId[_currentProjectId] = scenes;
-    return true;
-  }
-
-  SceneRecord? _sceneBeforeLocationChange;
-
-  // Scene location edits rebuild the record. Carry its status into the same
-  // mutation so listeners and storage both see the updated location and status.
-  void _preserveSceneWritingStatus(String sceneId, void Function() update) {
-    if (_sceneBeforeLocationChange != null) {
-      update();
-      return;
-    }
-    _sceneBeforeLocationChange = sceneById(_currentProjectId, sceneId);
-    try {
-      update();
-    } finally {
-      _sceneBeforeLocationChange = null;
-    }
-  }
-
-  @override
-  void _commitMutation() {
-    final previousScene = _sceneBeforeLocationChange;
-    _sceneBeforeLocationChange = null;
-    if (previousScene != null) {
-      _setSceneWritingStatus(previousScene.id, previousScene.writingStatus);
-    }
-    super._commitMutation();
-  }
-
-  @override
-  void updateCurrentScene({
-    required String sceneId,
-    required String recentLocation,
-  }) => _preserveSceneWritingStatus(
-    sceneId,
-    () => super.updateCurrentScene(
-      sceneId: sceneId,
-      recentLocation: recentLocation,
-    ),
-  );
-
-  @override
-  void createScene(String title) => _preserveSceneWritingStatus(
-    currentProject.sceneId,
-    () => super.createScene(title),
-  );
-
-  @override
-  void renameCurrentScene(String title) => _preserveSceneWritingStatus(
-    currentProject.sceneId,
-    () => super.renameCurrentScene(title),
-  );
-
-  @override
-  void updateCurrentSceneChapterLabel(String chapterLabel) {
-    _preserveSceneWritingStatus(
-      currentProject.sceneId,
-      () => super.updateCurrentSceneChapterLabel(chapterLabel),
-    );
+    _commitMutation();
   }
 
   @override

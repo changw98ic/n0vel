@@ -48,7 +48,7 @@ void _expectUnresolved(
   ReviewAnchorRelocationResult result,
   ReviewAnchor source,
 ) {
-  expect(result.strategy, 'needsRelocation');
+  expect(result.strategy, AnchorRelocationStrategy.needsRelocation);
   expect(result.confidence, 0);
   expect(result.anchor.matchState, AnchorMatchState.needsRelocation);
   expect(result.anchor.isResolved, isFalse);
@@ -65,13 +65,13 @@ void _expectUnresolved(
 
 void main() {
   group('ReviewAnchor', () {
-    test('clamps selection bounds and uses UTF-16 offsets', () {
+    test('uses UTF-16 offsets within the document', () {
       const text = '甲🪶乙';
       final anchor = ReviewAnchor.fromSelection(
         id: 'review',
         sceneScopeId: _sceneScopeId,
         documentText: text,
-        startOffset: -5,
+        startOffset: 0,
         endOffset: 3,
       );
       expect(anchor.quotedText, '甲🪶');
@@ -89,7 +89,7 @@ void main() {
       expect(tail.prefixContext, isEmpty);
     });
 
-    test('rejects a reversed range and a split surrogate pair', () {
+    test('rejects invalid ranges and split surrogate pairs', () {
       const text = '甲🪶乙';
       ReviewAnchor select(int start, int end) => ReviewAnchor.fromSelection(
         id: 'review',
@@ -98,9 +98,11 @@ void main() {
         startOffset: start,
         endOffset: end,
       );
-      expect(() => select(3, 1), throwsArgumentError);
+      expect(() => select(-5, 3), throwsRangeError);
+      expect(() => select(3, 1), throwsRangeError);
+      expect(() => select(3, 99), throwsRangeError);
       expect(() => select(2, 3), throwsArgumentError);
-      expect(select(3, 99).quotedText, '乙');
+      expect(select(3, text.length).quotedText, '乙');
     });
 
     test('preserves imported evidence and round-trips JSON and wire state', () {
@@ -172,7 +174,7 @@ void main() {
         lastResolvedEnd: 102,
       );
       final result = _relocator.relocate(anchor, currentText: text);
-      expect(result.strategy, 'exactHash');
+      expect(result.strategy, AnchorRelocationStrategy.exactHash);
       expect(result.confidence, 1);
       expect(result.anchor.matchState, AnchorMatchState.exact);
       expect(result.anchor.toJson()['matchState'], 'exact');
@@ -191,7 +193,7 @@ void main() {
         currentText: updated,
         currentHash: anchor.sourceVersionHash,
       );
-      expect(result.strategy, 'uniqueContext');
+      expect(result.strategy, AnchorRelocationStrategy.exactContext);
       _expectRelocated(result, updated, quote, updated.indexOf(quote));
 
       final invalid = anchor.copyWith(startOffset: -1, endOffset: 1000);
@@ -206,7 +208,7 @@ void main() {
       final anchor = _select(text, quote, contextRadius: 8);
       for (final updated in ['远处忽然响起了钟声。$text', body]) {
         final result = _relocator.relocate(anchor, currentText: updated);
-        expect(result.strategy, 'uniqueContext');
+        expect(result.strategy, AnchorRelocationStrategy.exactContext);
         _expectRelocated(result, updated, quote, updated.indexOf(quote));
         expect(result.anchor.startOffset, anchor.startOffset);
         expect(result.anchor.endOffset, anchor.endOffset);
@@ -222,7 +224,7 @@ void main() {
         _select(text, quote),
         currentText: updated,
       );
-      expect(result.strategy, 'fuzzy');
+      expect(result.strategy, AnchorRelocationStrategy.fuzzy);
       _expectRelocated(result, updated, edited, updated.indexOf(edited));
       expect(result.anchor.quotedText, quote);
       final decoded = ReviewAnchor.fromJson(result.anchor.toJson());
@@ -230,7 +232,7 @@ void main() {
       expect(decoded.toTextEvidenceSpan()!.localExcerpt, edited);
     });
 
-    test('finds a long Chinese quote edited and moved outside the window', () {
+    test('finds a long Chinese quote edited and moved far from its origin', () {
       const quote =
           '等到江面最后一道渔火熄灭，她才敢离开码头，沿着石阶走回镇上。'
           '深夜的巷口立着一把旧油纸伞，雨水顺着伞骨一点一点落进瓦缝。'
@@ -244,7 +246,7 @@ void main() {
         _select('$prefix$quote$suffix', quote),
         currentText: updated,
       );
-      expect(result.strategy, 'fuzzy');
+      expect(result.strategy, AnchorRelocationStrategy.fuzzy);
       _expectRelocated(result, updated, edited, updated.indexOf(edited));
     });
 
@@ -276,7 +278,7 @@ void main() {
         final anchor = _select(line, quote);
         final updated = '$another\n${line.replaceFirst('轻声', '低声')}';
         final result = _relocator.relocate(anchor, currentText: updated);
-        expect(result.strategy, 'uniqueContext');
+        expect(result.strategy, AnchorRelocationStrategy.scoredContext);
         _expectRelocated(result, updated, quote, updated.lastIndexOf(quote));
       },
     );
@@ -317,7 +319,7 @@ void main() {
       final anchor = _select('$prefix$quote$suffix', quote);
       const updated = '这是许久前的消息：$edited\n$prefix$edited$suffix';
       final result = _relocator.relocate(anchor, currentText: updated);
-      expect(result.strategy, 'fuzzy');
+      expect(result.strategy, AnchorRelocationStrategy.fuzzy);
       _expectRelocated(result, updated, edited, updated.lastIndexOf(edited));
     });
 
@@ -332,7 +334,7 @@ void main() {
         final anchor = _select('$prefix$quote$suffix', quote);
         const updated = '$copy\n$prefix$edited$suffix';
         final result = _relocator.relocate(anchor, currentText: updated);
-        expect(result.strategy, 'fuzzy');
+        expect(result.strategy, AnchorRelocationStrategy.fuzzy);
         _expectRelocated(result, updated, edited, updated.indexOf(edited));
 
         _expectUnresolved(
@@ -342,21 +344,29 @@ void main() {
       },
     );
 
-    test(
-      'can use the suffix when a deletion makes the quote the new start',
-      () {
-        const quote = '她把灯吹灭了。';
-        const suffix = '屋子一下子安静下来。';
-        const updated = '$quote$suffix';
-        final anchor = _select('门外的脚步声越来越近，$updated', quote);
-        _expectRelocated(
-          _relocator.relocate(anchor, currentText: updated),
-          updated,
-          quote,
-          0,
-        );
-      },
-    );
+    test('deleting all 32 prefix characters leaves the anchor unresolved', () {
+      final prefix = '甲' * 32;
+      const quote = '她把灯吹灭了。';
+      const suffix = '屋子一下子安静下来。';
+      final anchor = _select('$prefix$quote$suffix', quote);
+
+      _expectUnresolved(
+        _relocator.relocate(anchor, currentText: '$quote$suffix'),
+        anchor,
+      );
+    });
+
+    test('deleting all 32 suffix characters leaves the anchor unresolved', () {
+      const prefix = '门外的脚步声越来越近，';
+      const quote = '她把灯吹灭了。';
+      final suffix = '乙' * 32;
+      final anchor = _select('$prefix$quote$suffix', quote);
+
+      _expectUnresolved(
+        _relocator.relocate(anchor, currentText: '$prefix$quote'),
+        anchor,
+      );
+    });
 
     test('clears previous resolved offsets when the quote is deleted', () {
       const quote = '她从窗口翻了出去。';

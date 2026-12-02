@@ -17,6 +17,58 @@ import 'test_support/app_llm_authorized_request.dart';
 import 'test_support/app_settings_fake_storages.dart';
 
 void main() {
+  test('theme and prompt language changes wait for saved settings', () async {
+    final storage = InMemoryAppSettingsStorage();
+    await storage.save({
+      'model': 'saved-model',
+      'editorFontSize': 26,
+      'disabledPluginIds': ['saved-disabled-plugin'],
+    });
+    final store = AppSettingsStore(storage: storage);
+    addTearDown(store.dispose);
+
+    final theme = store.setThemePreference(AppThemePreference.dark);
+    final language = store.setPromptLanguage(PromptLanguage.en);
+    expect((await theme).succeededWithoutWarnings, isTrue);
+    expect((await language).succeededWithoutWarnings, isTrue);
+
+    final saved = AppSettingsSnapshot.fromJson((await storage.load())!);
+    expect(saved.themePreference, AppThemePreference.dark);
+    expect(saved.promptLanguage, PromptLanguage.en);
+    expect(saved.model, 'saved-model');
+    expect(saved.editorFontSize, 26);
+    expect(saved.disabledPluginIds, {'saved-disabled-plugin'});
+  });
+
+  test('a failed preference write rolls back before the next write', () async {
+    final storage = _ControllableSettingsStorage();
+    final store = AppSettingsStore(storage: storage);
+    addTearDown(store.dispose);
+    final themes = <AppThemePreference>[];
+    store.addListener(() => themes.add(store.snapshot.themePreference));
+
+    final theme = store.setThemePreference(AppThemePreference.dark);
+    await storage.saveStarted.future;
+    final language = store.setPromptLanguage(PromptLanguage.en);
+    storage.completeSave(
+      const AppSettingsSaveResult(
+        issue: AppSettingsPersistenceIssue.fileWriteFailed,
+      ),
+    );
+
+    expect((await theme).issue, AppSettingsPersistenceIssue.fileWriteFailed);
+    expect((await language).succeededWithoutWarnings, isTrue);
+    expect(themes, [
+      AppThemePreference.light,
+      AppThemePreference.dark,
+      AppThemePreference.light,
+      AppThemePreference.light,
+    ]);
+    expect(store.snapshot.themePreference, AppThemePreference.light);
+    expect(store.snapshot.promptLanguage, PromptLanguage.en);
+    expect(storage.savedData, store.snapshot.toJson());
+  });
+
   test(
     'local CCR-compatible endpoints can be saved without placeholder token',
     () async {
@@ -1285,12 +1337,16 @@ class _ControllableSettingsStorage implements AppSettingsStorage {
       saveStarted.complete();
     }
     final result = await _saveCompleter!.future;
-    savedData = Map<String, Object?>.from(data);
+    if (result.succeededWithoutWarnings) {
+      savedData = Map<String, Object?>.from(data);
+    }
     return result;
   }
 
-  void completeSave() {
-    _saveCompleter?.complete(const AppSettingsSaveResult());
+  void completeSave([
+    AppSettingsSaveResult result = const AppSettingsSaveResult(),
+  ]) {
+    _saveCompleter?.complete(result);
     _controlNextSave = false;
   }
 }

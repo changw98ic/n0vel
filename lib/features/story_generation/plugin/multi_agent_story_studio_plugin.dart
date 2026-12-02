@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/di/app_providers.dart';
-import '../../../app/di/service_registry.dart';
 import '../../../app/navigation/app_navigator.dart';
 import '../../../app/plugins/n0vel_plugin.dart';
 import '../../../app/state/story_generation_run_store.dart';
@@ -11,10 +10,11 @@ import '../../workbench/domain/workbench_orchestrator.dart';
 import '../../workbench/presentation/workbench_candidate_panel.dart';
 import '../../workbench/presentation/workbench_shell_page.dart';
 
-class MultiAgentStoryStudioPlugin implements N0velPlugin {
+class MultiAgentStoryStudioPlugin extends N0velPlugin {
   static const String pluginId = 'multi_agent_story_studio';
   static const String panelId = 'multi_agent_studio';
   static const String _panelLabel = '多 Agent 试写';
+  static const String _commandCategory = 'ai_orchestration';
 
   final Map<String, Object> _runningScopes = {};
 
@@ -29,20 +29,7 @@ class MultiAgentStoryStudioPlugin implements N0velPlugin {
       '启用 13 阶段场景生成、多角色扮演、认知与意图推演、候选审阅与沙盒监控（默认关闭以保持纯净写作体验）。';
 
   @override
-  String get category => 'ai_orchestration';
-
-  @override
   bool get defaultEnabled => false;
-
-  @override
-  void registerServices(ServiceRegistry registry) {
-    // The app registers the shared run and simulation stores as lazy services.
-  }
-
-  @override
-  void registerRoutes() {
-    // AppRoutes.sandbox is shared with the existing sandbox entry points.
-  }
 
   @override
   List<WorkbenchPluginPanelSpec> workbenchPanels() => [
@@ -63,7 +50,7 @@ class MultiAgentStoryStudioPlugin implements N0velPlugin {
       id: '$pluginId.open_sandbox',
       title: '打开沙盒监控',
       subtitle: '查看角色模拟与对话记录',
-      category: category,
+      category: _commandCategory,
       icon: Icons.monitor_heart_outlined,
       onExecute: () => AppNavigator.push(context, AppRoutes.sandbox),
     ),
@@ -71,7 +58,7 @@ class MultiAgentStoryStudioPlugin implements N0velPlugin {
       id: '$pluginId.open_panel',
       title: '打开多 Agent 试写面板',
       subtitle: '启动试写并审阅候选稿',
-      category: category,
+      category: _commandCategory,
       icon: Icons.groups_outlined,
       onExecute: () => showAppSheet<void>(
         context: context,

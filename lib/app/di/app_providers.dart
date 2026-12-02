@@ -20,7 +20,6 @@ import '../state/story_generation_run_store.dart';
 import '../state/story_generation_store.dart';
 import '../state/story_outline_store.dart';
 import '../state/story_arc_store.dart';
-import 'feature_registrations.dart';
 import 'service_registry.dart';
 
 /// Root provider that holds the [ServiceRegistry] reference.
@@ -48,23 +47,10 @@ final appLlmRequestPoolProvider = Provider<AppLlmRequestPool>((ref) {
 });
 
 // -- Core store providers --
-// These providers expose ServiceRegistry-owned stores through Riverpod
-// Notifiers. The stores are still the existing controllers for this migration
-// step, but rebuilds are now driven by NotifierProvider instead of ad-hoc
-// Provider invalidation or framework-owned disposal semantics.
 
-/// Bridge notifier that exposes a [ServiceRegistry]-owned [Listenable] store
-/// through Riverpod's [NotifierProvider].
-///
-/// `updateShouldNotify` always returns `true` because stores use a mutable
-/// object pattern — the same instance is re-assigned as state on every
-/// `notifyListeners()` call. Reference equality (`previous == next`) would
-/// always be `true`, so we rely on the store's own `_version` counter for
-/// future selective notification optimizations.
-///
-/// The real optimization path is Riverpod `select()` at the widget level,
-/// which will become the default once stores migrate to native Riverpod
-/// `Notifier`s instead of bridging legacy `Listenable` stores.
+/// Exposes a registry-owned [Listenable] store through [NotifierProvider].
+/// The store mutates in place, so its notifications propagate even when the
+/// instance stays the same.
 abstract class RegistryStoreNotifier<T extends Listenable> extends Notifier<T> {
   @override
   T build() {
@@ -167,20 +153,7 @@ class StoryGenerationRunStoreNotifier
     extends RegistryStoreNotifier<StoryGenerationRunStore> {}
 
 class WorkbenchPluginHostNotifier
-    extends RegistryStoreNotifier<WorkbenchPluginHost> {
-  @override
-  WorkbenchPluginHost build() {
-    final registry = ref.watch(serviceRegistryProvider);
-    if (registry.isRegistered<WorkbenchPluginHost>()) return super.build();
-
-    // Lightweight registry overrides can supply only the core stores.
-    final host = createWorkbenchPluginHost(registry);
-    void listener() => state = host;
-    host.addListener(listener);
-    ref.onDispose(host.dispose);
-    return host;
-  }
-}
+    extends RegistryStoreNotifier<WorkbenchPluginHost> {}
 
 final workbenchPluginHostProvider =
     NotifierProvider<WorkbenchPluginHostNotifier, WorkbenchPluginHost>(

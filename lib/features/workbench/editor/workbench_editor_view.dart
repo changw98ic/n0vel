@@ -142,6 +142,7 @@ class WorkbenchEditorState extends State<WorkbenchEditor>
   void _handleControllerChange() {
     if (_lastText == text) return;
     _lastText = text;
+    if (widget.onHoverChanged == null) return;
     _typingTimer?.cancel();
     _typingTimer = Timer(_typingQuietPeriod, _emitHover);
     _clearHoverHit();

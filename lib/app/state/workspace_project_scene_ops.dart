@@ -270,11 +270,9 @@ mixin _ProjectSceneOps on _WorkspaceFields {
             ),
           for (final scene in scenes)
             if (scene.id == sceneId)
-              SceneRecord(
-                id: scene.id,
+              scene.copyWith(
                 chapterLabel: chapterLabelFromRecentLocation(recentLocation),
                 title: sceneTitleFromRecentLocation(recentLocation),
-                summary: scene.summary,
               )
             else
               scene,
@@ -313,9 +311,7 @@ mixin _ProjectSceneOps on _WorkspaceFields {
         (currentScenes.single.id != currentProject.sceneId ||
             currentScenes.single.title.trim() == '等待命名')) {
       final currentScene = currentScenes.single;
-      final renamedScene = SceneRecord(
-        id: currentScene.id,
-        chapterLabel: currentScene.chapterLabel,
+      final renamedScene = currentScene.copyWith(
         title: trimmedTitle,
         summary: currentScene.summary.trim().isEmpty
             ? '等待补充目标、冲突和收束条件。'
@@ -356,12 +352,7 @@ mixin _ProjectSceneOps on _WorkspaceFields {
     _scenesByProjectId[_currentProjectId] = [
       for (final scene in _scenesForCurrentProject())
         if (scene.id == currentSceneId)
-          SceneRecord(
-            id: scene.id,
-            chapterLabel: scene.chapterLabel,
-            title: trimmedTitle,
-            summary: scene.summary,
-          )
+          scene.copyWith(title: trimmedTitle)
         else
           scene,
     ];
@@ -396,12 +387,7 @@ mixin _ProjectSceneOps on _WorkspaceFields {
     _scenesByProjectId[_currentProjectId] = [
       for (final scene in _scenesForCurrentProject())
         if (scene.id == currentSceneId)
-          SceneRecord(
-            id: scene.id,
-            chapterLabel: nextLabel,
-            title: scene.title,
-            summary: scene.summary,
-          )
+          scene.copyWith(chapterLabel: nextLabel)
         else
           scene,
     ];
@@ -423,12 +409,7 @@ mixin _ProjectSceneOps on _WorkspaceFields {
     _scenesByProjectId[_currentProjectId] = [
       for (final scene in _scenesForCurrentProject())
         if (scene.id == currentSceneId)
-          SceneRecord(
-            id: scene.id,
-            chapterLabel: scene.chapterLabel,
-            title: scene.title,
-            summary: nextSummary,
-          )
+          scene.copyWith(summary: nextSummary)
         else
           scene,
     ];

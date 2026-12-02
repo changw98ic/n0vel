@@ -49,39 +49,37 @@ class QuickMarkPointerTrigger {
 }
 
 class EditorTypographyConfig {
-  const EditorTypographyConfig({
-    double fontSize = 18.0,
-    double lineHeight = 1.75,
-    double maxWidth = 740.0,
-    this.paragraphSpacing = 12.0,
-    this.firstLineIndentIndicator = false,
-  }) : _fontSize = fontSize,
-       _lineHeight = lineHeight,
-       _maxWidth = maxWidth;
+  EditorTypographyConfig({
+    double fontSize = _defaultFontSize,
+    double lineHeight = _defaultLineHeight,
+    double maxWidth = _defaultMaxWidth,
+  }) : fontSize = _normalize(fontSize, 14.0, 28.0, _defaultFontSize),
+       lineHeight = _normalize(lineHeight, 1.4, 2.4, _defaultLineHeight),
+       maxWidth = _normalize(maxWidth, 560.0, 960.0, _defaultMaxWidth);
 
-  final double _fontSize;
-  final double _lineHeight;
-  final double _maxWidth;
-  final double paragraphSpacing;
-  final bool firstLineIndentIndicator;
+  static const _defaultFontSize = 18.0;
+  static const _defaultLineHeight = 1.75;
+  static const _defaultMaxWidth = 740.0;
 
-  double get fontSize => _fontSize.clamp(14.0, 28.0);
-  double get lineHeight => _lineHeight.clamp(1.4, 2.4);
-  double get maxWidth => _maxWidth.clamp(560.0, 960.0);
+  final double fontSize;
+  final double lineHeight;
+  final double maxWidth;
+
+  static double _normalize(
+    double value,
+    double min,
+    double max,
+    double defaultValue,
+  ) => value.isFinite ? value.clamp(min, max) : defaultValue;
 
   EditorTypographyConfig copyWith({
     double? fontSize,
     double? lineHeight,
     double? maxWidth,
-    double? paragraphSpacing,
-    bool? firstLineIndentIndicator,
   }) => EditorTypographyConfig(
     fontSize: fontSize ?? this.fontSize,
     lineHeight: lineHeight ?? this.lineHeight,
     maxWidth: maxWidth ?? this.maxWidth,
-    paragraphSpacing: paragraphSpacing ?? this.paragraphSpacing,
-    firstLineIndentIndicator:
-        firstLineIndentIndicator ?? this.firstLineIndentIndicator,
   );
 
   @override
@@ -89,16 +87,8 @@ class EditorTypographyConfig {
       other is EditorTypographyConfig &&
       fontSize == other.fontSize &&
       lineHeight == other.lineHeight &&
-      maxWidth == other.maxWidth &&
-      paragraphSpacing == other.paragraphSpacing &&
-      firstLineIndentIndicator == other.firstLineIndentIndicator;
+      maxWidth == other.maxWidth;
 
   @override
-  int get hashCode => Object.hash(
-    fontSize,
-    lineHeight,
-    maxWidth,
-    paragraphSpacing,
-    firstLineIndentIndicator,
-  );
+  int get hashCode => Object.hash(fontSize, lineHeight, maxWidth);
 }

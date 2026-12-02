@@ -277,8 +277,8 @@ void main() {
         'kind': 'manual',
         'contentHash': 'explicit-hash',
       });
-      expect(entries[2]['createdAtMs'], greaterThan(0));
-      expect(entries[3]['createdAtMs'], greaterThan(0));
+      expect(entries[2]['createdAtMs'], 0);
+      expect(entries[3]['createdAtMs'], -1);
       expect(entries[2]['contentHash'], startsWith('sha256:'));
     });
 

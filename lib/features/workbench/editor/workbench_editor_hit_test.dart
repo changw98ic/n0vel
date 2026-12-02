@@ -34,7 +34,14 @@ class WorkbenchEditorHitTester {
       baseOffset: range.start,
       extentOffset: range.end,
     );
-    final endpoints = editable.getEndpointsForSelection(selection);
+    final transform = editable.getTransformTo(null);
+    if (range.isCollapsed) {
+      return MatrixUtils.transformRect(
+        transform,
+        editable.getLocalRectForCaret(selection.extent),
+      );
+    }
+
     final boxes = editable.getBoxesForSelection(selection);
     Rect bounds;
     if (boxes.isNotEmpty) {
@@ -42,17 +49,13 @@ class WorkbenchEditorHitTester {
       for (final box in boxes.skip(1)) {
         bounds = bounds.expandToInclude(box.toRect());
       }
-      if (endpoints.isNotEmpty) {
-        bounds = bounds.expandToInclude(
-          Rect.fromPoints(endpoints.first.point, endpoints.last.point),
-        );
-      }
-    } else if (endpoints.isNotEmpty) {
-      bounds = Rect.fromPoints(endpoints.first.point, endpoints.last.point);
     } else {
-      bounds = editable.getLocalRectForCaret(selection.extent);
+      final endpoints = editable.getEndpointsForSelection(selection);
+      bounds = endpoints.isEmpty
+          ? editable.getLocalRectForCaret(selection.extent)
+          : Rect.fromPoints(endpoints.first.point, endpoints.last.point);
     }
-    return MatrixUtils.transformRect(editable.getTransformTo(null), bounds);
+    return MatrixUtils.transformRect(transform, bounds);
   }
 
   double? verticalOffsetForPosition(int offset) {

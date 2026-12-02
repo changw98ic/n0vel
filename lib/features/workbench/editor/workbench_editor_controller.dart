@@ -64,6 +64,7 @@ class WorkbenchTextEditingController extends TextEditingController {
         ? value.composing
         : null;
     if (_layers.isEmpty && composing == null) {
+      _cachedSpan = null;
       return TextSpan(style: style, text: text);
     }
 

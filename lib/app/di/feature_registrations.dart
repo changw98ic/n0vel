@@ -20,15 +20,14 @@ import '../state/app_draft_store.dart';
 import '../state/story_generation_run_store.dart';
 import 'service_registry.dart';
 
-WorkbenchPluginHost createWorkbenchPluginHost(ServiceRegistry registry) =>
-    WorkbenchPluginHost(
-      settingsStore: registry.resolve<AppSettingsStore>(),
-      registry: registry,
-      plugins: [MultiAgentStoryStudioPlugin()],
-    );
-
 void registerFeatureServices(ServiceRegistry registry) {
-  registry.registerFactory<WorkbenchPluginHost>(createWorkbenchPluginHost);
+  registry.registerFactory<WorkbenchPluginHost>(
+    (r) => WorkbenchPluginHost(
+      settingsStore: r.resolve<AppSettingsStore>(),
+      registry: r,
+      plugins: [MultiAgentStoryStudioPlugin()],
+    ),
+  );
   registry.registerFactory<StoryGenerationRunStore>(
     (r) => StoryGenerationRunStore(
       settingsStore: r.resolve<AppSettingsStore>(),

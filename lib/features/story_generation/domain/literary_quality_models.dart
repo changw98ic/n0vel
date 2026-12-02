@@ -516,6 +516,16 @@ final class TextEvidenceSpan {
   final String excerptDigest;
   final String localExcerpt;
 
+  static String computeExcerptDigest({
+    required int startOffset,
+    required int endOffset,
+    required String localExcerpt,
+  }) => AppLlmCanonicalHash.domainHash('literary-text-evidence-span-v1', {
+    'startOffset': startOffset,
+    'endOffset': endOffset,
+    'localExcerpt': localExcerpt,
+  });
+
   Map<String, Object?> toJson() => {
     'startOffset': startOffset,
     'endOffset': endOffset,

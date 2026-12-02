@@ -96,14 +96,12 @@ class ProjectRecord {
 }
 
 enum SceneWritingStatus {
-  outline('outline'),
-  drafting('drafting'),
-  revising('revising'),
-  completed('completed');
+  outline,
+  drafting,
+  revising,
+  completed;
 
-  const SceneWritingStatus(this.wireValue);
-
-  final String wireValue;
+  String get wireValue => name;
 
   static SceneWritingStatus fromWireValue(Object? value) => values.firstWhere(
     (status) => status.wireValue == value,

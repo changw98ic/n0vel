@@ -322,7 +322,6 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
   @override
   Widget build(BuildContext context) => WorkbenchShortcutActions(
     onSaveVersion: _saveSnapshot,
-    onToggleMenuDrawer: _toggleChapterDrawer,
     onToggleChapterDrawer: _toggleChapterDrawer,
     onToggleResourcesPanel: () =>
         _toggleToolPanel(WorkbenchToolPanel.resources),

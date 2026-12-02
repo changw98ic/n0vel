@@ -1,8 +1,8 @@
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
 import 'app_authoring_storage_io_support.dart';
+import 'app_version_models.dart';
 import 'app_version_storage.dart';
-import 'app_version_store.dart';
 
 class SqliteAppVersionStorage implements AppVersionStorage {
   SqliteAppVersionStorage({String? dbPath})
@@ -62,7 +62,6 @@ class SqliteAppVersionStorage implements AppVersionStorage {
           ) VALUES (?, ?, ?, ?, ?, ?, ?)
           ''');
         try {
-          final now = DateTime.now().millisecondsSinceEpoch;
           for (var index = 0; index < entries.length; index++) {
             final entry = entries[index];
             if (entry is! Map) {
@@ -76,7 +75,7 @@ class SqliteAppVersionStorage implements AppVersionStorage {
               index,
               entry['label']?.toString() ?? '',
               content,
-              createdAtMs > 0 ? createdAtMs : now,
+              createdAtMs,
               VersionSnapshotKind.fromWireValue(entry['kind']).wireValue,
               hash is String && hash.isNotEmpty
                   ? hash

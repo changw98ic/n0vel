@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:novel_writer/app/di/app_providers.dart';
-import 'package:novel_writer/app/di/feature_registrations.dart';
 import 'package:novel_writer/app/di/service_registry.dart';
 import 'package:novel_writer/app/plugins/n0vel_plugin.dart';
 import 'package:novel_writer/app/plugins/workbench_plugin_host.dart';
@@ -28,7 +27,6 @@ void main() {
     expect(settings.editorFontSize, 18.0);
     expect(settings.editorLineHeight, 1.75);
     expect(settings.editorMaxWidth, 740.0);
-    expect(settings.editorParagraphSpacing, 12.0);
     expect(settings.defaultFocusTier, 'standard');
     expect(settings.enabledPluginIds, isEmpty);
   });
@@ -38,7 +36,6 @@ void main() {
       editorFontSize: 23,
       editorLineHeight: 1.9,
       editorMaxWidth: 800,
-      editorParagraphSpacing: 16,
       defaultFocusTier: 'deep',
       enabledPluginIds: {_pluginId, 'another_plugin'},
     );
@@ -53,7 +50,6 @@ void main() {
     expect(restored.editorFontSize, 23.0);
     expect(restored.editorLineHeight, 1.9);
     expect(restored.editorMaxWidth, 800.0);
-    expect(restored.editorParagraphSpacing, 16.0);
     expect(restored.defaultFocusTier, 'deep');
     expect(restored.enabledPluginIds, {_pluginId, 'another_plugin'});
   });
@@ -69,42 +65,94 @@ void main() {
         fontSize: 28,
         lineHeight: 2.4,
         maxWidth: 960,
-        paragraphSpacing: 32,
       );
       await store.setDefaultFocusTier('deep');
       final saved = AppSettingsSnapshot.fromJson((await storage.load())!);
       expect(saved.editorFontSize, 28.0);
       expect(saved.editorLineHeight, 2.4);
       expect(saved.editorMaxWidth, 960.0);
-      expect(saved.editorParagraphSpacing, 32.0);
       expect(saved.defaultFocusTier, 'deep');
 
       await store.updateEditorTypography(
         fontSize: 1,
         lineHeight: 0,
         maxWidth: 1000,
-        paragraphSpacing: -1,
       );
       expect(store.snapshot.editorFontSize, 14.0);
       expect(store.snapshot.editorLineHeight, 1.4);
       expect(store.snapshot.editorMaxWidth, 960.0);
-      expect(store.snapshot.editorParagraphSpacing, 0.0);
       expect(store.snapshot.defaultFocusTier, 'deep');
 
       final invalid = AppSettingsSnapshot.fromJson({
         'editorFontSize': 100,
         'editorLineHeight': 'invalid',
         'editorMaxWidth': 0,
-        'editorParagraphSpacing': 40,
         'defaultFocusTier': 'unsupported',
       });
       expect(invalid.editorFontSize, 28.0);
       expect(invalid.editorLineHeight, 1.75);
       expect(invalid.editorMaxWidth, 560.0);
-      expect(invalid.editorParagraphSpacing, 32.0);
       expect(invalid.defaultFocusTier, 'standard');
+
+      final nonFinite = saved.copyWith(
+        editorFontSize: double.nan,
+        editorLineHeight: double.infinity,
+        editorMaxWidth: double.negativeInfinity,
+      );
+      expect(nonFinite.editorFontSize, 18.0);
+      expect(nonFinite.editorLineHeight, 1.75);
+      expect(nonFinite.editorMaxWidth, 740.0);
     },
   );
+
+  test(
+    'registry disposal detaches the host from a borrowed settings store',
+    () async {
+      final registry = ServiceRegistry();
+      final settings = AppSettingsStore(storage: InMemoryAppSettingsStorage());
+      addTearDown(settings.dispose);
+      registry.registerSingleton(settings, owned: false);
+
+      final plugin = _DefaultOnPlugin();
+      final host = WorkbenchPluginHost(
+        settingsStore: settings,
+        registry: registry,
+        plugins: [plugin],
+      );
+      registry.registerSingleton(host);
+      registry.disposeAll();
+
+      await settings.setPluginEnabled(plugin.id, true);
+      expect(host.isEnabled(plugin.id), isFalse);
+      expect(plugin.serviceRegistrations, 0);
+      expect(plugin.routeRegistrations, 0);
+    },
+  );
+
+  test('a failed enable never registers a plugin', () async {
+    final registry = ServiceRegistry();
+    addTearDown(registry.disposeAll);
+    final storage = _RejectingPluginSettingsStorage();
+    final plugin = _DefaultOnPlugin();
+    await storage.save({
+      'disabledPluginIds': [plugin.id],
+    });
+    final settings = AppSettingsStore(storage: storage);
+    registry.registerSingleton(settings);
+    final host = WorkbenchPluginHost(
+      settingsStore: settings,
+      registry: registry,
+      plugins: [plugin],
+    );
+    registry.registerSingleton(host);
+
+    storage.rejectWrites = true;
+    await expectLater(host.setPluginEnabled(plugin.id, true), throwsStateError);
+    expect(host.isEnabled(plugin.id), isFalse);
+    expect(settings.snapshot.disabledPluginIds, {plugin.id});
+    expect(plugin.serviceRegistrations, 0);
+    expect(plugin.routeRegistrations, 0);
+  });
 
   test('a preference change during startup preserves saved settings', () async {
     final storage = InMemoryAppSettingsStorage();
@@ -132,23 +180,29 @@ void main() {
         registry: registry,
         plugins: [plugin],
       );
-      addTearDown(host.dispose);
       addTearDown(settings.dispose);
+      addTearDown(host.dispose);
 
+      expect(host.isEnabled(plugin.id), isFalse);
+      expect(plugin.serviceRegistrations, 0);
+      await Future<void>.delayed(Duration.zero);
       expect(host.isEnabled(plugin.id), isTrue);
       await host.setPluginEnabled(plugin.id, false);
       expect(host.isEnabled(plugin.id), isFalse);
 
       final restoredSettings = AppSettingsStore(storage: storage);
+      final restoredPlugin = _DefaultOnPlugin();
       final restoredHost = WorkbenchPluginHost(
         settingsStore: restoredSettings,
         registry: registry,
-        plugins: [_DefaultOnPlugin()],
+        plugins: [restoredPlugin],
       );
-      addTearDown(restoredHost.dispose);
       addTearDown(restoredSettings.dispose);
+      addTearDown(restoredHost.dispose);
       await Future<void>.delayed(Duration.zero);
       expect(restoredHost.isEnabled(plugin.id), isFalse);
+      expect(restoredPlugin.serviceRegistrations, 0);
+      expect(restoredPlugin.routeRegistrations, 0);
 
       await host.setPluginEnabled(plugin.id, true);
       expect(host.isEnabled(plugin.id), isTrue);
@@ -165,10 +219,8 @@ void main() {
     registry.registerFactory<StoryGenerationRunStore>(
       (_) => throw StateError('The disabled plugin resolved its run store.'),
     );
-    registry.registerFactory<WorkbenchPluginHost>(createWorkbenchPluginHost);
     addTearDown(registry.disposeAll);
     final host = registry.resolve<WorkbenchPluginHost>();
-    addTearDown(host.dispose);
 
     await tester.pumpWidget(
       MaterialApp(
@@ -195,7 +247,6 @@ void main() {
       registry.registerFactory<AppSettingsStore>(
         (_) => AppSettingsStore(storage: storage),
       );
-      registry.registerFactory<WorkbenchPluginHost>(createWorkbenchPluginHost);
       addTearDown(registry.disposeAll);
       final workspace = registry.resolve<AppWorkspaceStore>();
       workspace.createProject(projectName: '插件恢复测试');
@@ -242,7 +293,7 @@ void main() {
       await host.setPluginEnabled(_pluginId, true);
       await tester.pump();
       expect(host.enabledPlugins.single.id, _pluginId);
-      expect(settings.isPluginEnabled(_pluginId), isTrue);
+      expect(settings.snapshot.enabledPluginIds.contains(_pluginId), isTrue);
       expect((await storage.load())!['enabledPluginIds'], [_pluginId]);
       expect(host.activeWorkbenchPanels().single.id, 'multi_agent_studio');
       expect(commands.map((command) => command.title), [
@@ -271,7 +322,7 @@ void main() {
       expect(host.activeWorkbenchPanels(), isEmpty);
       await pendingDisable;
       await tester.pumpAndSettle();
-      expect(settings.isPluginEnabled(_pluginId), isFalse);
+      expect(settings.snapshot.enabledPluginIds.contains(_pluginId), isFalse);
       expect((await storage.load())!['enabledPluginIds'], isEmpty);
       expect(host.enabledPlugins, isEmpty);
       expect(commands, isEmpty);
@@ -289,7 +340,6 @@ void main() {
       expect(runStore.snapshot.phase, StoryGenerationRunPhase.cancel);
 
       await tester.pumpWidget(const SizedBox.shrink());
-      host.dispose();
     },
   );
 
@@ -333,7 +383,7 @@ void main() {
     await tester.tap(pluginToggle);
     await tester.pumpAndSettle();
     expect(tester.widget<SwitchListTile>(pluginToggle).value, isTrue);
-    expect(settings.isPluginEnabled(_pluginId), isTrue);
+    expect(settings.snapshot.enabledPluginIds.contains(_pluginId), isTrue);
   });
 }
 
@@ -352,4 +402,18 @@ class _DefaultOnPlugin extends MultiAgentStoryStudioPlugin {
 
   @override
   void registerRoutes() => routeRegistrations++;
+}
+
+class _RejectingPluginSettingsStorage extends InMemoryAppSettingsStorage {
+  bool rejectWrites = false;
+
+  @override
+  Future<AppSettingsSaveResult> save(Map<String, Object?> data) async {
+    if (rejectWrites) {
+      return const AppSettingsSaveResult(
+        issue: AppSettingsPersistenceIssue.fileWriteFailed,
+      );
+    }
+    return super.save(data);
+  }
 }

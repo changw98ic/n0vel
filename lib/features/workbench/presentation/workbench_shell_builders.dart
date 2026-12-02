@@ -84,7 +84,6 @@ Widget _buildShellBody(_WorkbenchShellPageState state, BuildContext context) {
               fontSize: settings.editorFontSize,
               lineHeight: settings.editorLineHeight,
               maxWidth: settings.editorMaxWidth,
-              paragraphSpacing: settings.editorParagraphSpacing,
             ),
             focusTier: orb.focusTier,
             contextPeek: contextPeek,

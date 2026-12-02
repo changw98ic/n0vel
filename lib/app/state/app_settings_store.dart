@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import '../events/app_event_bus.dart';
 import '../logging/app_event_log.dart';
 import '../llm/app_llm_client.dart';
@@ -63,7 +65,10 @@ class AppSettingsStore extends AppStoreListenable
       eventLog: _eventLog,
       failoverGatewayProvider: failoverGatewayProvider,
     );
-    _restoreFuture = _restore().whenComplete(() => _restoreFinished = true);
+    _restoreFuture = _restore().then((_) {
+      _restoreFinished = true;
+      notifyListeners();
+    });
   }
 
   final AppSettingsStorage _storage;
@@ -85,6 +90,9 @@ class AppSettingsStore extends AppStoreListenable
   bool _hasLocalMutations = false;
   late final Future<void> _restoreFuture;
   bool _restoreFinished = false;
+  Future<void>? _pendingWorkspacePreferences;
+
+  bool get isReady => _restoreFinished;
 
   Future<void> quiesceLlmDispatches() =>
       _aiRequestService.quiescePhysicalDispatches();
@@ -95,7 +103,6 @@ class AppSettingsStore extends AppStoreListenable
     await super.quiescePersistence();
   }
 
-  // --- 统一 mixin 桥接（替代 5 套前缀的 bridge） ---
   @override
   AppSettingsSnapshot get storeSnapshot => _snapshot;
   @override
@@ -181,8 +188,6 @@ class AppSettingsStore extends AppStoreListenable
     return _providerService.requestPoolForProfile(providerProfileId);
   }
 
-  // --- 公开 getters ---
-
   @override
   PromptLanguage get promptLanguage => _snapshot.promptLanguage;
 
@@ -247,8 +252,6 @@ class AppSettingsStore extends AppStoreListenable
     return diagnostic?.report;
   }
 
-  // --- 简单设置方法 ---
-
   void _syncRequestPoolLimits() {
     final limit = _snapshot.maxConcurrentRequests;
     _requestPool.maxConcurrent = limit;
@@ -260,33 +263,24 @@ class AppSettingsStore extends AppStoreListenable
 
   Future<AppSettingsSaveResult> setThemePreference(
     AppThemePreference themePreference,
-  ) async {
-    _hasLocalMutations = true;
-    _snapshot = _snapshot.copyWith(themePreference: themePreference);
-    notifyListeners();
-    return _persist();
-  }
+  ) => _updateWorkspacePreferences(
+    (snapshot) => snapshot.copyWith(themePreference: themePreference),
+  );
 
-  Future<AppSettingsSaveResult> setPromptLanguage(
-    PromptLanguage language,
-  ) async {
-    _hasLocalMutations = true;
-    _snapshot = _snapshot.copyWith(promptLanguage: language);
-    notifyListeners();
-    return _persist();
-  }
+  Future<AppSettingsSaveResult> setPromptLanguage(PromptLanguage language) =>
+      _updateWorkspacePreferences(
+        (snapshot) => snapshot.copyWith(promptLanguage: language),
+      );
 
   Future<AppSettingsSaveResult> updateEditorTypography({
     double? fontSize,
     double? lineHeight,
     double? maxWidth,
-    double? paragraphSpacing,
   }) => _updateWorkspacePreferences(
     (snapshot) => snapshot.copyWith(
       editorFontSize: fontSize,
       editorLineHeight: lineHeight,
       editorMaxWidth: maxWidth,
-      editorParagraphSpacing: paragraphSpacing,
     ),
   );
 
@@ -295,32 +289,62 @@ class AppSettingsStore extends AppStoreListenable
         (snapshot) => snapshot.copyWith(defaultFocusTier: tier),
       );
 
-  bool isPluginEnabled(String pluginId) => enabledPluginIds.contains(pluginId);
-
   Future<AppSettingsSaveResult> setPluginEnabled(
     String pluginId,
     bool enabled,
-  ) => _updateWorkspacePreferences((snapshot) {
-    final enabledIds = {...snapshot.enabledPluginIds}..remove(pluginId);
-    final disabledIds = {...snapshot.disabledPluginIds}..remove(pluginId);
-    (enabled ? enabledIds : disabledIds).add(pluginId);
-    return snapshot.copyWith(
-      enabledPluginIds: enabledIds,
-      disabledPluginIds: disabledIds,
-    );
-  });
+  ) => _updateWorkspacePreferences(
+    (snapshot) {
+      final enabledIds = {...snapshot.enabledPluginIds}..remove(pluginId);
+      final disabledIds = {...snapshot.disabledPluginIds}..remove(pluginId);
+      (enabled ? enabledIds : disabledIds).add(pluginId);
+      return snapshot.copyWith(
+        enabledPluginIds: enabledIds,
+        disabledPluginIds: disabledIds,
+      );
+    },
+    publishBeforeSave: !enabled,
+  );
 
   Future<AppSettingsSaveResult> _updateWorkspacePreferences(
-    AppSettingsSnapshot Function(AppSettingsSnapshot) update,
-  ) async {
-    if (!_restoreFinished) await _restoreFuture;
-    _hasLocalMutations = true;
-    _snapshot = update(_snapshot);
-    notifyListeners();
-    return _persist();
-  }
+    AppSettingsSnapshot Function(AppSettingsSnapshot) update, {
+    bool publishBeforeSave = true,
+  }) async {
+    final pending = _pendingWorkspacePreferences;
+    final completion = Completer<void>();
+    _pendingWorkspacePreferences = completion.future;
+    try {
+      if (!_restoreFinished) await _restoreFuture;
+      if (pending != null) await pending;
 
-  // --- 持久化 ---
+      final previous = _snapshot;
+      final next = update(previous);
+      final hadLocalMutations = _hasLocalMutations;
+      if (publishBeforeSave) {
+        _hasLocalMutations = true;
+        _snapshot = next;
+      }
+
+      var saved = false;
+      try {
+        if (publishBeforeSave) notifyListeners();
+        final result = await _persist(next);
+        saved = result.succeededWithoutWarnings;
+        if (saved && !publishBeforeSave) _snapshot = next;
+        return result;
+      } finally {
+        if (!saved && publishBeforeSave) {
+          _snapshot = previous;
+          _hasLocalMutations = hadLocalMutations;
+        }
+        if (!saved || !publishBeforeSave) notifyListeners();
+      }
+    } finally {
+      if (identical(_pendingWorkspacePreferences, completion.future)) {
+        _pendingWorkspacePreferences = null;
+      }
+      completion.complete();
+    }
+  }
 
   Future<void> _restore() async {
     final restored = await _storage.load();
@@ -350,11 +374,12 @@ class AppSettingsStore extends AppStoreListenable
       _activePersistenceDetail = null;
       _hasLocalMutations = false;
     }
-    notifyListeners();
   }
 
-  Future<AppSettingsSaveResult> _persist() async {
-    final result = await _storage.save(_snapshot.toJson());
+  Future<AppSettingsSaveResult> _persist([
+    AppSettingsSnapshot? snapshot,
+  ]) async {
+    final result = await _storage.save((snapshot ?? _snapshot).toJson());
     if (result.issue == AppSettingsPersistenceIssue.none) {
       _hasLocalMutations = false;
     }

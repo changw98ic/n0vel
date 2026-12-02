@@ -3,6 +3,12 @@
 This file is the project's standing instruction for Codex sessions opened in
 this repository.
 
+## Mandatory Coding Skill
+
+- On **every** coding, debugging, refactoring, testing, or code-review task,
+  Codex MUST load and strictly follow `$engineering-anti-overengineering`
+  (`/Users/chengwen/.codex/skills/engineering-anti-overengineering/SKILL.md`).
+
 ## Default Agent Workflow
 
 Treat Codex native subagents as the default workflow for **all** work in

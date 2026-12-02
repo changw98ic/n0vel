@@ -4,9 +4,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../di/service_registry.dart';
 import '../state/app_settings_store.dart';
+import '../state/app_store_listenable.dart';
 import 'n0vel_plugin.dart';
 
-class WorkbenchPluginHost extends ChangeNotifier {
+class WorkbenchPluginHost extends AppStoreListenable {
   WorkbenchPluginHost({
     required AppSettingsStore settingsStore,
     required ServiceRegistry registry,
@@ -14,15 +15,14 @@ class WorkbenchPluginHost extends ChangeNotifier {
   }) : _settingsStore = settingsStore,
        _registry = registry,
        _pluginsById = {for (final plugin in plugins) plugin.id: plugin} {
-    _syncEnabledPlugins();
     _settingsStore.addListener(_syncEnabledPlugins);
+    _syncEnabledPlugins();
   }
 
   final AppSettingsStore _settingsStore;
   final ServiceRegistry _registry;
   final Map<String, N0velPlugin> _pluginsById;
-  final Set<String> _registeredServices = {};
-  final Set<String> _registeredRoutes = {};
+  final Set<String> _activatedPluginIds = {};
   Set<String> _activePluginIds = const {};
 
   List<N0velPlugin> get plugins => List.unmodifiable(_pluginsById.values);
@@ -43,6 +43,7 @@ class WorkbenchPluginHost extends ChangeNotifier {
   }
 
   void _syncEnabledPlugins() {
+    if (!_settingsStore.isReady) return;
     final settings = _settingsStore.snapshot;
     final activeIds = <String>{};
     for (final plugin in _pluginsById.values) {
@@ -51,13 +52,10 @@ class WorkbenchPluginHost extends ChangeNotifier {
           (!settings.enabledPluginIds.contains(id) && !plugin.defaultEnabled)) {
         continue;
       }
-      if (!_registeredServices.contains(id)) {
+      if (!_activatedPluginIds.contains(id)) {
         plugin.registerServices(_registry);
-        _registeredServices.add(id);
-      }
-      if (!_registeredRoutes.contains(id)) {
         plugin.registerRoutes();
-        _registeredRoutes.add(id);
+        _activatedPluginIds.add(id);
       }
       activeIds.add(id);
     }

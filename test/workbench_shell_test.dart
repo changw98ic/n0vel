@@ -663,7 +663,6 @@ void _registerWorkbenchStores(
     plugins: [MultiAgentStoryStudioPlugin()],
   );
   registry.registerSingleton<WorkbenchPluginHost>(pluginHost);
-  addTearDown(pluginHost.dispose);
 }
 
 StoryGenerationRunStore _registerStoryRunStore(

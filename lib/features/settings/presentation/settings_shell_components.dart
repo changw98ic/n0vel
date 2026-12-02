@@ -134,14 +134,6 @@ class SettingsWorkbenchPreferences extends StatelessWidget {
           divisions: 80,
           onChanged: (value) => store.updateEditorTypography(maxWidth: value),
         ),
-        _SettingsPreferenceSlider(
-          label: '段落间距',
-          value: snapshot.editorParagraphSpacing,
-          range: AppSettingsSnapshot.paragraphSpacingRange,
-          divisions: 32,
-          onChanged: (value) =>
-              store.updateEditorTypography(paragraphSpacing: value),
-        ),
         Text('默认专注档位', style: Theme.of(context).textTheme.bodySmall),
         const SizedBox(height: 8),
         SegmentedButton<String>(

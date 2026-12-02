@@ -45,28 +45,25 @@ final class ReviewAnchor {
     int contextRadius = 32,
     String? sourceVersionHash,
   }) {
-    if (startOffset > endOffset) {
-      throw ArgumentError.value(endOffset, 'endOffset', 'precedes startOffset');
-    }
+    RangeError.checkValidRange(startOffset, endOffset, documentText.length);
     RangeError.checkNotNegative(contextRadius, 'contextRadius');
-    final start = startOffset.clamp(0, documentText.length);
-    final end = endOffset.clamp(0, documentText.length);
-    if (_splitsSurrogatePair(documentText, start) ||
-        _splitsSurrogatePair(documentText, end)) {
+    if (_splitsSurrogatePair(documentText, startOffset) ||
+        _splitsSurrogatePair(documentText, endOffset)) {
       throw ArgumentError('Selection splits a UTF-16 surrogate pair');
     }
-    var prefixStart = (start - contextRadius).clamp(0, start);
-    var suffixEnd = end + contextRadius.clamp(0, documentText.length - end);
+    var prefixStart = (startOffset - contextRadius).clamp(0, startOffset);
+    var suffixEnd =
+        endOffset + contextRadius.clamp(0, documentText.length - endOffset);
     if (_splitsSurrogatePair(documentText, prefixStart)) prefixStart++;
     if (_splitsSurrogatePair(documentText, suffixEnd)) suffixEnd--;
     return ReviewAnchor(
       id: id,
       sceneScopeId: sceneScopeId,
-      quotedText: documentText.substring(start, end),
-      prefixContext: documentText.substring(prefixStart, start),
-      suffixContext: documentText.substring(end, suffixEnd),
-      startOffset: start,
-      endOffset: end,
+      quotedText: documentText.substring(startOffset, endOffset),
+      prefixContext: documentText.substring(prefixStart, startOffset),
+      suffixContext: documentText.substring(endOffset, suffixEnd),
+      startOffset: startOffset,
+      endOffset: endOffset,
       sourceVersionHash: sourceVersionHash ?? hashDocument(documentText),
     );
   }
@@ -78,11 +75,6 @@ final class ReviewAnchor {
     required TextEvidenceSpan span,
     String? sourceVersionHash,
   }) {
-    RangeError.checkValidRange(
-      span.startOffset,
-      span.endOffset,
-      documentText.length,
-    );
     final anchor = ReviewAnchor.fromSelection(
       id: id,
       sceneScopeId: sceneScopeId,
@@ -93,10 +85,10 @@ final class ReviewAnchor {
     );
     if (span.localExcerpt == anchor.quotedText &&
         span.excerptDigest ==
-            _hashEvidence(
-              span.startOffset,
-              span.endOffset,
-              span.localExcerpt,
+            TextEvidenceSpan.computeExcerptDigest(
+              startOffset: span.startOffset,
+              endOffset: span.endOffset,
+              localExcerpt: span.localExcerpt,
             )) {
       return anchor;
     }
@@ -152,18 +144,16 @@ final class ReviewAnchor {
     return TextEvidenceSpan(
       startOffset: start,
       endOffset: end,
-      excerptDigest: evidence?.digest ?? _hashEvidence(start, end, excerpt),
+      excerptDigest:
+          evidence?.digest ??
+          TextEvidenceSpan.computeExcerptDigest(
+            startOffset: start,
+            endOffset: end,
+            localExcerpt: excerpt,
+          ),
       localExcerpt: evidence?.excerpt ?? excerpt,
     );
   }
-
-  // Matches SceneLiteraryQualityOutputParser's digest for an evidence span.
-  static String _hashEvidence(int start, int end, String excerpt) =>
-      AppLlmCanonicalHash.domainHash('literary-text-evidence-span-v1', {
-        'startOffset': start,
-        'endOffset': end,
-        'localExcerpt': excerpt,
-      });
 
   static const _unchanged = Object();
 

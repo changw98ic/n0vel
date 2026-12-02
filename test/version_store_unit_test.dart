@@ -137,7 +137,7 @@ void main() {
           kind: VersionSnapshotKind.manual,
         );
       }
-      store.captureSnapshot(label: 'auto', content: 'auto');
+      expect(store.captureSnapshot(label: 'auto', content: 'auto'), isFalse);
 
       expect(store.entries, hasLength(50));
       expect(store.entries.first.label, 'v50');
@@ -149,11 +149,23 @@ void main() {
       () async {
         var notifications = 0;
         store.addListener(() => notifications++);
-        await store.captureSnapshotAndPersist(label: 'first', content: 'text');
-        store.captureSnapshot(label: 'duplicate', content: 'text');
-        await store.captureSnapshotAndPersist(
-          label: 'duplicate',
-          content: 'text',
+        expect(
+          await store.captureSnapshotAndPersist(
+            label: 'first',
+            content: 'text',
+          ),
+          isTrue,
+        );
+        expect(
+          store.captureSnapshot(label: 'duplicate', content: 'text'),
+          isFalse,
+        );
+        expect(
+          await store.captureSnapshotAndPersist(
+            label: 'duplicate',
+            content: 'text',
+          ),
+          isFalse,
         );
         expect(notifications, 1);
         expect(store.entries.first.label, 'first');
@@ -189,6 +201,31 @@ void main() {
       expect(notifyCount, 1);
     });
   });
+
+  test(
+    'replaying the committed version leaves the snapshot history unchanged',
+    () {
+      var notifications = 0;
+      store.addListener(() => notifications++);
+
+      void apply(String content) =>
+          store.applyCommittedSnapshotFromAuthoringTransaction(
+            sceneScopeId: store.activeProjectId,
+            label: 'accepted',
+            content: content,
+            createdAtMs: 42,
+          );
+
+      apply('accepted prose');
+      apply('accepted prose');
+      expect(store.entries.single.kind, VersionSnapshotKind.aiCommit);
+      expect(notifications, 1);
+
+      apply('different prose');
+      expect(store.entries, hasLength(2));
+      expect(notifications, 2);
+    },
+  );
 
   // ===========================================================================
   // restoreEntry
@@ -237,20 +274,18 @@ void main() {
       addTearDown(restored.dispose);
       restored.importJson(exported);
 
-      expect(restored.entries, hasLength(3)); // 2 captured + 1 default
+      expect(restored.entries, hasLength(2));
       expect(restored.entries.first.label, 'beta');
       expect(restored.entries[1].label, 'alpha');
     });
 
-    test('importJson with empty entries list reverts to defaults', () {
+    test('importJson with an empty entries list clears history', () {
       store.captureSnapshot(label: 'extra', content: 'text');
-      expect(store.entries.length, greaterThan(1));
+      expect(store.entries, hasLength(1));
 
       store.importJson({'entries': []});
 
-      // Empty decoded list triggers default entries
-      expect(store.entries, hasLength(1));
-      expect(store.entries.first.label, '初始版本');
+      expect(store.entries, isEmpty);
     });
 
     test('importJson with no entries key is a no-op', () {
@@ -267,7 +302,7 @@ void main() {
   // ===========================================================================
 
   group('project scope change', () {
-    test('onProjectScopeChanged resets to default entries', () {
+    test('a new project with no stored snapshots has empty history', () {
       store.captureSnapshot(label: 'custom', content: 'custom-content');
       expect(store.entries.any((e) => e.label == 'custom'), isTrue);
 
@@ -275,8 +310,7 @@ void main() {
       // onProjectScopeChanged on all scoped stores.
       workspaceStore.createProject();
 
-      expect(store.entries, hasLength(1));
-      expect(store.entries.first.label, '初始版本');
+      expect(store.entries, isEmpty);
     });
   });
 }

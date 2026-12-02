@@ -35,15 +35,14 @@ class WorkbenchPluginPanelSpec {
   final Widget Function(BuildContext context, WidgetRef ref) builder;
 }
 
-abstract interface class N0velPlugin {
+abstract class N0velPlugin {
   String get id;
   String get displayName;
   String get description;
-  String get category;
   bool get defaultEnabled;
 
-  void registerServices(ServiceRegistry registry);
-  void registerRoutes();
+  void registerServices(ServiceRegistry registry) {}
+  void registerRoutes() {}
   List<WorkbenchPluginPanelSpec> workbenchPanels();
   Widget? buildWorkbenchOverlayBanner(BuildContext context, WidgetRef ref);
   List<WorkbenchPluginCommand> commandPaletteEntries(

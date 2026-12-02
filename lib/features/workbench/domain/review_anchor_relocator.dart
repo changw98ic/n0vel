@@ -4,6 +4,14 @@ import 'package:diff_match_patch/diff_match_patch.dart' as dmp;
 
 import 'review_anchor.dart';
 
+enum AnchorRelocationStrategy {
+  exactHash,
+  exactContext,
+  scoredContext,
+  fuzzy,
+  needsRelocation,
+}
+
 final class ReviewAnchorRelocationResult {
   const ReviewAnchorRelocationResult({
     required this.anchor,
@@ -13,13 +21,12 @@ final class ReviewAnchorRelocationResult {
 
   final ReviewAnchor anchor;
   final double confidence;
-  final String strategy;
+  final AnchorRelocationStrategy strategy;
 }
 
 final class ReviewAnchorRelocator {
   const ReviewAnchorRelocator();
 
-  static const _windowRadius = 2000;
   static const _maximumEditPercent = 22;
   static const _minimumSimilarity = 1 - _maximumEditPercent / 100;
   // Require a ten-point lead before choosing between distinct occurrences.
@@ -47,7 +54,7 @@ final class ReviewAnchorRelocator {
           resolvedQuotedText: null,
         ),
         confidence: 1,
-        strategy: 'exactHash',
+        strategy: AnchorRelocationStrategy.exactHash,
       );
     }
 
@@ -65,7 +72,7 @@ final class ReviewAnchorRelocator {
           quoteStart + quote.length,
           currentText,
           1,
-          'uniqueContext',
+          AnchorRelocationStrategy.exactContext,
         );
       }
     }
@@ -91,35 +98,18 @@ final class ReviewAnchorRelocator {
         exact.end,
         currentText,
         exact.score,
-        'uniqueContext',
+        AnchorRelocationStrategy.scoredContext,
       );
     }
 
-    final origin = start.clamp(0, currentText.length);
-    final windowStart = math.max(0, origin - _windowRadius);
-    final windowEnd = math.min(
-      currentText.length,
-      origin + _windowRadius + quote.length,
-    );
-    // Check the remaining text even after a local match to catch distant copies.
     final fuzzy = _bestCandidate(
-      <_Candidate>[
-        ..._fuzzyCandidates(
-          quote,
-          currentText,
-          context,
-          windowStart,
-          windowEnd,
-        ),
-        ..._fuzzyCandidates(quote, currentText, context, 0, windowStart),
-        ..._fuzzyCandidates(
-          quote,
-          currentText,
-          context,
-          windowEnd,
-          currentText.length,
-        ),
-      ],
+      _fuzzyCandidates(
+        quote,
+        currentText,
+        context,
+        0,
+        currentText.length,
+      ).toList(),
       quote.length,
       fuzzy: true,
     );
@@ -130,7 +120,7 @@ final class ReviewAnchorRelocator {
       fuzzy.end,
       currentText,
       fuzzy.score,
-      'fuzzy',
+      AnchorRelocationStrategy.fuzzy,
     );
   }
 
@@ -153,7 +143,7 @@ final class ReviewAnchorRelocator {
     int end,
     String text,
     double confidence,
-    String strategy,
+    AnchorRelocationStrategy strategy,
   ) {
     final excerpt = text.substring(start, end);
     return ReviewAnchorRelocationResult(
@@ -177,7 +167,7 @@ final class ReviewAnchorRelocator {
           resolvedQuotedText: null,
         ),
         confidence: 0,
-        strategy: 'needsRelocation',
+        strategy: AnchorRelocationStrategy.needsRelocation,
       );
 
   static _Candidate? _bestCandidate(
@@ -227,8 +217,6 @@ final class ReviewAnchorRelocator {
     var edits = List<int>.filled(length + 1, 0);
     var starts = List<int>.filled(length + 1, 0);
 
-    // ponytail: a rolling row is O(quote length × document length) on a
-    // global scan. Revisit candidate generation if long-scene profiling warrants it.
     for (var end = scanStart + 1; end <= to; end++) {
       final unit = text.codeUnitAt(end - 1);
       starts[0] = end;
@@ -310,17 +298,12 @@ final class _ContextMatcher {
   double at(int start, int end) {
     final prefix = anchor.prefixContext;
     final suffix = anchor.suffixContext;
-    final hasPrefix = prefix.isNotEmpty && start > 0;
-    final hasSuffix = suffix.isNotEmpty && end < text.length;
-    if (!hasSuffix) {
-      if (hasPrefix) return _prefix(start);
-      return prefix.isEmpty && suffix.isEmpty ? 1 : 0;
-    }
+    if (suffix.isEmpty) return _prefix(start);
     final suffixScore = _similarity(
       suffix,
       text.substring(end, math.min(text.length, end + suffix.length)),
     );
-    return hasPrefix ? (_prefix(start) + suffixScore) / 2 : suffixScore;
+    return prefix.isEmpty ? suffixScore : (_prefix(start) + suffixScore) / 2;
   }
 
   double _prefix(int start) {

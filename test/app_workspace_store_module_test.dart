@@ -8,6 +8,29 @@ import 'package:novel_writer/app/state/app_workspace_store.dart';
 
 void main() {
   group('workspace store module logic', () {
+    test('editing a scene summary and naming a lone scene preserve status', () {
+      final store = AppWorkspaceStore(storage: InMemoryAppWorkspaceStorage());
+      addTearDown(store.dispose);
+      final workspace = store.projectSceneFacade;
+      workspace.createProject();
+      final sceneId = workspace.scenes.single.id;
+      workspace.updateSceneWritingStatus(
+        sceneId: sceneId,
+        status: SceneWritingStatus.revising,
+      );
+
+      workspace.updateCurrentSceneSummary('新摘要');
+      expect(workspace.currentScene.summary, '新摘要');
+      expect(workspace.currentScene.writingStatus, SceneWritingStatus.revising);
+
+      workspace.createScene('给首场景命名');
+      final scene = workspace.scenes.single;
+      expect(scene.id, sceneId);
+      expect(scene.title, '给首场景命名');
+      expect(scene.summary, '新摘要');
+      expect(scene.writingStatus, SceneWritingStatus.revising);
+    });
+
     test('record codecs preserve values and apply fallbacks', () {
       final project = const ProjectRecord(
         id: 'project-alpha',

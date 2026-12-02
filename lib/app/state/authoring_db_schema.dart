@@ -209,7 +209,7 @@ const List<SchemaMigration> authoringSchemaMigrations = [
     migrate: _migrateAuthoringV29,
   ),
   SchemaMigration(
-    version: authoringDatabaseVersion,
+    version: 30,
     description: 'Add scene writing status and version snapshot metadata.',
     migrate: _migrateAuthoringV30,
   ),

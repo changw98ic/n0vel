@@ -601,12 +601,11 @@ final class SceneLiteraryQualityOutputParser {
         TextEvidenceSpan(
           startOffset: startOffset,
           endOffset: endOffset,
-          excerptDigest:
-              AppLlmCanonicalHash.domainHash('literary-text-evidence-span-v1', {
-                'startOffset': startOffset,
-                'endOffset': endOffset,
-                'localExcerpt': excerpt,
-              }),
+          excerptDigest: TextEvidenceSpan.computeExcerptDigest(
+            startOffset: startOffset,
+            endOffset: endOffset,
+            localExcerpt: excerpt,
+          ),
           localExcerpt: excerpt,
         ),
       );

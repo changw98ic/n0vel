@@ -147,10 +147,12 @@ class GenerationCommitCoordinator {
 
       _writeDraft(request.sceneScopeId, finalProse, request.committedAtMs);
       _step(GenerationCommitStep.draftWritten);
+      final snapshotContentHash = VersionEntry.hashContent(finalProse);
       _insertNewestVersion(
         sceneScopeId: request.sceneScopeId,
         label: request.versionLabel,
         content: finalProse,
+        contentHash: snapshotContentHash,
         committedAtMs: request.committedAtMs,
       );
       _step(GenerationCommitStep.versionWritten);
@@ -184,7 +186,13 @@ class GenerationCommitCoordinator {
       _step(GenerationCommitStep.beforeCommit);
       db.execute('COMMIT');
       _step(GenerationCommitStep.afterCommit);
-      _refreshStores(request, receipt, finalProse, feedbackDocument);
+      _refreshStores(
+        request,
+        receipt,
+        finalProse,
+        snapshotContentHash: snapshotContentHash,
+        feedbackDocument: feedbackDocument,
+      );
       return GenerationCommitApplied(receipt);
     } catch (_) {
       // A fault may be deliberately injected immediately after COMMIT.  SQLite
@@ -808,6 +816,7 @@ class GenerationCommitCoordinator {
     required String sceneScopeId,
     required String label,
     required String content,
+    required String contentHash,
     required int committedAtMs,
   }) {
     db.execute(
@@ -853,7 +862,7 @@ class GenerationCommitCoordinator {
         content,
         committedAtMs,
         VersionSnapshotKind.aiCommit.wireValue,
-        VersionEntry.hashContent(content),
+        contentHash,
       ],
     );
   }
@@ -1601,9 +1610,10 @@ class GenerationCommitCoordinator {
   void _refreshStores(
     GenerationCommitRequest request,
     CommitReceiptRecord receipt,
-    String finalProse, [
+    String finalProse, {
+    String? snapshotContentHash,
     Map<String, Object?>? feedbackDocument,
-  ]) {
+  }) {
     if (finalProse.isNotEmpty) {
       draftStore?.applyCommittedTextFromAuthoringTransaction(
         sceneScopeId: request.sceneScopeId,
@@ -1614,6 +1624,7 @@ class GenerationCommitCoordinator {
         label: request.versionLabel,
         content: finalProse,
         createdAtMs: receipt.committedAtMs,
+        contentHash: snapshotContentHash,
       );
     }
     if (feedbackDocument != null) {

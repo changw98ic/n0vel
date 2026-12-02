@@ -17,14 +17,10 @@ void main() {
       actions = <String>[];
     });
 
-    Widget buildSubject({
-      TextEditingController? editor,
-      bool useChapterDrawerCallback = true,
-    }) {
+    Widget buildSubject({TextEditingController? editor}) {
       return MaterialApp(
         home: WorkbenchShortcutActions(
           onSaveVersion: () => actions.add('saveVersion'),
-          onToggleMenuDrawer: () => actions.add('toggleMenuDrawer'),
           onToggleResourcesPanel: () => actions.add('toggleResourcesPanel'),
           onToggleAiPanel: () => actions.add('toggleAiPanel'),
           onToggleSettingsPanel: () => actions.add('toggleSettingsPanel'),
@@ -34,9 +30,7 @@ void main() {
           onSelectPreviousScene: () => actions.add('selectPreviousScene'),
           onSelectNextScene: () => actions.add('selectNextScene'),
           onOpenCommandPalette: () => actions.add('openCommandPalette'),
-          onToggleChapterDrawer: useChapterDrawerCallback
-              ? () => actions.add('toggleChapterDrawer')
-              : null,
+          onToggleChapterDrawer: () => actions.add('toggleChapterDrawer'),
           onToggleDeepFocus: () => actions.add('toggleDeepFocus'),
           onFindInChapter: () => actions.add('findInChapter'),
           onReplaceInChapter: () => actions.add('replaceInChapter'),
@@ -120,15 +114,6 @@ void main() {
       },
       variant: desktopPlatforms,
     );
-
-    testWidgets('backslash reaches the original drawer callback when needed', (
-      tester,
-    ) async {
-      await tester.pumpWidget(buildSubject(useChapterDrawerCallback: false));
-      await tester.pumpAndSettle();
-      await sendShortcut(tester, LogicalKeyboardKey.backslash, control: true);
-      expect(actions, ['toggleMenuDrawer']);
-    });
 
     test('workbenchShortcutMap contains all expected shortcut entries', () {
       expect(workbenchShortcutMap, isNotEmpty);

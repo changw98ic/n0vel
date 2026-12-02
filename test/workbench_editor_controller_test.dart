@@ -18,6 +18,7 @@ void main() {
         final stats = countEffectiveManuscriptWords(text);
 
         expect(stats.effectiveWords, 10);
+        expect(countEffectiveWords(text), 10);
         expect(stats.nonWhitespaceChars, 27);
         expect(stats.totalChars, text.length);
         expect(stats.paragraphCount, 2);
@@ -49,25 +50,31 @@ void main() {
   });
 
   test('typography applies the specified defaults and inclusive limits', () {
-    const defaults = EditorTypographyConfig();
+    final defaults = EditorTypographyConfig();
     expect(defaults.fontSize, 18);
     expect(defaults.lineHeight, 1.75);
     expect(defaults.maxWidth, 740);
-    expect(defaults.paragraphSpacing, 12);
-    expect(defaults.firstLineIndentIndicator, isFalse);
 
-    const small = EditorTypographyConfig(
+    final small = EditorTypographyConfig(
       fontSize: 5,
       lineHeight: 0,
       maxWidth: 0,
     );
-    const large = EditorTypographyConfig(
+    final large = EditorTypographyConfig(
       fontSize: 99,
       lineHeight: 9,
       maxWidth: 1500,
     );
     expect((small.fontSize, small.lineHeight, small.maxWidth), (14, 1.4, 560));
     expect((large.fontSize, large.lineHeight, large.maxWidth), (28, 2.4, 960));
+    expect(
+      large.copyWith(
+        fontSize: double.nan,
+        lineHeight: double.infinity,
+        maxWidth: double.negativeInfinity,
+      ),
+      defaults,
+    );
   });
 
   testWidgets(
@@ -325,6 +332,17 @@ void main() {
     },
   );
 
+  testWidgets('a collapsed range returns the caret rectangle', (tester) async {
+    final editor = _EditorFixture('chapter');
+    await editor.pump(tester);
+
+    final caret = editor.state.boundingBoxForRange(
+      const TextRange(start: 3, end: 3),
+    );
+    expect(caret, isNotNull);
+    expect(caret!.height, greaterThan(0));
+  });
+
   testWidgets(
     'hover waits for stationary pointer and the typing quiet period',
     (tester) async {
@@ -539,7 +557,7 @@ class _EditorFixture {
             focusNode: focus,
             scrollController: scroll,
             undoController: undo,
-            typography: const EditorTypographyConfig(),
+            typography: EditorTypographyConfig(),
             hintText: '开始写作',
             textFieldKey: textFieldKey,
             onHoverChanged: onHoverChanged,
