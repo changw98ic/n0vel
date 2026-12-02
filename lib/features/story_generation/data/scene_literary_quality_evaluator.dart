@@ -278,6 +278,7 @@ final class SceneLiteraryQualityOutputParser {
     required SceneLiteraryQualityEvaluationInput input,
     required String promptReleaseHash,
     required String providerModel,
+    bool requireCalibratedProviderModel = true,
   }) {
     try {
       return _parse(
@@ -285,6 +286,7 @@ final class SceneLiteraryQualityOutputParser {
         input: input,
         promptReleaseHash: promptReleaseHash,
         providerModel: providerModel,
+        requireCalibratedProviderModel: requireCalibratedProviderModel,
       );
     } on SceneLiteraryQualityEvaluationException {
       rethrow;
@@ -301,6 +303,7 @@ final class SceneLiteraryQualityOutputParser {
     required SceneLiteraryQualityEvaluationInput input,
     required String promptReleaseHash,
     required String providerModel,
+    required bool requireCalibratedProviderModel,
   }) {
     if (providerModel.trim().isEmpty) {
       throw const FormatException('providerModel is required');
@@ -309,8 +312,9 @@ final class SceneLiteraryQualityOutputParser {
       rubricVersion: input.rubricVersion,
       promptReleaseHash: promptReleaseHash,
     );
-    if (providerModel !=
-        input.calibration.certification.evaluatorModelRelease) {
+    if (requireCalibratedProviderModel &&
+        providerModel !=
+            input.calibration.certification.evaluatorModelRelease) {
       throw const FormatException(
         'provider model does not match calibration authority',
       );
@@ -907,6 +911,18 @@ final class SceneLiteraryQualityOutputParser {
   }
 }
 
+typedef AppLlmTokenUsage = ({
+  int? promptTokens,
+  int? completionTokens,
+  int? totalTokens,
+});
+
+typedef SceneLiteraryQualityEvaluationOutcome = ({
+  LayeredQualityResult result,
+  AppLlmTokenUsage? tokenUsage,
+  String providerModel,
+});
+
 /// Additive shadow evaluator. It is not wired into the legacy 95/90 gate.
 final class SceneLiteraryQualityEvaluator {
   SceneLiteraryQualityEvaluator({
@@ -927,7 +943,12 @@ final class SceneLiteraryQualityEvaluator {
 
   Future<LayeredQualityResult> evaluate(
     SceneLiteraryQualityEvaluationInput input,
-  ) async {
+  ) async => (await evaluateWithMetadata(input)).result;
+
+  Future<SceneLiteraryQualityEvaluationOutcome> evaluateWithMetadata(
+    SceneLiteraryQualityEvaluationInput input, {
+    bool standaloneWorkbenchReview = false,
+  }) async {
     final promptIdentity = promptInvocation;
     input.calibration.validateAuthority(
       rubricVersion: input.rubricVersion,
@@ -969,20 +990,22 @@ final class SceneLiteraryQualityEvaluator {
       maxEscalatedTokens: literaryQualityEvaluationMaxTokens,
       maxTransientRetries: _literaryQualityMaxTransientRetries,
       maxOutputRetries: _literaryQualityMaxOutputRetries,
-      evaluationFingerprintSeed: StoryGenerationEvaluationFingerprintSeed(
-        artifactDigest: ArtifactDigest.fromUtf8String(input.prose),
-        evaluationBundleHash: evaluationBundleHash,
-        judgeInput: <String, Object?>{
-          'evaluationInputDigest': AppLlmCanonicalHash.domainHash(
-            'scene-literary-evaluation-input-v1',
-            input.promptInputJson,
-          ),
-        },
-        rubricHash: rubricHash,
-        blindingPolicy: evaluationTrace == null
-            ? 'shadow-evaluator-not-blinded-v1'
-            : 'formal-evaluation-context-v1',
-      ),
+      evaluationFingerprintSeed: standaloneWorkbenchReview
+          ? null
+          : StoryGenerationEvaluationFingerprintSeed(
+              artifactDigest: ArtifactDigest.fromUtf8String(input.prose),
+              evaluationBundleHash: evaluationBundleHash,
+              judgeInput: <String, Object?>{
+                'evaluationInputDigest': AppLlmCanonicalHash.domainHash(
+                  'scene-literary-evaluation-input-v1',
+                  input.promptInputJson,
+                ),
+              },
+              rubricHash: rubricHash,
+              blindingPolicy: evaluationTrace == null
+                  ? 'shadow-evaluator-not-blinded-v1'
+                  : 'formal-evaluation-context-v1',
+            ),
       shouldRetryOutput: (text) {
         try {
           parser.parse(
@@ -991,6 +1014,7 @@ final class SceneLiteraryQualityEvaluator {
             promptReleaseHash: promptIdentity.release.contentHash,
             providerModel:
                 input.calibration.certification.evaluatorModelRelease,
+            requireCalibratedProviderModel: !standaloneWorkbenchReview,
           );
           return false;
         } catch (_) {
@@ -1024,10 +1048,24 @@ final class SceneLiteraryQualityEvaluator {
         'provider response did not bind the actual evaluator model',
       );
     }
-    return parser.parse(
-      rawOutput: result.text!,
-      input: input,
-      promptReleaseHash: promptIdentity.release.contentHash,
+    return (
+      result: parser.parse(
+        rawOutput: result.text!,
+        input: input,
+        promptReleaseHash: promptIdentity.release.contentHash,
+        providerModel: providerModel,
+        requireCalibratedProviderModel: !standaloneWorkbenchReview,
+      ),
+      tokenUsage:
+          result.promptTokens == null &&
+              result.completionTokens == null &&
+              result.totalTokens == null
+          ? null
+          : (
+              promptTokens: result.promptTokens,
+              completionTokens: result.completionTokens,
+              totalTokens: result.totalTokens,
+            ),
       providerModel: providerModel,
     );
   }
