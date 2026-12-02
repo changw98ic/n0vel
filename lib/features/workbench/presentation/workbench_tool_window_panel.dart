@@ -1,18 +1,12 @@
 import 'package:flutter/material.dart';
 
-import '../../../app/logging/app_event_log_privacy.dart';
 import '../../../app/state/app_ai_history_store.dart';
 import '../../../app/state/app_scene_context_store.dart';
 import '../../../app/state/app_settings_store.dart';
-import '../../../app/state/story_generation_run_store.dart';
 import '../../../domain/workspace_models.dart';
 import '../../../app/theme/app_design_tokens.dart';
 import '../../../app/widgets/desktop_shell.dart';
-import '../../author_feedback/data/author_feedback_store.dart';
-import '../../review_tasks/data/review_task_store.dart';
-import '../domain/workbench_orchestrator.dart';
 import 'workbench_ai_revision_helpers.dart';
-import 'workbench_candidate_panel.dart';
 import 'workbench_shell_page.dart';
 
 part 'workbench_tool_window_ai_panel.dart';
@@ -20,15 +14,8 @@ part 'workbench_tool_window_ai_panel.dart';
 class ToolWindowPanel extends StatelessWidget {
   const ToolWindowPanel({
     required this.activePanel,
-    required this.authorFeedbackStore,
-    required this.reviewTaskStore,
     required this.sceneContext,
     required this.scenes,
-    required this.currentSceneId,
-    required this.currentChapterId,
-    required this.currentSceneLabel,
-    required this.sourceRunId,
-    required this.sourceRunLabel,
     required this.uiState,
     required this.settings,
     required this.settingsFeedback,
@@ -41,7 +28,6 @@ class ToolWindowPanel extends StatelessWidget {
     required this.aiPromptController,
     required this.onRetrySecureStore,
     required this.draftText,
-    required this.currentSelectionPreview,
     required this.selectionDrafts,
     required this.onSelectAiMode,
     required this.onAddCurrentSelection,
@@ -53,34 +39,13 @@ class ToolWindowPanel extends StatelessWidget {
     required this.onClearAiHistory,
     required this.onSyncContext,
     required this.onSelectScene,
-    required this.onCreateScene,
-    required this.onRenameScene,
-    required this.onDeleteScene,
-    required this.canDeleteScene,
     required this.onOpenSettings,
-    required this.onShowAiMetadata,
-    required this.candidatePresentation,
-    required this.candidateActionFeedback,
-    required this.onAcceptCandidate,
-    required this.onRejectCandidate,
-    required this.storyRunSnapshot,
-    required this.onCancelRun,
-    required this.onRetryRun,
-    this.statusBanner,
-    this.creationGuide,
     super.key,
   });
 
   final WorkbenchToolPanel activePanel;
-  final AuthorFeedbackStore authorFeedbackStore;
-  final ReviewTaskStore reviewTaskStore;
   final AppSceneContextSnapshot sceneContext;
   final List<SceneRecord> scenes;
-  final String currentSceneId;
-  final String currentChapterId;
-  final String currentSceneLabel;
-  final String? sourceRunId;
-  final String? sourceRunLabel;
   final WorkbenchUiState uiState;
   final AppSettingsSnapshot settings;
   final AppSettingsFeedback settingsFeedback;
@@ -93,7 +58,6 @@ class ToolWindowPanel extends StatelessWidget {
   final TextEditingController aiPromptController;
   final Future<void> Function() onRetrySecureStore;
   final String draftText;
-  final String currentSelectionPreview;
   final List<WorkbenchAiSelectionDraft> selectionDrafts;
   final ValueChanged<AiToolMode> onSelectAiMode;
   final VoidCallback onAddCurrentSelection;
@@ -105,21 +69,7 @@ class ToolWindowPanel extends StatelessWidget {
   final VoidCallback onClearAiHistory;
   final VoidCallback onSyncContext;
   final ValueChanged<SceneRecord> onSelectScene;
-  final VoidCallback onCreateScene;
-  final VoidCallback onRenameScene;
-  final VoidCallback onDeleteScene;
-  final bool canDeleteScene;
   final VoidCallback onOpenSettings;
-  final VoidCallback onShowAiMetadata;
-  final StoryGenerationCandidatePresentation candidatePresentation;
-  final WorkbenchCandidateActionFeedback candidateActionFeedback;
-  final Future<void> Function() onAcceptCandidate;
-  final Future<void> Function() onRejectCandidate;
-  final StoryGenerationRunSnapshot storyRunSnapshot;
-  final Future<bool> Function() onCancelRun;
-  final Future<void> Function() onRetryRun;
-  final Widget? statusBanner;
-  final Widget? creationGuide;
 
   @override
   Widget build(BuildContext context) {
@@ -345,12 +295,6 @@ class ToolWindowPanel extends StatelessWidget {
                       label: const Text('刷新当前章节资料'),
                     ),
                   ),
-                ],
-                if (activePanel == WorkbenchToolPanel.ai) ...[
-                  if (creationGuide != null) ...[
-                    const SizedBox(height: 8),
-                    creationGuide!,
-                  ],
                 ],
               ],
             ),

@@ -1,21 +1,32 @@
-import 'dart:ui';
+import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/di/app_providers.dart';
+import '../../../app/keyboard/app_shortcuts.dart';
 import '../../../app/navigation/app_navigator.dart';
 import '../../../app/navigation/reading_route_data.dart';
+import '../../../app/plugins/n0vel_plugin.dart';
 import '../../../app/state/app_ai_history_store.dart';
 import '../../../app/state/app_draft_store.dart';
 import '../../../app/state/app_settings_store.dart';
 import '../../../app/state/app_workspace_store.dart';
-import '../../../app/state/story_generation_run_store.dart';
+import '../../../app/state/app_version_store.dart';
+import '../../../app/state/story_outline_store.dart';
 import '../../../app/theme/app_design_tokens.dart';
 import '../../../app/widgets/desktop_shell.dart';
-import '../../author_feedback/data/author_feedback_store.dart';
 import '../../author_feedback/domain/author_feedback_models.dart';
-import '../../review_tasks/data/review_task_store.dart';
+import '../editor/workbench_editor_controller.dart';
+import '../editor/workbench_editor_models.dart';
+import '../editor/workbench_editor_view.dart';
+import 'workbench_command_palette.dart';
+import 'workbench_context_peek_bar.dart';
+import 'workbench_find_replace_bar.dart';
+import 'workbench_snapshot_drawer.dart';
 
 import 'workbench_ai_revision_helpers.dart';
 import 'workbench_editor_helpers.dart';
@@ -176,94 +187,161 @@ class WorkbenchShellPage extends ConsumerStatefulWidget {
 }
 
 class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
-  WorkbenchOrchestrator? _orchestrator;
+  late final WorkbenchOrchestrator _orb;
   final TextEditingController _aiPromptController = TextEditingController();
   final FocusNode _draftFocusNode = FocusNode();
+  final FocusNode _findFocusNode = FocusNode();
   final ScrollController _editorScrollController = ScrollController();
-  TextEditingController? _draftController;
-  AppDraftStore? _draftStore;
+  final _peekKey = GlobalKey<WorkbenchContextPeekBarState>();
+  final _peekFocusNode = FocusNode(skipTraversal: true);
+  var _editorKey = GlobalKey<WorkbenchEditorState>();
+  final _previousSceneTails = <String, Future<String>>{};
+  late final WorkbenchTextEditingController _draftController;
+  late final AppDraftStore _draftStore;
+  var _undoController = UndoHistoryController();
   TextSelection _lastEditorSelection = const TextSelection.collapsed(offset: 0);
-  String _lastDraftText = '';
-  String? _activeDraftScopeId;
-  String? _activeSceneId;
+  late String _lastDraftText;
+  late String _activeDraftScopeId;
   WorkbenchEditorReturnAnchor? _pendingReturnAnchor;
+  bool _draftOperationInProgress = false;
+  bool _syncingDraft = false;
+  bool _savingManualSnapshot = false;
 
-  WorkbenchOrchestrator get _orb => _orchestrator!;
-
-  bool get _isEditorDirty {
-    final controller = _draftController;
-    final store = _draftStore;
-    if (controller == null || store == null) return false;
-    return controller.text != store.snapshot.text;
-  }
+  bool get _isEditorDirty =>
+      _draftStore.persistenceStatus != DraftPersistenceStatus.saved ||
+      _draftController.text != _draftStore.snapshot.text;
 
   @override
   void initState() {
     super.initState();
+    _draftStore = ref.read(appDraftStoreProvider);
+    _orb = WorkbenchOrchestrator(
+      draftStore: _draftStore,
+      versionStore: ref.read(appVersionStoreProvider),
+      settingsStore: ref.read(appSettingsStoreProvider),
+      workspaceStore: ref.read(appWorkspaceStoreProvider),
+      historyStore: ref.read(appAiHistoryStoreProvider),
+      sceneContextStore: ref.read(appSceneContextStoreProvider),
+      authorFeedbackStore: ref.read(authorFeedbackStoreProvider),
+      reviewTaskStore: ref.read(reviewTaskStoreProvider),
+      eventLog: ref.read(appEventLogProvider),
+    )..addListener(_onOrchestratorChanged);
+    _lastDraftText = _draftStore.snapshot.text;
+    _activeDraftScopeId = _draftStore.activeProjectId;
+    _draftController = WorkbenchTextEditingController(text: _lastDraftText)
+      ..addListener(_onEditorChanged);
+    _draftStore.addListener(_syncDraftFromStore);
+    FocusManager.instance.addEarlyKeyEventHandler(_onPeekEscape);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+        _draftFocusNode.requestFocus();
+      }
+    });
   }
 
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (_orchestrator == null) {
-      _orchestrator = WorkbenchOrchestrator(
-        draftStore: ref.read(appDraftStoreProvider),
-        versionStore: ref.read(appVersionStoreProvider),
-        settingsStore: ref.read(appSettingsStoreProvider),
-        workspaceStore: ref.read(appWorkspaceStoreProvider),
-        historyStore: ref.read(appAiHistoryStoreProvider),
-        sceneContextStore: ref.read(appSceneContextStoreProvider),
-        simulationStore: ref.read(appSimulationStoreProvider),
-        authorFeedbackStore: ref.read(authorFeedbackStoreProvider),
-        reviewTaskStore: ref.read(reviewTaskStoreProvider),
-        storyRunStore: ref.read(storyGenerationRunStoreProvider),
-        eventLog: ref.read(appEventLogProvider),
-      );
-      _orchestrator!.addListener(_onOrchestratorChanged);
+  void _onOrchestratorChanged() => setState(() {});
+
+  void _setDraftOperationInProgress(bool inProgress) =>
+      setState(() => _draftOperationInProgress = inProgress);
+
+  void _onEditorChanged() {
+    if (_pendingReturnAnchor == null) {
+      _lastEditorSelection = _draftController.selection;
     }
-    final draftStore = ref.read(appDraftStoreProvider);
-    final workspace = ref.read(appWorkspaceStoreProvider);
-    final sceneId = workspace.currentProjectOrNull?.sceneId;
+    if (_syncingDraft || _lastDraftText == _draftController.text) return;
+    _lastDraftText = _draftController.text;
+    _orb.clearSelectionsIfNotEmpty();
+    _draftStore.updateText(_lastDraftText);
+  }
 
-    if (_draftController == null) {
-      _draftStore = draftStore;
-      _draftController = TextEditingController(
-        text: _draftStore!.snapshot.text,
+  void _syncDraftFromStore() {
+    final scopeId = _draftStore.activeProjectId;
+    final text = _draftStore.snapshot.text;
+    final changedScene = scopeId != _activeDraftScopeId;
+    if (!changedScene && text == _draftController.text) return;
+
+    _syncingDraft = true;
+    try {
+      if (changedScene) {
+        _activeDraftScopeId = scopeId;
+        _previousSceneTails.remove(scopeId);
+        final oldUndo = _undoController;
+        _undoController = UndoHistoryController();
+        _editorKey = GlobalKey<WorkbenchEditorState>();
+        WidgetsBinding.instance.addPostFrameCallback((_) => oldUndo.dispose());
+        _pendingReturnAnchor = null;
+        _orb.closeFindBar();
+        _peekKey.currentState?.collapse();
+        _draftController.clearAllDecorations();
+      }
+      _orb.clearSelectionsIfNotEmpty();
+      _lastDraftText = text;
+      _draftController.value = TextEditingValue(
+        text: text,
+        selection: changedScene
+            ? TextSelection.collapsed(offset: text.length)
+            : clampWorkbenchEditorSelection(_lastEditorSelection, text.length),
       );
-      _lastDraftText = _draftStore!.snapshot.text;
-      _activeDraftScopeId = _draftStore!.activeProjectId;
-      _activeSceneId = sceneId;
-      _draftController!.addListener(() => _draftControllerListener(this));
-      _lastEditorSelection = _draftController!.selection;
-    } else if (sceneId != _activeSceneId) {
-      _activeSceneId = sceneId;
-      _draftStore = draftStore;
-      final newText = draftStore.snapshot.text;
-      _draftController!.text = newText;
-      _lastDraftText = newText;
+      if (_pendingReturnAnchor != null) {
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => _maybeApplyPendingReturnAnchor(),
+        );
+      }
+    } finally {
+      _syncingDraft = false;
     }
   }
 
-  void _onOrchestratorChanged() {
-    if (mounted) setState(() {});
-  }
-
-  @override
-  void didUpdateWidget(covariant WorkbenchShellPage oldWidget) {
-    super.didUpdateWidget(oldWidget);
+  KeyEventResult _onPeekEscape(KeyEvent event) {
+    if (event is! KeyDownEvent ||
+        event.logicalKey != LogicalKeyboardKey.escape ||
+        !_peekFocusNode.hasFocus ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return KeyEventResult.ignored;
+    }
+    _dismissOverlay();
+    return KeyEventResult.handled;
   }
 
   @override
   void dispose() {
-    _orchestrator?.removeListener(_onOrchestratorChanged);
-    _orchestrator?.dispose();
+    FocusManager.instance.removeEarlyKeyEventHandler(_onPeekEscape);
+    _draftStore.removeListener(_syncDraftFromStore);
+    _orb.removeListener(_onOrchestratorChanged);
+    _orb.dispose();
     _aiPromptController.dispose();
     _draftFocusNode.dispose();
+    _findFocusNode.dispose();
+    _peekFocusNode.dispose();
     _editorScrollController.dispose();
-    _draftController?.dispose();
+    _draftController.dispose();
+    _undoController.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => _buildShellBody(this, context);
+  Widget build(BuildContext context) => WorkbenchShortcutActions(
+    onSaveVersion: _saveSnapshot,
+    onToggleMenuDrawer: _toggleChapterDrawer,
+    onToggleChapterDrawer: _toggleChapterDrawer,
+    onToggleResourcesPanel: () =>
+        _toggleToolPanel(WorkbenchToolPanel.resources),
+    onToggleAiPanel: () => _toggleToolPanel(WorkbenchToolPanel.ai),
+    onToggleSettingsPanel: () => _toggleToolPanel(WorkbenchToolPanel.settings),
+    onOpenReadingMode: _openReadingMode,
+    onCreateScene: _createScene,
+    onCloseActivePanel: _dismissOverlay,
+    onSelectPreviousScene: () => _selectRelativeScene(-1),
+    onSelectNextScene: () => _selectRelativeScene(1),
+    onOpenCommandPalette: _openCommandPalette,
+    onToggleDeepFocus: _toggleDeepFocus,
+    onFindInChapter: _openFindBar,
+    onReplaceInChapter: () => _openFindBar(replace: true),
+    onOpenVersionHistory: _toggleSnapshotDrawer,
+    child: Focus(
+      autofocus: true,
+      skipTraversal: true,
+      child: _buildShellBody(this, context),
+    ),
+  );
 }

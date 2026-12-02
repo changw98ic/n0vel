@@ -1,106 +1,260 @@
 part of 'workbench_shell_page.dart';
 
+enum _DraftRecovery { retry, discard }
+
 extension _WorkbenchShellActions on _WorkbenchShellPageState {
-  Future<void> _showSceneDialog(
-    BuildContext context, {
-    required String title,
-    required String initialValue,
-    required ValueChanged<String> onConfirm,
-  }) async {
-    final controller = TextEditingController(text: initialValue);
-    final result = await showDialog<String>(
-      context: context,
-      barrierLabel: '关闭',
-      builder: (dialogContext) {
-        return DesktopModalDialog(
-          title: title,
-          description: '创建后会出现在当前项目的章节列表中，并立即可在工作台中继续写作。',
-          body: _WorkbenchDialogField(
-            label: '章节标题',
-            child: TextField(
-              key: WorkbenchShellPage.sceneTitleFieldKey,
-              controller: controller,
-              decoration: const InputDecoration(hintText: '输入章节标题'),
-            ),
-          ),
+  void _toggleChapterDrawer() {
+    _orb.toggleChapterDrawer();
+    if (!_orb.isChapterDrawerOpen) _draftFocusNode.requestFocus();
+  }
+
+  void _toggleDeepFocus() {
+    _peekKey.currentState?.collapse();
+    _orb.toggleDeepFocus();
+    _draftFocusNode.requestFocus();
+  }
+
+  void _toggleToolPanel(WorkbenchToolPanel panel) {
+    _orb.toggleToolPanel(panel);
+    if (_orb.activeToolPanel == null) _draftFocusNode.requestFocus();
+  }
+
+  void _toggleSnapshotDrawer() {
+    _orb.toggleSnapshotDrawer();
+    if (!_orb.isSnapshotDrawerOpen) _draftFocusNode.requestFocus();
+  }
+
+  void _togglePluginPanel(String panelId) {
+    _orb.togglePluginPanel(panelId);
+    if (_orb.activePluginPanelId == null) _draftFocusNode.requestFocus();
+  }
+
+  bool _closeRightDrawer() {
+    if (_orb.isSnapshotDrawerOpen) {
+      _orb.closeSnapshotDrawer();
+    } else if (_orb.activePluginPanelId case final panelId?) {
+      _orb.togglePluginPanel(panelId);
+    } else if (_orb.activeToolPanel != null) {
+      _orb.closeToolPanel();
+    } else {
+      return false;
+    }
+    _draftFocusNode.requestFocus();
+    return true;
+  }
+
+  void _openFindBar({bool replace = false}) {
+    if (ref.read(appWorkspaceStoreProvider).currentSceneOrNull == null) return;
+    _orb.openFindBar(replace: replace);
+    _findFocusNode.requestFocus();
+  }
+
+  void _closeFindBar() {
+    _orb.closeFindBar();
+    _draftController.clearLayer(DecorationLayer.searchHit);
+    _draftFocusNode.requestFocus();
+  }
+
+  void _dismissOverlay() {
+    if (_orb.isFindBarOpen) {
+      _closeFindBar();
+    } else if (_peekKey.currentState?.collapse() == true) {
+      _draftFocusNode.requestFocus();
+    } else if (_closeRightDrawer()) {
+      return;
+    } else if (_orb.isChapterDrawerOpen) {
+      _toggleChapterDrawer();
+    } else if (_orb.focusTier == FocusTier.deep) {
+      _toggleDeepFocus();
+    }
+  }
+
+  Future<void> _runDraftOperation(Future<void> Function() action) async {
+    if (_draftOperationInProgress) return;
+    _setDraftOperationInProgress(true);
+    try {
+      await action();
+    } finally {
+      if (mounted) _setDraftOperationInProgress(false);
+    }
+  }
+
+  Future<void> _flushPendingDraft() async {
+    if (_draftStore.persistenceStatus != DraftPersistenceStatus.saving) return;
+    final completion = Completer<void>();
+    void onStatusChanged() {
+      if (!completion.isCompleted &&
+          _draftStore.persistenceStatus != DraftPersistenceStatus.saving) {
+        completion.complete();
+      }
+    }
+
+    _draftStore.addListener(onStatusChanged);
+    try {
+      try {
+        await _draftStore.flushPersistence();
+      } catch (error) {
+        // The draft store publishes its final status after its own retry.
+        debugPrint('Draft storage flush failed: $error');
+      }
+      onStatusChanged();
+      await completion.future;
+    } finally {
+      _draftStore.removeListener(onStatusChanged);
+    }
+  }
+
+  Future<bool> _confirmDraftNavigation() async {
+    if (!_isEditorDirty) return true;
+    if (_draftController.text != _draftStore.snapshot.text) {
+      _draftStore.updateText(_draftController.text);
+    }
+    while (mounted) {
+      await _flushPendingDraft();
+      if (!mounted) return false;
+      if (!_isEditorDirty) return true;
+
+      final choice = await showDialog<_DraftRecovery>(
+        context: context,
+        barrierLabel: '取消',
+        builder: (dialogContext) => DesktopModalDialog(
+          title: '正文保存失败',
+          description: '最新正文仍在编辑器中。请选择是否重试保存。',
+          body: const SizedBox.shrink(),
           actions: [
-            OutlinedButton(
+            TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(),
               child: const Text('取消'),
             ),
+            TextButton(
+              onPressed: () =>
+                  Navigator.of(dialogContext).pop(_DraftRecovery.discard),
+              child: const Text('放弃离开'),
+            ),
             FilledButton(
               onPressed: () =>
-                  Navigator.of(dialogContext).pop(controller.text.trim()),
-              child: const Text('保存'),
+                  Navigator.of(dialogContext).pop(_DraftRecovery.retry),
+              child: const Text('重试保存'),
             ),
           ],
-        );
-      },
-    );
-    if (result == null || result.trim().isEmpty) {
-      return;
+        ),
+      );
+      if (!mounted) return false;
+      if (choice == _DraftRecovery.discard) return true;
+      if (choice == null) {
+        _draftFocusNode.requestFocus();
+        return false;
+      }
+      _draftStore.updateText(_draftController.text);
     }
-    onConfirm(result);
+    return false;
   }
 
-  Future<void> _confirmDeleteScene(
-    BuildContext context,
-    VoidCallback onConfirm,
-  ) async {
-    final shouldDelete = await showDialog<bool>(
+  Future<void> _navigateAfterSaving(FutureOr<void> Function() navigate) =>
+      _runDraftOperation(() async {
+        final scopeId = _draftStore.activeProjectId;
+        if (await _confirmDraftNavigation() &&
+            mounted &&
+            _draftStore.activeProjectId == scopeId) {
+          await navigate();
+        }
+      });
+
+  void _selectScene(SceneRecord scene) {
+    final workspace = ref.read(appWorkspaceStoreProvider);
+    if (workspace.currentSceneOrNull?.id == scene.id) {
+      if (_orb.isChapterDrawerOpen) _toggleChapterDrawer();
+      return;
+    }
+    _navigateAfterSaving(() {
+      _orb.selectScene(scene.id, scene.displayLocation);
+      if (_orb.isChapterDrawerOpen) _toggleChapterDrawer();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _draftFocusNode.requestFocus();
+      });
+    });
+  }
+
+  void _selectRelativeScene(int offset) {
+    final workspace = ref.read(appWorkspaceStoreProvider);
+    final index = workspace.scenes.indexWhere(
+      (scene) => scene.id == workspace.currentSceneOrNull?.id,
+    );
+    final target = index + offset;
+    if (index == -1 || target < 0 || target >= workspace.scenes.length) return;
+    _selectScene(workspace.scenes[target]);
+  }
+
+  Future<void> _createScene() async {
+    var title = '';
+    final result = await showDialog<String>(
       context: context,
       barrierLabel: '关闭',
-      builder: (dialogContext) {
-        return DesktopModalDialog(
-          title: '删除章节',
-          description: '删除后会从当前项目的章节列表中移除，工作台会自动切换到相邻章节，并同步刷新相关引用摘要。',
-          body: _WorkbenchDialogField(
-            label: '当前章节',
-            child: Text(
-              ref.read(appWorkspaceStoreProvider).currentScene.title,
-              style: Theme.of(context).textTheme.bodyMedium,
-            ),
+      builder: (dialogContext) => DesktopModalDialog(
+        title: '新建章节',
+        body: _WorkbenchDialogField(
+          label: '章节标题',
+          child: TextField(
+            key: WorkbenchShellPage.sceneTitleFieldKey,
+            autofocus: true,
+            onChanged: (value) => title = value.trim(),
+            decoration: const InputDecoration(hintText: '输入章节标题'),
           ),
-          actions: [
-            OutlinedButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: const Text('删除'),
-            ),
-          ],
-        );
-      },
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(title),
+            child: const Text('保存'),
+          ),
+        ],
+      ),
     );
-    if (shouldDelete == true) {
-      onConfirm();
-    }
+    if (result == null || result.isEmpty || !mounted) return;
+    await _navigateAfterSaving(() {
+      _orb.createScene(result);
+      if (_orb.isChapterDrawerOpen) _toggleChapterDrawer();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _draftFocusNode.requestFocus();
+      });
+    });
   }
 
-  Future<void> _openSettingsAndRestoreAnchor({
-    bool closeToolPanel = false,
-  }) async {
+  void _openShelf() => _navigateAfterSaving(() {
+    if (ModalRoute.of(context)?.isFirst == true) {
+      unawaited(AppNavigator.push(context, AppRoutes.shelf));
+    } else {
+      Navigator.of(context).popUntil((route) => route.isFirst);
+    }
+  });
+
+  void _openRoute(String route) => _navigateAfterSaving(() {
     final anchor = _captureReturnAnchor();
-    if (closeToolPanel) {
-      _orb.closeToolPanel();
-    }
-    await AppNavigator.push(context, AppRoutes.settings);
-    if (!mounted) {
-      return;
-    }
-    await _restoreReturnAnchor(anchor);
+    unawaited(
+      AppNavigator.push(context, route).then((_) {
+        if (mounted) return _restoreReturnAnchor(anchor);
+      }),
+    );
+  });
+
+  void _openSettingsAndRestoreAnchor({bool closeToolPanel = false}) {
+    if (closeToolPanel) _closeRightDrawer();
+    _openRoute(AppRoutes.settings);
   }
 
-  Future<void> _openReadingMode() async {
+  Future<void> _openReadingMode() => _navigateAfterSaving(() async {
     final workspace = ref.read(appWorkspaceStoreProvider);
-    final draftStore = ref.read(appDraftStoreProvider);
+    final project = workspace.currentProjectOrNull;
+    if (project == null) return;
     final anchor = _captureReturnAnchor();
     final documents = <ReadingSceneDocument>[];
     for (final scene in workspace.scenes) {
-      final scopeId = '${workspace.currentProject.id}::${scene.id}';
-      final text = await draftStore.readTextForScope(scopeId);
+      final text = await _draftStore.readTextForScope(
+        '${project.id}::${scene.id}',
+      );
       documents.add(
         ReadingSceneDocument(
           sceneId: scene.id,
@@ -109,29 +263,274 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
         ),
       );
     }
-    if (!mounted) {
-      return;
-    }
-    await AppNavigator.push(
-      context,
-      AppRoutes.reading,
-      arguments: ReadingSessionData(
-        projectTitle: workspace.currentProject.title,
-        initialSceneId: workspace.currentProject.sceneId,
-        documents: documents,
-      ),
+    if (!mounted) return;
+    unawaited(
+      AppNavigator.push(
+        context,
+        AppRoutes.reading,
+        arguments: ReadingSessionData(
+          projectTitle: project.title,
+          initialSceneId: project.sceneId,
+          documents: documents,
+        ),
+      ).then((_) async {
+        if (mounted) await _restoreReturnAnchor(anchor);
+      }),
     );
-    if (!mounted) {
+  });
+
+  Future<void> _saveSnapshot() async {
+    if (_savingManualSnapshot ||
+        _draftOperationInProgress ||
+        ref.read(appWorkspaceStoreProvider).currentSceneOrNull == null) {
       return;
     }
-    await _restoreReturnAnchor(anchor);
+
+    final versions = _orb.versionStore;
+    final text = _draftController.text;
+    if (versions.entries.firstOrNull?.contentHash ==
+        VersionEntry.hashContent(text)) {
+      _showSnapshotFeedback('当前正文与最近快照一致');
+      return;
+    }
+    _savingManualSnapshot = true;
+    try {
+      await versions.captureSnapshotAndPersist(
+        label: '手动恢复点',
+        content: text,
+        kind: VersionSnapshotKind.manual,
+      );
+      if (mounted) _showSnapshotFeedback('已保存恢复点');
+    } catch (error) {
+      if (mounted) _showSnapshotFeedback('保存恢复点失败：$error');
+    } finally {
+      _savingManualSnapshot = false;
+    }
+  }
+
+  void _showSnapshotFeedback(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _captureBeforeReplaceAll() async {
+    if (_draftOperationInProgress) {
+      throw StateError('请等待当前正文操作完成');
+    }
+    final scopeId = _draftStore.activeProjectId;
+    await _orb.versionStore.captureSnapshotAndPersist(
+      label: '批量替换前恢复点',
+      content: _draftController.text,
+      kind: VersionSnapshotKind.restore,
+      force: true,
+    );
+    if (!mounted ||
+        _draftOperationInProgress ||
+        _draftStore.activeProjectId != scopeId) {
+      throw StateError('正文已切换，请重新查找');
+    }
+  }
+
+  Future<void> _restoreSnapshot(VersionEntry entry) =>
+      _runDraftOperation(() async {
+        final scopeId = _draftStore.activeProjectId;
+        final original = _draftController.text;
+        if (entry.content == original) {
+          _showSnapshotFeedback('正文已与此恢复点一致');
+          return;
+        }
+
+        try {
+          await _flushPendingDraft();
+          if (!mounted || _draftStore.activeProjectId != scopeId) return;
+          await _orb.versionStore.captureSnapshotAndPersist(
+            label: '恢复前保护',
+            content: original,
+            kind: VersionSnapshotKind.restore,
+            force: true,
+          );
+          if (!mounted || _draftStore.activeProjectId != scopeId) return;
+          if (_draftController.text != original) {
+            _showSnapshotFeedback('正文已变化，请重新确认恢复点');
+            return;
+          }
+          await _draftStore.updateTextAndPersist(entry.content);
+          if (!mounted || _draftStore.activeProjectId != scopeId) return;
+          _showSnapshotFeedback('已恢复此版本');
+          _draftFocusNode.requestFocus();
+        } catch (error) {
+          if (mounted) _showSnapshotFeedback('恢复版本失败：$error');
+        }
+      });
+
+  Future<void> _openCommandPalette() async {
+    final workspace = ref.read(appWorkspaceStoreProvider);
+    final host = ref.read(workbenchPluginHostProvider);
+    final modifier = defaultTargetPlatform == TargetPlatform.macOS
+        ? '⌘'
+        : 'Ctrl+';
+
+    WorkbenchPaletteAction command(
+      String id,
+      String title,
+      IconData icon,
+      VoidCallback callback, {
+      String? keys,
+      String group = '写作',
+    }) => WorkbenchPaletteAction(
+      id: id,
+      title: title,
+      subtitle: '',
+      group: group,
+      icon: icon,
+      shortcutHint: keys == null ? null : '$modifier$keys',
+      onSelect: callback,
+    );
+
+    await showWorkbenchCommandPalette(
+      context: context,
+      actions: [
+        command(
+          'focus',
+          _orb.focusTier == FocusTier.deep ? '退出极致专注' : '进入极致专注',
+          Icons.fullscreen,
+          _toggleDeepFocus,
+          keys: 'Shift+F',
+        ),
+        command(
+          'chapters',
+          '切换章节抽屉',
+          Icons.view_sidebar_outlined,
+          _toggleChapterDrawer,
+        ),
+        command('new-scene', '新建章节', Icons.add, _createScene, keys: 'N'),
+        command('save', '保存恢复点', Icons.save_outlined, _saveSnapshot, keys: 'S'),
+        command(
+          'versions',
+          _orb.view == WorkbenchView.compare ? '返回写作视图' : '打开版本对比与恢复点',
+          Icons.history,
+          _toggleSnapshotDrawer,
+          keys: 'Shift+H',
+        ),
+        command('find', '查找正文', Icons.search, _openFindBar, keys: 'F'),
+        command(
+          'replace',
+          '查找并替换',
+          Icons.find_replace,
+          () => _openFindBar(replace: true),
+          keys: 'H',
+        ),
+        command(
+          'copy',
+          '复制纯文本正文',
+          Icons.copy,
+          () => Clipboard.setData(ClipboardData(text: _draftController.text)),
+        ),
+        command(
+          'ai',
+          '切换 AI 写作助手',
+          Icons.auto_awesome_outlined,
+          () => _toggleToolPanel(WorkbenchToolPanel.ai),
+          keys: 'Shift+A',
+        ),
+        command(
+          'resources',
+          '切换章节资料',
+          Icons.inventory_2_outlined,
+          () => _toggleToolPanel(WorkbenchToolPanel.resources),
+          keys: 'Shift+P',
+        ),
+        command(
+          'quick-settings',
+          '切换快捷设置',
+          Icons.tune,
+          () => _toggleToolPanel(WorkbenchToolPanel.settings),
+          keys: 'Shift+,',
+        ),
+        command(
+          'reading',
+          '打开阅读模式',
+          Icons.menu_book_outlined,
+          _openReadingMode,
+          keys: 'Shift+R',
+          group: '导航',
+        ),
+        command(
+          'shelf',
+          '返回书架',
+          Icons.library_books_outlined,
+          _openShelf,
+          group: '导航',
+        ),
+        command(
+          'work',
+          '打开作品资料',
+          Icons.folder_outlined,
+          () => _openRoute(AppRoutes.workSettingsHub),
+          group: '导航',
+        ),
+        command(
+          'outline',
+          '打开大纲',
+          Icons.list_alt_outlined,
+          () => _openRoute(AppRoutes.scenes),
+          group: '导航',
+        ),
+        command(
+          'fulltext',
+          '打开全文搜索',
+          Icons.manage_search,
+          () => _openRoute(AppRoutes.fulltextSearch),
+          group: '导航',
+        ),
+        command(
+          'settings',
+          '打开设置与插件管理',
+          Icons.settings_outlined,
+          () => _openRoute(AppRoutes.settings),
+          group: '导航',
+        ),
+        for (final plugin in host.activeCommandPaletteEntries(context, ref))
+          WorkbenchPaletteAction(
+            id: plugin.id,
+            title: plugin.title,
+            subtitle: plugin.subtitle,
+            group: '插件',
+            icon: plugin.icon,
+            onSelect: () => _navigateAfterSaving(plugin.onExecute),
+          ),
+        for (final panel in host.activeWorkbenchPanels())
+          command(
+            'panel/${panel.id}',
+            '在右侧打开${panel.label}',
+            panel.icon,
+            () => _togglePluginPanel(panel.id),
+            group: '插件',
+          ),
+        for (final scene in workspace.scenes)
+          WorkbenchPaletteAction(
+            id: scene.id,
+            title: scene.title,
+            subtitle: scene.displayLocation,
+            group: '跳转章节',
+            icon: Icons.article_outlined,
+            onSelect: () => _selectScene(scene),
+          ),
+      ],
+    );
+    if (mounted &&
+        !_orb.isFindBarOpen &&
+        ModalRoute.of(context)?.isCurrent == true) {
+      _draftFocusNode.requestFocus();
+    }
   }
 
   WorkbenchEditorReturnAnchor _captureReturnAnchor() {
     final workspace = ref.read(appWorkspaceStoreProvider);
     final selection = clampWorkbenchEditorSelection(
-      _draftController?.selection ?? _lastEditorSelection,
-      _draftController?.text.length ?? 0,
+      _draftController.selection,
+      _draftController.text.length,
     );
     final scrollOffset = _editorScrollController.hasClients
         ? _editorScrollController.offset
@@ -140,7 +539,7 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
       sceneId: workspace.currentProjectOrNull?.sceneId ?? '',
       selection: selection,
       scrollOffset: scrollOffset,
-      expectedText: _draftController?.text ?? '',
+      expectedText: _draftController.text,
     );
   }
 
@@ -177,7 +576,7 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
 
   void _maybeApplyPendingReturnAnchor() {
     final pendingAnchor = _pendingReturnAnchor;
-    if (!mounted || _draftController == null || pendingAnchor == null) {
+    if (!mounted || pendingAnchor == null) {
       return;
     }
     final workspace = ref.read(appWorkspaceStoreProvider);
@@ -185,7 +584,7 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
         pendingAnchor.sceneId) {
       return;
     }
-    final controller = _draftController!;
+    final controller = _draftController;
     if (controller.text != pendingAnchor.expectedText) {
       return;
     }
@@ -206,30 +605,11 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
     _pendingReturnAnchor = null;
   }
 
-  TextSelection? _normalizedEditorSelection(String text) {
-    final controller = _draftController;
-    if (controller == null) {
-      return null;
-    }
-    final selection = clampWorkbenchEditorSelection(
-      controller.selection,
-      text.length,
-    );
-    if (!selection.isValid || selection.isCollapsed) {
-      return null;
-    }
-    return TextSelection(
-      baseOffset: selection.start,
-      extentOffset: selection.end,
-    );
-  }
-
   Future<void> _addCurrentSelectionFromEditor() async {
-    final controller = _draftController;
-    if (controller == null) {
-      return;
-    }
-    final selection = _normalizedEditorSelection(controller.text);
+    final selection = normalizedWorkbenchEditorSelection(
+      selection: _draftController.selection,
+      text: _draftController.text,
+    );
     if (selection == null) {
       await _showMessageDialog(
         title: '请先选中正文片段',
@@ -322,9 +702,20 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
 
   Future<void> _generateAiSuggestion() async {
     final prompt = _aiPromptController.text.trim();
+    final scopeId = _draftStore.activeProjectId;
+    final text = _draftController.text;
     try {
       final command = await _orb.prepareAiGeneration(prompt);
-      if (command == null || !mounted) return;
+      if (command == null ||
+          !mounted ||
+          _draftStore.activeProjectId != scopeId ||
+          ModalRoute.of(context)?.isCurrent != true) {
+        return;
+      }
+      if (_draftController.text != text) {
+        await _showMessageDialog(title: '正文已变化', message: '请用当前正文重新生成 AI 建议。');
+        return;
+      }
       switch (command) {
         case ShowAiNotReady():
           await _showMessageDialog(
@@ -378,18 +769,31 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
           );
       }
     } on AiRequestException catch (error) {
-      await _showMessageDialog(title: error.title, message: error.message);
+      if (mounted && _draftStore.activeProjectId == scopeId) {
+        await _showMessageDialog(title: error.title, message: error.message);
+      }
     }
   }
 
   Future<void> _replayAiHistory(AiHistoryEntry entry) async {
+    final scopeId = _draftStore.activeProjectId;
+    final text = _draftController.text;
     _aiPromptController.text = entry.prompt;
     _aiPromptController.selection = TextSelection.collapsed(
       offset: entry.prompt.length,
     );
     try {
       final command = await _orb.prepareAiReplay(entry);
-      if (command == null || !mounted) return;
+      if (command == null ||
+          !mounted ||
+          _draftStore.activeProjectId != scopeId ||
+          ModalRoute.of(context)?.isCurrent != true) {
+        return;
+      }
+      if (_draftController.text != text) {
+        await _showMessageDialog(title: '正文已变化', message: '请用当前正文重新生成 AI 建议。');
+        return;
+      }
       switch (command) {
         case ShowAiReplayReview():
           await showAiReviewDialog(
@@ -423,7 +827,9 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
           );
       }
     } on AiRequestException catch (error) {
-      await _showMessageDialog(title: error.title, message: error.message);
+      if (mounted && _draftStore.activeProjectId == scopeId) {
+        await _showMessageDialog(title: error.title, message: error.message);
+      }
     }
   }
 }

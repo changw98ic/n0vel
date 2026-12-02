@@ -83,8 +83,10 @@ class _WorkbenchAiReviewDialogState extends State<WorkbenchAiReviewDialog> {
             Text(widget.metadata.characterSummary),
             const SizedBox(height: 4),
             Text(widget.metadata.worldSummary),
-            const SizedBox(height: 4),
-            Text('模拟摘要：${widget.metadata.simulationSummary}'),
+            if (widget.metadata.simulationSummary.trim().isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text('模拟摘要：${widget.metadata.simulationSummary}'),
+            ],
             const SizedBox(height: 12),
             Text('已保留 $keptCount / ${widget.blocks.length} 个修改块'),
             const SizedBox(height: 16),

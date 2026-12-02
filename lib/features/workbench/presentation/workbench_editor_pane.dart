@@ -1,272 +1,320 @@
-import 'dart:ui';
-
 import 'package:flutter/material.dart';
 
 import '../../../app/state/app_draft_store.dart';
 import '../../../app/theme/app_design_tokens.dart';
-import '../../../app/widgets/desktop_shell.dart';
+import '../../../app/widgets/desktop_theme.dart';
+import '../../../domain/workspace_models.dart';
+import '../editor/workbench_editor_controller.dart';
+import '../editor/workbench_editor_models.dart';
+import '../editor/workbench_editor_view.dart';
+import '../editor/workbench_word_counter.dart';
 import 'workbench_shell_page.dart';
 
-class WorkbenchEditorPane extends StatelessWidget {
+class WorkbenchEditorPane extends StatefulWidget {
   const WorkbenchEditorPane({
-    required this.hasScenes,
-    required this.sceneTitle,
-    required this.draftText,
+    super.key,
+    required this.scene,
     required this.persistenceStatus,
     required this.draftController,
     required this.focusNode,
     required this.scrollController,
-    required this.isToolPanelOpen,
-    required this.onToggleToolPanel,
+    required this.undoController,
+    required this.editorKey,
+    required this.typography,
+    required this.focusTier,
+    required this.contextPeek,
+    required this.canvasOverlays,
+    required this.isDirty,
+    required this.readOnly,
+    required this.isChapterDrawerOpen,
+    required this.isAiOpen,
+    required this.onToggleChapterDrawer,
     required this.onCreateFirstChapter,
-    this.isDirty = false,
-    super.key,
+    required this.onChangeWritingStatus,
+    required this.onFind,
+    required this.onOpenSnapshots,
+    required this.onOpenCommandPalette,
+    required this.onToggleDeepFocus,
+    required this.onToggleAi,
   });
 
-  final bool hasScenes;
-  final String sceneTitle;
-  final String draftText;
+  final SceneRecord? scene;
   final DraftPersistenceStatus persistenceStatus;
-  final TextEditingController? draftController;
+  final WorkbenchTextEditingController draftController;
   final FocusNode focusNode;
   final ScrollController scrollController;
-  final bool isToolPanelOpen;
-  final VoidCallback onToggleToolPanel;
-  final VoidCallback onCreateFirstChapter;
+  final UndoHistoryController undoController;
+  final GlobalKey<WorkbenchEditorState> editorKey;
+  final EditorTypographyConfig typography;
+  final FocusTier focusTier;
+  final Widget contextPeek;
+  final List<Widget> canvasOverlays;
   final bool isDirty;
+  final bool readOnly;
+  final bool isChapterDrawerOpen;
+  final bool isAiOpen;
+  final VoidCallback onToggleChapterDrawer;
+  final VoidCallback onCreateFirstChapter;
+  final ValueChanged<SceneWritingStatus> onChangeWritingStatus;
+  final VoidCallback onFind;
+  final VoidCallback onOpenSnapshots;
+  final VoidCallback onOpenCommandPalette;
+  final VoidCallback onToggleDeepFocus;
+  final VoidCallback onToggleAi;
+
+  @override
+  State<WorkbenchEditorPane> createState() => _WorkbenchEditorPaneState();
+}
+
+class _WorkbenchEditorPaneState extends State<WorkbenchEditorPane> {
+  bool _hoveringTopEdge = false;
+
+  @override
+  void didUpdateWidget(WorkbenchEditorPane oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.focusTier != widget.focusTier) _hoveringTopEdge = false;
+  }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final palette = desktopPalette(context);
-
-    return Expanded(
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(AppDesignTokens.radiusXLarge),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-          child: Container(
-            key: WorkbenchShellPage.editorPaneKey,
-            decoration: frostedEditorDecoration(context),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (!hasScenes)
-                  Expanded(
-                    child: Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.menu_book_outlined,
-                            size: 48,
-                            color: palette.tertiaryText,
-                          ),
-                          const SizedBox(height: 16),
-                          Text(
-                            '还没有章节',
-                            style: theme.textTheme.titleMedium?.copyWith(
-                              color: palette.secondaryText,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            '创建第一章后即可开始写作。',
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: palette.tertiaryText,
-                            ),
-                          ),
-                          const SizedBox(height: 16),
-                          FilledButton(
-                            onPressed: onCreateFirstChapter,
-                            child: const Text('创建第一章'),
-                          ),
-                        ],
-                      ),
-                    ),
-                  )
-                else ...[
-                  _EditorToolbar(
-                    sceneTitle: sceneTitle,
-                    isToolPanelOpen: isToolPanelOpen,
-                    onToggleToolPanel: onToggleToolPanel,
-                  ),
-                  Expanded(
-                    child: Column(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            key: WorkbenchShellPage.editorTextFieldKey,
-                            controller: draftController,
-                            focusNode: focusNode,
-                            scrollController: scrollController,
-                            maxLines: null,
-                            expands: true,
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              fontSize: 18,
-                              height: 1.75,
-                            ),
-                            decoration: InputDecoration(
-                              hintText: '开始书写当前章节正文…',
-                              hintStyle: TextStyle(color: palette.tertiaryText),
-                              border: InputBorder.none,
-                              contentPadding: const EdgeInsets.fromLTRB(
-                                90,
-                                54,
-                                90,
-                                16,
-                              ),
-                            ),
-                          ),
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(90, 0, 90, 16),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                '${draftText.length} 字',
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  color: const Color(0xFF77736A),
-                                ),
-                              ),
-                              Text(
-                                _draftPersistenceLabel(
-                                  persistenceStatus,
-                                  isDirty: isDirty,
-                                ),
-                                key: WorkbenchShellPage.editorSurfaceMetaKey,
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  color: _draftPersistenceColor(
-                                    persistenceStatus,
-                                    isDirty: isDirty,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-String _draftPersistenceLabel(
-  DraftPersistenceStatus status, {
-  required bool isDirty,
-}) {
-  if (status == DraftPersistenceStatus.saved && isDirty) {
-    return '有未保存的修改';
-  }
-  switch (status) {
-    case DraftPersistenceStatus.saved:
-      return '已保存';
-    case DraftPersistenceStatus.saving:
-      return '保存中…';
-    case DraftPersistenceStatus.failed:
-      return '保存失败';
-  }
-}
-
-Color _draftPersistenceColor(
-  DraftPersistenceStatus status, {
-  required bool isDirty,
-}) {
-  if (status == DraftPersistenceStatus.saved && isDirty) {
-    return const Color(0xFFB6813B);
-  }
-  switch (status) {
-    case DraftPersistenceStatus.saved:
-      return const Color(0xFF77736A);
-    case DraftPersistenceStatus.saving:
-      return const Color(0xFF8A6A2D);
-    case DraftPersistenceStatus.failed:
-      return const Color(0xFFB14A3B);
-  }
-}
-
-class _EditorToolbar extends StatelessWidget {
-  const _EditorToolbar({
-    required this.sceneTitle,
-    required this.isToolPanelOpen,
-    required this.onToggleToolPanel,
-  });
-
-  final String sceneTitle;
-  final bool isToolPanelOpen;
-  final VoidCallback onToggleToolPanel;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Container(
-      height: 64,
-      padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 8),
-      decoration: const BoxDecoration(color: Color(0xFFFBFAF6)),
-      child: Row(
+    final isDeep = widget.focusTier == FocusTier.deep;
+    final scene = widget.scene;
+    return Material(
+      key: WorkbenchShellPage.editorPaneKey,
+      color: palette.surface,
+      borderRadius: AppDesignTokens.borderRadiusLarge,
+      clipBehavior: Clip.antiAlias,
+      child: Stack(
+        fit: StackFit.expand,
         children: [
           Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(
-                '正文写作',
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: const Color(0xFF77736A),
+              AnimatedSize(
+                duration: AppDesignTokens.durationFast,
+                alignment: Alignment.topCenter,
+                child: isDeep || scene == null
+                    ? const SizedBox(width: double.infinity)
+                    : Column(
+                        children: [
+                          _toolbar(context, scene),
+                          _withinMeasure(widget.contextPeek),
+                        ],
+                      ),
+              ),
+              Expanded(
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (scene == null)
+                      Center(
+                        child: FilledButton.icon(
+                          onPressed: widget.onCreateFirstChapter,
+                          icon: const Icon(Icons.add),
+                          label: const Text('创建第一章'),
+                        ),
+                      )
+                    else
+                      WorkbenchEditor(
+                        key: widget.editorKey,
+                        textFieldKey: WorkbenchShellPage.editorTextFieldKey,
+                        controller: widget.draftController,
+                        focusNode: widget.focusNode,
+                        scrollController: widget.scrollController,
+                        undoController: widget.undoController,
+                        typography: widget.typography,
+                        readOnly: widget.readOnly,
+                        backgroundColor: Colors.transparent,
+                        hintText: '开始书写当前章节正文…',
+                      ),
+                    ...widget.canvasOverlays,
+                  ],
                 ),
               ),
-              const SizedBox(height: 3),
-              Text(
-                sceneTitle,
-                key: WorkbenchShellPage.editorSurfaceHeaderKey,
-                style: theme.textTheme.titleMedium?.copyWith(
-                  color: const Color(0xFF243226),
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+              AnimatedSize(
+                duration: AppDesignTokens.durationFast,
+                alignment: Alignment.bottomCenter,
+                child: isDeep || scene == null
+                    ? const SizedBox(width: double.infinity)
+                    : _withinMeasure(_footer(context)),
               ),
             ],
           ),
-          const Spacer(),
-          const EditorToolbarIconButton(
-            icon: Icons.undo,
-            tooltip: '撤销',
-            onTap: null,
+          if (isDeep)
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: MouseRegion(
+                onEnter: (_) => setState(() => _hoveringTopEdge = true),
+                onExit: (_) => setState(() => _hoveringTopEdge = false),
+                child: _hoveringTopEdge
+                    ? Material(
+                        elevation: 2,
+                        color: palette.elevated,
+                        child: Column(
+                          children: [
+                            if (scene != null) _toolbar(context, scene),
+                            TextButton(
+                              onPressed: widget.onToggleDeepFocus,
+                              child: const Text('退出极致专注 (Esc)'),
+                            ),
+                          ],
+                        ),
+                      )
+                    : const SizedBox(height: 24),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _withinMeasure(Widget child) => Center(
+    child: ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: widget.typography.maxWidth),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppDesignTokens.space24,
+        ),
+        child: SizedBox(width: double.infinity, child: child),
+      ),
+    ),
+  );
+
+  Widget _toolbar(BuildContext context, SceneRecord scene) {
+    final palette = desktopPalette(context);
+    final theme = Theme.of(context);
+
+    Widget button(
+      IconData icon,
+      String tooltip,
+      VoidCallback? onPressed, {
+      Key? key,
+      bool selected = false,
+    }) => IconButton(
+      key: key,
+      tooltip: tooltip,
+      iconSize: 19,
+      visualDensity: VisualDensity.compact,
+      isSelected: selected,
+      onPressed: onPressed,
+      icon: Icon(icon, color: selected ? palette.primary : null),
+    );
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: AppDesignTokens.space12),
+      child: Row(
+        children: [
+          button(
+            Icons.view_sidebar_outlined,
+            '切换章节抽屉',
+            widget.onToggleChapterDrawer,
+            key: WorkbenchShellPage.chapterListToggleKey,
+            selected: widget.isChapterDrawerOpen,
           ),
-          const SizedBox(width: 14),
-          const EditorToolbarIconButton(
-            icon: Icons.format_bold,
-            tooltip: '加粗',
-            onTap: null,
+          Expanded(
+            child: Text(
+              scene.title,
+              key: WorkbenchShellPage.editorSurfaceHeaderKey,
+              style: theme.textTheme.titleMedium,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
           ),
-          const SizedBox(width: 14),
-          const EditorToolbarIconButton(
-            icon: Icons.message_outlined,
-            tooltip: '批注',
-            onTap: null,
+          PopupMenuButton<SceneWritingStatus>(
+            tooltip: '修改写作状态',
+            initialValue: scene.writingStatus,
+            onSelected: widget.onChangeWritingStatus,
+            itemBuilder: (_) => [
+              for (final status in SceneWritingStatus.values)
+                PopupMenuItem(
+                  value: status,
+                  child: Text(status.workbenchLabel),
+                ),
+            ],
+            child: Chip(
+              label: Text(scene.writingStatus.workbenchLabel),
+              visualDensity: VisualDensity.compact,
+            ),
           ),
-          const SizedBox(width: 14),
-          const EditorToolbarIconButton(
-            icon: Icons.highlight,
-            tooltip: '高亮',
-            onTap: null,
+          Flexible(
+            child: Wrap(
+              alignment: WrapAlignment.end,
+              children: [
+                ValueListenableBuilder<UndoHistoryValue>(
+                  valueListenable: widget.undoController,
+                  builder: (_, value, _) => button(
+                    Icons.undo,
+                    '撤销',
+                    value.canUndo && !widget.readOnly
+                        ? widget.undoController.undo
+                        : null,
+                  ),
+                ),
+                ValueListenableBuilder<UndoHistoryValue>(
+                  valueListenable: widget.undoController,
+                  builder: (_, value, _) => button(
+                    Icons.redo,
+                    '重做',
+                    value.canRedo && !widget.readOnly
+                        ? widget.undoController.redo
+                        : null,
+                  ),
+                ),
+                button(Icons.search, '查找正文', widget.onFind),
+                button(
+                  Icons.history,
+                  '版本恢复点',
+                  widget.onOpenSnapshots,
+                  key: WorkbenchShellPage.openVersionsButtonKey,
+                ),
+                button(Icons.terminal, '命令面板', widget.onOpenCommandPalette),
+                button(Icons.fullscreen, '切换极致专注', widget.onToggleDeepFocus),
+                button(
+                  Icons.auto_awesome_outlined,
+                  'AI 写作助手',
+                  widget.onToggleAi,
+                  key: WorkbenchShellPage.aiToolButtonKey,
+                  selected: widget.isAiOpen,
+                ),
+              ],
+            ),
           ),
-          const SizedBox(width: 14),
-          EditorToolbarIconButton(
-            icon: isToolPanelOpen
-                ? Icons.view_sidebar_outlined
-                : Icons.view_sidebar,
-            tooltip: isToolPanelOpen ? '关闭面板' : '打开助手',
-            onTap: onToggleToolPanel,
-            isActive: isToolPanelOpen,
+        ],
+      ),
+    );
+  }
+
+  Widget _footer(BuildContext context) {
+    final stats = countEffectiveManuscriptWords(widget.draftController.text);
+    final palette = desktopPalette(context);
+    final style = Theme.of(
+      context,
+    ).textTheme.labelSmall?.copyWith(color: palette.secondaryText);
+    final status = switch (widget.persistenceStatus) {
+      DraftPersistenceStatus.saved => widget.isDirty ? '有未保存的修改' : '已保存',
+      DraftPersistenceStatus.saving => '保存中…',
+      DraftPersistenceStatus.failed => '保存失败',
+    };
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppDesignTokens.space12),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Tooltip(
+            message:
+                '正文 ${stats.effectiveWords} 字 · '
+                '含标点 ${stats.nonWhitespaceChars} 字符 · ${stats.paragraphCount} 段',
+            child: Text('${stats.effectiveWords} 字', style: style),
+          ),
+          Text(
+            status,
+            key: WorkbenchShellPage.editorSurfaceMetaKey,
+            style: widget.persistenceStatus == DraftPersistenceStatus.failed
+                ? style?.copyWith(color: palette.danger)
+                : style,
           ),
         ],
       ),

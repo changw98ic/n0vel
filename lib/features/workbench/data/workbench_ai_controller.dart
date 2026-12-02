@@ -16,7 +16,7 @@ class AiRequestMetadata {
     required this.sceneSummary,
     required this.characterSummary,
     required this.worldSummary,
-    required this.simulationSummary,
+    this.simulationSummary = '',
   });
 
   final String providerSummary;
@@ -49,20 +49,23 @@ class WorkbenchAiController {
   AiRequestMetadata buildRequestMetadata({
     required AppSettingsSnapshot settings,
     required AppSceneContextSnapshot sceneContext,
-    required AppSimulationSnapshot simulation,
+    AppSimulationSnapshot? simulation,
   }) {
     final endpoint =
         Uri.tryParse(settings.baseUrl.trim())?.host.isNotEmpty == true
         ? Uri.tryParse(settings.baseUrl.trim())!.host
         : settings.baseUrl.trim();
-    final simulationSummary = switch (simulation.status) {
-      SimulationStatus.none => '还没有 AI 试写记录',
-      SimulationStatus.running =>
-        '${simulation.headline} · ${simulation.stageSummary}',
-      SimulationStatus.completed =>
-        '${simulation.headline} · ${simulation.summary}',
-      SimulationStatus.failed =>
-        '${simulation.headline} · ${simulation.summary}',
+    final simulationSummary = switch (simulation) {
+      null => '',
+      AppSimulationSnapshot(status: SimulationStatus.none) => '还没有 AI 试写记录',
+      AppSimulationSnapshot(
+        status: SimulationStatus.running,
+        :final headline,
+        :final stageSummary,
+      ) =>
+        '$headline · $stageSummary',
+      AppSimulationSnapshot(:final headline, :final summary) =>
+        '$headline · $summary',
     };
     return AiRequestMetadata(
       providerSummary: '${settings.providerName} · ${settings.model}',
@@ -244,17 +247,17 @@ class WorkbenchAiController {
       continueMode: continueMode,
       metadata: metadata,
       originalText: original,
-      previousText: '夜雨还没有停。',
-      nextText: '她听见码头深处传来金属回响。',
+      previousText: '',
+      nextText: '',
       taskType: continueMode ? '续写' : '整段改写',
       correlationId: correlationId,
     );
     return [
       WorkbenchAiReviewBlock(
         blockLabel: continueMode ? '续写块 1' : '修改块 1',
-        previousText: '上一段预览：夜雨还没有停。',
+        previousText: '',
         originalText: original,
-        nextText: '下一段预览：她听见码头深处传来金属回响。',
+        nextText: '',
         authorPrompt: effectivePrompt,
         suggestionText: suggestionText,
       ),
