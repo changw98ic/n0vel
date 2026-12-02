@@ -35,7 +35,10 @@ class WorkbenchSnapshotKindBadge extends StatelessWidget {
         borderRadius: AppDesignTokens.borderRadiusSmall,
       ),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: AppDesignTokens.space8),
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppDesignTokens.space8,
+          vertical: 2,
+        ),
         child: Text(label, style: Theme.of(context).textTheme.labelMedium),
       ),
     );
@@ -54,11 +57,14 @@ class WorkbenchAiDiffDialog extends StatelessWidget {
     return DesktopModalDialog(
       title: '版本对比',
       width: 760,
-      body: SizedBox(
-        height: 480,
+      body: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.72,
+        ),
         child: blocks.isEmpty
             ? const Center(child: Text('暂无已生成的 AI 建议进行比对。'))
             : ListView.separated(
+                shrinkWrap: true,
                 itemCount: blocks.length,
                 separatorBuilder: (context, index) => Divider(
                   height: AppDesignTokens.space24,
@@ -78,9 +84,9 @@ class WorkbenchAiDiffDialog extends StatelessWidget {
                         ),
                       ],
                       const SizedBox(height: AppDesignTokens.space12),
-                      _SemanticDiff(
-                        before: block.originalText,
-                        after: block.suggestionText,
+                      SemanticDiffView(
+                        original: block.originalText,
+                        revised: block.suggestionText,
                       ),
                     ],
                   );
@@ -89,9 +95,6 @@ class WorkbenchAiDiffDialog extends StatelessWidget {
       ),
       actions: [
         FilledButton(
-          style: FilledButton.styleFrom(
-            foregroundColor: palette.foregroundInverse,
-          ),
           onPressed: () => Navigator.of(context).pop(),
           child: const Text('返回'),
         ),
@@ -117,8 +120,8 @@ Future<void> showVersionDiffDialog({
   required String currentText,
   VoidCallback? onRestore,
 }) async {
-  final before = countEffectiveManuscriptWords(snapshot.content).effectiveWords;
-  final after = countEffectiveManuscriptWords(currentText).effectiveWords;
+  final before = countEffectiveWords(snapshot.content);
+  final after = countEffectiveWords(currentText);
   final delta = after - before;
   final restore = await showDialog<bool>(
     context: context,
@@ -126,9 +129,12 @@ Future<void> showVersionDiffDialog({
     builder: (context) => DesktopModalDialog(
       title: '版本对比',
       width: 760,
-      body: SizedBox(
-        height: 440,
+      body: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.72,
+        ),
         child: Column(
+          mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
@@ -149,11 +155,11 @@ Future<void> showVersionDiffDialog({
             const SizedBox(height: AppDesignTokens.space12),
             const Text('快照 → 当前正文'),
             const SizedBox(height: AppDesignTokens.space8),
-            Expanded(
+            Flexible(
               child: SingleChildScrollView(
-                child: _SemanticDiff(
-                  before: snapshot.content,
-                  after: currentText,
+                child: SemanticDiffView(
+                  original: snapshot.content,
+                  revised: currentText,
                 ),
               ),
             ),
@@ -167,9 +173,6 @@ Future<void> showVersionDiffDialog({
         ),
         if (onRestore != null)
           FilledButton(
-            style: FilledButton.styleFrom(
-              foregroundColor: desktopPalette(context).foregroundInverse,
-            ),
             onPressed: () => Navigator.of(context).pop(true),
             child: const Text('恢复此版本'),
           ),
@@ -179,20 +182,49 @@ Future<void> showVersionDiffDialog({
   if (restore == true) onRestore?.call();
 }
 
-class _SemanticDiff extends StatelessWidget {
-  const _SemanticDiff({required this.before, required this.after});
+class SemanticDiffView extends StatefulWidget {
+  const SemanticDiffView({
+    super.key,
+    required this.original,
+    required this.revised,
+  });
 
-  final String before;
-  final String after;
+  final String original;
+  final String revised;
+
+  @override
+  State<SemanticDiffView> createState() => _SemanticDiffViewState();
+}
+
+class _SemanticDiffViewState extends State<SemanticDiffView> {
+  late List<Diff> _diffs;
+
+  @override
+  void initState() {
+    super.initState();
+    _computeDiff();
+  }
+
+  @override
+  void didUpdateWidget(SemanticDiffView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.original != widget.original ||
+        oldWidget.revised != widget.revised) {
+      _computeDiff();
+    }
+  }
+
+  void _computeDiff() {
+    final matcher = DiffMatchPatch();
+    _diffs = matcher.diff(widget.original, widget.revised);
+    matcher.diffCleanupSemantic(_diffs);
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final palette = desktopPalette(context);
     final dark = theme.brightness == Brightness.dark;
-    final matcher = DiffMatchPatch();
-    final diffs = matcher.diff(before, after);
-    matcher.diffCleanupSemantic(diffs);
 
     TextStyle changeStyle(Color color) => TextStyle(
       color: Color.lerp(color, palette.foregroundPrimary, dark ? 0.34 : 0.22),
@@ -222,7 +254,7 @@ class _SemanticDiff extends StatelessWidget {
             color: palette.foregroundPrimary,
           ),
           children: [
-            for (final diff in diffs)
+            for (final diff in _diffs)
               TextSpan(
                 text: diff.text,
                 style: switch (diff.operation) {

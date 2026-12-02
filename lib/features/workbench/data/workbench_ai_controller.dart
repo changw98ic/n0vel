@@ -51,10 +51,9 @@ class WorkbenchAiController {
     required AppSceneContextSnapshot sceneContext,
     AppSimulationSnapshot? simulation,
   }) {
-    final endpoint =
-        Uri.tryParse(settings.baseUrl.trim())?.host.isNotEmpty == true
-        ? Uri.tryParse(settings.baseUrl.trim())!.host
-        : settings.baseUrl.trim();
+    final baseUrl = settings.baseUrl.trim();
+    final host = Uri.tryParse(baseUrl)?.host;
+    final endpoint = host != null && host.isNotEmpty ? host : baseUrl;
     final simulationSummary = switch (simulation) {
       null => '',
       AppSimulationSnapshot(status: SimulationStatus.none) => '还没有 AI 试写记录',
@@ -89,8 +88,8 @@ class WorkbenchAiController {
     return '${profile.name} · 强度 ${workspaceStore.styleIntensity}';
   }
 
-  Future<String> requestAiOutput({
-    required String prompt,
+  Future<String> _requestAiOutput({
+    required String effectivePrompt,
     required bool continueMode,
     required AiRequestMetadata metadata,
     required String originalText,
@@ -99,9 +98,6 @@ class WorkbenchAiController {
     required String taskType,
     String? correlationId,
   }) async {
-    final effectivePrompt = prompt.isEmpty
-        ? WorkbenchAiRevisionHelpers.defaultIntent(continueMode: continueMode)
-        : prompt;
     await logEvent(
       category: AppEventLogCategory.ai,
       action: 'ai.chat.request.started',
@@ -207,8 +203,12 @@ class WorkbenchAiController {
         original,
         start: sorted[index].end,
       );
-      final suggestionText = await requestAiOutput(
-        prompt: sorted[index].prompt,
+      final prompt = sorted[index].prompt;
+      final effectivePrompt = prompt.isEmpty
+          ? WorkbenchAiRevisionHelpers.defaultIntent(continueMode: false)
+          : prompt;
+      final suggestionText = await _requestAiOutput(
+        effectivePrompt: effectivePrompt,
         continueMode: false,
         metadata: metadata,
         originalText: originalText,
@@ -223,7 +223,7 @@ class WorkbenchAiController {
           previousText: previousText,
           originalText: originalText,
           nextText: nextText,
-          authorPrompt: sorted[index].prompt,
+          authorPrompt: effectivePrompt,
           suggestionText: suggestionText,
           selection: sorted[index],
         ),
@@ -234,16 +234,13 @@ class WorkbenchAiController {
 
   Future<List<WorkbenchAiReviewBlock>> requestFallbackReviewBlocks({
     required String original,
-    required String prompt,
+    required String effectivePrompt,
     required bool continueMode,
     required AiRequestMetadata metadata,
     String? correlationId,
   }) async {
-    final effectivePrompt = prompt.isEmpty
-        ? WorkbenchAiRevisionHelpers.defaultIntent(continueMode: continueMode)
-        : prompt;
-    final suggestionText = await requestAiOutput(
-      prompt: effectivePrompt,
+    final suggestionText = await _requestAiOutput(
+      effectivePrompt: effectivePrompt,
       continueMode: continueMode,
       metadata: metadata,
       originalText: original,

@@ -193,7 +193,6 @@ void main() {
           simulationSummary: '无',
         ),
         continueMode: false,
-        clearSelectionsOnAccept: false,
         draftStore: draftStore,
         versionStore: versionStore,
         historyStore: historyStore,
@@ -258,6 +257,7 @@ void main() {
     final store = AppVersionStore(storage: storage);
     addTearDown(store.dispose);
 
+    store.captureSnapshot(label: '第一版', content: '初始草稿内容');
     store.captureSnapshot(label: '第二版', content: '新的第二版内容');
     store.restoreEntry(store.entries.last);
 
@@ -266,7 +266,7 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 50));
 
     expect(restoredStore.entries.first.label, '恢复版本');
-    expect(restoredStore.entries.first.content, '');
+    expect(restoredStore.entries.first.content, '初始草稿内容');
     expect(restoredStore.entries.any((entry) => entry.label == '第二版'), isTrue);
 
     final database = sqlite3.open(dbPath);

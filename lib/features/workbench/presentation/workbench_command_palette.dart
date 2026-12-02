@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../app/theme/app_design_tokens.dart';
 import '../../../app/widgets/desktop_theme.dart';
 
 class WorkbenchPaletteAction {
@@ -78,7 +79,7 @@ class _WorkbenchCommandPaletteState extends State<WorkbenchCommandPalette> {
         Scrollable.ensureVisible(
           resultContext,
           alignment: 0.5,
-          duration: const Duration(milliseconds: 120),
+          duration: AppDesignTokens.durationFast,
         );
       }
     });
@@ -133,65 +134,86 @@ class _WorkbenchCommandPaletteState extends State<WorkbenchCommandPalette> {
             widget.onClose,
       },
       child: Dialog(
-        backgroundColor: palette.surface,
-        surfaceTintColor: Colors.transparent,
-        constraints: const BoxConstraints(maxWidth: 560, maxHeight: 460),
-        clipBehavior: Clip.antiAlias,
-        child: SizedBox(
-          width: 560,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: TextField(
-                  controller: _search,
-                  autofocus: true,
-                  textInputAction: TextInputAction.search,
-                  onSubmitted: (_) => selectHighlighted(),
-                  onChanged: (_) {
-                    setState(() => _selectedIndex = 0);
-                    if (_scroll.hasClients) _scroll.jumpTo(0);
-                  },
-                  decoration: const InputDecoration(
-                    prefixIcon: Icon(Icons.search),
-                    hintText: '搜索命令或场景',
-                  ),
-                ),
-              ),
-              if (results.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.all(20),
-                  child: Text('没有匹配的命令'),
-                )
-              else
-                Flexible(
-                  child: SingleChildScrollView(
-                    controller: _scroll,
-                    padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        for (final group in groups.entries) ...[
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-                            child: Text(
-                              group.key,
-                              style: theme.textTheme.labelMedium,
-                            ),
-                          ),
-                          for (final action in group.value)
-                            _resultTile(
-                              action,
-                              selected: index++ == selectedIndex,
-                              palette: palette,
-                            ),
-                        ],
-                      ],
+        backgroundColor: Colors.transparent,
+        elevation: AppDesignTokens.elevationNone,
+        constraints: BoxConstraints(
+          maxWidth: AppDesignTokens.breakpointNarrow,
+          maxHeight: MediaQuery.sizeOf(context).height * 0.75,
+        ),
+        child: DecoratedBox(
+          decoration: appModalDecoration(
+            context,
+            color: palette.elevated,
+          ).copyWith(border: Border.all(color: palette.border)),
+          child: Material(
+            type: MaterialType.transparency,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.all(AppDesignTokens.space16),
+                  child: TextField(
+                    controller: _search,
+                    autofocus: true,
+                    textInputAction: TextInputAction.search,
+                    onSubmitted: (_) => selectHighlighted(),
+                    onChanged: (_) {
+                      setState(() => _selectedIndex = 0);
+                      if (_scroll.hasClients) _scroll.jumpTo(0);
+                    },
+                    decoration: const InputDecoration(
+                      prefixIcon: Icon(Icons.search),
+                      hintText: '搜索章节或命令…',
                     ),
                   ),
                 ),
-            ],
+                if (results.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.all(AppDesignTokens.space20),
+                    child: Text('没有匹配的命令'),
+                  )
+                else
+                  Flexible(
+                    child: SingleChildScrollView(
+                      controller: _scroll,
+                      padding: const EdgeInsets.fromLTRB(
+                        AppDesignTokens.space8,
+                        0,
+                        AppDesignTokens.space8,
+                        AppDesignTokens.space8,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (final group in groups.entries) ...[
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(
+                                AppDesignTokens.space16,
+                                AppDesignTokens.space8,
+                                AppDesignTokens.space16,
+                                AppDesignTokens.space4,
+                              ),
+                              child: Text(
+                                group.key,
+                                style: theme.textTheme.labelMedium?.copyWith(
+                                  color: palette.tertiaryText,
+                                ),
+                              ),
+                            ),
+                            for (final action in group.value)
+                              _resultTile(
+                                context,
+                                action,
+                                selected: index++ == selectedIndex,
+                                palette: palette,
+                              ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
       ),
@@ -199,12 +221,16 @@ class _WorkbenchCommandPaletteState extends State<WorkbenchCommandPalette> {
   }
 
   Widget _resultTile(
+    BuildContext context,
     WorkbenchPaletteAction action, {
     required bool selected,
     required DesktopPalette palette,
   }) {
     final hint = action.shortcutHint;
     return ListTile(
+      shape: RoundedRectangleBorder(
+        borderRadius: AppDesignTokens.borderRadiusMedium,
+      ),
       key: selected ? _highlightKey : ValueKey(action.id),
       leading: Icon(action.icon),
       title: Text(action.title),
@@ -214,11 +240,18 @@ class _WorkbenchCommandPaletteState extends State<WorkbenchCommandPalette> {
           : DecoratedBox(
               decoration: BoxDecoration(
                 border: Border.all(color: palette.border),
-                borderRadius: BorderRadius.circular(6),
+                color: palette.surface,
+                borderRadius: BorderRadius.circular(AppDesignTokens.radiusFull),
               ),
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                child: Text(hint),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppDesignTokens.space8,
+                  vertical: AppDesignTokens.space4,
+                ),
+                child: Text(
+                  hint,
+                  style: Theme.of(context).textTheme.labelMedium,
+                ),
               ),
             ),
       selected: selected,

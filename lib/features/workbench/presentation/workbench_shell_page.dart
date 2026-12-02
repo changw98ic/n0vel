@@ -18,6 +18,7 @@ import '../../../app/state/app_workspace_store.dart';
 import '../../../app/state/app_version_store.dart';
 import '../../../app/state/story_outline_store.dart';
 import '../../../app/theme/app_design_tokens.dart';
+import '../../../app/widgets/app_dialog.dart';
 import '../../../app/widgets/desktop_shell.dart';
 import '../../author_feedback/domain/author_feedback_models.dart';
 import '../editor/workbench_editor_controller.dart';
@@ -49,13 +50,9 @@ class WorkbenchShellPage extends ConsumerStatefulWidget {
     this.uiState = WorkbenchUiState.defaultHidden,
   });
 
-  static const menuDrawerHandleKey = ValueKey<String>(
-    'workbench-menu-drawer-handle',
-  );
   static const menuDrawerPanelKey = ValueKey<String>(
     'workbench-menu-drawer-panel',
   );
-  static const breadcrumbKey = ValueKey<String>('workbench-breadcrumb');
   static const editorPaneKey = ValueKey<String>('workbench-editor-pane');
   static const editorSurfaceHeaderKey = ValueKey<String>(
     'workbench-editor-surface-header',
@@ -66,29 +63,12 @@ class WorkbenchShellPage extends ConsumerStatefulWidget {
   static const editorTextFieldKey = ValueKey<String>(
     'workbench-editor-text-field',
   );
-  static const toolRailKey = ValueKey<String>('workbench-tool-rail');
   static const chapterListToggleKey = ValueKey<String>(
     'workbench-chapter-list-toggle',
   );
   static const toolWindowKey = ValueKey<String>('workbench-tool-window');
-  static const statusBarKey = ValueKey<String>('workbench-status-bar');
-  static const runSimulationButtonKey = ValueKey<String>(
-    'workbench-run-simulation-button',
-  );
-  static const failSimulationButtonKey = ValueKey<String>(
-    'workbench-fail-simulation-button',
-  );
-  static const cancelRunButtonKey = ValueKey<String>(
-    'workbench-cancel-run-button',
-  );
   static const runSnapshotPanelKey = ValueKey<String>(
     'workbench-run-snapshot-panel',
-  );
-  static const runSnapshotHeadlineKey = ValueKey<String>(
-    'workbench-run-snapshot-headline',
-  );
-  static const runSnapshotStageKey = ValueKey<String>(
-    'workbench-run-snapshot-stage',
   );
   static const runRecoveryPromptKey = ValueKey<String>(
     'workbench-run-recovery-prompt',
@@ -99,41 +79,17 @@ class WorkbenchShellPage extends ConsumerStatefulWidget {
   static const runRecoveryDiscardButtonKey = ValueKey<String>(
     'workbench-run-recovery-discard-button',
   );
-  static const saveVersionButtonKey = ValueKey<String>(
-    'workbench-save-version-button',
-  );
   static const openVersionsButtonKey = ValueKey<String>(
     'workbench-open-versions-button',
-  );
-  static const resourcesToolButtonKey = ValueKey<String>(
-    'workbench-tool-button-resources',
   );
   static const sceneTitleFieldKey = ValueKey<String>(
     'workbench-scene-title-field',
   );
   static const aiToolButtonKey = ValueKey<String>('workbench-tool-button-ai');
-  static const settingsToolButtonKey = ValueKey<String>(
-    'workbench-tool-button-settings',
-  );
-  static const feedbackToolButtonKey = ValueKey<String>(
-    'workbench-tool-button-feedback',
-  );
-  static const reviewTasksToolButtonKey = ValueKey<String>(
-    'workbench-tool-button-review-tasks',
-  );
-  static const mapReviewTasksButtonKey = ValueKey<String>(
-    'workbench-map-review-tasks-button',
-  );
   static const aiGenerateButtonKey = ValueKey<String>(
     'workbench-ai-generate-button',
   );
   static const aiPromptFieldKey = ValueKey<String>('workbench-ai-prompt-field');
-  static const aiClearPromptButtonKey = ValueKey<String>(
-    'workbench-ai-clear-prompt-button',
-  );
-  static const aiClearHistoryButtonKey = ValueKey<String>(
-    'workbench-ai-clear-history-button',
-  );
   static const aiRewriteModeButtonKey = ValueKey<String>(
     'workbench-ai-mode-rewrite',
   );
@@ -142,9 +98,6 @@ class WorkbenchShellPage extends ConsumerStatefulWidget {
   );
   static const aiAddSelectionButtonKey = ValueKey<String>(
     'workbench-ai-add-selection-button',
-  );
-  static const aiSelectionListKey = ValueKey<String>(
-    'workbench-ai-selection-list',
   );
   static const readingToolButtonKey = ValueKey<String>(
     'workbench-tool-button-reading',
@@ -171,15 +124,6 @@ class WorkbenchShellPage extends ConsumerStatefulWidget {
   static ValueKey<String> aiHistoryPromptKey(int sequence) =>
       ValueKey<String>('workbench-ai-history-prompt-$sequence');
 
-  static ValueKey<String> aiSelectionSummaryKey(int index) =>
-      ValueKey<String>('workbench-ai-selection-summary-$index');
-
-  static ValueKey<String> aiSelectionEditButtonKey(int index) =>
-      ValueKey<String>('workbench-ai-selection-edit-$index');
-
-  static ValueKey<String> aiSelectionRemoveButtonKey(int index) =>
-      ValueKey<String>('workbench-ai-selection-remove-$index');
-
   final WorkbenchUiState uiState;
 
   @override
@@ -193,7 +137,6 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
   final FocusNode _findFocusNode = FocusNode();
   final ScrollController _editorScrollController = ScrollController();
   final _peekKey = GlobalKey<WorkbenchContextPeekBarState>();
-  final _peekFocusNode = FocusNode(skipTraversal: true);
   var _editorKey = GlobalKey<WorkbenchEditorState>();
   final _previousSceneTails = <String, Future<String>>{};
   late final WorkbenchTextEditingController _draftController;
@@ -223,7 +166,6 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
       historyStore: ref.read(appAiHistoryStoreProvider),
       sceneContextStore: ref.read(appSceneContextStoreProvider),
       authorFeedbackStore: ref.read(authorFeedbackStoreProvider),
-      reviewTaskStore: ref.read(reviewTaskStoreProvider),
       eventLog: ref.read(appEventLogProvider),
     )..addListener(_onOrchestratorChanged);
     _lastDraftText = _draftStore.snapshot.text;
@@ -231,7 +173,6 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
     _draftController = WorkbenchTextEditingController(text: _lastDraftText)
       ..addListener(_onEditorChanged);
     _draftStore.addListener(_syncDraftFromStore);
-    FocusManager.instance.addEarlyKeyEventHandler(_onPeekEscape);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && ModalRoute.of(context)?.isCurrent == true) {
         _draftFocusNode.requestFocus();
@@ -250,7 +191,7 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
     }
     if (_syncingDraft || _lastDraftText == _draftController.text) return;
     _lastDraftText = _draftController.text;
-    _orb.clearSelectionsIfNotEmpty();
+    _orb.clearSelections();
     _draftStore.updateText(_lastDraftText);
   }
 
@@ -274,7 +215,7 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
         _peekKey.currentState?.collapse();
         _draftController.clearAllDecorations();
       }
-      _orb.clearSelectionsIfNotEmpty();
+      _orb.clearSelections();
       _lastDraftText = text;
       _draftController.value = TextEditingValue(
         text: text,
@@ -292,27 +233,14 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
     }
   }
 
-  KeyEventResult _onPeekEscape(KeyEvent event) {
-    if (event is! KeyDownEvent ||
-        event.logicalKey != LogicalKeyboardKey.escape ||
-        !_peekFocusNode.hasFocus ||
-        ModalRoute.of(context)?.isCurrent != true) {
-      return KeyEventResult.ignored;
-    }
-    _dismissOverlay();
-    return KeyEventResult.handled;
-  }
-
   @override
   void dispose() {
-    FocusManager.instance.removeEarlyKeyEventHandler(_onPeekEscape);
     _draftStore.removeListener(_syncDraftFromStore);
     _orb.removeListener(_onOrchestratorChanged);
     _orb.dispose();
     _aiPromptController.dispose();
     _draftFocusNode.dispose();
     _findFocusNode.dispose();
-    _peekFocusNode.dispose();
     _editorScrollController.dispose();
     _draftController.dispose();
     _undoController.dispose();

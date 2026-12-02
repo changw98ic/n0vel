@@ -22,15 +22,13 @@ import 'package:novel_writer/app/state/story_generation_storage.dart';
 import 'package:novel_writer/app/state/story_generation_store.dart';
 import 'package:novel_writer/features/author_feedback/data/author_feedback_storage.dart';
 import 'package:novel_writer/features/author_feedback/data/author_feedback_store.dart';
-import 'package:novel_writer/features/review_tasks/data/review_task_storage.dart';
-import 'package:novel_writer/features/review_tasks/data/review_task_store.dart';
 import 'package:novel_writer/features/story_generation/data/pipeline_stage_runner_impl.dart';
 import 'package:novel_writer/features/story_generation/domain/scene_models.dart';
 import 'package:novel_writer/features/workbench/domain/workbench_orchestrator.dart';
 
 void main() {
   test(
-    'normal workbench generation starts the StoryPipeline instead of a one-off completion',
+    'a ready alternate provider starts the StoryPipeline without a one-off completion',
     () async {
       final llmClient = _CountingLlmClient();
       final eventLog = AppEventLog(storage: _MemoryEventLogStorage());
@@ -48,12 +46,22 @@ void main() {
       );
       await generationStore.waitUntilReady();
       await settingsStore.save(
-        providerName: 'local test',
-        baseUrl: 'http://127.0.0.1:3456/v1',
-        model: 'test-model',
+        providerName: 'unconfigured primary',
+        baseUrl: '',
+        model: '',
         apiKey: '',
         timeoutMs: 1000,
+        providerProfiles: const [
+          AppLlmProviderProfile(
+            id: 'alternate',
+            providerName: 'local test',
+            baseUrl: 'http://127.0.0.1:3456/v1',
+            model: 'test-model',
+            apiKey: '',
+          ),
+        ],
       );
+      expect(settingsStore.hasReadyConfiguration, isFalse);
 
       final pipeline = _PipelineOnlyRunner(settingsStore: settingsStore);
       final runStore = StoryGenerationRunStore(
@@ -92,10 +100,6 @@ void main() {
           storage: InMemoryAuthorFeedbackStorage(),
           workspaceStore: workspaceStore,
         ),
-        reviewTaskStore: ReviewTaskStore(
-          storage: InMemoryReviewTaskStorage(),
-          workspaceStore: workspaceStore,
-        ),
         storyRunStore: runStore,
         eventLog: eventLog,
       );
@@ -107,9 +111,10 @@ void main() {
         settingsStore.dispose();
       });
 
+      expect(orchestrator.canGenerateAi, isTrue);
       final command = await orchestrator.prepareAiGeneration('保留谜团，不要改写旧稿。');
 
-      expect(command, isA<ShowAiSceneRunResult>());
+      expect(command, isNull);
       expect(pipeline.calls, 1);
       expect(llmClient.chatCalls, 0);
       expect(runStore.snapshot.candidateProse, 'pipeline prose');

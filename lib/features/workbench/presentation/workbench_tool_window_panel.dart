@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import '../../../app/state/app_ai_history_store.dart';
 import '../../../app/state/app_scene_context_store.dart';
 import '../../../app/state/app_settings_store.dart';
-import '../../../domain/workspace_models.dart';
 import '../../../app/theme/app_design_tokens.dart';
 import '../../../app/widgets/desktop_shell.dart';
 import 'workbench_ai_revision_helpers.dart';
@@ -15,7 +14,6 @@ class ToolWindowPanel extends StatelessWidget {
   const ToolWindowPanel({
     required this.activePanel,
     required this.sceneContext,
-    required this.scenes,
     required this.uiState,
     required this.settings,
     required this.settingsFeedback,
@@ -31,21 +29,17 @@ class ToolWindowPanel extends StatelessWidget {
     required this.selectionDrafts,
     required this.onSelectAiMode,
     required this.onAddCurrentSelection,
-    required this.onEditSelectionPrompt,
     required this.onRemoveSelection,
     required this.onGenerateAiSuggestion,
     required this.onReplayAiHistory,
     required this.onDeleteAiHistoryEntry,
-    required this.onClearAiHistory,
     required this.onSyncContext,
-    required this.onSelectScene,
     required this.onOpenSettings,
     super.key,
   });
 
   final WorkbenchToolPanel activePanel;
   final AppSceneContextSnapshot sceneContext;
-  final List<SceneRecord> scenes;
   final WorkbenchUiState uiState;
   final AppSettingsSnapshot settings;
   final AppSettingsFeedback settingsFeedback;
@@ -61,14 +55,11 @@ class ToolWindowPanel extends StatelessWidget {
   final List<WorkbenchAiSelectionDraft> selectionDrafts;
   final ValueChanged<AiToolMode> onSelectAiMode;
   final VoidCallback onAddCurrentSelection;
-  final ValueChanged<int> onEditSelectionPrompt;
   final ValueChanged<int> onRemoveSelection;
   final VoidCallback onGenerateAiSuggestion;
   final ValueChanged<AiHistoryEntry> onReplayAiHistory;
   final ValueChanged<AiHistoryEntry> onDeleteAiHistoryEntry;
-  final VoidCallback onClearAiHistory;
   final VoidCallback onSyncContext;
-  final ValueChanged<SceneRecord> onSelectScene;
   final VoidCallback onOpenSettings;
 
   @override
@@ -77,32 +68,22 @@ class ToolWindowPanel extends StatelessWidget {
     final palette = desktopPalette(context);
     final diagnosticText = diagnosticReport;
 
-    final (title, description) = switch (activePanel) {
-      WorkbenchToolPanel.resources => ('章节资料', '本章会使用的人物、世界观和章节摘要会显示在这里。'),
-      WorkbenchToolPanel.ai => ('AI 写作助手', '选择写作动作、查看历史记录，并告诉 AI 你想怎么改。'),
-      WorkbenchToolPanel.settings => ('设置快捷面板', '当前模型服务、模型、界面模式和快速入口会显示在这里。'),
-    };
-
     if (activePanel == WorkbenchToolPanel.settings) {
       return ListView(
         padding: EdgeInsets.zero,
         children: [
-          Text(title, style: theme.textTheme.titleMedium),
-          const SizedBox(height: 4),
-          Text(description, style: theme.textTheme.bodySmall),
-          const SizedBox(height: 12),
           Container(
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.all(AppDesignTokens.space12),
             decoration: BoxDecoration(
               color: palette.elevated,
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: AppDesignTokens.borderRadiusLarge,
               border: Border.all(color: palette.border),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text('模型服务', style: theme.textTheme.titleSmall),
-                const SizedBox(height: 6),
+                const SizedBox(height: AppDesignTokens.space8),
                 Text(
                   settings.model.isEmpty
                       ? '尚未配置模型'
@@ -111,20 +92,20 @@ class ToolWindowPanel extends StatelessWidget {
                 ),
                 if (settingsFeedback.message != null &&
                     settingsFeedback.message!.trim().isNotEmpty) ...[
-                  const SizedBox(height: 8),
+                  const SizedBox(height: AppDesignTokens.space8),
                   Text(
                     settingsFeedback.message!,
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: settingsHasPersistenceIssue
-                          ? appDangerColor
+                          ? palette.danger
                           : null,
                     ),
                   ),
                 ],
-                const SizedBox(height: 12),
+                const SizedBox(height: AppDesignTokens.space12),
                 Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
+                  spacing: AppDesignTokens.space8,
+                  runSpacing: AppDesignTokens.space8,
                   children: [
                     FilledButton(
                       onPressed: onOpenSettings,
@@ -155,152 +136,65 @@ class ToolWindowPanel extends StatelessWidget {
       return _buildAiPanel(this, context);
     }
 
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        return SingleChildScrollView(
-          child: ConstrainedBox(
-            constraints: BoxConstraints(minHeight: constraints.maxHeight),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+    return ListView(
+      padding: EdgeInsets.zero,
+      children: [
+        if (uiState == WorkbenchUiState.missingCharacterReference)
+          Text(
+            '出场人物需要重新确认',
+            style: theme.textTheme.titleSmall?.copyWith(color: palette.danger),
+          ),
+        if (uiState == WorkbenchUiState.missingWorldReference)
+          Text(
+            '世界观资料需要重新确认',
+            style: theme.textTheme.titleSmall?.copyWith(color: palette.danger),
+          ),
+        for (final (icon, label, summary) in [
+          (Icons.people_outline, '出场人物', sceneContext.characterSummary),
+          (Icons.public_outlined, '世界观', sceneContext.worldSummary),
+          (Icons.summarize_outlined, '章节目标', sceneContext.sceneSummary),
+        ])
+          if (summary.trim().isNotEmpty) ...[
+            Row(
               children: [
-                Text(title, style: theme.textTheme.titleMedium),
-                const SizedBox(height: 12),
-                Text(description, style: theme.textTheme.bodySmall),
-                if (activePanel == WorkbenchToolPanel.resources) ...[
-                  const SizedBox(height: 16),
-                  if (uiState ==
-                      WorkbenchUiState.missingCharacterReference) ...[
-                    Text(
-                      '出场人物需要重新确认',
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        color: appDangerColor,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                  ],
-                  if (uiState == WorkbenchUiState.missingWorldReference) ...[
-                    Text(
-                      '世界观资料需要重新确认',
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        color: appDangerColor,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                  ],
-                  if (scenes.isNotEmpty) ...[
-                    Text('章节列表', style: theme.textTheme.titleSmall),
-                    const SizedBox(height: 6),
-                    for (final scene in scenes)
-                      TextButton(
-                        onPressed: () => onSelectScene(scene),
-                        child: Text(scene.title),
-                      ),
-                    const SizedBox(height: 12),
-                  ],
-                  if (sceneContext.characterSummary.trim().isNotEmpty) ...[
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.people_outline,
-                          size: 16,
-                          color: palette.primary,
-                        ),
-                        const SizedBox(width: 6),
-                        Text('出场人物', style: theme.textTheme.titleSmall),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: palette.surface,
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(color: palette.border),
-                      ),
-                      child: Text(
-                        sceneContext.characterSummary,
-                        style: theme.textTheme.bodySmall,
-                        maxLines: 6,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                  ],
-                  if (sceneContext.worldSummary.trim().isNotEmpty) ...[
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.public_outlined,
-                          size: 16,
-                          color: palette.primary,
-                        ),
-                        const SizedBox(width: 6),
-                        Text('世界观', style: theme.textTheme.titleSmall),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: palette.surface,
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(color: palette.border),
-                      ),
-                      child: Text(
-                        sceneContext.worldSummary,
-                        style: theme.textTheme.bodySmall,
-                        maxLines: 6,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                  ],
-                  if (sceneContext.sceneSummary.trim().isNotEmpty) ...[
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.summarize_outlined,
-                          size: 16,
-                          color: palette.primary,
-                        ),
-                        const SizedBox(width: 6),
-                        Text('章节目标', style: theme.textTheme.titleSmall),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: palette.surface,
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(color: palette.border),
-                      ),
-                      child: Text(
-                        sceneContext.sceneSummary,
-                        style: theme.textTheme.bodySmall,
-                        maxLines: 6,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                  ],
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton.icon(
-                      onPressed: onSyncContext,
-                      icon: const Icon(Icons.refresh_outlined, size: 16),
-                      label: const Text('刷新当前章节资料'),
-                    ),
-                  ),
-                ],
+                Icon(
+                  icon,
+                  size: AppDesignTokens.iconSmall,
+                  color: palette.primary,
+                ),
+                const SizedBox(width: AppDesignTokens.space8),
+                Text(label, style: theme.textTheme.titleSmall),
               ],
             ),
+            const SizedBox(height: AppDesignTokens.space4),
+            Container(
+              padding: const EdgeInsets.all(AppDesignTokens.space8),
+              decoration: BoxDecoration(
+                color: palette.surface,
+                borderRadius: AppDesignTokens.borderRadiusSmall,
+                border: Border.all(color: palette.border),
+              ),
+              child: Text(
+                summary,
+                style: theme.textTheme.bodySmall,
+                maxLines: 6,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            const SizedBox(height: AppDesignTokens.space12),
+          ],
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: onSyncContext,
+            icon: const Icon(
+              Icons.refresh_outlined,
+              size: AppDesignTokens.iconSmall,
+            ),
+            label: const Text('刷新当前章节资料'),
           ),
-        );
-      },
+        ),
+      ],
     );
   }
 }

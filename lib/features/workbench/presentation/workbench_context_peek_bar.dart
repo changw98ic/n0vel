@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../../../app/theme/app_design_tokens.dart';
 import '../../../app/widgets/desktop_theme.dart';
@@ -23,7 +22,6 @@ class WorkbenchContextPeekBar extends StatefulWidget {
 }
 
 class WorkbenchContextPeekBarState extends State<WorkbenchContextPeekBar> {
-  final _focus = FocusNode(skipTraversal: true);
   _Peek? _expanded;
 
   /// Also lets the workbench collapse the peek when the editor has focus.
@@ -39,18 +37,11 @@ class WorkbenchContextPeekBarState extends State<WorkbenchContextPeekBar> {
       return;
     }
     setState(() => _expanded = peek);
-    if (!_focus.hasFocus) _focus.requestFocus();
-  }
-
-  @override
-  void dispose() {
-    _focus.dispose();
-    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final tail = widget.previousSceneTail.trim();
+    final tail = widget.previousSceneTail;
     final goal = widget.sceneGoal.trim();
     final beats = widget.beatSummaries
         .map((beat) => beat.trim())
@@ -69,62 +60,75 @@ class WorkbenchContextPeekBarState extends State<WorkbenchContextPeekBar> {
       context,
     ).textTheme.bodySmall?.copyWith(color: colors.foregroundPrimary);
     final String? content = switch (expanded) {
-      _Peek.previousScene => tail.characters.takeLast(300).toString(),
+      _Peek.previousScene => tail,
       _Peek.sceneGoal => [
         if (goal.isNotEmpty) goal,
         for (final beat in beats) '• $beat',
       ].join('\n'),
       null => null,
     };
-    return Focus(
-      focusNode: _focus,
-      onKeyEvent: (_, event) =>
-          event is KeyDownEvent &&
-              event.logicalKey == LogicalKeyboardKey.escape &&
-              collapse()
-          ? KeyEventResult.handled
-          : KeyEventResult.ignored,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Wrap(
-            spacing: AppDesignTokens.space8,
-            children: [
-              if (tail.isNotEmpty) _pill('接续上文', _Peek.previousScene, expanded),
-              if (hasGoal) _pill('本场目标', _Peek.sceneGoal, expanded),
-            ],
-          ),
-          AnimatedSize(
-            duration: AppDesignTokens.durationFast,
-            curve: Curves.easeOut,
-            alignment: Alignment.topLeft,
-            child: content == null
-                ? const SizedBox(width: double.infinity)
-                : Container(
-                    width: double.infinity,
-                    margin: const EdgeInsets.only(top: AppDesignTokens.space4),
-                    padding: const EdgeInsets.all(AppDesignTokens.space12),
-                    decoration: BoxDecoration(
-                      color: colors.subtle,
-                      borderRadius: AppDesignTokens.borderRadiusMedium,
-                    ),
-                    child: SelectableText(content, style: style),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Wrap(
+          spacing: AppDesignTokens.space8,
+          children: [
+            if (tail.isNotEmpty)
+              _pill('接续上文', _Peek.previousScene, expanded, colors),
+            if (hasGoal) _pill('本场目标', _Peek.sceneGoal, expanded, colors),
+          ],
+        ),
+        AnimatedSize(
+          duration: AppDesignTokens.durationFast,
+          curve: Curves.easeOut,
+          alignment: Alignment.topLeft,
+          child: content == null
+              ? const SizedBox(width: double.infinity)
+              : Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(
+                    top: AppDesignTokens.space4,
+                    bottom: AppDesignTokens.space8,
                   ),
-          ),
-        ],
-      ),
+                  padding: const EdgeInsets.all(AppDesignTokens.space12),
+                  decoration: BoxDecoration(
+                    color: colors.subtle,
+                    border: Border.all(color: colors.border),
+                    borderRadius: AppDesignTokens.borderRadiusMedium,
+                  ),
+                  child: SelectableText(content, style: style),
+                ),
+        ),
+      ],
     );
   }
 
-  Widget _pill(String label, _Peek peek, _Peek? expanded) {
-    return ChoiceChip(
-      label: Text(label),
-      selected: expanded == peek,
-      onSelected: (_) => _toggle(peek),
-      showCheckmark: false,
-      visualDensity: VisualDensity.compact,
-      shape: const StadiumBorder(),
+  Widget _pill(
+    String label,
+    _Peek peek,
+    _Peek? expanded,
+    DesktopPalette palette,
+  ) {
+    final selected = expanded == peek;
+    return Semantics(
+      selected: selected,
+      child: TextButton(
+        onPressed: () => _toggle(peek),
+        style: TextButton.styleFrom(
+          minimumSize: const Size(0, AppDesignTokens.space32),
+          visualDensity: VisualDensity.compact,
+          foregroundColor: selected
+              ? palette.foregroundPrimary
+              : palette.tertiaryText,
+          backgroundColor: selected ? palette.subtle : palette.elevated,
+          side: BorderSide(color: palette.border),
+          shape: RoundedRectangleBorder(
+            borderRadius: AppDesignTokens.borderRadiusSmall,
+          ),
+        ),
+        child: Text(label),
+      ),
     );
   }
 }

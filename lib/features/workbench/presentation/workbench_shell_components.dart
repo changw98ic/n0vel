@@ -1,32 +1,5 @@
 part of 'workbench_shell_page.dart';
 
-class _WorkbenchDialogField extends StatelessWidget {
-  const _WorkbenchDialogField({required this.label, required this.child});
-
-  final String label;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(12),
-      decoration: glassCardDecoration(
-        context,
-        color: desktopPalette(context).glassCard,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label, style: Theme.of(context).textTheme.bodySmall),
-          const SizedBox(height: 6),
-          child,
-        ],
-      ),
-    );
-  }
-}
-
 class _ChapterListPanel extends StatelessWidget {
   const _ChapterListPanel({
     required this.scenes,
@@ -53,6 +26,7 @@ class _ChapterListPanel extends StatelessWidget {
     }
     return Material(
       color: palette.surface,
+      shape: Border(right: BorderSide(color: palette.border)),
       elevation: AppDesignTokens.elevationMedium,
       child: Padding(
         padding: const EdgeInsets.all(AppDesignTokens.space12),
@@ -71,6 +45,7 @@ class _ChapterListPanel extends StatelessWidget {
                 ),
               ],
             ),
+            const SizedBox(height: AppDesignTokens.space12),
             OutlinedButton.icon(
               onPressed: onCreateScene,
               icon: const Icon(Icons.add),
@@ -81,17 +56,27 @@ class _ChapterListPanel extends StatelessWidget {
                 children: [
                   for (final group in groups.entries) ...[
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 16, 12, 4),
+                      padding: const EdgeInsets.fromLTRB(
+                        AppDesignTokens.space12,
+                        AppDesignTokens.space16,
+                        AppDesignTokens.space12,
+                        AppDesignTokens.space4,
+                      ),
                       child: Text(group.key, style: theme.textTheme.titleSmall),
                     ),
                     for (final scene in group.value)
                       ListTile(
                         dense: true,
+                        minLeadingWidth: AppDesignTokens.space8,
+                        horizontalTitleGap: AppDesignTokens.space8,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: AppDesignTokens.borderRadiusMedium,
+                        ),
                         selected: scene.id == currentSceneId,
                         selectedTileColor: palette.subtle,
                         leading: Icon(
                           Icons.circle,
-                          size: 8,
+                          size: AppDesignTokens.space8,
                           color: switch (scene.writingStatus) {
                             SceneWritingStatus.outline => palette.tertiaryText,
                             SceneWritingStatus.drafting => palette.info,

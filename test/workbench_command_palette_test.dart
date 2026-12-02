@@ -13,6 +13,7 @@ import 'package:novel_writer/app/state/app_settings_store.dart';
 import 'package:novel_writer/app/state/app_version_storage.dart';
 import 'package:novel_writer/app/state/app_version_store.dart';
 import 'package:novel_writer/app/theme/app_theme.dart';
+import 'package:novel_writer/app/widgets/desktop_theme.dart';
 import 'package:novel_writer/features/versions/presentation/version_history_page.dart';
 import 'package:novel_writer/features/workbench/editor/workbench_editor_controller.dart';
 import 'package:novel_writer/features/workbench/editor/workbench_editor_models.dart';
@@ -145,7 +146,7 @@ void main() {
     final spans = buildSearchDecorationSpans(
       matches,
       1,
-      AppTheme.light().colorScheme,
+      AppTheme.light().extension<DesktopPalette>()!,
     );
     expect(
       spans.map((span) => span.layer),
@@ -189,7 +190,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('0 / 0'), findsOneWidget);
+    expect(find.text('0 / 0'), findsNothing);
     final query = find.byType(TextField);
     await tester.enterText(query, 'one');
     await tester.pumpAndSettle();
@@ -488,7 +489,7 @@ void main() {
         await tester.tap(find.text('立即保存快照'));
         expect(saveCount, 1);
 
-        await tester.tap(find.text('对比 Diff').first);
+        await tester.tap(find.text('对比改动').first);
         await tester.pumpAndSettle();
         expect(find.text('版本对比'), findsOneWidget);
         expect(find.text('有效字数变化 +1 字'), findsOneWidget);
@@ -525,7 +526,7 @@ void main() {
   }
 
   testWidgets(
-    'context peek opens from either pill and collapses on click or Esc',
+    'context peek switches between the two pills and collapses on click',
     (tester) async {
       final tail = '${'甲' * 299}👩‍💻';
       const goal = '找到线索';
@@ -535,7 +536,7 @@ void main() {
           Align(
             alignment: Alignment.topCenter,
             child: WorkbenchContextPeekBar(
-              previousSceneTail: '被截掉的开头$tail',
+              previousSceneTail: tail,
               sceneGoal: goal,
               beatSummaries: const [beat],
             ),
@@ -554,11 +555,6 @@ void main() {
       expect(find.text('$goal\n• $beat'), findsOneWidget);
 
       await tester.tap(find.text('本场目标'));
-      await tester.pumpAndSettle();
-      expect(find.byType(SelectableText), findsNothing);
-      await tester.tap(find.text('接续上文'));
-      await tester.pumpAndSettle();
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       expect(find.byType(SelectableText), findsNothing);
     },

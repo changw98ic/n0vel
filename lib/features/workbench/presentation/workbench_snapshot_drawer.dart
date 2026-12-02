@@ -30,6 +30,7 @@ class WorkbenchSnapshotDrawer extends StatelessWidget {
       width: DesktopLayoutTokens.workbenchToolWindowWidth,
       child: Material(
         color: palette.surface,
+        shape: Border(left: BorderSide(color: palette.border)),
         elevation: AppDesignTokens.elevationMedium,
         child: Padding(
           padding: const EdgeInsets.all(AppDesignTokens.space16),
@@ -48,11 +49,9 @@ class WorkbenchSnapshotDrawer extends StatelessWidget {
                   ),
                 ],
               ),
+              const SizedBox(height: AppDesignTokens.space12),
               FilledButton.icon(
                 onPressed: onSaveSnapshot,
-                style: FilledButton.styleFrom(
-                  foregroundColor: palette.foregroundInverse,
-                ),
                 icon: const Icon(Icons.save_outlined),
                 label: const Text('立即保存快照'),
               ),
@@ -62,12 +61,11 @@ class WorkbenchSnapshotDrawer extends StatelessWidget {
                     ? const Center(child: Text('暂无版本恢复点'))
                     : ListView.separated(
                         itemCount: entries.length,
-                        separatorBuilder: (_, _) => const Divider(),
+                        separatorBuilder: (_, _) =>
+                            Divider(color: palette.border),
                         itemBuilder: (context, index) {
                           final entry = entries[index];
-                          final words = countEffectiveManuscriptWords(
-                            entry.content,
-                          ).effectiveWords;
+                          final words = countEffectiveWords(entry.content);
                           return Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
@@ -86,11 +84,13 @@ class WorkbenchSnapshotDrawer extends StatelessWidget {
                                     formatVersionSnapshotTime(
                                       entry.createdAtMs,
                                     ),
-                                    style: theme.textTheme.labelMedium,
+                                    style: theme.textTheme.labelMedium
+                                        ?.copyWith(color: palette.tertiaryText),
                                   ),
                                   Text(
                                     '$words 字',
-                                    style: theme.textTheme.labelMedium,
+                                    style: theme.textTheme.labelMedium
+                                        ?.copyWith(color: palette.tertiaryText),
                                   ),
                                 ],
                               ),
@@ -104,7 +104,7 @@ class WorkbenchSnapshotDrawer extends StatelessWidget {
                                       currentText: currentText,
                                       onRestore: () => onRestoreSnapshot(entry),
                                     ),
-                                    child: const Text('对比 Diff'),
+                                    child: const Text('对比改动'),
                                   ),
                                   TextButton(
                                     onPressed: () => onRestoreSnapshot(entry),

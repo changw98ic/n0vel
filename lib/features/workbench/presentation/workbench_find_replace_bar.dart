@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../app/theme/app_design_tokens.dart';
 import '../../../app/widgets/desktop_theme.dart';
 import '../editor/workbench_editor_models.dart';
 
@@ -26,20 +27,20 @@ List<TextRange> findMatchesInText(
 List<TextDecorationSpan> buildSearchDecorationSpans(
   List<TextRange> matches,
   int activeIndex,
-  ColorScheme colors,
+  DesktopPalette palette,
 ) {
   final activeStyle = TextStyle(
-    color: colors.onSurface,
+    color: palette.foregroundPrimary,
     backgroundColor: Color.alphaBlend(
-      colors.primary.withValues(alpha: 0.35),
-      colors.surface,
+      palette.primary.withValues(alpha: 0.35),
+      palette.surface,
     ),
   );
   final otherStyle = TextStyle(
-    color: colors.onSurface,
+    color: palette.foregroundPrimary,
     backgroundColor: Color.alphaBlend(
-      colors.secondary.withValues(alpha: 0.15),
-      colors.surface,
+      palette.tertiaryText.withValues(alpha: 0.15),
+      palette.surface,
     ),
   );
   return [
@@ -67,6 +68,8 @@ class WorkbenchFindReplaceBar extends StatefulWidget {
     this.onActiveMatchChanged,
     this.onBeforeReplaceAll,
   });
+
+  static const double maxWidth = 400;
 
   final TextEditingController controller;
   final VoidCallback onClose;
@@ -164,7 +167,7 @@ class _WorkbenchFindReplaceBarState extends State<WorkbenchFindReplaceBar> {
       buildSearchDecorationSpans(
         _matches,
         _activeIndex,
-        Theme.of(context).colorScheme,
+        desktopPalette(context),
       ),
     );
   }
@@ -252,6 +255,7 @@ class _WorkbenchFindReplaceBarState extends State<WorkbenchFindReplaceBar> {
 
   @override
   Widget build(BuildContext context) {
+    final palette = desktopPalette(context);
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.enter): () => _move(1),
@@ -269,112 +273,134 @@ class _WorkbenchFindReplaceBarState extends State<WorkbenchFindReplaceBar> {
       child: Align(
         alignment: Alignment.topRight,
         heightFactor: 1,
-        child: Material(
-          color: desktopPalette(context).elevated,
-          elevation: 4,
-          borderRadius: BorderRadius.circular(12),
-          child: SizedBox(
-            width: 400,
-            child: Padding(
-              padding: const EdgeInsets.all(8),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Row(
-                    children: [
-                      IconButton(
-                        tooltip: _showReplace ? '隐藏替换' : '显示替换',
-                        onPressed: () {
-                          setState(() => _showReplace = !_showReplace);
-                          widget.onShowReplaceChanged?.call(_showReplace);
-                        },
-                        icon: Icon(
-                          _showReplace
-                              ? Icons.expand_less
-                              : Icons.chevron_right,
-                        ),
-                      ),
-                      Expanded(
-                        child: TextField(
-                          autofocus: true,
-                          focusNode: widget.focusNode,
-                          controller: _query,
-                          textInputAction: TextInputAction.search,
-                          onSubmitted: (_) => _move(1),
-                          onChanged: (_) => _refresh(0),
-                          decoration: const InputDecoration(
-                            hintText: '在本章查找',
-                            isDense: true,
+        child: Padding(
+          padding: const EdgeInsets.only(
+            top: AppDesignTokens.space12,
+            right: AppDesignTokens.space12,
+          ),
+          child: Material(
+            color: palette.elevated,
+            elevation: AppDesignTokens.elevationMedium,
+            shape: RoundedRectangleBorder(
+              side: BorderSide(color: palette.border),
+              borderRadius: AppDesignTokens.borderRadiusMedium,
+            ),
+            child: SizedBox(
+              width: WorkbenchFindReplaceBar.maxWidth,
+              child: Padding(
+                padding: const EdgeInsets.all(AppDesignTokens.space8),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        IconButton(
+                          tooltip: _showReplace ? '隐藏替换' : '显示替换',
+                          onPressed: () {
+                            setState(() => _showReplace = !_showReplace);
+                            widget.onShowReplaceChanged?.call(_showReplace);
+                          },
+                          icon: Icon(
+                            _showReplace
+                                ? Icons.expand_less
+                                : Icons.chevron_right,
                           ),
                         ),
-                      ),
-                      IconButton(
-                        tooltip: '区分大小写',
-                        isSelected: _caseSensitive,
-                        onPressed: () {
-                          _caseSensitive = !_caseSensitive;
-                          _refresh(0);
-                        },
-                        icon: const Text('Aa'),
-                      ),
-                      IconButton(
-                        tooltip: '关闭查找',
-                        onPressed: _close,
-                        icon: const Icon(Icons.close),
-                      ),
-                    ],
-                  ),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      Text('${_activeIndex + 1} / ${_matches.length}'),
-                      IconButton(
-                        tooltip: '上一个',
-                        onPressed: _matches.isEmpty ? null : () => _move(-1),
-                        icon: const Icon(Icons.keyboard_arrow_up),
-                      ),
-                      IconButton(
-                        tooltip: '下一个',
-                        onPressed: _matches.isEmpty ? null : () => _move(1),
-                        icon: const Icon(Icons.keyboard_arrow_down),
-                      ),
-                    ],
-                  ),
-                  if (_showReplace) ...[
-                    TextField(
-                      controller: _replacement,
-                      decoration: const InputDecoration(
-                        hintText: '替换为',
-                        isDense: true,
-                      ),
-                    ),
-                    Wrap(
-                      spacing: 8,
-                      children: [
-                        TextButton(
-                          onPressed: _matches.isEmpty || _replacingAll
-                              ? null
-                              : _replaceCurrent,
-                          child: const Text('替换当前'),
+                        Expanded(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              TextField(
+                                autofocus: true,
+                                focusNode: widget.focusNode,
+                                controller: _query,
+                                textInputAction: TextInputAction.search,
+                                onSubmitted: (_) => _move(1),
+                                onChanged: (_) => _refresh(0),
+                                decoration: const InputDecoration(
+                                  hintText: '在本章查找',
+                                  isDense: true,
+                                ),
+                              ),
+                              if (_showReplace) ...[
+                                const SizedBox(height: AppDesignTokens.space8),
+                                TextField(
+                                  controller: _replacement,
+                                  decoration: const InputDecoration(
+                                    hintText: '替换为',
+                                    isDense: true,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
                         ),
-                        TextButton(
-                          onPressed: _matches.isEmpty || _replacingAll
-                              ? null
-                              : _replaceAll,
-                          child: const Text('全部替换'),
+                        IconButton(
+                          tooltip: '区分大小写',
+                          isSelected: _caseSensitive,
+                          style: IconButton.styleFrom(
+                            backgroundColor: _caseSensitive
+                                ? palette.subtle
+                                : null,
+                            foregroundColor: _caseSensitive
+                                ? palette.foregroundPrimary
+                                : palette.tertiaryText,
+                          ),
+                          onPressed: () {
+                            _caseSensitive = !_caseSensitive;
+                            _refresh(0);
+                          },
+                          icon: const Text('Aa'),
+                        ),
+                        IconButton(
+                          tooltip: '关闭查找',
+                          onPressed: _close,
+                          icon: const Icon(Icons.close),
                         ),
                       ],
                     ),
-                    if (_replaceError case final message?)
-                      Text(
-                        message,
-                        style: TextStyle(
-                          color: Theme.of(context).colorScheme.error,
+                    Wrap(
+                      alignment: WrapAlignment.end,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: AppDesignTokens.space4,
+                      children: [
+                        if (_query.text.isNotEmpty)
+                          Text('${_activeIndex + 1} / ${_matches.length}'),
+                        IconButton(
+                          tooltip: '上一个',
+                          onPressed: _matches.isEmpty ? null : () => _move(-1),
+                          icon: const Icon(Icons.keyboard_arrow_up),
                         ),
+                        IconButton(
+                          tooltip: '下一个',
+                          onPressed: _matches.isEmpty ? null : () => _move(1),
+                          icon: const Icon(Icons.keyboard_arrow_down),
+                        ),
+                        if (_showReplace) ...[
+                          TextButton(
+                            onPressed: _matches.isEmpty || _replacingAll
+                                ? null
+                                : _replaceCurrent,
+                            child: const Text('替换当前'),
+                          ),
+                          TextButton(
+                            onPressed: _matches.isEmpty || _replacingAll
+                                ? null
+                                : _replaceAll,
+                            child: const Text('全部替换'),
+                          ),
+                        ],
+                      ],
+                    ),
+                    if (_showReplace && _replaceError != null)
+                      Text(
+                        _replaceError!,
+                        style: TextStyle(color: palette.danger),
                       ),
                   ],
-                ],
+                ),
               ),
             ),
           ),

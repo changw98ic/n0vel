@@ -3,338 +3,236 @@ part of 'workbench_tool_window_panel.dart';
 Widget _buildAiPanel(ToolWindowPanel panel, BuildContext context) {
   final theme = Theme.of(context);
   final palette = desktopPalette(context);
+  final foreground = palette.darkPanelForeground;
+  final muted = palette.darkPanelMuted;
   final diagnosticText = panel.diagnosticReport;
-  String selectionPreviewForDraft(WorkbenchAiSelectionDraft selection) {
-    final safeStart = selection.start.clamp(0, panel.draftText.length).toInt();
-    final safeEnd = selection.end
-        .clamp(safeStart, panel.draftText.length)
-        .toInt();
-    final excerpt = panel.draftText.substring(safeStart, safeEnd).trim();
-    if (excerpt.isEmpty) {
-      return '尚未选择正文片段';
-    }
-    if (excerpt.length <= 36) {
-      return excerpt;
-    }
-    return '${excerpt.substring(0, 36)}...';
-  }
+  final warning = panel.settingsHasPersistenceIssue
+      ? panel.settingsFeedback.title
+      : null;
+  final rewrite = panel.aiToolMode == AiToolMode.rewrite;
+  final generate = panel.isGeneratingAi ? null : panel.onGenerateAiSuggestion;
+  final cardDecoration = BoxDecoration(
+    border: Border.all(color: palette.darkPanelBorder),
+    borderRadius: AppDesignTokens.borderRadiusLarge,
+  );
+  final controlShape = RoundedRectangleBorder(
+    borderRadius: AppDesignTokens.borderRadiusMedium,
+  );
+  final controlBorder = OutlineInputBorder(
+    borderSide: BorderSide(color: palette.darkPanelControlBorder),
+    borderRadius: AppDesignTokens.borderRadiusMedium,
+  );
+  final caption = theme.textTheme.labelMedium?.copyWith(color: muted);
+  final body = theme.textTheme.bodySmall?.copyWith(color: foreground);
 
-  final hasSettingsWarning =
-      panel.settingsHasPersistenceIssue && panel.settingsFeedback.title != null;
-  return Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Text(
-        '助手',
-        style: theme.textTheme.labelSmall?.copyWith(
-          color: const Color(0xFFC9D2C4),
-        ),
+  return TextButtonTheme(
+    data: TextButtonThemeData(
+      style: TextButton.styleFrom(
+        foregroundColor: foreground,
+        disabledForegroundColor: muted.withValues(alpha: 0.5),
       ),
-      const SizedBox(height: 6),
-      Text(
-        '写作助手',
-        style: theme.textTheme.headlineSmall?.copyWith(
-          color: Colors.white,
-          fontWeight: FontWeight.normal,
-        ),
-      ),
-      const SizedBox(height: 6),
-      Text(
-        '选段 · 改写 · 续写',
-        style: theme.textTheme.bodySmall?.copyWith(
-          color: const Color(0xFFDDE5D8),
-          height: 1.45,
-        ),
-      ),
-      const SizedBox(height: 16),
-      Row(
-        children: [
-          Expanded(
-            child: _AiModeTab(
-              key: WorkbenchShellPage.aiRewriteModeButtonKey,
-              label: '改写',
-              isActive: panel.aiToolMode == AiToolMode.rewrite,
-              onTap: () => panel.onSelectAiMode(AiToolMode.rewrite),
-            ),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: AppDesignTokens.space8),
+        SegmentedButton<AiToolMode>(
+          showSelectedIcon: false,
+          style: SegmentedButton.styleFrom(
+            foregroundColor: foreground,
+            selectedForegroundColor: palette.darkPanel,
+            selectedBackgroundColor: palette.darkPanelControlFill,
+            side: BorderSide(color: palette.darkPanelControlBorder),
+            shape: controlShape,
           ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: _AiModeTab(
-              key: WorkbenchShellPage.aiContinueModeButtonKey,
-              label: '续写',
-              isActive: panel.aiToolMode == AiToolMode.continueWriting,
-              onTap: () => panel.onSelectAiMode(AiToolMode.continueWriting),
+          segments: const [
+            ButtonSegment(
+              value: AiToolMode.rewrite,
+              tooltip: '改写正文',
+              label: Text('改写', key: WorkbenchShellPage.aiRewriteModeButtonKey),
             ),
-          ),
-        ],
-      ),
-      const SizedBox(height: 16),
-      Expanded(
-        child: ListView(
-          padding: const EdgeInsets.only(bottom: 8),
-          children: [
-            Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: const Color(0x14FFFFFF),
-                borderRadius: BorderRadius.circular(
-                  AppDesignTokens.radiusXLarge,
-                ),
-                border: Border.all(color: const Color(0x20FFFFFF)),
+            ButtonSegment(
+              value: AiToolMode.continueWriting,
+              tooltip: '续写正文',
+              label: Text(
+                '续写',
+                key: WorkbenchShellPage.aiContinueModeButtonKey,
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    hasSettingsWarning
-                        ? 'AI 配置异常'
-                        : panel.canGenerateAi
-                        ? 'AI 已就绪'
-                        : 'AI 暂不可用',
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      color: const Color(0xFFC9D2C4),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    hasSettingsWarning
-                        ? panel.settingsFeedback.title!
-                        : panel.canGenerateAi
-                        ? '当前模型：${panel.settings.model}'
-                        : '需要生成候选稿时，再到设置连接模型服务。',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: Colors.white,
-                    ),
-                  ),
-                  if (!hasSettingsWarning && panel.canGenerateAi) ...[
-                    const SizedBox(height: 4),
+            ),
+          ],
+          selected: {panel.aiToolMode},
+          onSelectionChanged: (modes) => panel.onSelectAiMode(modes.single),
+        ),
+        const SizedBox(height: AppDesignTokens.space12),
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.only(bottom: AppDesignTokens.space8),
+            children: [
+              Container(
+                padding: const EdgeInsets.all(AppDesignTokens.space12),
+                decoration: cardDecoration,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
                     Text(
-                      '当前模式：${panel.aiToolMode == AiToolMode.rewrite ? '改写' : '续写'}',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: Colors.white,
+                      warning ?? (panel.canGenerateAi ? 'AI 已就绪' : 'AI 暂不可用'),
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        color: warning == null
+                            ? foreground
+                            : palette.darkPanelDanger,
                       ),
                     ),
-                  ],
-                  if (hasSettingsWarning) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      panel.settingsFeedback.message ?? '',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: appDangerColor,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        TextButton(
-                          key: WorkbenchShellPage.aiRetrySecureStoreButtonKey,
-                          onPressed: () => panel.onRetrySecureStore(),
-                          child: const Text('重试配置'),
+                    if (warning != null) ...[
+                      if (panel.settingsFeedback.message
+                          case final message?) ...[
+                        const SizedBox(height: AppDesignTokens.space4),
+                        Text(
+                          message,
+                          style: body?.copyWith(color: palette.darkPanelDanger),
                         ),
-                        TextButton(
-                          onPressed: panel.onOpenSettings,
-                          child: const Text('检查设置'),
-                        ),
-                        if (diagnosticText != null)
-                          TextButton(
-                            key: WorkbenchShellPage.aiCopyDiagnosticButtonKey,
-                            onPressed: () => copyDiagnosticToClipboard(
-                              context,
-                              diagnosticText,
-                            ),
-                            child: const Text('复制诊断'),
-                          ),
                       ],
-                    ),
-                  ] else if (!panel.canGenerateAi) ...[
-                    const SizedBox(height: 8),
-                    TextButton(
-                      onPressed: panel.onOpenSettings,
-                      child: const Text('前往设置'),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            if (panel.canGenerateAi) ...[
-              const SizedBox(height: 12),
-              if (panel.selectionDrafts.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: SizedBox(
-                    height: 80,
-                    child: ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      itemCount: panel.selectionDrafts.length,
-                      separatorBuilder: (_, _) => const SizedBox(width: 8),
-                      itemBuilder: (context, index) {
-                        final draft = panel.selectionDrafts[index];
-                        return Container(
-                          width: 200,
-                          padding: const EdgeInsets.all(8),
-                          decoration: BoxDecoration(
-                            color: palette.surface,
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: palette.border),
+                      Wrap(
+                        spacing: AppDesignTokens.space4,
+                        children: [
+                          TextButton(
+                            key: WorkbenchShellPage.aiRetrySecureStoreButtonKey,
+                            onPressed: panel.onRetrySecureStore,
+                            child: const Text('重试配置'),
                           ),
+                          TextButton(
+                            onPressed: panel.onOpenSettings,
+                            child: const Text('前往设置'),
+                          ),
+                          if (diagnosticText != null)
+                            TextButton(
+                              key: WorkbenchShellPage.aiCopyDiagnosticButtonKey,
+                              onPressed: () => copyDiagnosticToClipboard(
+                                context,
+                                diagnosticText,
+                              ),
+                              child: const Text('复制诊断'),
+                            ),
+                        ],
+                      ),
+                    ] else if (panel.canGenerateAi) ...[
+                      if (panel.settings.model.isNotEmpty) ...[
+                        const SizedBox(height: AppDesignTokens.space4),
+                        Text(panel.settings.model, style: caption),
+                      ],
+                    ] else
+                      TextButton(
+                        onPressed: panel.onOpenSettings,
+                        child: const Text('前往设置'),
+                      ),
+                  ],
+                ),
+              ),
+              if (panel.canGenerateAi) ...[
+                for (final (index, selection)
+                    in panel.selectionDrafts.indexed) ...[
+                  const SizedBox(height: AppDesignTokens.space8),
+                  Container(
+                    padding: const EdgeInsets.only(
+                      left: AppDesignTokens.space12,
+                      right: AppDesignTokens.space4,
+                    ),
+                    decoration: cardDecoration,
+                    child: Row(
+                      children: [
+                        Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      '片段 ${index + 1}',
-                                      style: theme.textTheme.labelSmall,
-                                    ),
+                              Text('片段 ${index + 1}', style: caption),
+                              Text(
+                                WorkbenchAiRevisionHelpers.selectionPreview(
+                                  panel.draftText,
+                                  TextSelection(
+                                    baseOffset: selection.start,
+                                    extentOffset: selection.end,
                                   ),
-                                  GestureDetector(
-                                    onTap: () => panel.onRemoveSelection(index),
-                                    child: Icon(
-                                      Icons.close,
-                                      size: 14,
-                                      color: palette.primary,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 2),
-                              Expanded(
-                                child: Text(
-                                  selectionPreviewForDraft(draft),
-                                  style: theme.textTheme.bodySmall,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
                                 ),
+                                style: body,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
                               ),
                             ],
                           ),
-                        );
-                      },
-                    ),
-                  ),
-                ),
-              if (panel.historyEntries.isEmpty)
-                Text(
-                  '暂无 AI 历史',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: const Color(0xFFC9D2C4),
-                  ),
-                ),
-              for (final entry in panel.historyEntries) ...[
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: Container(
-                    constraints: const BoxConstraints(maxWidth: 280),
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFFBFAF6),
-                      borderRadius: BorderRadius.circular(
-                        AppDesignTokens.radiusXLarge,
-                      ),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        GestureDetector(
-                          key: WorkbenchShellPage.aiHistoryPromptKey(
-                            entry.sequence,
-                          ),
-                          onTap: () {
-                            panel.aiPromptController.text = entry.prompt;
-                            panel.aiPromptController.selection =
-                                TextSelection.collapsed(
-                                  offset: entry.prompt.length,
-                                );
-                          },
-                          child: Text(
-                            entry.prompt,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: const Color(0xFF243226),
-                            ),
-                          ),
                         ),
-                        const SizedBox(height: 8),
-                        Text(
-                          entry.mode,
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: const Color(0xFF77736A),
+                        IconButton(
+                          tooltip: '移除片段 ${index + 1}',
+                          color: foreground,
+                          onPressed: () => panel.onRemoveSelection(index),
+                          icon: const Icon(
+                            Icons.close,
+                            size: AppDesignTokens.iconSmall,
                           ),
                         ),
                       ],
                     ),
                   ),
-                ),
-                const SizedBox(height: 4),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: Container(
-                    constraints: const BoxConstraints(maxWidth: 280),
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: const Color(0x14FFFFFF),
-                      borderRadius: BorderRadius.circular(
-                        AppDesignTokens.radiusXLarge,
-                      ),
-                      border: Border.all(color: const Color(0x20FFFFFF)),
+                ],
+                for (final entry in panel.historyEntries) ...[
+                  const SizedBox(height: AppDesignTokens.space8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppDesignTokens.space8,
+                      vertical: AppDesignTokens.space4,
                     ),
+                    decoration: cardDecoration,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          entry.mode,
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: const Color(0xFFC9D2C4),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppDesignTokens.space8,
+                          ),
+                          child: Text(
+                            '${entry.mode} · 第 ${entry.sequence} 次',
+                            style: caption,
                           ),
                         ),
-                        const SizedBox(height: 8),
-                        Text(
-                          '第${entry.sequence}次 · ${identical(entry, panel.historyEntries.first) ? '刚刚生成' : '较早记录'}',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: Colors.white,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 4,
-                          children: [
-                            GestureDetector(
-                              key: WorkbenchShellPage.aiHistoryReplayButtonKey(
-                                entry.sequence,
-                              ),
-                              behavior: HitTestBehavior.translucent,
-                              onTap: () => panel.onReplayAiHistory(entry),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 2,
-                                ),
-                                child: Text(
-                                  '再次执行',
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: const Color(0xFFC9D2C4),
+                        Tooltip(
+                          message: '将提示填入输入框',
+                          child: TextButton(
+                            key: WorkbenchShellPage.aiHistoryPromptKey(
+                              entry.sequence,
+                            ),
+                            onPressed: () => panel.aiPromptController.value =
+                                TextEditingValue(
+                                  text: entry.prompt,
+                                  selection: TextSelection.collapsed(
+                                    offset: entry.prompt.length,
                                   ),
                                 ),
+                            child: Text(entry.prompt),
+                          ),
+                        ),
+                        Wrap(
+                          children: [
+                            Tooltip(
+                              message: '再次执行此请求',
+                              child: TextButton(
+                                key:
+                                    WorkbenchShellPage.aiHistoryReplayButtonKey(
+                                      entry.sequence,
+                                    ),
+                                onPressed: panel.isGeneratingAi
+                                    ? null
+                                    : () => panel.onReplayAiHistory(entry),
+                                child: const Text('再次执行'),
                               ),
                             ),
-                            GestureDetector(
-                              key: WorkbenchShellPage.aiHistoryDeleteButtonKey(
-                                entry.sequence,
-                              ),
-                              behavior: HitTestBehavior.translucent,
-                              onTap: () => panel.onDeleteAiHistoryEntry(entry),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 2,
-                                ),
-                                child: Text(
-                                  '删除',
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: const Color(0xFFC9D2C4),
-                                  ),
-                                ),
+                            Tooltip(
+                              message: '删除此历史记录',
+                              child: TextButton(
+                                key:
+                                    WorkbenchShellPage.aiHistoryDeleteButtonKey(
+                                      entry.sequence,
+                                    ),
+                                onPressed: () =>
+                                    panel.onDeleteAiHistoryEntry(entry),
+                                child: const Text('删除'),
                               ),
                             ),
                           ],
@@ -342,145 +240,63 @@ Widget _buildAiPanel(ToolWindowPanel panel, BuildContext context) {
                       ],
                     ),
                   ),
-                ),
-                const SizedBox(height: 12),
+                ],
               ],
             ],
-          ],
-        ),
-      ),
-      if (panel.aiToolMode == AiToolMode.rewrite)
-        TextButton.icon(
-          key: WorkbenchShellPage.aiAddSelectionButtonKey,
-          onPressed: panel.isGeneratingAi ? null : panel.onAddCurrentSelection,
-          icon: const Icon(Icons.playlist_add),
-          label: const Text('添加当前选区'),
-        ),
-      if (panel.canGenerateAi)
-        Container(
-          padding: EdgeInsets.zero,
-          child: Column(
-            children: [
-              Container(
-                height: 48,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFFBFAF6),
-                  borderRadius: BorderRadius.circular(
-                    AppDesignTokens.radiusLarge,
-                  ),
-                ),
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        key: WorkbenchShellPage.aiPromptFieldKey,
-                        controller: panel.aiPromptController,
-                        decoration: InputDecoration(
-                          hintText:
-                              '当前：${panel.aiToolMode == AiToolMode.rewrite ? "改写" : "续写"}',
-                          hintStyle: theme.textTheme.bodySmall?.copyWith(
-                            color: const Color(0xFF8A867C),
-                          ),
-                          border: InputBorder.none,
-                          isDense: true,
-                          contentPadding: const EdgeInsets.symmetric(
-                            vertical: 12,
-                          ),
-                        ),
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: const Color(0xFF243226),
-                        ),
-                      ),
-                    ),
-                    GestureDetector(
-                      onTap: panel.isGeneratingAi
-                          ? null
-                          : panel.onGenerateAiSuggestion,
-                      child: const Icon(
-                        Icons.send,
-                        size: 18,
-                        color: Color(0xFF243226),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 10),
-              SizedBox(
-                width: double.infinity,
-                child: GestureDetector(
-                  key: WorkbenchShellPage.aiGenerateButtonKey,
-                  onTap: panel.isGeneratingAi
-                      ? null
-                      : panel.onGenerateAiSuggestion,
-                  child: Container(
-                    height: 40,
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(
-                        AppDesignTokens.radiusFull,
-                      ),
-                    ),
-                    alignment: Alignment.center,
-                    child: panel.isGeneratingAi
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Color(0xFF243226),
-                            ),
-                          )
-                        : Text(
-                            '生成候选稿',
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: const Color(0xFF243226),
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                  ),
-                ),
-              ),
-            ],
           ),
         ),
-    ],
+        if (rewrite)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              key: WorkbenchShellPage.aiAddSelectionButtonKey,
+              onPressed: panel.isGeneratingAi
+                  ? null
+                  : panel.onAddCurrentSelection,
+              icon: const Icon(Icons.playlist_add),
+              label: const Text('添加当前选区'),
+            ),
+          ),
+        if (panel.canGenerateAi) ...[
+          TextField(
+            key: WorkbenchShellPage.aiPromptFieldKey,
+            controller: panel.aiPromptController,
+            textInputAction: TextInputAction.send,
+            onSubmitted: (_) => generate?.call(),
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: palette.darkPanel,
+            ),
+            cursorColor: palette.darkPanel,
+            decoration: InputDecoration(
+              hintText: rewrite ? '输入改写要求…' : '输入续写方向…',
+              hintStyle: theme.textTheme.bodySmall?.copyWith(
+                color: palette.darkPanel,
+              ),
+              border: controlBorder,
+              enabledBorder: controlBorder,
+              focusedBorder: controlBorder.copyWith(
+                borderSide: BorderSide(color: palette.darkPanel),
+              ),
+              filled: true,
+              fillColor: palette.darkPanelControlFill,
+              isDense: true,
+              contentPadding: const EdgeInsets.all(AppDesignTokens.space12),
+            ),
+          ),
+          const SizedBox(height: AppDesignTokens.space8),
+          FilledButton(
+            key: WorkbenchShellPage.aiGenerateButtonKey,
+            style: FilledButton.styleFrom(
+              backgroundColor: palette.darkPanelControlFill,
+              foregroundColor: palette.darkPanel,
+              disabledForegroundColor: palette.darkPanelForeground,
+              disabledBackgroundColor: palette.darkPanelBorder,
+            ),
+            onPressed: generate,
+            child: Text(panel.isGeneratingAi ? '正在生成…' : '生成候选稿'),
+          ),
+        ],
+      ],
+    ),
   );
-}
-
-class _AiModeTab extends StatelessWidget {
-  const _AiModeTab({
-    super.key,
-    required this.label,
-    required this.isActive,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool isActive;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        height: 40,
-        decoration: BoxDecoration(
-          color: isActive ? const Color(0xFF24382F) : const Color(0xFFF6F1E8),
-          borderRadius: BorderRadius.circular(12),
-          border: isActive ? null : Border.all(color: const Color(0xFFD8D2C2)),
-        ),
-        alignment: Alignment.center,
-        child: Text(
-          label,
-          style: Theme.of(context).textTheme.labelSmall?.copyWith(
-            color: isActive ? Colors.white : const Color(0xFF243229),
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-      ),
-    );
-  }
 }

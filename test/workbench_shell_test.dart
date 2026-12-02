@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -37,6 +38,7 @@ import 'package:novel_writer/features/review_tasks/data/review_task_storage.dart
 import 'package:novel_writer/features/review_tasks/data/review_task_store.dart';
 import 'package:novel_writer/features/story_generation/plugin/multi_agent_story_studio_plugin.dart';
 import 'package:novel_writer/features/workbench/editor/workbench_editor_controller.dart';
+import 'package:novel_writer/features/workbench/presentation/workbench_ai_review_dialog.dart';
 import 'package:novel_writer/features/workbench/presentation/workbench_command_palette.dart';
 import 'package:novel_writer/features/workbench/presentation/workbench_find_replace_bar.dart';
 import 'package:novel_writer/features/workbench/presentation/workbench_shell_page.dart';
@@ -161,15 +163,18 @@ void main() {
     late AppDraftStore drafts;
     late AppVersionStore versions;
     late _ControlledDraftStorage storage;
+    late _ControlledVersionStorage versionStorage;
     late _WorkbenchLlmClient llmClient;
 
     setUp(() {
       registry = ServiceRegistry();
       storage = _ControlledDraftStorage();
+      versionStorage = _ControlledVersionStorage();
       llmClient = _WorkbenchLlmClient();
       _registerWorkbenchStores(
         registry,
         draftStorage: storage,
+        versionStorage: versionStorage,
         llmClient: llmClient,
       );
       workspace = registry.resolve<AppWorkspaceStore>();
@@ -181,6 +186,48 @@ void main() {
     });
 
     tearDown(() => registry.disposeAll());
+
+    testWidgets('fits a narrow dark workbench and keeps text readable', (
+      tester,
+    ) async {
+      await _pumpWorkbench(
+        tester,
+        registry,
+        size: const Size(480, 720),
+        theme: AppTheme.dark(),
+      );
+      for (final tab in ['书架', '作品资料', '大纲', '正文']) {
+        expect(find.text(tab), findsOneWidget);
+      }
+      final editorBackground = tester
+          .widget<Material>(find.byKey(WorkbenchShellPage.editorPaneKey))
+          .color!;
+      final wordCount = tester.widget<Text>(find.text('0 字')).style!.color!;
+      expect(
+        _contrastRatio(wordCount, editorBackground),
+        greaterThanOrEqualTo(4.5),
+      );
+
+      await tester.tap(find.byKey(WorkbenchShellPage.aiToolButtonKey));
+      await tester.pumpAndSettle();
+      expect(find.text('AI 写作助手'), findsOneWidget);
+      final panelBackground = Color.alphaBlend(
+        tester
+            .widget<Material>(find.byKey(WorkbenchShellPage.toolWindowKey))
+            .color!,
+        editorBackground,
+      );
+      final settingsButton = find.text('前往设置');
+      final buttonStyle = TextButtonTheme.of(
+        tester.element(settingsButton),
+      ).style!;
+      final buttonText = buttonStyle.foregroundColor!.resolve({})!;
+      expect(
+        _contrastRatio(buttonText, panelBackground),
+        greaterThanOrEqualTo(5),
+      );
+      expect(tester.takeException(), isNull);
+    });
 
     testWidgets('keeps the editor measure while toggling the chapter drawer', (
       tester,
@@ -289,7 +336,7 @@ void main() {
             .ancestor(of: find.text('手动恢复点'), matching: find.byType(Column))
             .first;
         await tester.tap(
-          find.descendant(of: snapshotTile, matching: find.text('对比 Diff')),
+          find.descendant(of: snapshotTile, matching: find.text('对比改动')),
         );
         await tester.pumpAndSettle();
         expect(find.text('版本对比'), findsOneWidget);
@@ -325,10 +372,12 @@ void main() {
       await tester.pump(const Duration(milliseconds: 600));
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('撤销'));
+      await _openWritingMenu(tester);
+      await tester.tap(find.textContaining(RegExp(r'^撤销 \(')));
       await tester.pumpAndSettle();
       expect(drafts.snapshot.text, '晚潮来，晚潮去。');
-      await tester.tap(find.byTooltip('重做'));
+      await _openWritingMenu(tester);
+      await tester.tap(find.textContaining(RegExp(r'^重做 \(')));
       await tester.pumpAndSettle();
       expect(drafts.snapshot.text, '海风来，海风去。');
     });
@@ -358,25 +407,23 @@ void main() {
       expect(await drafts.readTextForScope(scopeId), '待写入正文');
       expect(find.text('保存失败'), findsNothing);
 
-      final undo = find.byWidgetPredicate(
-        (widget) => widget is IconButton && widget.tooltip == '撤销',
-      );
-      expect(tester.widget<IconButton>(undo).onPressed, isNull);
+      await _expectUndoDisabled(tester);
+      final tail = '${'甲' * 299}👩‍💻';
       await tester.enterText(
         find.byKey(WorkbenchShellPage.editorTextFieldKey),
-        '前一场结尾',
+        '被截掉的开头$tail',
       );
       await tester.pumpAndSettle();
       await _shortcut(tester, LogicalKeyboardKey.arrowDown, alt: true);
       expect(workspace.currentScene.id, sceneId);
       expect(drafts.snapshot.text, '待写入正文');
-      expect(tester.widget<IconButton>(undo).onPressed, isNull);
+      await _expectUndoDisabled(tester);
       await tester.tap(find.text('接续上文'));
       await tester.pumpAndSettle();
-      expect(find.text('前一场结尾'), findsOneWidget);
+      expect(find.text(tail), findsOneWidget);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
-      expect(find.text('前一场结尾'), findsNothing);
+      expect(find.text(tail), findsNothing);
       expect(
         tester
             .widget<TextField>(
@@ -386,6 +433,32 @@ void main() {
             .hasFocus,
         isTrue,
       );
+    });
+
+    testWidgets('releases the editor when flushing a pending draft throws', (
+      tester,
+    ) async {
+      await _pumpWorkbench(tester, registry);
+      final sceneId = workspace.currentScene.id;
+      final field = find.byKey(WorkbenchShellPage.editorTextFieldKey);
+      final pending = Completer<void>();
+      storage.pending = pending;
+      storage.flushError = StateError('测试刷新失败');
+      await tester.enterText(field, '正在保存的稿件');
+      await tester.pump();
+
+      await _shortcut(tester, LogicalKeyboardKey.arrowUp, alt: true);
+      expect(find.textContaining('测试刷新失败'), findsOneWidget);
+      expect(tester.widget<TextField>(field).readOnly, isTrue);
+
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(field).readOnly, isFalse);
+      expect(workspace.currentScene.id, sceneId);
+
+      pending.complete();
+      await tester.pumpAndSettle();
+      expect(drafts.snapshot.text, '正在保存的稿件');
     });
 
     testWidgets('keeps a failed draft until the author cancels or retries', (
@@ -454,36 +527,75 @@ void main() {
       expect(find.byKey(WorkbenchShellPage.runSnapshotPanelKey), findsNothing);
     });
 
-    testWidgets('uses one lightweight AI request for a whole-scene rewrite', (
-      tester,
-    ) async {
-      await registry.resolve<AppSettingsStore>().save(
-        providerName: '本地测试服务',
-        baseUrl: 'http://127.0.0.1:3456/v1',
-        model: 'test-model',
-        apiKey: '',
-        timeoutMs: 1000,
-      );
-      await _pumpWorkbench(tester, registry);
-      await tester.enterText(
-        find.byKey(WorkbenchShellPage.editorTextFieldKey),
-        '山风吹过空屋。',
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(WorkbenchShellPage.aiToolButtonKey));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(WorkbenchShellPage.aiGenerateButtonKey));
-      await tester.pumpAndSettle();
+    testWidgets(
+      'reviews a single AI request and allows retry after a snapshot failure',
+      (tester) async {
+        await registry.resolve<AppSettingsStore>().save(
+          providerName: '本地测试服务',
+          baseUrl: 'http://127.0.0.1:3456/v1',
+          model: 'test-model',
+          apiKey: '',
+          timeoutMs: 1000,
+        );
+        await _pumpWorkbench(tester, registry);
+        await tester.enterText(
+          find.byKey(WorkbenchShellPage.editorTextFieldKey),
+          '山风吹过空屋。',
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(WorkbenchShellPage.aiToolButtonKey));
+        await tester.pumpAndSettle();
+        final generate = find.byKey(WorkbenchShellPage.aiGenerateButtonKey);
+        expect(tester.widget<FilledButton>(generate).onPressed, isNotNull);
+        await tester.showKeyboard(
+          find.byKey(WorkbenchShellPage.aiPromptFieldKey),
+        );
+        await tester.testTextInput.receiveAction(TextInputAction.send);
+        await tester.pumpAndSettle();
 
-      expect(find.text('AI 修改确认'), findsOneWidget);
-      expect(llmClient.requests, hasLength(1));
-      final prompt = llmClient.requests.single.messages
-          .map((message) => message.content)
-          .join();
-      expect(prompt, contains('山风吹过空屋。'));
-      expect(prompt, isNot(contains('夜雨还没有停。')));
-      expect(drafts.snapshot.text, '山风吹过空屋。');
-    });
+        expect(find.text('AI 修改确认'), findsOneWidget);
+        expect(llmClient.requests, hasLength(1));
+        final prompt = llmClient.requests.single.messages
+            .map((message) => message.content)
+            .join();
+        expect(prompt, contains('山风吹过空屋。'));
+        expect(prompt, isNot(contains('夜雨还没有停。')));
+        expect(drafts.snapshot.text, '山风吹过空屋。');
+        final dialog = find.byType(WorkbenchAiReviewDialog);
+        expect(
+          find.descendant(of: dialog, matching: find.text('调整语气与节奏')),
+          findsOneWidget,
+        );
+        expect(find.textContaining('本地测试服务 · test-model'), findsNothing);
+        await tester.tap(find.text('请求详情'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('本地测试服务 · test-model'), findsOneWidget);
+        await tester.tap(find.byType(Checkbox));
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .widget<FilledButton>(find.widgetWithText(FilledButton, '接受变更'))
+              .onPressed,
+          isNull,
+        );
+        await tester.tap(find.byType(Checkbox));
+        await tester.pumpAndSettle();
+
+        versionStorage.fail = true;
+        await tester.tap(find.text('接受变更'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('测试恢复点保存失败'), findsOneWidget);
+        expect(drafts.snapshot.text, '山风吹过空屋。');
+        expect(versions.entries, isEmpty);
+
+        versionStorage.fail = false;
+        await tester.tap(find.text('接受变更'));
+        await tester.pumpAndSettle();
+        expect(find.text('AI 修改确认'), findsNothing);
+        expect(drafts.snapshot.text, '空屋只听得见风。');
+        expect(versions.entries.first.content, drafts.snapshot.text);
+      },
+    );
 
     testWidgets('requires an explicit discard to leave a failed draft route', (
       tester,
@@ -511,8 +623,10 @@ Future<void> _pumpWorkbench(
   WidgetTester tester,
   ServiceRegistry registry, {
   bool nested = false,
+  Size size = const Size(1280, 820),
+  ThemeData? theme,
 }) async {
-  tester.view.physicalSize = const Size(1280, 820);
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
@@ -520,7 +634,7 @@ Future<void> _pumpWorkbench(
     ProviderScope(
       overrides: [serviceRegistryProvider.overrideWithValue(registry)],
       child: MaterialApp(
-        theme: AppTheme.light(),
+        theme: theme ?? AppTheme.light(),
         initialRoute: nested ? '/workbench' : '/',
         routes: {'/workbench': (_) => const WorkbenchShellPage()},
         home: nested
@@ -553,11 +667,34 @@ Future<void> _shortcut(
   await tester.pumpAndSettle();
 }
 
+double _contrastRatio(Color first, Color second) {
+  final a = first.computeLuminance() + 0.05;
+  final b = second.computeLuminance() + 0.05;
+  return a > b ? a / b : b / a;
+}
+
+Future<void> _openWritingMenu(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('更多写作操作'));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _expectUndoDisabled(WidgetTester tester) async {
+  await _openWritingMenu(tester);
+  final undo = find.widgetWithText(
+    PopupMenuItem<VoidCallback>,
+    defaultTargetPlatform == TargetPlatform.macOS ? '撤销 (⌘Z)' : '撤销 (Ctrl+Z)',
+  );
+  expect(tester.widget<PopupMenuItem<VoidCallback>>(undo).enabled, isFalse);
+  await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+  await tester.pumpAndSettle();
+}
+
 class _ControlledDraftStorage extends InMemoryAppDraftStorage
     implements ProjectStorageFlushable {
   Completer<void>? pending;
   bool fail = false;
   int flushCalls = 0;
+  Object? flushError;
 
   @override
   Future<void> save(
@@ -572,6 +709,20 @@ class _ControlledDraftStorage extends InMemoryAppDraftStorage
   @override
   Future<void> flush() async {
     flushCalls++;
+    if (flushError case final error?) throw error;
+  }
+}
+
+class _ControlledVersionStorage extends InMemoryAppVersionStorage {
+  bool fail = false;
+
+  @override
+  Future<void> save(
+    Map<String, Object?> data, {
+    required String projectId,
+  }) async {
+    if (fail) throw StateError('测试恢复点保存失败');
+    await super.save(data, projectId: projectId);
   }
 }
 
@@ -599,6 +750,7 @@ class _MemoryEventLogStorage implements AppEventLogStorage {
 void _registerWorkbenchStores(
   ServiceRegistry registry, {
   AppDraftStorage? draftStorage,
+  AppVersionStorage? versionStorage,
   AppLlmClient? llmClient,
 }) {
   final eventBus = AppEventBus();
@@ -617,7 +769,7 @@ void _registerWorkbenchStores(
     workspaceStore: workspaceStore,
   );
   final versionStore = AppVersionStore(
-    storage: InMemoryAppVersionStorage(),
+    storage: versionStorage ?? InMemoryAppVersionStorage(),
     workspaceStore: workspaceStore,
   );
   final historyStore = AppAiHistoryStore(

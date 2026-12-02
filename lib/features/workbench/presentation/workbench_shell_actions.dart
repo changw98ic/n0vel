@@ -79,8 +79,10 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
     }
   }
 
-  Future<void> _flushPendingDraft() async {
-    if (_draftStore.persistenceStatus != DraftPersistenceStatus.saving) return;
+  Future<Object?> _flushPendingDraft() async {
+    if (_draftStore.persistenceStatus != DraftPersistenceStatus.saving) {
+      return null;
+    }
     final completion = Completer<void>();
     void onStatusChanged() {
       if (!completion.isCompleted &&
@@ -91,14 +93,12 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
 
     _draftStore.addListener(onStatusChanged);
     try {
-      try {
-        await _draftStore.flushPersistence();
-      } catch (error) {
-        // The draft store publishes its final status after its own retry.
-        debugPrint('Draft storage flush failed: $error');
-      }
+      await _draftStore.flushPersistence();
       onStatusChanged();
       await completion.future;
+      return null;
+    } catch (error) {
+      return error;
     } finally {
       _draftStore.removeListener(onStatusChanged);
     }
@@ -110,17 +110,19 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
       _draftStore.updateText(_draftController.text);
     }
     while (mounted) {
-      await _flushPendingDraft();
+      final flushError = await _flushPendingDraft();
       if (!mounted) return false;
-      if (!_isEditorDirty) return true;
+      if (!_isEditorDirty && flushError == null) return true;
 
       final choice = await showDialog<_DraftRecovery>(
         context: context,
         barrierLabel: '取消',
         builder: (dialogContext) => DesktopModalDialog(
           title: '正文保存失败',
-          description: '最新正文仍在编辑器中。请选择是否重试保存。',
-          body: const SizedBox.shrink(),
+          description: flushError == null
+              ? '最新正文仍在编辑器中。请选择是否重试保存。'
+              : '最新正文仍在编辑器中。保存失败：$flushError',
+          body: null,
           actions: [
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(),
@@ -153,9 +155,7 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
   Future<void> _navigateAfterSaving(FutureOr<void> Function() navigate) =>
       _runDraftOperation(() async {
         final scopeId = _draftStore.activeProjectId;
-        if (await _confirmDraftNavigation() &&
-            mounted &&
-            _draftStore.activeProjectId == scopeId) {
+        if (await _confirmDraftNavigation() && _isActiveScope(scopeId)) {
           await navigate();
         }
       });
@@ -192,7 +192,7 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
       barrierLabel: '关闭',
       builder: (dialogContext) => DesktopModalDialog(
         title: '新建章节',
-        body: _WorkbenchDialogField(
+        body: AppDialogField(
           label: '章节标题',
           child: TextField(
             key: WorkbenchShellPage.sceneTitleFieldKey,
@@ -288,19 +288,16 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
 
     final versions = _orb.versionStore;
     final text = _draftController.text;
-    if (versions.entries.firstOrNull?.contentHash ==
-        VersionEntry.hashContent(text)) {
-      _showSnapshotFeedback('当前正文与最近快照一致');
-      return;
-    }
     _savingManualSnapshot = true;
     try {
-      await versions.captureSnapshotAndPersist(
+      final saved = await versions.captureSnapshotAndPersist(
         label: '手动恢复点',
         content: text,
         kind: VersionSnapshotKind.manual,
       );
-      if (mounted) _showSnapshotFeedback('已保存恢复点');
+      if (mounted) {
+        _showSnapshotFeedback(saved ? '已保存恢复点' : '当前正文与最近快照一致');
+      }
     } catch (error) {
       if (mounted) _showSnapshotFeedback('保存恢复点失败：$error');
     } finally {
@@ -332,6 +329,9 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
     }
   }
 
+  bool _isActiveScope(String scopeId) =>
+      mounted && _draftStore.activeProjectId == scopeId;
+
   Future<void> _restoreSnapshot(VersionEntry entry) =>
       _runDraftOperation(() async {
         final scopeId = _draftStore.activeProjectId;
@@ -342,21 +342,25 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
         }
 
         try {
-          await _flushPendingDraft();
-          if (!mounted || _draftStore.activeProjectId != scopeId) return;
+          final flushError = await _flushPendingDraft();
+          if (!_isActiveScope(scopeId)) return;
+          if (flushError != null) {
+            _showSnapshotFeedback('恢复版本失败：$flushError');
+            return;
+          }
           await _orb.versionStore.captureSnapshotAndPersist(
             label: '恢复前保护',
             content: original,
             kind: VersionSnapshotKind.restore,
             force: true,
           );
-          if (!mounted || _draftStore.activeProjectId != scopeId) return;
+          if (!_isActiveScope(scopeId)) return;
           if (_draftController.text != original) {
             _showSnapshotFeedback('正文已变化，请重新确认恢复点');
             return;
           }
           await _draftStore.updateTextAndPersist(entry.content);
-          if (!mounted || _draftStore.activeProjectId != scopeId) return;
+          if (!_isActiveScope(scopeId)) return;
           _showSnapshotFeedback('已恢复此版本');
           _draftFocusNode.requestFocus();
         } catch (error) {
@@ -403,16 +407,27 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
           '切换章节抽屉',
           Icons.view_sidebar_outlined,
           _toggleChapterDrawer,
+          keys: r'\',
         ),
         command('new-scene', '新建章节', Icons.add, _createScene, keys: 'N'),
         command('save', '保存恢复点', Icons.save_outlined, _saveSnapshot, keys: 'S'),
         command(
           'versions',
-          _orb.view == WorkbenchView.compare ? '返回写作视图' : '打开版本对比与恢复点',
+          '版本恢复点',
           Icons.history,
           _toggleSnapshotDrawer,
           keys: 'Shift+H',
         ),
+        if (!_draftOperationInProgress && _undoController.value.canUndo)
+          command('undo', '撤销', Icons.undo, _undoController.undo, keys: 'Z'),
+        if (!_draftOperationInProgress && _undoController.value.canRedo)
+          command(
+            'redo',
+            '重做',
+            Icons.redo,
+            _undoController.redo,
+            keys: 'Shift+Z',
+          ),
         command('find', '查找正文', Icons.search, _openFindBar, keys: 'F'),
         command(
           'replace',
@@ -631,41 +646,6 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
     _draftFocusNode.requestFocus();
   }
 
-  Future<void> _editSelectionPrompt(int index) async {
-    final current = _orb.aiSelections[index];
-    final controller = TextEditingController(text: current.prompt);
-    final nextPrompt = await showDialog<String>(
-      context: context,
-      barrierLabel: '关闭',
-      builder: (dialogContext) {
-        return DesktopModalDialog(
-          title: '编辑该段修改意图',
-          width: 520,
-          body: TextField(
-            controller: controller,
-            maxLines: 3,
-            decoration: const InputDecoration(hintText: '输入这段的单独修改要求'),
-          ),
-          actions: [
-            OutlinedButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () =>
-                  Navigator.of(dialogContext).pop(controller.text.trim()),
-              child: const Text('保存'),
-            ),
-          ],
-        );
-      },
-    );
-    if (nextPrompt == null || nextPrompt.isEmpty) {
-      return;
-    }
-    _orb.updateSelectionPrompt(index, nextPrompt);
-  }
-
   void _removeSelection(int index) {
     _orb.removeSelection(index);
   }
@@ -673,24 +653,37 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
   Future<void> _showMessageDialog({
     required String title,
     required String message,
+    bool offerSettings = false,
   }) async {
-    await showDialog<void>(
+    final openSettings = await showDialog<bool>(
       context: context,
       barrierLabel: '关闭',
       builder: (dialogContext) {
         return DesktopModalDialog(
           title: title,
           width: 460,
-          body: Text(message),
+          description: message,
+          body: null,
           actions: [
-            FilledButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: const Text('返回正文'),
-            ),
+            if (offerSettings) ...[
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: const Text('返回正文'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                child: const Text('前往设置'),
+              ),
+            ] else
+              FilledButton(
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: const Text('返回正文'),
+              ),
           ],
         );
       },
     );
+    if (openSettings == true && mounted) _openSettingsAndRestoreAnchor();
   }
 
   Future<void> _showOverlappingSelectionsDialog() async {
@@ -720,20 +713,11 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
         case ShowAiNotReady():
           await _showMessageDialog(
             title: '生成候选稿前需要连接模型服务',
-            message: '当前章节仍可继续编辑；需要 AI 候选稿时，请先连接可用的模型服务并处理配置异常。',
+            message: '请在设置中连接可用的模型服务，或检查配置异常。',
+            offerSettings: true,
           );
         case ShowAiOverlappingSelections():
           await _showOverlappingSelectionsDialog();
-        case ShowAiSceneRunResult(:final snapshot):
-          final presentation = snapshot.candidatePresentation;
-          await _showMessageDialog(
-            title: presentation.headline.isEmpty
-                ? '本场生成未完成'
-                : presentation.headline,
-            message: presentation.message.isEmpty
-                ? '章节生成流水线没有产出可验证候选，请在运行记录中查看详情后重试。'
-                : presentation.message,
-          );
         case ShowAiReview():
           await showAiReviewDialog(
             context: context,
@@ -742,7 +726,6 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
             blocks: command.blocks,
             metadata: command.metadata,
             continueMode: command.continueMode,
-            clearSelectionsOnAccept: command.clearSelectionsOnAccept,
             draftStore: ref.read(appDraftStoreProvider),
             versionStore: ref.read(appVersionStoreProvider),
             historyStore: ref.read(appAiHistoryStoreProvider),
@@ -803,7 +786,6 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
             blocks: command.blocks,
             metadata: command.metadata,
             continueMode: command.continueMode,
-            clearSelectionsOnAccept: false,
             draftStore: ref.read(appDraftStoreProvider),
             versionStore: ref.read(appVersionStoreProvider),
             historyStore: ref.read(appAiHistoryStoreProvider),
