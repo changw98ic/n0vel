@@ -17,6 +17,6 @@ enum WorkbenchUiState {
   missingWorldReference,
 }
 
-enum WorkbenchToolPanel { resources, ai, settings }
+enum WorkbenchToolPanel { resources, ai, settings, revision, dialogue }
 
 enum AiToolMode { rewrite, continueWriting }

@@ -1,3 +1,9 @@
+import '../../features/workbench/data/chapter_quality_engine.dart';
+import '../../features/workbench/data/chapter_quality_report_store.dart';
+import '../../features/workbench/data/dialogue_speaker_store.dart';
+import '../../features/workbench/data/quick_mark_store.dart';
+import '../../features/workbench/data/story_context_index_service.dart';
+import '../../features/workbench/domain/local_fast_proofreader.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -198,3 +204,40 @@ final writingStatsStoreProvider =
     NotifierProvider<WritingStatsStoreNotifier, WritingStatsStore>(
       WritingStatsStoreNotifier.new,
     );
+
+class QuickMarkStoreNotifier extends RegistryStoreNotifier<QuickMarkStore> {}
+
+final quickMarkStoreProvider =
+    NotifierProvider<QuickMarkStoreNotifier, QuickMarkStore>(
+      QuickMarkStoreNotifier.new,
+    );
+
+class DialogueSpeakerStoreNotifier
+    extends RegistryStoreNotifier<DialogueSpeakerStore> {}
+
+final dialogueSpeakerStoreProvider =
+    NotifierProvider<DialogueSpeakerStoreNotifier, DialogueSpeakerStore>(
+      DialogueSpeakerStoreNotifier.new,
+    );
+
+class ChapterQualityReportStoreNotifier
+    extends RegistryStoreNotifier<ChapterQualityReportStore> {}
+
+final chapterQualityReportStoreProvider =
+    NotifierProvider<
+      ChapterQualityReportStoreNotifier,
+      ChapterQualityReportStore
+    >(ChapterQualityReportStoreNotifier.new);
+
+final localFastProofreaderProvider = Provider<LocalFastProofreader>(
+  (ref) => ref.watch(serviceRegistryProvider).resolve<LocalFastProofreader>(),
+);
+
+final storyContextIndexServiceProvider = Provider<StoryContextIndexService>(
+  (ref) =>
+      ref.watch(serviceRegistryProvider).resolve<StoryContextIndexService>(),
+);
+
+final chapterQualityEngineProvider = Provider<ChapterQualityEngine>(
+  (ref) => ref.watch(serviceRegistryProvider).resolve<ChapterQualityEngine>(),
+);

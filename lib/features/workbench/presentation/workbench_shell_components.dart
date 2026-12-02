@@ -102,3 +102,37 @@ class _ChapterListPanel extends StatelessWidget {
     );
   }
 }
+
+class _EntityHoverLayout extends SingleChildLayoutDelegate {
+  const _EntityHoverLayout(this.anchor);
+
+  final Rect anchor;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
+      BoxConstraints.loose(
+        Size(
+          math.min(
+            constraints.maxWidth,
+            DesktopLayoutTokens.projectDetailWidth,
+          ),
+          constraints.maxHeight,
+        ),
+      );
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) {
+    final below = anchor.bottom + AppDesignTokens.space4;
+    final preferredY = below + childSize.height <= size.height
+        ? below
+        : anchor.top - childSize.height - AppDesignTokens.space4;
+    return Offset(
+      anchor.left.clamp(0, size.width - childSize.width),
+      preferredY.clamp(0, size.height - childSize.height),
+    );
+  }
+
+  @override
+  bool shouldRelayout(_EntityHoverLayout oldDelegate) =>
+      oldDelegate.anchor != anchor;
+}

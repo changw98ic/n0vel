@@ -1,3 +1,14 @@
+import 'package:sqlite3/sqlite3.dart' as sqlite3;
+
+import '../../features/characters/data/character_relation_storage.dart';
+import '../../features/characters/data/character_relation_storage_io.dart';
+import '../../features/workbench/data/chapter_quality_engine.dart';
+import '../../features/workbench/data/chapter_quality_report_store.dart';
+import '../../features/workbench/data/dialogue_speaker_store.dart';
+import '../../features/workbench/data/quick_mark_store.dart';
+import '../../features/workbench/data/story_context_index_service.dart';
+import '../../features/workbench/domain/local_fast_proofreader.dart';
+import '../../features/story_generation/data/scene_literary_quality_evaluator.dart';
 import '../events/app_event_bus.dart';
 import '../plugins/workbench_plugin_host.dart';
 import '../state/app_scene_context_store.dart';
@@ -21,6 +32,30 @@ import '../state/story_generation_run_store.dart';
 import 'service_registry.dart';
 
 void registerFeatureServices(ServiceRegistry registry) {
+  registry.registerFactory<QuickMarkStore>(
+    (r) => QuickMarkStore(
+      workspaceStore: r.resolve<AppWorkspaceStore>(),
+      eventBus: r.resolve<AppEventBus>(),
+    ),
+  );
+  registry.registerFactory<DialogueSpeakerStore>(
+    (r) => DialogueSpeakerStore(
+      workspaceStore: r.resolve<AppWorkspaceStore>(),
+      eventBus: r.resolve<AppEventBus>(),
+    ),
+  );
+  registry.registerFactory<ChapterQualityReportStore>(
+    (r) => ChapterQualityReportStore(
+      workspaceStore: r.resolve<AppWorkspaceStore>(),
+      eventBus: r.resolve<AppEventBus>(),
+    ),
+  );
+  registerWorkbenchReviewServices(registry);
+  if (registry.isRegistered<sqlite3.Database>()) {
+    registry.registerFactory<CharacterRelationStorage>(
+      (r) => CharacterRelationStorageIO(db: r.resolve<sqlite3.Database>()),
+    );
+  }
   registry.registerFactory<WorkbenchPluginHost>(
     (r) => WorkbenchPluginHost(
       settingsStore: r.resolve<AppSettingsStore>(),
@@ -69,4 +104,33 @@ void registerFeatureServices(ServiceRegistry registry) {
       eventBus: r.resolve<AppEventBus>(),
     ),
   );
+}
+
+void registerWorkbenchReviewServices(ServiceRegistry registry) {
+  registry.registerFactory<LocalFastProofreader>(
+    (_) => const LocalFastProofreader(),
+  );
+  registry.registerFactory<StoryContextIndexService>(
+    (_) => const StoryContextIndexService(),
+  );
+  registry.registerFactory<ChapterQualityEngine>((r) {
+    final settings = r.resolve<AppSettingsStore>();
+    return ChapterQualityEngine(
+      reportStore: r.resolve<ChapterQualityReportStore>(),
+      evaluatorFactory: () =>
+          SceneLiteraryQualityEvaluator(settingsStore: settings),
+      evaluatorModelRelease: () {
+        final snapshot = settings.snapshot;
+        return switch (snapshot.aiConnectionMode) {
+          AiConnectionMode.byok => snapshot.model,
+          AiConnectionMode.agyAcp => snapshot.agyAcpModel,
+          AiConnectionMode.n0velAccountFree => '',
+        };
+      },
+      proofreader: r.resolve<LocalFastProofreader>(),
+      isAutoRatingEnabled: () => settings.snapshot.autoChapterRatingEnabled,
+      isAiReady: () =>
+          settings.hasAnyReadyConfiguration && !settings.hasPersistenceIssue,
+    );
+  });
 }

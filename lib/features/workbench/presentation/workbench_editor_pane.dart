@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../../app/state/app_draft_store.dart';
 import '../../../app/theme/app_design_tokens.dart';
@@ -38,6 +40,11 @@ class WorkbenchEditorPane extends StatefulWidget {
     required this.onOpenCommandPalette,
     required this.onToggleDeepFocus,
     required this.onToggleAi,
+    this.onHoverChanged,
+    this.onQuickMarkTrigger,
+    this.contextMenuBuilder,
+    this.topEdgeBanner,
+    this.moreActions = const {},
   });
 
   final SceneRecord? scene;
@@ -64,6 +71,11 @@ class WorkbenchEditorPane extends StatefulWidget {
   final VoidCallback onOpenCommandPalette;
   final VoidCallback onToggleDeepFocus;
   final VoidCallback onToggleAi;
+  final ValueChanged<EditorHoverHit?>? onHoverChanged;
+  final ValueChanged<QuickMarkPointerTrigger>? onQuickMarkTrigger;
+  final EditableTextContextMenuBuilder? contextMenuBuilder;
+  final Widget? topEdgeBanner;
+  final Map<String, VoidCallback> moreActions;
 
   @override
   State<WorkbenchEditorPane> createState() => _WorkbenchEditorPaneState();
@@ -71,6 +83,7 @@ class WorkbenchEditorPane extends StatefulWidget {
 
 class _WorkbenchEditorPaneState extends State<WorkbenchEditorPane> {
   bool _hoveringTopEdge = false;
+  bool _macQuickMarkPending = false;
 
   @override
   void didUpdateWidget(WorkbenchEditorPane oldWidget) {
@@ -106,6 +119,8 @@ class _WorkbenchEditorPaneState extends State<WorkbenchEditorPane> {
                         ],
                       ),
               ),
+              if (widget.topEdgeBanner case final banner?)
+                _withinMeasure(banner),
               Expanded(
                 child: Stack(
                   fit: StackFit.expand,
@@ -119,18 +134,7 @@ class _WorkbenchEditorPaneState extends State<WorkbenchEditorPane> {
                         ),
                       )
                     else
-                      WorkbenchEditor(
-                        key: widget.editorKey,
-                        textFieldKey: WorkbenchShellPage.editorTextFieldKey,
-                        controller: widget.draftController,
-                        focusNode: widget.focusNode,
-                        scrollController: widget.scrollController,
-                        undoController: widget.undoController,
-                        typography: widget.typography,
-                        readOnly: widget.readOnly,
-                        backgroundColor: Colors.transparent,
-                        hintText: '开始书写当前章节正文…',
-                      ),
+                      _buildEditor(),
                     ...widget.canvasOverlays,
                   ],
                 ),
@@ -166,6 +170,61 @@ class _WorkbenchEditorPaneState extends State<WorkbenchEditorPane> {
         ],
       ),
     );
+  }
+
+  Widget _buildEditor() {
+    final editor = WorkbenchEditor(
+      key: widget.editorKey,
+      textFieldKey: WorkbenchShellPage.editorTextFieldKey,
+      controller: widget.draftController,
+      focusNode: widget.focusNode,
+      scrollController: widget.scrollController,
+      undoController: widget.undoController,
+      typography: widget.typography,
+      readOnly: widget.readOnly,
+      backgroundColor: Colors.transparent,
+      hintText: '开始书写当前章节正文…',
+      onHoverChanged: widget.onHoverChanged,
+      onQuickMarkTrigger: widget.onQuickMarkTrigger,
+      contextMenuBuilder: widget.contextMenuBuilder == null
+          ? null
+          : (context, editable) => _macQuickMarkPending
+                ? const SizedBox.shrink()
+                : widget.contextMenuBuilder!(context, editable),
+    );
+    if (defaultTargetPlatform != TargetPlatform.macOS ||
+        widget.onQuickMarkTrigger == null ||
+        widget.contextMenuBuilder == null) {
+      return editor;
+    }
+    return Listener(onPointerDown: _handleMacQuickMark, child: editor);
+  }
+
+  void _handleMacQuickMark(PointerDownEvent event) {
+    if (event.kind != PointerDeviceKind.mouse ||
+        !HardwareKeyboard.instance.isControlPressed ||
+        (event.buttons != kPrimaryMouseButton &&
+            event.buttons != kSecondaryMouseButton) ||
+        _macQuickMarkPending) {
+      return;
+    }
+    final editor = widget.editorKey.currentState!;
+    final selection = editor.selection;
+    final trigger = QuickMarkPointerTrigger(
+      selection: selection,
+      globalPosition: event.position,
+      hitOffset: editor.offsetAtGlobalPosition(event.position),
+      viaSecondaryClick: event.buttons == kSecondaryMouseButton,
+    );
+    _macQuickMarkPending = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _macQuickMarkPending = false;
+      widget.focusNode.context
+          ?.findAncestorStateOfType<EditableTextState>()
+          ?.hideToolbar();
+      widget.onQuickMarkTrigger?.call(trigger);
+    });
   }
 
   Widget _withinMeasure(Widget child) => Center(
@@ -335,6 +394,13 @@ class _WorkbenchEditorPaneState extends State<WorkbenchEditorPane> {
                         value: widget.onToggleDeepFocus,
                         child: Text('进入极致专注 ($modifier${shift}F)'),
                       ),
+                      if (widget.moreActions.isNotEmpty)
+                        const PopupMenuDivider(),
+                      for (final entry in widget.moreActions.entries)
+                        PopupMenuItem(
+                          value: entry.value,
+                          child: Text(entry.key),
+                        ),
                     ];
                   },
                 ),

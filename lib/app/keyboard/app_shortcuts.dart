@@ -62,6 +62,34 @@ class SelectNextSceneIntent extends Intent {
   const SelectNextSceneIntent();
 }
 
+class ToggleDialogueModeIntent extends Intent {
+  const ToggleDialogueModeIntent();
+}
+
+class NextDialogueIntent extends Intent {
+  const NextDialogueIntent();
+}
+
+class PrevDialogueIntent extends Intent {
+  const PrevDialogueIntent();
+}
+
+class NextReviewIssueIntent extends Intent {
+  const NextReviewIssueIntent();
+}
+
+class PrevReviewIssueIntent extends Intent {
+  const PrevReviewIssueIntent();
+}
+
+class QuickMarkIntent extends Intent {
+  const QuickMarkIntent();
+}
+
+class ToggleRevisionStudioIntent extends Intent {
+  const ToggleRevisionStudioIntent();
+}
+
 final Map<SingleActivator, Intent> workbenchShortcutMap = {
   const SingleActivator(LogicalKeyboardKey.keyS, meta: true):
       const SaveVersionIntent(),
@@ -121,6 +149,43 @@ final Map<SingleActivator, Intent> workbenchShortcutMap = {
   const SingleActivator(LogicalKeyboardKey.keyN, control: true):
       const CreateSceneIntent(),
 
+  const SingleActivator(LogicalKeyboardKey.keyD, meta: true, shift: true):
+      const ToggleDialogueModeIntent(),
+  const SingleActivator(LogicalKeyboardKey.keyD, control: true, shift: true):
+      const ToggleDialogueModeIntent(),
+  const SingleActivator(LogicalKeyboardKey.f8): const NextDialogueIntent(),
+  const SingleActivator(LogicalKeyboardKey.bracketRight, alt: true):
+      const NextDialogueIntent(),
+  const SingleActivator(LogicalKeyboardKey.f8, shift: true):
+      const PrevDialogueIntent(),
+  const SingleActivator(LogicalKeyboardKey.bracketLeft, alt: true):
+      const PrevDialogueIntent(),
+  const SingleActivator(LogicalKeyboardKey.f6): const NextReviewIssueIntent(),
+  const SingleActivator(LogicalKeyboardKey.bracketRight, meta: true, alt: true):
+      const NextReviewIssueIntent(),
+  const SingleActivator(
+    LogicalKeyboardKey.bracketRight,
+    control: true,
+    alt: true,
+  ): const NextReviewIssueIntent(),
+  const SingleActivator(LogicalKeyboardKey.f6, shift: true):
+      const PrevReviewIssueIntent(),
+  const SingleActivator(LogicalKeyboardKey.bracketLeft, meta: true, alt: true):
+      const PrevReviewIssueIntent(),
+  const SingleActivator(
+    LogicalKeyboardKey.bracketLeft,
+    control: true,
+    alt: true,
+  ): const PrevReviewIssueIntent(),
+  const SingleActivator(LogicalKeyboardKey.keyM, meta: true, shift: true):
+      const QuickMarkIntent(),
+  const SingleActivator(LogicalKeyboardKey.keyM, control: true, shift: true):
+      const QuickMarkIntent(),
+  const SingleActivator(LogicalKeyboardKey.keyJ, meta: true, shift: true):
+      const ToggleRevisionStudioIntent(),
+  const SingleActivator(LogicalKeyboardKey.keyJ, control: true, shift: true):
+      const ToggleRevisionStudioIntent(),
+
   const SingleActivator(LogicalKeyboardKey.escape):
       const CloseActivePanelIntent(),
 
@@ -178,6 +243,13 @@ class WorkbenchShortcutActions extends StatelessWidget {
     required this.onFindInChapter,
     required this.onReplaceInChapter,
     required this.onOpenVersionHistory,
+    this.onToggleRevisionStudio,
+    this.onQuickMark,
+    this.onPrevReviewIssue,
+    this.onNextReviewIssue,
+    this.onPrevDialogue,
+    this.onNextDialogue,
+    this.onToggleDialogueMode,
   });
 
   final Widget child;
@@ -196,6 +268,13 @@ class WorkbenchShortcutActions extends StatelessWidget {
   final WorkbenchShortcutCallback onFindInChapter;
   final WorkbenchShortcutCallback onReplaceInChapter;
   final WorkbenchShortcutCallback onOpenVersionHistory;
+  final WorkbenchShortcutCallback? onToggleRevisionStudio;
+  final WorkbenchShortcutCallback? onQuickMark;
+  final WorkbenchShortcutCallback? onPrevReviewIssue;
+  final WorkbenchShortcutCallback? onNextReviewIssue;
+  final WorkbenchShortcutCallback? onPrevDialogue;
+  final WorkbenchShortcutCallback? onNextDialogue;
+  final WorkbenchShortcutCallback? onToggleDialogueMode;
 
   @override
   Widget build(BuildContext context) {
@@ -205,6 +284,27 @@ class WorkbenchShortcutActions extends StatelessWidget {
           : _controlWorkbenchShortcuts,
       child: Actions(
         actions: <Type, Action<Intent>>{
+          if (onToggleDialogueMode case final callback?)
+            ToggleDialogueModeIntent: _shortcutAction<ToggleDialogueModeIntent>(
+              callback,
+            ),
+          if (onNextDialogue case final callback?)
+            NextDialogueIntent: _shortcutAction<NextDialogueIntent>(callback),
+          if (onPrevDialogue case final callback?)
+            PrevDialogueIntent: _shortcutAction<PrevDialogueIntent>(callback),
+          if (onNextReviewIssue case final callback?)
+            NextReviewIssueIntent: _shortcutAction<NextReviewIssueIntent>(
+              callback,
+            ),
+          if (onPrevReviewIssue case final callback?)
+            PrevReviewIssueIntent: _shortcutAction<PrevReviewIssueIntent>(
+              callback,
+            ),
+          if (onQuickMark case final callback?)
+            QuickMarkIntent: _shortcutAction<QuickMarkIntent>(callback),
+          if (onToggleRevisionStudio case final callback?)
+            ToggleRevisionStudioIntent:
+                _shortcutAction<ToggleRevisionStudioIntent>(callback),
           SaveVersionIntent: _shortcutAction<SaveVersionIntent>(onSaveVersion),
           ToggleChapterDrawerIntent: _shortcutAction<ToggleChapterDrawerIntent>(
             onToggleChapterDrawer,

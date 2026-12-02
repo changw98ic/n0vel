@@ -9,6 +9,32 @@ Widget _buildShellBody(_WorkbenchShellPageState state, BuildContext context) {
   final pluginHost = ref.watch(workbenchPluginHostProvider);
   final orb = state._orb;
   final scene = workspace.currentSceneOrNull;
+  final reviewAvailable = state._revisionToolsAvailable;
+  final registry = ref.read(serviceRegistryProvider);
+  final hasAccount = registry.isRegistered<AccountSessionStore>();
+  if (reviewAvailable) {
+    ref.listen(quickMarkStoreProvider, (_, store) {
+      if (store.activeProjectId == draftStore.activeProjectId) {
+        state._scheduleReviewDecorations();
+      }
+    });
+    ref.listen(dialogueSpeakerStoreProvider, (_, _) {
+      state._scheduleReviewDecorations();
+    });
+    ref.listen(chapterQualityReportStoreProvider, (_, _) {
+      state._scheduleReviewDecorations();
+    });
+    ref.listen(appWorkspaceStoreProvider, (_, _) {
+      state._scheduleReviewDecorations();
+      unawaited(state._refreshStoryContext());
+    });
+    if (registry.isRegistered<StoryArcStore>()) {
+      ref.listen(storyArcStoreProvider, (_, _) {
+        unawaited(state._refreshStoryContext());
+      });
+    }
+  }
+  final hints = state._foreshadowingHints();
   final isDeep = orb.focusTier == FocusTier.deep;
   final settings = settingsStore.snapshot;
   final pluginPanel = pluginHost
@@ -107,20 +133,46 @@ Widget _buildShellBody(_WorkbenchShellPageState state, BuildContext context) {
             onCreateFirstChapter: state._createScene,
             onChangeWritingStatus: scene == null
                 ? null
-                : (status) {
-                    workspace.updateSceneWritingStatus(
-                      sceneId: scene.id,
-                      status: status,
-                    );
-                    state._draftFocusNode.requestFocus();
-                  },
+                : (status) => state._changeWritingStatus(scene, status),
             onFind: state._openFindBar,
             onReplace: () => state._openFindBar(replace: true),
             onOpenSnapshots: state._toggleSnapshotDrawer,
             onOpenCommandPalette: state._openCommandPalette,
             onToggleDeepFocus: state._toggleDeepFocus,
             onToggleAi: () => state._toggleToolPanel(WorkbenchToolPanel.ai),
+            moreActions: {
+              if (reviewAvailable && scene != null) ...{
+                '对白模式': state._toggleDialogueMode,
+                '审校与评分': () =>
+                    state._openWorkbenchPanel(WorkbenchToolPanel.revision),
+                '本地快检（0 Token）': state._runLocalCheck,
+              },
+              '故事上下文': state._openStoryContext,
+              if (hasAccount) '账号与 AI 连接': state._openFreeAiAccount,
+            },
+            onQuickMarkTrigger:
+                reviewAvailable && !state._draftOperationInProgress
+                ? state._handleQuickMarkPointer
+                : null,
+            contextMenuBuilder:
+                reviewAvailable && !state._draftOperationInProgress
+                ? state._buildSelectionMenu
+                : null,
+            onHoverChanged: reviewAvailable ? state._handleEntityHover : null,
+            topEdgeBanner: hints.isEmpty
+                ? null
+                : WorkbenchForeshadowingHintBanner(
+                    hints: hints,
+                    onInspect: () =>
+                        state._openStoryContext(hints.first.foreshadowingId),
+                    onDismiss: () => state._updateView(
+                      () =>
+                          state._dismissedForeshadowingScopes.add(sceneScopeId),
+                    ),
+                  ),
             canvasOverlays: [
+              if (state._hoverMatch case final match?)
+                Positioned.fill(child: _buildEntityHoverOverlay(state, match)),
               if (orb.isChapterDrawerOpen)
                 Positioned.fill(
                   child: GestureDetector(
@@ -302,13 +354,32 @@ Widget _buildRightDrawer(
   final ref = state.ref;
   final orb = state._orb;
   final activePanel = orb.activeToolPanel;
+  final draftScope = state._draftStore.activeProjectId;
+  final Widget? drawer = switch (activePanel) {
+    WorkbenchToolPanel.revision => _buildRevisionStudio(state),
+    WorkbenchToolPanel.dialogue => _buildDialogueDrawer(state),
+    WorkbenchToolPanel.resources => WorkbenchStoryContextDrawer(
+      contextData: state._storyContext,
+      initialFocusedEntityId: state._focusedStoryEntityId,
+      onOpenCharacters: () => state._openRoute(AppRoutes.characters),
+      onClose: state._closeRightDrawer,
+    ),
+    _ => null,
+  };
+  if (drawer != null) {
+    return KeyedSubtree(
+      key: ValueKey((activePanel, draftScope)),
+      child: KeyedSubtree(key: WorkbenchShellPage.toolWindowKey, child: drawer),
+    );
+  }
+
   final isAi = activePanel == WorkbenchToolPanel.ai;
   final title =
       pluginPanel?.label ??
       switch (activePanel!) {
         WorkbenchToolPanel.ai => 'AI 写作助手',
-        WorkbenchToolPanel.resources => '章节资料',
         WorkbenchToolPanel.settings => '设置快捷面板',
+        _ => throw StateError('Unexpected workbench panel: $activePanel'),
       };
   final palette = desktopPalette(context);
   return KeyedSubtree(
@@ -354,16 +425,13 @@ Widget _buildRightDrawer(
                   ? pluginPanel.builder(context, ref)
                   : ToolWindowPanel(
                       activePanel: activePanel!,
-                      sceneContext: ref
-                          .watch(appSceneContextStoreProvider)
-                          .snapshot,
-                      uiState: state.widget.uiState,
                       settings: settingsStore.snapshot,
                       settingsFeedback: settingsStore.feedback,
                       settingsHasPersistenceIssue:
                           settingsStore.hasPersistenceIssue,
                       canGenerateAi: orb.canGenerateAi,
-                      isGeneratingAi: orb.isGeneratingAi,
+                      isGeneratingAi:
+                          orb.isGeneratingAi || state._revisionAiBusy,
                       diagnosticReport: settingsStore.diagnosticReport,
                       aiToolMode: orb.aiToolMode,
                       historyEntries: ref
@@ -378,7 +446,6 @@ Widget _buildRightDrawer(
                       onReplayAiHistory: state._replayAiHistory,
                       onDeleteAiHistoryEntry: (entry) =>
                           orb.removeHistoryEntry(entry.sequence),
-                      onSyncContext: orb.syncContext,
                       onOpenSettings: () => state._openSettingsAndRestoreAnchor(
                         closeToolPanel: true,
                       ),
@@ -404,4 +471,90 @@ Widget _drawerTransition(
     position: Tween(begin: from, end: Offset.zero).animate(animation),
     child: child,
   ),
+);
+
+Widget _buildDialogueDrawer(_WorkbenchShellPageState state) {
+  state.ref.watch(dialogueSpeakerStoreProvider);
+  final segments = state._dialogueSegments;
+  return WorkbenchDialoguePanel(
+    segments: segments,
+    diagnostics: const DialogueParser().detectIssues(segments),
+    knownCharacterNames: state._knownCharacterNames,
+    activeSegmentIndex: state._activeDialogueIndex,
+    onSelectSegment: state._selectDialogue,
+    onAssignSpeaker: state._assignSpeaker,
+    onClearManualSpeaker: state._clearManualSpeaker,
+    onSelectDiagnostic: (diagnostic) =>
+        state._selectDialogue(segments[diagnostic.segmentIndex - 1]),
+    onClose: state._closeRightDrawer,
+  );
+}
+
+Widget _buildRevisionStudio(_WorkbenchShellPageState state) {
+  final marks = state.ref.watch(quickMarkStoreProvider);
+  final rating = state.ref.watch(chapterQualityReportStoreProvider);
+  return WorkbenchRevisionStudioDrawer(
+    annotations: marks.annotations,
+    selectedAnnotationIds: state._selectedAnnotationIds,
+    localReport: state._localProofreadReport,
+    qualityReport: rating.latestReport,
+    comparison: rating.comparison,
+    canGenerateAi: state._orb.canGenerateAi,
+    isGeneratingAi: state._orb.isGeneratingAi || state._revisionAiBusy,
+    onSelectionChanged: (selection) =>
+        state._updateView(() => state._selectedAnnotationIds = selection),
+    onBatchRevise: state._batchReviseQuickMarks,
+    onJumpToAnchor: state._jumpToAnchor,
+    onRepairAnchor: state._repairQuickMark,
+    onEditNote: state._editQuickMarkNote,
+    onToggleResolved: state._toggleQuickMarkResolved,
+    onDelete: state._deleteQuickMark,
+    onRunLocalCheck: state._runLocalCheck,
+    onTriggerQualityRating: state._triggerChapterRating,
+    onJumpToEvidence: state._jumpToQualityEvidence,
+    onClose: state._closeRightDrawer,
+    showReviewRequest: state._showReviewRequest,
+  );
+}
+
+Widget _buildEntityHoverOverlay(
+  _WorkbenchShellPageState state,
+  ContextEntityHoverMatch match,
+) => Builder(
+  builder: (context) {
+    final range = TextRange(start: match.startOffset, end: match.endOffset);
+    final bounds = state._editorKey.currentState?.boundingBoxForRange(range);
+    final viewport =
+        state._editorKey.currentContext?.findRenderObject() as RenderBox?;
+    if (bounds == null || viewport == null || !viewport.hasSize) {
+      return const SizedBox.shrink();
+    }
+    return CustomSingleChildLayout(
+      delegate: _EntityHoverLayout(
+        Rect.fromPoints(
+          viewport.globalToLocal(bounds.topLeft),
+          viewport.globalToLocal(bounds.bottomRight),
+        ),
+      ),
+      child: MouseRegion(
+        onEnter: (_) {
+          state._pointerInHoverCard = true;
+          state._hoverExitTimer?.cancel();
+        },
+        onExit: (_) {
+          state._pointerInHoverCard = false;
+          state._hoverExitTimer?.cancel();
+          state._hoverExitTimer = Timer(
+            AppDesignTokens.durationNormal,
+            state._dismissEntityHover,
+          );
+        },
+        child: WorkbenchEntityHoverCard(
+          card: match.card,
+          onOpenDrawer: () => state._openStoryContext(match.card.id),
+          onDismiss: state._dismissEntityHover,
+        ),
+      ),
+    );
+  },
 );
