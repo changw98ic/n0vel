@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
+import '../../domain/workspace_models.dart';
 import '../../features/story_generation/data/generation_material_manifest_repository.dart';
 
 import 'app_authoring_storage_io_support.dart';
@@ -95,7 +96,8 @@ class SqliteAppWorkspaceStorage implements AppWorkspaceStorage {
       );
       final scenes = database.select(
         '''
-        SELECT project_id, position_no, id, chapter_label, title, summary
+        SELECT project_id, position_no, id, chapter_label, title, summary,
+          writing_status
         FROM workspace_scenes
         WHERE scope_key = ?
         ORDER BY project_id ASC, position_no ASC
@@ -185,6 +187,7 @@ class SqliteAppWorkspaceStorage implements AppWorkspaceStorage {
             'chapterLabel': row['chapter_label'] as String,
             'title': row['title'] as String,
             'summary': row['summary'] as String,
+            'writingStatus': row['writing_status'] as String,
           },
         ),
         'worldNodesByProject': WorkspaceStorageHelpers.groupRowsByProject(
@@ -348,12 +351,19 @@ class SqliteAppWorkspaceStorage implements AppWorkspaceStorage {
           scopeKey: _scopeKey,
           tableName: 'workspace_scenes',
           rowsByProject: scenesByProject,
-          columnNames: const ['id', 'chapter_label', 'title', 'summary'],
+          columnNames: const [
+            'id',
+            'chapter_label',
+            'title',
+            'summary',
+            'writing_status',
+          ],
           valuesBuilder: (row) => [
             row['id']?.toString() ?? '',
             row['chapterLabel']?.toString() ?? '',
             row['title']?.toString() ?? '',
             row['summary']?.toString() ?? '',
+            SceneWritingStatus.fromWireValue(row['writingStatus']).wireValue,
           ],
         );
         WorkspaceStorageHelpers.insertProjectScopedRows(

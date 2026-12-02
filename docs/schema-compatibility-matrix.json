@@ -1,6 +1,6 @@
 {
   "schema": "authoring-schema-compatibility-matrix-v1",
-  "currentVersion": 27,
+  "currentVersion": 30,
   "releases": [
     {"version": 16, "minReaderVersion": 15, "minWriterVersion": 16},
     {"version": 17, "minReaderVersion": 16, "minWriterVersion": 17},
@@ -66,6 +66,30 @@
       "inPlaceDowngrade": false,
       "storyMemoryOwner": "agent-private-owner-column-v1",
       "drillCommand": "dart run tool/agent_evaluation_recovery_drill.dart"
+    },
+    {
+      "version": 28,
+      "minReaderVersion": 28,
+      "minWriterVersion": 28,
+      "upgrade": "forward-only-v28",
+      "rollback": "restore-v27-backup",
+      "inPlaceDowngrade": false
+    },
+    {
+      "version": 29,
+      "minReaderVersion": 29,
+      "minWriterVersion": 29,
+      "upgrade": "forward-only-v29",
+      "rollback": "restore-v28-backup",
+      "inPlaceDowngrade": false
+    },
+    {
+      "version": 30,
+      "minReaderVersion": 30,
+      "minWriterVersion": 30,
+      "upgrade": "forward-only-v30",
+      "rollback": "restore-v29-backup",
+      "inPlaceDowngrade": false
     }
   ]
 }

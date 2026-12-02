@@ -6,6 +6,8 @@ import 'authoring_legacy_migrations.dart';
 import 'authoring_table_definitions.dart';
 import 'fulltext_search_storage.dart';
 
+const authoringDatabaseVersion = 30;
+
 const List<SchemaMigration> authoringSchemaMigrations = [
   SchemaMigration(
     version: 1,
@@ -205,6 +207,11 @@ const List<SchemaMigration> authoringSchemaMigrations = [
         'V28 builds and reject ambiguous generation-run scene addresses; '
         'retain V28 receipt storage unchanged.',
     migrate: _migrateAuthoringV29,
+  ),
+  SchemaMigration(
+    version: authoringDatabaseVersion,
+    description: 'Add scene writing status and version snapshot metadata.',
+    migrate: _migrateAuthoringV30,
   ),
 ];
 
@@ -467,6 +474,38 @@ void _migrateAuthoringV29(Database db) {
       29, 29, 29,
       '{"policy":"forward-only-v29","requiresBackup":true}',
       '{"policy":"restore-v28-backup","inPlaceDowngrade":false}',
+      0
+    )
+  ''');
+}
+
+void _migrateAuthoringV30(Database db) {
+  _addColumnIfMissing(
+    db,
+    table: 'workspace_scenes',
+    column: 'writing_status',
+    definition: "TEXT NOT NULL DEFAULT 'drafting'",
+  );
+  _addColumnIfMissing(
+    db,
+    table: 'version_entries',
+    column: 'kind',
+    definition: "TEXT NOT NULL DEFAULT 'auto'",
+  );
+  _addColumnIfMissing(
+    db,
+    table: 'version_entries',
+    column: 'content_hash',
+    definition: "TEXT NOT NULL DEFAULT ''",
+  );
+  db.execute('''
+    INSERT OR IGNORE INTO schema_compatibility_contracts (
+      schema_version, min_reader_version, min_writer_version,
+      upgrade_policy_json, rollback_policy_json, created_at_ms
+    ) VALUES (
+      30, 30, 30,
+      '{"policy":"forward-only-v30","requiresBackup":true}',
+      '{"policy":"restore-v29-backup","inPlaceDowngrade":false}',
       0
     )
   ''');

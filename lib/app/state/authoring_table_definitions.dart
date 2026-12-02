@@ -39,6 +39,7 @@ void createWorkspaceTables(Database db) {
       chapter_label TEXT NOT NULL,
       title TEXT NOT NULL,
       summary TEXT NOT NULL,
+      writing_status TEXT NOT NULL DEFAULT 'drafting',
       PRIMARY KEY (scope_key, project_id, position_no)
     )
   ''');
@@ -93,6 +94,8 @@ void createVersionTables(Database db) {
       label TEXT NOT NULL,
       content TEXT NOT NULL,
       updated_at_ms INTEGER NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'auto',
+      content_hash TEXT NOT NULL DEFAULT '',
       PRIMARY KEY (project_id, sequence_no)
     )
   ''');

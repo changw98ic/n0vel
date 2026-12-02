@@ -2,6 +2,7 @@ import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
 import 'app_authoring_storage_io_support.dart';
 import 'app_version_storage.dart';
+import 'app_version_store.dart';
 
 class SqliteAppVersionStorage implements AppVersionStorage {
   SqliteAppVersionStorage({String? dbPath})
@@ -15,7 +16,7 @@ class SqliteAppVersionStorage implements AppVersionStorage {
     try {
       final rows = database.select(
         '''
-        SELECT label, content
+        SELECT label, content, updated_at_ms, kind, content_hash
         FROM version_entries
         WHERE project_id = ?
         ORDER BY sequence_no ASC
@@ -31,6 +32,9 @@ class SqliteAppVersionStorage implements AppVersionStorage {
             {
               'label': row['label'] as String,
               'content': row['content'] as String,
+              'createdAtMs': row['updated_at_ms'] as int,
+              'kind': row['kind'] as String,
+              'contentHash': row['content_hash'] as String,
             },
         ],
       };
@@ -53,8 +57,9 @@ class SqliteAppVersionStorage implements AppVersionStorage {
         ]);
         final stmt = database.prepare('''
           INSERT INTO version_entries (
-            project_id, sequence_no, label, content, updated_at_ms
-          ) VALUES (?, ?, ?, ?, ?)
+            project_id, sequence_no, label, content, updated_at_ms, kind,
+            content_hash
+          ) VALUES (?, ?, ?, ?, ?, ?, ?)
           ''');
         try {
           final now = DateTime.now().millisecondsSinceEpoch;
@@ -63,12 +68,19 @@ class SqliteAppVersionStorage implements AppVersionStorage {
             if (entry is! Map) {
               continue;
             }
+            final content = entry['content']?.toString() ?? '';
+            final createdAtMs = entry['createdAtMs'] as int? ?? 0;
+            final hash = entry['contentHash'];
             stmt.execute([
               projectId,
               index,
               entry['label']?.toString() ?? '',
-              entry['content']?.toString() ?? '',
-              now,
+              content,
+              createdAtMs > 0 ? createdAtMs : now,
+              VersionSnapshotKind.fromWireValue(entry['kind']).wireValue,
+              hash is String && hash.isNotEmpty
+                  ? hash
+                  : VersionEntry.hashContent(content),
             ]);
           }
         } finally {
@@ -109,66 +121,8 @@ class SqliteAppVersionStorage implements AppVersionStorage {
     }
   }
 
-  sqlite3.Database _openDatabase() {
-    final database = openAuthoringDatabase(_dbPath, verifyIntegrity: false);
-    _migrateLegacySchema(database);
-    database.execute('''
-      CREATE TABLE IF NOT EXISTS version_entries (
-        project_id TEXT NOT NULL,
-        sequence_no INTEGER NOT NULL,
-        label TEXT NOT NULL,
-        content TEXT NOT NULL,
-        updated_at_ms INTEGER NOT NULL,
-        PRIMARY KEY (project_id, sequence_no)
-      )
-      ''');
-    return database;
-  }
-
-  void _migrateLegacySchema(sqlite3.Database database) {
-    final rows = database.select(
-      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'version_entries'",
-    );
-    if (rows.isEmpty) {
-      return;
-    }
-    final columns = database.select('PRAGMA table_info(version_entries)');
-    final columnNames = columns.map((row) => row['name'] as String).toSet();
-    if (columnNames.contains('project_id')) {
-      return;
-    }
-
-    final legacyRows = database.select(
-      'SELECT sequence_no, label, content, updated_at_ms FROM version_entries ORDER BY sequence_no ASC',
-    );
-    database.execute('DROP TABLE version_entries');
-    database.execute('''
-      CREATE TABLE version_entries (
-        project_id TEXT NOT NULL,
-        sequence_no INTEGER NOT NULL,
-        label TEXT NOT NULL,
-        content TEXT NOT NULL,
-        updated_at_ms INTEGER NOT NULL,
-        PRIMARY KEY (project_id, sequence_no)
-      )
-      ''');
-    for (final row in legacyRows) {
-      database.execute(
-        '''
-        INSERT INTO version_entries (
-          project_id, sequence_no, label, content, updated_at_ms
-        ) VALUES (?, ?, ?, ?, ?)
-        ''',
-        [
-          'project-yuechao',
-          row['sequence_no'] as int,
-          row['label'] as String,
-          row['content'] as String,
-          row['updated_at_ms'] as int,
-        ],
-      );
-    }
-  }
+  sqlite3.Database _openDatabase() =>
+      openAuthoringDatabase(_dbPath, verifyIntegrity: false);
 }
 
 AppVersionStorage createAppVersionStorage() => SqliteAppVersionStorage();
