@@ -1,8 +1,14 @@
 import 'dart:async';
 
+import '../../features/account/data/account_auth_service.dart';
+import '../../features/account/data/account_session_store.dart';
+import '../../features/account/data/account_token_storage.dart';
+import '../../features/account/data/n0vel_managed_llm_client.dart';
+import '../../features/account/domain/account_models.dart';
 import '../events/app_event_bus.dart';
 import '../logging/app_event_log.dart';
 import '../llm/app_llm_client.dart';
+import '../llm/app_llm_connection_router.dart';
 import '../llm/app_llm_request_pool.dart';
 import 'ai_request_service.dart';
 import 'app_settings_provider_management.dart';
@@ -12,6 +18,7 @@ import 'app_settings_store_logging.dart';
 import 'app_settings_store_retry.dart';
 import 'app_settings_store_save.dart';
 import 'app_settings_store_utils.dart';
+import 'app_settings_store_validation.dart';
 import 'app_store_listenable.dart';
 import 'app_settings_storage.dart';
 import 'llm_provider_service.dart';
@@ -41,8 +48,18 @@ class AppSettingsStore extends AppStoreListenable
     AppEventBus? eventBus,
     AppLlmCallTraceSink? llmTraceSink,
     FailoverEndpointGatewayProvider? failoverGatewayProvider,
+    AccountSessionStore? accountSessionStore,
   }) : _storage = storage ?? createDefaultAppSettingsStorage(),
        _llmClient = llmClient ?? createDefaultAppLlmClient(),
+       _accountSessionStore =
+           accountSessionStore ??
+           switch (llmClient) {
+             AppLlmConnectionRouter(
+               managedAccountClient: N0velManagedLlmClient(:final sessionStore),
+             ) =>
+               sessionStore,
+             _ => null,
+           },
        _requestPool = requestPool ?? AppLlmRequestPool(maxConcurrent: 3),
        _eventLog = eventLog ?? AppEventLog(),
        _eventBus = eventBus,
@@ -65,6 +82,7 @@ class AppSettingsStore extends AppStoreListenable
       eventLog: _eventLog,
       failoverGatewayProvider: failoverGatewayProvider,
     );
+    _accountSessionStore?.addListener(_notifyAccountSessionChanged);
     _restoreFuture = _restore().then((_) {
       _restoreFinished = true;
       notifyListeners();
@@ -73,6 +91,7 @@ class AppSettingsStore extends AppStoreListenable
 
   final AppSettingsStorage _storage;
   final AppLlmClient _llmClient;
+  final AccountSessionStore? _accountSessionStore;
   final AppLlmRequestPool _requestPool;
   final AppEventLog _eventLog;
   final AppEventBus? _eventBus;
@@ -117,6 +136,13 @@ class AppSettingsStore extends AppStoreListenable
   set storeFeedback(AppSettingsFeedback value) => _feedback = value;
   @override
   LlmProviderService get storeProviderService => _providerService;
+  @override
+  String get storeManagedAccountModel =>
+      _accountSessionStore?.snapshot.quota?.allowedModels.firstOrNull ?? '';
+  @override
+  String get storeManagedAccountGatewayUrl =>
+      _accountSessionStore?.snapshot.gatewayBaseUrl ??
+      _snapshot.accountGatewayUrl;
   @override
   AiRequestService get storeAiRequestService => _aiRequestService;
   @override
@@ -217,20 +243,30 @@ class AppSettingsStore extends AppStoreListenable
 
   bool get hasSupportedModel =>
       isSupportedModel(_snapshot.model) || _allowsEmptyApiKey;
-  bool get hasReadyConfiguration =>
+  bool get _hasReadyByokConfiguration =>
       _hasRequiredApiKey && hasValidBaseUrl && hasModel && hasSupportedModel;
 
-  bool get hasAnyReadyConfiguration =>
-      hasReadyConfiguration ||
-      _snapshot.providerProfiles.any(
-        (p) => _providerService.isUsableProfile(
-          p,
-          isLocalCompatibleEndpoint:
-              _aiRequestService.isLocalCompatibleEndpoint,
-        ),
-      );
-  bool get canRunConnectionTest => hasReadyConfiguration;
-  bool get canSaveConfiguration => hasReadyConfiguration;
+  bool get hasReadyConfiguration => switch (_snapshot.aiConnectionMode) {
+    AiConnectionMode.byok => _hasReadyByokConfiguration,
+    AiConnectionMode.agyAcp => supportsAgyAcpConnection,
+    AiConnectionMode.n0velAccountFree =>
+      _accountSessionStore?.snapshot.status == AccountAuthStatus.signedIn,
+  };
+
+  bool get hasAnyReadyConfiguration => switch (_snapshot.aiConnectionMode) {
+    AiConnectionMode.byok =>
+      _hasReadyByokConfiguration ||
+          _snapshot.providerProfiles.any(
+            (p) => _providerService.isUsableProfile(
+              p,
+              isLocalCompatibleEndpoint:
+                  _aiRequestService.isLocalCompatibleEndpoint,
+            ),
+          ),
+    _ => hasReadyConfiguration,
+  };
+  bool get canRunConnectionTest => _hasReadyByokConfiguration;
+  bool get canSaveConfiguration => _hasReadyByokConfiguration;
   bool get canRetrySecureStoreAccess =>
       _activePersistenceIssue == AppSettingsPersistenceIssue.fileReadFailed ||
       _activePersistenceIssue == AppSettingsPersistenceIssue.fileWriteFailed;
@@ -289,21 +325,65 @@ class AppSettingsStore extends AppStoreListenable
         (snapshot) => snapshot.copyWith(defaultFocusTier: tier),
       );
 
+  Future<AppSettingsSaveResult> setAiConnectionMode(AiConnectionMode mode) =>
+      _updateWorkspacePreferences(
+        (snapshot) => snapshot.copyWith(aiConnectionMode: mode),
+        publishBeforeSave: false,
+      );
+
+  Future<AppSettingsSaveResult> updateAgyAcpSettings({
+    String? executablePath,
+    String? model,
+  }) => _updateWorkspacePreferences(
+    (snapshot) => snapshot.copyWith(
+      agyAcpExecutablePath: executablePath,
+      agyAcpModel: model,
+    ),
+    publishBeforeSave: false,
+  );
+
+  Future<AppSettingsSaveResult> setAccountGatewayUrl(String url) async {
+    final gateway = normalizeAccountGatewayBaseUrl(url);
+    return _updateWorkspacePreferences(
+      (snapshot) => snapshot.copyWith(accountGatewayUrl: gateway),
+      publishBeforeSave: false,
+    );
+  }
+
+  Future<AppSettingsSaveResult> setAutoChapterRatingEnabled(bool enabled) =>
+      _updateWorkspacePreferences(
+        (snapshot) => snapshot.copyWith(autoChapterRatingEnabled: enabled),
+      );
+
+  Future<AppSettingsSaveResult> setHoverCardRequiresAlt(bool value) =>
+      _updateWorkspacePreferences(
+        (snapshot) => snapshot.copyWith(hoverCardRequiresAlt: value),
+      );
+
+  void _notifyAccountSessionChanged() {
+    if (_snapshot.aiConnectionMode == AiConnectionMode.n0velAccountFree) {
+      notifyListeners();
+    }
+  }
+
+  @override
+  void dispose() {
+    _accountSessionStore?.removeListener(_notifyAccountSessionChanged);
+    super.dispose();
+  }
+
   Future<AppSettingsSaveResult> setPluginEnabled(
     String pluginId,
     bool enabled,
-  ) => _updateWorkspacePreferences(
-    (snapshot) {
-      final enabledIds = {...snapshot.enabledPluginIds}..remove(pluginId);
-      final disabledIds = {...snapshot.disabledPluginIds}..remove(pluginId);
-      (enabled ? enabledIds : disabledIds).add(pluginId);
-      return snapshot.copyWith(
-        enabledPluginIds: enabledIds,
-        disabledPluginIds: disabledIds,
-      );
-    },
-    publishBeforeSave: !enabled,
-  );
+  ) => _updateWorkspacePreferences((snapshot) {
+    final enabledIds = {...snapshot.enabledPluginIds}..remove(pluginId);
+    final disabledIds = {...snapshot.disabledPluginIds}..remove(pluginId);
+    (enabled ? enabledIds : disabledIds).add(pluginId);
+    return snapshot.copyWith(
+      enabledPluginIds: enabledIds,
+      disabledPluginIds: disabledIds,
+    );
+  }, publishBeforeSave: !enabled);
 
   Future<AppSettingsSaveResult> _updateWorkspacePreferences(
     AppSettingsSnapshot Function(AppSettingsSnapshot) update, {
@@ -329,7 +409,21 @@ class AppSettingsStore extends AppStoreListenable
         if (publishBeforeSave) notifyListeners();
         final result = await _persist(next);
         saved = result.succeededWithoutWarnings;
-        if (saved && !publishBeforeSave) _snapshot = next;
+        if (saved) {
+          if (previous.accountGatewayUrl != next.accountGatewayUrl) {
+            await _accountSessionStore?.setGatewayBaseUrl(
+              next.accountGatewayUrl,
+            );
+          }
+          if (!publishBeforeSave) _snapshot = next;
+          if (_llmClient case final AppLlmConnectionRouter router
+              when previous.aiConnectionMode == AiConnectionMode.agyAcp &&
+                  (next.aiConnectionMode != AiConnectionMode.agyAcp ||
+                      previous.agyAcpExecutablePath !=
+                          next.agyAcpExecutablePath)) {
+            await router.shutdownAgyAcpPath(previous.agyAcpExecutablePath);
+          }
+        }
         return result;
       } finally {
         if (!saved && publishBeforeSave) {
@@ -357,6 +451,12 @@ class AppSettingsStore extends AppStoreListenable
     if (!_hasLocalMutations) {
       _snapshot = AppSettingsSnapshot.fromJson(restored);
       _syncRequestPoolLimits();
+      if (restored['accountGatewayUrl'] != null &&
+          runtimeAccountGatewayBaseUrl == null) {
+        await _accountSessionStore?.setGatewayBaseUrl(
+          _snapshot.accountGatewayUrl,
+        );
+      }
     }
 
     if (hasLoadIssue) {

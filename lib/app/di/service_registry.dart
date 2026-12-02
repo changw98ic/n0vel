@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
 import '../events/app_event_bus.dart';
+import '../llm/app_llm_client_contract.dart';
 import '../logging/app_event_log.dart';
 import '../state/app_store_listenable.dart';
 
@@ -186,7 +187,15 @@ class ServiceRegistry {
       await flushAll();
       await quiesceAll();
     } finally {
-      disposeAll();
+      try {
+        final client = _instances[AppLlmClient];
+        if (client is AppLlmClient &&
+            !_borrowedInstances.contains(AppLlmClient)) {
+          await shutdownAppLlmClientPhysicalDispatches(client);
+        }
+      } finally {
+        disposeAll();
+      }
     }
   }
 }

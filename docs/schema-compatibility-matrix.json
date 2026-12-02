@@ -1,6 +1,6 @@
 {
   "schema": "authoring-schema-compatibility-matrix-v1",
-  "currentVersion": 30,
+  "currentVersion": 31,
   "releases": [
     {"version": 16, "minReaderVersion": 15, "minWriterVersion": 16},
     {"version": 17, "minReaderVersion": 16, "minWriterVersion": 17},
@@ -89,6 +89,14 @@
       "minWriterVersion": 30,
       "upgrade": "forward-only-v30",
       "rollback": "restore-v29-backup",
+      "inPlaceDowngrade": false
+    },
+    {
+      "version": 31,
+      "minReaderVersion": 31,
+      "minWriterVersion": 31,
+      "upgrade": "forward-only-v31",
+      "rollback": "restore-v30-backup",
       "inPlaceDowngrade": false
     }
   ]

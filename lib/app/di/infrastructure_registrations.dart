@@ -1,11 +1,17 @@
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
+import '../../features/account/data/account_session_store.dart';
+import '../../features/account/data/n0vel_managed_llm_client.dart';
 import '../events/app_event_bus.dart';
 import '../logging/app_event_log.dart';
+import '../llm/acp/agy_acp_llm_client.dart';
+import '../llm/acp/agy_acp_process_manager.dart';
 import '../llm/app_llm_client.dart';
+import '../llm/app_llm_connection_router.dart';
 import '../llm/app_llm_request_pool.dart';
 import '../state/app_authoring_storage_io_support.dart';
 import '../state/app_draft_store.dart';
+import '../state/app_settings_store.dart';
 import '../state/app_version_store.dart';
 import '../state/fulltext_search_service.dart';
 import '../state/sqlite_write_coordinator.dart';
@@ -25,7 +31,27 @@ import 'service_registry.dart';
 void registerInfrastructureServices(ServiceRegistry registry) {
   registry.registerFactory<AppEventBus>((_) => AppEventBus());
   registry.registerFactory<AppEventLog>((_) => AppEventLog());
-  registry.registerFactory<AppLlmClient>((_) => createCachedAppLlmClient());
+  registry.registerFactory<AccountSessionStore>((_) => AccountSessionStore());
+  const createAgyAcpClient = AgyAcpLlmClient.new;
+  registry.registerFactory<AgyAcpLlmClient>((_) => createAgyAcpClient());
+  registry.registerFactory<AgyAcpProcessManager>((_) => AgyAcpProcessManager());
+  registry.registerFactory<N0velManagedLlmClient>(
+    (r) =>
+        N0velManagedLlmClient(sessionStore: r.resolve<AccountSessionStore>()),
+  );
+  registry.registerFactory<AppLlmClient>(
+    (r) => AppLlmConnectionRouter(
+      byokClient: createCachedAppLlmClient(),
+      agyAcpClient: r.resolve<AgyAcpLlmClient>(),
+      agyAcpProbeManager: r.resolve<AgyAcpProcessManager>(),
+      managedAccountClient: r.resolve<N0velManagedLlmClient>(),
+      connectionMode: () =>
+          r.resolve<AppSettingsStore>().snapshot.aiConnectionMode,
+      agyAcpModel: () => r.resolve<AppSettingsStore>().snapshot.agyAcpModel,
+      agyAcpExecutablePath: () =>
+          r.resolve<AppSettingsStore>().snapshot.agyAcpExecutablePath,
+    ),
+  );
   registry.registerFactory<AppLlmRequestPool>(
     (_) => AppLlmRequestPool(maxConcurrent: 3),
   );

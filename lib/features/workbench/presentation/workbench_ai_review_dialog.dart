@@ -227,6 +227,7 @@ Future<void> showAiReviewDialog({
   required AppAiHistoryStore historyStore,
   required WorkbenchAiController aiController,
   required VoidCallback onAccepted,
+  Future<String?> Function()? onBeforeAccept,
   VoidCallback? onRejected,
   String? correlationId,
 }) async {
@@ -236,6 +237,10 @@ Future<void> showAiReviewDialog({
   );
   final original = draftStore.snapshot.text;
   final scopeId = draftStore.activeProjectId;
+  bool hasOriginalDraft() =>
+      draftStore.activeProjectId == scopeId &&
+      draftStore.snapshot.text == original;
+  const staleDraft = '正文内容已变更，请重新打开 AI 审阅并重新生成后再接受。';
   await aiController.logEvent(
     category: AppEventLogCategory.ui,
     action: 'ui.ai.review_opened.succeeded',
@@ -268,9 +273,11 @@ Future<void> showAiReviewDialog({
         if (dialogContext.mounted) Navigator.of(dialogContext).pop();
       },
       onAccept: (acceptedText) async {
-        if (draftStore.activeProjectId != scopeId ||
-            draftStore.snapshot.text != original) {
-          return '正文内容已变更，请重新打开 AI 审阅并重新生成后再接受。';
+        if (!hasOriginalDraft()) return staleDraft;
+        if (onBeforeAccept != null) {
+          final error = await onBeforeAccept();
+          if (error != null) return error;
+          if (!hasOriginalDraft()) return staleDraft;
         }
         try {
           await draftStore.updateTextAndPersist(acceptedText);

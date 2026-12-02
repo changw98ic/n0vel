@@ -43,7 +43,7 @@ void main() {
         );
         expect(
           db.select('PRAGMA user_version').single['user_version'],
-          authoringSchemaMigrations.length,
+          authoringDatabaseVersion,
         );
 
         final pendingPrimaryKey =

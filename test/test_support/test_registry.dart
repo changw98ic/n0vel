@@ -1,5 +1,6 @@
 import 'package:novel_writer/app/di/service_registry.dart';
 import 'package:novel_writer/app/events/app_event_bus.dart';
+import 'package:novel_writer/app/llm/acp/agy_acp_process_manager.dart';
 import 'package:novel_writer/app/llm/app_llm_client.dart';
 import 'package:novel_writer/app/llm/app_llm_request_pool.dart';
 import 'package:novel_writer/app/logging/app_event_log.dart';
@@ -24,6 +25,8 @@ import 'package:novel_writer/app/state/story_generation_storage.dart';
 import 'package:novel_writer/app/state/story_generation_store.dart';
 import 'package:novel_writer/app/state/story_outline_storage.dart';
 import 'package:novel_writer/app/state/story_outline_store.dart';
+import 'package:novel_writer/features/account/data/account_session_store.dart';
+import 'package:novel_writer/features/account/data/account_token_storage.dart';
 import 'package:novel_writer/features/author_feedback/data/author_feedback_storage.dart';
 import 'package:novel_writer/features/author_feedback/data/author_feedback_store.dart';
 import 'package:novel_writer/features/review_tasks/data/review_task_storage.dart';
@@ -49,6 +52,10 @@ ServiceRegistry createTestRegistry({AppLlmClient? llmClient}) {
   // Infrastructure
   registry.registerFactory<AppEventBus>((_) => AppEventBus());
   registry.registerFactory<AppEventLog>((_) => AppEventLog());
+  registry.registerFactory<AccountSessionStore>(
+    (_) => AccountSessionStore(storage: InMemoryAccountTokenStorage()),
+  );
+  registry.registerFactory<AgyAcpProcessManager>((_) => AgyAcpProcessManager());
   registry.registerFactory<AppLlmClient>(
     (_) => llmClient ?? FakeAppLlmClient(),
   );
@@ -115,6 +122,7 @@ ServiceRegistry createTestRegistry({AppLlmClient? llmClient}) {
   registry.registerFactory<AppSettingsStore>(
     (r) => AppSettingsStore(
       storage: InMemoryAppSettingsStorage(),
+      accountSessionStore: r.resolve<AccountSessionStore>(),
       llmClient: r.resolve<AppLlmClient>(),
       requestPool: r.resolve<AppLlmRequestPool>(),
       eventLog: r.resolve<AppEventLog>(),

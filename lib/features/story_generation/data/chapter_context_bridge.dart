@@ -644,18 +644,18 @@ class ChapterContextBridge implements ChapterContextBridgeService {
       summaryEntries.add('[前章概要] ${s.chapterTitle}: ${s.plotProgress}');
       if (s.isLlmGenerated) {
         if (s.emotionalArcs.isNotEmpty) {
-          summaryEntries.add('[前章情感] $s.chapterTitle: ${s.emotionalArcs}');
+          summaryEntries.add('[前章情感] ${s.chapterTitle}: ${s.emotionalArcs}');
         }
         if (s.worldStateChanges.isNotEmpty) {
-          summaryEntries.add('[前章世界观] $s.chapterTitle: ${s.worldStateChanges}');
+          summaryEntries.add('[前章世界观] ${s.chapterTitle}: ${s.worldStateChanges}');
         }
         if (s.foreshadowingStatus.isNotEmpty) {
           summaryEntries.add(
-            '[前章伏笔] $s.chapterTitle: ${s.foreshadowingStatus}',
+            '[前章伏笔] ${s.chapterTitle}: ${s.foreshadowingStatus}',
           );
         }
         if (s.keyRevelations.isNotEmpty) {
-          summaryEntries.add('[前章揭示] $s.chapterTitle: ${s.keyRevelations}');
+          summaryEntries.add('[前章揭示] ${s.chapterTitle}: ${s.keyRevelations}');
         }
       }
     }

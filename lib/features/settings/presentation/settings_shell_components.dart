@@ -1,11 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../app/di/app_providers.dart';
+import '../../../app/llm/acp/agy_acp_process_manager.dart';
 import '../../../app/plugins/workbench_plugin_host.dart';
 import '../../../app/state/app_settings_storage.dart';
 import '../../../app/state/app_settings_store.dart';
+import '../../../app/state/app_settings_store_validation.dart';
 import '../../../app/theme/app_design_tokens.dart';
 import '../../../app/widgets/desktop_shell.dart';
+import '../../account/domain/account_models.dart';
+import '../../account/presentation/account_auth_sheet.dart';
 
 class SettingsFieldInputBox extends StatelessWidget {
   const SettingsFieldInputBox({
@@ -109,6 +115,231 @@ class SettingsGroup extends StatelessWidget {
   }
 }
 
+class SettingsAiConnectionSection extends ConsumerStatefulWidget {
+  const SettingsAiConnectionSection({required this.store, super.key});
+
+  final AppSettingsStore store;
+
+  @override
+  ConsumerState<SettingsAiConnectionSection> createState() =>
+      _SettingsAiConnectionSectionState();
+}
+
+class _SettingsAiConnectionSectionState
+    extends ConsumerState<SettingsAiConnectionSection> {
+  static const _loginCommand = 'agy acp --login';
+
+  late final _path = TextEditingController(
+    text: widget.store.snapshot.agyAcpExecutablePath,
+  );
+  late final _model = TextEditingController(
+    text: widget.store.snapshot.agyAcpModel,
+  );
+  Future<AgyAcpProbeResult>? _probe;
+
+  @override
+  void dispose() {
+    _path.dispose();
+    _model.dispose();
+    super.dispose();
+  }
+
+  void _probeConnection() {
+    final manager = ref.read(agyAcpProbeManagerProvider);
+    setState(
+      () => _probe = manager
+          .probeConnection(customPath: _path.text)
+          .whenComplete(manager.shutdown),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final mode = widget.store.snapshot.aiConnectionMode;
+    return SettingsGroup(
+      title: 'AI 连接方式',
+      children: [
+        Wrap(
+          spacing: AppDesignTokens.space8,
+          runSpacing: AppDesignTokens.space8,
+          children: [
+            for (final (value, label) in const [
+              (AiConnectionMode.byok, '自有密钥 (BYOK)'),
+              (AiConnectionMode.agyAcp, 'AGY ACP 本地'),
+              (AiConnectionMode.n0velAccountFree, 'n0vel 免费账号'),
+            ])
+              ChoiceChip(
+                label: Text(label),
+                selected: mode == value,
+                onSelected: (selected) {
+                  if (selected) {
+                    _saveSettingsPreference(
+                      context,
+                      widget.store.setAiConnectionMode(value),
+                      failureMessage: '无法切换 AI 连接方式。',
+                    );
+                  }
+                },
+              ),
+          ],
+        ),
+        if (mode == AiConnectionMode.agyAcp) ...[
+          const SizedBox(height: AppDesignTokens.space16),
+          if (supportsAgyAcpConnection)
+            _buildAgySettings(context)
+          else
+            const Text('AGY ACP 本地连接仅支持桌面系统。'),
+        ],
+        if (mode == AiConnectionMode.n0velAccountFree) ...[
+          const SizedBox(height: AppDesignTokens.space16),
+          _buildAccountSettings(context),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildAgySettings(BuildContext context) {
+    return FutureBuilder<AgyAcpProbeResult>(
+      future: _probe,
+      builder: (context, probe) {
+        final probing = probe.connectionState == ConnectionState.waiting;
+        final result = probe.data;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SettingsFieldInputBox(
+              label: 'AGY 可执行文件',
+              controller: _path,
+              placeholder: '留空时从 PATH 自动查找',
+            ),
+            const SizedBox(height: AppDesignTokens.space12),
+            SettingsFieldInputBox(
+              label: 'AGY 模型',
+              controller: _model,
+              placeholder: '留空时使用 AGY 默认模型',
+            ),
+            if (!probing && result != null && result.models.isNotEmpty)
+              PopupMenuButton<String>(
+                tooltip: '选择已检测到的模型',
+                onSelected: (model) => _model.text = model,
+                itemBuilder: (context) => [
+                  for (final model in result.models)
+                    PopupMenuItem(value: model, child: Text(model)),
+                ],
+                child: const Padding(
+                  padding: EdgeInsets.symmetric(
+                    vertical: AppDesignTokens.space8,
+                  ),
+                  child: Text('选择已检测到的模型'),
+                ),
+              ),
+            const SizedBox(height: AppDesignTokens.space12),
+            Wrap(
+              spacing: AppDesignTokens.space8,
+              runSpacing: AppDesignTokens.space8,
+              children: [
+                OutlinedButton(
+                  onPressed: probing ? null : _probeConnection,
+                  child: Text(probing ? '正在检测…' : '检测连接与模型'),
+                ),
+                FilledButton(
+                  onPressed: () => _saveSettingsPreference(
+                    context,
+                    widget.store.updateAgyAcpSettings(
+                      executablePath: _path.text,
+                      model: _model.text,
+                    ),
+                    failureMessage: '无法保存 AGY 设置。',
+                  ),
+                  child: const Text('保存 AGY 设置'),
+                ),
+              ],
+            ),
+            if (!probing && (probe.hasError || result != null)) ...[
+              const SizedBox(height: AppDesignTokens.space8),
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  probe.hasError
+                      ? 'AGY 检测失败。${probe.error}'
+                      : result!.detail ?? 'AGY 已连接。',
+                  style: TextStyle(
+                    color: probe.hasError || result?.authenticated != true
+                        ? desktopPalette(context).danger
+                        : desktopPalette(context).success,
+                  ),
+                ),
+              ),
+              if (result?.authenticated == false)
+                TextButton.icon(
+                  onPressed: () => Clipboard.setData(
+                    const ClipboardData(text: _loginCommand),
+                  ),
+                  icon: const Icon(Icons.copy, size: AppDesignTokens.iconSmall),
+                  label: const Text('复制 $_loginCommand'),
+                ),
+            ],
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildAccountSettings(BuildContext context) {
+    final store = ref.watch(accountSessionStoreProvider);
+    final palette = desktopPalette(context);
+    return FutureBuilder<void>(
+      future: store.ready,
+      builder: (context, ready) {
+        if (ready.connectionState != ConnectionState.done) {
+          return const Text('正在读取账号状态…');
+        }
+        if (ready.hasError) {
+          return Text('无法读取账号状态。', style: TextStyle(color: palette.danger));
+        }
+        final state = store.snapshot;
+        final quota = state.quota;
+        final exhausted = state.status == AccountAuthStatus.quotaExhausted;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(switch (state.status) {
+              AccountAuthStatus.signedOut => '未登录',
+              AccountAuthStatus.signingIn => '正在登录…',
+              AccountAuthStatus.signedIn ||
+              AccountAuthStatus.quotaExhausted => state.user!.email,
+            }),
+            if (exhausted)
+              Text('免费 AI 额度已用完', style: TextStyle(color: palette.danger)),
+            if (quota != null) ...[
+              const SizedBox(height: AppDesignTokens.space8),
+              Text('剩余次数 ${quota.remainingRequests} / ${quota.dailyLimit}'),
+              const SizedBox(height: AppDesignTokens.space4),
+              LinearProgressIndicator(
+                value: quota.dailyLimit > 0
+                    ? (quota.remainingRequests / quota.dailyLimit).clamp(0, 1)
+                    : 0,
+                semanticsLabel: '免费 AI 剩余次数',
+                color: palette.accentPrimary,
+                backgroundColor: palette.borderSubtle,
+              ),
+            ] else if (store.isSignedIn && !exhausted) ...[
+              const SizedBox(height: AppDesignTokens.space4),
+              const Text('额度暂不可用'),
+            ],
+            const SizedBox(height: AppDesignTokens.space12),
+            OutlinedButton(
+              onPressed: () =>
+                  showAccountAuthDialog(context, sessionStore: store),
+              child: Text(store.isSignedIn ? '管理账号与额度' : '登录或注册'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
 class SettingsWorkbenchPreferences extends StatelessWidget {
   const SettingsWorkbenchPreferences({required this.store, super.key});
 
@@ -158,12 +389,31 @@ class SettingsWorkbenchPreferences extends StatelessWidget {
               SettingsChoiceButton(
                 label: label,
                 selected: snapshot.defaultFocusTier == tier,
-                onTap: () => _saveWorkbenchPreference(
+                onTap: () => _saveSettingsPreference(
                   context,
                   store.setDefaultFocusTier(tier),
                 ),
               ),
           ],
+        ),
+        const SizedBox(height: AppDesignTokens.space8),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('章节完成自动 AI 评分'),
+          value: snapshot.autoChapterRatingEnabled,
+          onChanged: (enabled) => _saveSettingsPreference(
+            context,
+            store.setAutoChapterRatingEnabled(enabled),
+          ),
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('按住 Alt 悬停显示实体资料卡'),
+          value: snapshot.hoverCardRequiresAlt,
+          onChanged: (enabled) => _saveSettingsPreference(
+            context,
+            store.setHoverCardRequiresAlt(enabled),
+          ),
         ),
       ],
     );
@@ -219,7 +469,7 @@ class _SettingsPreferenceSliderState extends State<_SettingsPreferenceSlider> {
           onChanged: (value) => setState(() => _dragValue = value),
           onChangeEnd: (value) async {
             setState(() => _dragValue = null);
-            await _saveWorkbenchPreference(context, widget.onChanged(value));
+            await _saveSettingsPreference(context, widget.onChanged(value));
           },
         ),
       ],
@@ -227,14 +477,15 @@ class _SettingsPreferenceSliderState extends State<_SettingsPreferenceSlider> {
   }
 }
 
-Future<void> _saveWorkbenchPreference(
+Future<void> _saveSettingsPreference(
   BuildContext context,
-  Future<AppSettingsSaveResult> pendingSave,
-) async {
+  Future<AppSettingsSaveResult> pendingSave, {
+  String failureMessage = '无法保存写作画布偏好。',
+}) async {
   final result = await pendingSave;
   if (!result.succeededWithoutWarnings && context.mounted) {
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('无法保存写作画布偏好。${result.detail ?? ''}')),
+      SnackBar(content: Text('$failureMessage${result.detail ?? ''}')),
     );
   }
 }

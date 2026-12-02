@@ -56,6 +56,7 @@ class SettingsShellPage extends ConsumerStatefulWidget {
 }
 
 class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
+  static const _providerPanelWidth = 720.0;
   static const _header = DesktopHeaderBar(
     title: '设置',
     subtitle: '管理模型连接、界面偏好与高级选项',
@@ -194,7 +195,9 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
           children: [
             Center(
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 720),
+                constraints: const BoxConstraints(
+                  maxWidth: _providerPanelWidth,
+                ),
                 child: providerPanel,
               ),
             ),
@@ -226,55 +229,45 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
     required String? diagnosticReport,
     required bool showPersistenceOverlay,
   }) {
-    return Container(
+    return Column(
       key: SettingsShellPage.providerConfigKey,
-      padding: const EdgeInsets.all(AppDesignTokens.space16),
-      decoration: appPanelDecoration(context),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            '设置与模型密钥',
-            style: theme.textTheme.headlineSmall?.copyWith(
-              fontWeight: AppDesignTokens.weightBold,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SettingsAiConnectionSection(store: settingsStore),
+        const SizedBox(height: AppDesignTokens.space12),
+        SettingsGroup(
+          title: '外观',
+          children: [
+            Wrap(
+              spacing: AppDesignTokens.space8,
+              runSpacing: AppDesignTokens.space8,
+              children: [
+                SettingsChoiceButton(
+                  buttonKey: SettingsShellPage.themeLightButtonKey,
+                  label: '浅色',
+                  selected:
+                      settings.themePreference == AppThemePreference.light,
+                  onTap: () {
+                    ref
+                        .read(appSettingsStoreProvider)
+                        .setThemePreference(AppThemePreference.light);
+                  },
+                ),
+                SettingsChoiceButton(
+                  buttonKey: SettingsShellPage.themeDarkButtonKey,
+                  label: '深色',
+                  selected: settings.themePreference == AppThemePreference.dark,
+                  onTap: () {
+                    ref
+                        .read(appSettingsStoreProvider)
+                        .setThemePreference(AppThemePreference.dark);
+                  },
+                ),
+              ],
             ),
-          ),
-          const SizedBox(height: AppDesignTokens.space4),
-          Text('连接你自己的模型服务，其余写作流程保持本地运行。', style: theme.textTheme.bodySmall),
-          const SizedBox(height: AppDesignTokens.space16),
-          SettingsGroup(
-            title: '外观',
-            children: [
-              Wrap(
-                spacing: AppDesignTokens.space8,
-                runSpacing: AppDesignTokens.space8,
-                children: [
-                  SettingsChoiceButton(
-                    buttonKey: SettingsShellPage.themeLightButtonKey,
-                    label: '浅色',
-                    selected:
-                        settings.themePreference == AppThemePreference.light,
-                    onTap: () {
-                      ref
-                          .read(appSettingsStoreProvider)
-                          .setThemePreference(AppThemePreference.light);
-                    },
-                  ),
-                  SettingsChoiceButton(
-                    buttonKey: SettingsShellPage.themeDarkButtonKey,
-                    label: '深色',
-                    selected:
-                        settings.themePreference == AppThemePreference.dark,
-                    onTap: () {
-                      ref
-                          .read(appSettingsStoreProvider)
-                          .setThemePreference(AppThemePreference.dark);
-                    },
-                  ),
-                ],
-              ),
-            ],
-          ),
+          ],
+        ),
+        if (settings.aiConnectionMode == AiConnectionMode.byok) ...[
           const SizedBox(height: AppDesignTokens.space12),
           SettingsGroup(
             title: '默认模型',
@@ -512,12 +505,12 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
               ),
             ),
           ],
-          const SizedBox(height: AppDesignTokens.space16),
-          SettingsWorkbenchPreferences(store: settingsStore),
-          const SizedBox(height: AppDesignTokens.space12),
-          SettingsPluginManagement(host: pluginHost),
         ],
-      ),
+        const SizedBox(height: AppDesignTokens.space16),
+        SettingsWorkbenchPreferences(store: settingsStore),
+        const SizedBox(height: AppDesignTokens.space12),
+        SettingsPluginManagement(host: pluginHost),
+      ],
     );
   }
 

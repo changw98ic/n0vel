@@ -6,7 +6,7 @@ import 'authoring_legacy_migrations.dart';
 import 'authoring_table_definitions.dart';
 import 'fulltext_search_storage.dart';
 
-const authoringDatabaseVersion = 30;
+const authoringDatabaseVersion = 31;
 
 const List<SchemaMigration> authoringSchemaMigrations = [
   SchemaMigration(
@@ -212,6 +212,12 @@ const List<SchemaMigration> authoringSchemaMigrations = [
     version: 30,
     description: 'Add scene writing status and version snapshot metadata.',
     migrate: _migrateAuthoringV30,
+  ),
+  SchemaMigration(
+    version: 31,
+    description:
+        'Add workbench annotations, dialogue speakers, and quality reports.',
+    migrate: _migrateAuthoringV31,
   ),
 ];
 
@@ -506,6 +512,21 @@ void _migrateAuthoringV30(Database db) {
       30, 30, 30,
       '{"policy":"forward-only-v30","requiresBackup":true}',
       '{"policy":"restore-v29-backup","inPlaceDowngrade":false}',
+      0
+    )
+  ''');
+}
+
+void _migrateAuthoringV31(Database db) {
+  createWorkbenchRevisionTables(db);
+  db.execute('''
+    INSERT OR IGNORE INTO schema_compatibility_contracts (
+      schema_version, min_reader_version, min_writer_version,
+      upgrade_policy_json, rollback_policy_json, created_at_ms
+    ) VALUES (
+      31, 31, 31,
+      '{"policy":"forward-only-v31","requiresBackup":true}',
+      '{"policy":"restore-v30-backup","inPlaceDowngrade":false}',
       0
     )
   ''');

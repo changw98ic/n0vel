@@ -1,11 +1,13 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../features/account/data/account_session_store.dart';
 import '../../features/author_feedback/data/author_feedback_store.dart';
 import '../../features/review_tasks/data/review_task_store.dart';
 import '../../features/writing_stats/data/writing_stats_store.dart';
 import '../events/app_event_bus.dart';
 import '../logging/app_event_log.dart';
+import '../llm/acp/agy_acp_process_manager.dart';
 import '../llm/app_llm_client.dart';
 import '../llm/app_llm_request_pool.dart';
 import '../plugins/workbench_plugin_host.dart';
@@ -42,6 +44,10 @@ final appLlmClientProvider = Provider<AppLlmClient>((ref) {
   return ref.watch(serviceRegistryProvider).resolve<AppLlmClient>();
 });
 
+final agyAcpProbeManagerProvider = Provider<AgyAcpProcessManager>((ref) {
+  return ref.watch(serviceRegistryProvider).resolve<AgyAcpProcessManager>();
+});
+
 final appLlmRequestPoolProvider = Provider<AppLlmRequestPool>((ref) {
   return ref.watch(serviceRegistryProvider).resolve<AppLlmRequestPool>();
 });
@@ -70,6 +76,9 @@ class AppWorkspaceStoreNotifier
 
 class AppSettingsStoreNotifier
     extends RegistryStoreNotifier<AppSettingsStore> {}
+
+class AccountSessionStoreNotifier
+    extends RegistryStoreNotifier<AccountSessionStore> {}
 
 class AppDraftStoreNotifier extends RegistryStoreNotifier<AppDraftStore> {}
 
@@ -100,6 +109,11 @@ final appWorkspaceStoreProvider =
 final appSettingsStoreProvider =
     NotifierProvider<AppSettingsStoreNotifier, AppSettingsStore>(
       AppSettingsStoreNotifier.new,
+    );
+
+final accountSessionStoreProvider =
+    NotifierProvider<AccountSessionStoreNotifier, AccountSessionStore>(
+      AccountSessionStoreNotifier.new,
     );
 
 final appDraftStoreProvider =

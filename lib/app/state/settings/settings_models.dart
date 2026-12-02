@@ -2,9 +2,12 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../../domain/prompt_language.dart';
+import '../../../features/account/domain/account_models.dart';
 import '../../llm/app_llm_client.dart';
 
 enum AppThemePreference { light, dark, system }
+
+enum AiConnectionMode { byok, agyAcp, n0velAccountFree }
 
 enum AppSettingsFeedbackTone { info, success, error }
 
@@ -245,6 +248,12 @@ class AppSettingsSnapshot {
     this.defaultFocusTier = 'standard',
     this.enabledPluginIds = const <String>{},
     this.disabledPluginIds = const <String>{},
+    this.aiConnectionMode = AiConnectionMode.byok,
+    this.agyAcpExecutablePath = '',
+    this.agyAcpModel = '',
+    this.accountGatewayUrl = defaultAccountGatewayBaseUrl,
+    this.autoChapterRatingEnabled = true,
+    this.hoverCardRequiresAlt = false,
   }) : _timeout = timeout,
        _timeoutMs = timeoutMs;
 
@@ -267,6 +276,12 @@ class AppSettingsSnapshot {
   final String defaultFocusTier;
   final Set<String> enabledPluginIds;
   final Set<String> disabledPluginIds;
+  final AiConnectionMode aiConnectionMode;
+  final String agyAcpExecutablePath;
+  final String agyAcpModel;
+  final String accountGatewayUrl;
+  final bool autoChapterRatingEnabled;
+  final bool hoverCardRequiresAlt;
 
   AppLlmTimeoutConfig get timeout =>
       _timeout ?? AppLlmTimeoutConfig.uniform(_timeoutMs);
@@ -291,6 +306,12 @@ class AppSettingsSnapshot {
     editorLineHeight,
     editorMaxWidth,
     defaultFocusTier,
+    aiConnectionMode,
+    agyAcpExecutablePath,
+    agyAcpModel,
+    accountGatewayUrl,
+    autoChapterRatingEnabled,
+    hoverCardRequiresAlt,
   );
 
   @override
@@ -331,6 +352,12 @@ class AppSettingsSnapshot {
     String? defaultFocusTier,
     Set<String>? enabledPluginIds,
     Set<String>? disabledPluginIds,
+    AiConnectionMode? aiConnectionMode,
+    String? agyAcpExecutablePath,
+    String? agyAcpModel,
+    String? accountGatewayUrl,
+    bool? autoChapterRatingEnabled,
+    bool? hoverCardRequiresAlt,
   }) {
     return AppSettingsSnapshot(
       providerName: providerName ?? this.providerName,
@@ -363,6 +390,13 @@ class AppSettingsSnapshot {
       disabledPluginIds: disabledPluginIds == null
           ? this.disabledPluginIds
           : Set.unmodifiable(disabledPluginIds),
+      aiConnectionMode: aiConnectionMode ?? this.aiConnectionMode,
+      agyAcpExecutablePath: agyAcpExecutablePath ?? this.agyAcpExecutablePath,
+      agyAcpModel: agyAcpModel ?? this.agyAcpModel,
+      accountGatewayUrl: accountGatewayUrl ?? this.accountGatewayUrl,
+      autoChapterRatingEnabled:
+          autoChapterRatingEnabled ?? this.autoChapterRatingEnabled,
+      hoverCardRequiresAlt: hoverCardRequiresAlt ?? this.hoverCardRequiresAlt,
     );
   }
 
@@ -404,6 +438,12 @@ class AppSettingsSnapshot {
       'enabledPluginIds': enabledPluginIds.toList()..sort(),
       if (disabledPluginIds.isNotEmpty)
         'disabledPluginIds': disabledPluginIds.toList()..sort(),
+      'aiConnectionMode': aiConnectionMode.name,
+      'agyAcpExecutablePath': agyAcpExecutablePath,
+      'agyAcpModel': agyAcpModel,
+      'accountGatewayUrl': accountGatewayUrl,
+      'autoChapterRatingEnabled': autoChapterRatingEnabled,
+      'hoverCardRequiresAlt': hoverCardRequiresAlt,
     };
   }
 
@@ -472,6 +512,19 @@ class AppSettingsSnapshot {
       defaultFocusTier: _focusTier(json['defaultFocusTier']),
       enabledPluginIds: _pluginIdsFromJson(json['enabledPluginIds']),
       disabledPluginIds: _pluginIdsFromJson(json['disabledPluginIds']),
+      aiConnectionMode: switch (json['aiConnectionMode']) {
+        'agyAcp' => AiConnectionMode.agyAcp,
+        'n0velAccountFree' => AiConnectionMode.n0velAccountFree,
+        _ => AiConnectionMode.byok,
+      },
+      agyAcpExecutablePath: (json['agyAcpExecutablePath'] as String?) ?? '',
+      agyAcpModel: (json['agyAcpModel'] as String?) ?? '',
+      accountGatewayUrl:
+          (json['accountGatewayUrl'] as String?) ??
+          defaultAccountGatewayBaseUrl,
+      autoChapterRatingEnabled:
+          (json['autoChapterRatingEnabled'] as bool?) ?? true,
+      hoverCardRequiresAlt: (json['hoverCardRequiresAlt'] as bool?) ?? false,
     );
   }
 }

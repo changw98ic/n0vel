@@ -53,7 +53,7 @@ void main() {
     );
     expect(
       db.select('SELECT * FROM schema_compatibility_contracts'),
-      hasLength(15),
+      hasLength(16),
     );
     final latestContract = db
         .select(

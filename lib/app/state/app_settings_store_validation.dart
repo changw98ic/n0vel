@@ -1,7 +1,18 @@
+import 'package:flutter/foundation.dart';
+
 import '../llm/app_llm_client.dart';
 import 'settings/settings_models.dart';
 
 const int _maxLlmTimeoutMs = 10 * 60 * 1000;
+
+bool get supportsAgyAcpConnection =>
+    !kIsWeb &&
+    switch (defaultTargetPlatform) {
+      TargetPlatform.linux ||
+      TargetPlatform.macOS ||
+      TargetPlatform.windows => true,
+      _ => false,
+    };
 
 AppSettingsFeedback? validateInputs({
   required String baseUrl,
