@@ -425,7 +425,6 @@ Widget _buildRightDrawer(
     );
   }
 
-  final isAi = activePanel == WorkbenchToolPanel.ai;
   final title =
       pluginPanel?.label ??
       switch (activePanel!) {
@@ -438,12 +437,8 @@ Widget _buildRightDrawer(
     key: ValueKey(pluginPanel?.id ?? activePanel),
     child: Material(
       key: WorkbenchShellPage.toolWindowKey,
-      color: isAi ? palette.darkPanel : palette.surface,
-      shape: Border(
-        left: BorderSide(
-          color: isAi ? palette.darkPanelBorder : palette.border,
-        ),
-      ),
+      color: palette.sidebar,
+      shape: Border(left: BorderSide(color: palette.border)),
       elevation: AppDesignTokens.elevationMedium,
       child: Padding(
         padding: const EdgeInsets.all(AppDesignTokens.space12),
@@ -456,17 +451,13 @@ Widget _buildRightDrawer(
                   child: Text(
                     title,
                     style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      color: isAi
-                          ? palette.darkPanelForeground
-                          : palette.foregroundPrimary,
+                      color: palette.foregroundPrimary,
                     ),
                   ),
                 ),
                 IconButton(
                   tooltip: '关闭侧栏',
-                  color: isAi
-                      ? palette.darkPanelForeground
-                      : palette.tertiaryText,
+                  color: palette.tertiaryText,
                   onPressed: state._closeRightDrawer,
                   icon: const Icon(Icons.close),
                 ),

@@ -101,9 +101,9 @@ class _WorkbenchRevisionStudioDrawerState
     return SizedBox(
       width: DesktopLayoutTokens.workbenchToolWindowWidth,
       child: Material(
-        color: palette.surface,
+        color: palette.sidebar,
         shape: Border(left: BorderSide(color: palette.border)),
-        elevation: AppDesignTokens.elevationMedium,
+        elevation: AppDesignTokens.elevationLow,
         child: Padding(
           padding: const EdgeInsets.all(AppDesignTokens.space16),
           child: Column(

@@ -101,7 +101,7 @@ class _WorkbenchEditorPaneState extends State<WorkbenchEditorPane> {
     final scene = widget.scene;
     return Material(
       key: WorkbenchShellPage.editorPaneKey,
-      color: palette.surface,
+      color: palette.canvas,
       clipBehavior: Clip.antiAlias,
       child: Stack(
         fit: StackFit.expand,

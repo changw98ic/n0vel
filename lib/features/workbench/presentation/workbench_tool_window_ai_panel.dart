@@ -3,8 +3,8 @@ part of 'workbench_tool_window_panel.dart';
 Widget _buildAiPanel(ToolWindowPanel panel, BuildContext context) {
   final theme = Theme.of(context);
   final palette = desktopPalette(context);
-  final foreground = palette.darkPanelForeground;
-  final muted = palette.darkPanelMuted;
+  final foreground = palette.foregroundPrimary;
+  final muted = palette.secondaryText;
   final diagnosticText = panel.diagnosticReport;
   final warning = panel.settingsHasPersistenceIssue
       ? panel.settingsFeedback.title
@@ -12,14 +12,15 @@ Widget _buildAiPanel(ToolWindowPanel panel, BuildContext context) {
   final rewrite = panel.aiToolMode == AiToolMode.rewrite;
   final generate = panel.isGeneratingAi ? null : panel.onGenerateAiSuggestion;
   final cardDecoration = BoxDecoration(
-    border: Border.all(color: palette.darkPanelBorder),
-    borderRadius: AppDesignTokens.borderRadiusLarge,
+    color: palette.elevated,
+    border: Border.all(color: palette.border),
+    borderRadius: AppDesignTokens.borderRadiusMedium,
   );
   final controlShape = RoundedRectangleBorder(
     borderRadius: AppDesignTokens.borderRadiusMedium,
   );
   final controlBorder = OutlineInputBorder(
-    borderSide: BorderSide(color: palette.darkPanelControlBorder),
+    borderSide: BorderSide(color: palette.border),
     borderRadius: AppDesignTokens.borderRadiusMedium,
   );
   final caption = theme.textTheme.labelMedium?.copyWith(color: muted);
@@ -40,9 +41,9 @@ Widget _buildAiPanel(ToolWindowPanel panel, BuildContext context) {
           showSelectedIcon: false,
           style: SegmentedButton.styleFrom(
             foregroundColor: foreground,
-            selectedForegroundColor: palette.darkPanel,
-            selectedBackgroundColor: palette.darkPanelControlFill,
-            side: BorderSide(color: palette.darkPanelControlBorder),
+            selectedForegroundColor: foreground,
+            selectedBackgroundColor: palette.subtle,
+            side: BorderSide(color: palette.border),
             shape: controlShape,
           ),
           segments: const [
@@ -77,9 +78,7 @@ Widget _buildAiPanel(ToolWindowPanel panel, BuildContext context) {
                     Text(
                       warning ?? (panel.canGenerateAi ? 'AI 已就绪' : 'AI 暂不可用'),
                       style: theme.textTheme.titleSmall?.copyWith(
-                        color: warning == null
-                            ? foreground
-                            : palette.darkPanelDanger,
+                        color: warning == null ? foreground : palette.danger,
                       ),
                     ),
                     const SizedBox(height: AppDesignTokens.space4),
@@ -263,22 +262,18 @@ Widget _buildAiPanel(ToolWindowPanel panel, BuildContext context) {
             controller: panel.aiPromptController,
             textInputAction: TextInputAction.send,
             onSubmitted: (_) => generate?.call(),
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: palette.darkPanel,
-            ),
-            cursorColor: palette.darkPanel,
+            style: theme.textTheme.bodyMedium?.copyWith(color: foreground),
+            cursorColor: palette.primary,
             decoration: InputDecoration(
               hintText: rewrite ? '输入改写要求…' : '输入续写方向…',
-              hintStyle: theme.textTheme.bodySmall?.copyWith(
-                color: palette.darkPanel,
-              ),
+              hintStyle: theme.textTheme.bodySmall?.copyWith(color: muted),
               border: controlBorder,
               enabledBorder: controlBorder,
               focusedBorder: controlBorder.copyWith(
-                borderSide: BorderSide(color: palette.darkPanel),
+                borderSide: BorderSide(color: palette.primary),
               ),
               filled: true,
-              fillColor: palette.darkPanelControlFill,
+              fillColor: palette.elevated,
               isDense: true,
               contentPadding: const EdgeInsets.all(AppDesignTokens.space12),
             ),
@@ -286,12 +281,6 @@ Widget _buildAiPanel(ToolWindowPanel panel, BuildContext context) {
           const SizedBox(height: AppDesignTokens.space8),
           FilledButton(
             key: WorkbenchShellPage.aiGenerateButtonKey,
-            style: FilledButton.styleFrom(
-              backgroundColor: palette.darkPanelControlFill,
-              foregroundColor: palette.darkPanel,
-              disabledForegroundColor: palette.darkPanelForeground,
-              disabledBackgroundColor: palette.darkPanelBorder,
-            ),
             onPressed: generate,
             child: Text(panel.isGeneratingAi ? '正在生成…' : '生成候选稿'),
           ),

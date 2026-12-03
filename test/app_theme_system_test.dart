@@ -36,7 +36,7 @@ void main() {
       final palette = theme.extension<DesktopPalette>();
       expect(palette, isNotNull);
       expect(palette!.primary, theme.colorScheme.primary);
-      expect(palette.canvas, const Color(0xFF1B1F1C));
+      expect(palette.canvas, const Color(0xFF1F1814));
     });
 
     test('light and dark themes have different primary colors', () {

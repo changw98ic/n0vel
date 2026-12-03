@@ -23,14 +23,14 @@ class ProjectShelfCard extends StatefulWidget {
 
 class _ProjectShelfCardState extends State<ProjectShelfCard> {
   static const _coverColors = [
-    Color(0xFF2D3436),
-    Color(0xFF6C5CE7),
-    Color(0xFF00B894),
-    Color(0xFFE17055),
-    Color(0xFF0984E3),
-    Color(0xFFB83B5E),
-    Color(0xFF636E72),
-    Color(0xFF1B9CFC),
+    Color(0xFF2E231D),
+    Color(0xFFC24616),
+    Color(0xFF28445C),
+    Color(0xFF8C5B28),
+    Color(0xFF474E36),
+    Color(0xFF5A2E34),
+    Color(0xFF3D342E),
+    Color(0xFF6E3B26),
   ];
 
   bool _hovered = false;
@@ -88,36 +88,58 @@ class _ProjectShelfCardState extends State<ProjectShelfCard> {
         child: GestureDetector(
           onTap: widget.onTap,
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 160),
-            curve: Curves.easeOut,
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
             transform: Matrix4.translationValues(0, translateY, 0),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(AppDesignTokens.radiusLarge),
               boxShadow: [
                 BoxShadow(
+                  color: const Color(0x382E231D),
+                  blurRadius: _hovered ? 0 : 0,
+                  offset: _pressed
+                      ? const Offset(2, 2)
+                      : _hovered
+                      ? const Offset(6, 8)
+                      : const Offset(4, 5),
+                ),
+                BoxShadow(
                   color: const Color(
-                    0x221F2A1D,
+                    0x242E231D,
                   ).withValues(alpha: shadowAlpha / 0.13),
                   blurRadius: shadowBlur,
                   offset: shadowOffset,
                 ),
               ],
             ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(AppDesignTokens.radiusLarge),
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 20,
-                ),
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [topColor, base, bottomColor],
-                  ),
-                ),
-                child: Column(
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Positioned.fill(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(
+                      AppDesignTokens.radiusLarge,
+                    ),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 20,
+                      ),
+                      decoration: BoxDecoration(
+                        border: Border.all(
+                          color: const Color(0x402E231D),
+                          width: 1.5,
+                        ),
+                        borderRadius: BorderRadius.circular(
+                          AppDesignTokens.radiusLarge,
+                        ),
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [topColor, base, bottomColor],
+                        ),
+                      ),
+                      child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
@@ -141,7 +163,7 @@ class _ProjectShelfCardState extends State<ProjectShelfCard> {
                       style: const TextStyle(
                         fontFamily: AppDesignTokens.fontCaption,
                         fontSize: AppDesignTokens.fontSizeCaption,
-                        color: Color(0xFFF5F1E8),
+                        color: Color(0xFFE4E4E7),
                       ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -152,7 +174,7 @@ class _ProjectShelfCardState extends State<ProjectShelfCard> {
                       style: const TextStyle(
                         fontFamily: AppDesignTokens.fontCaption,
                         fontSize: AppDesignTokens.fontSizeCaption,
-                        color: Color(0xFFE5DED2),
+                        color: Color(0xFFD4D4D8),
                       ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -161,28 +183,45 @@ class _ProjectShelfCardState extends State<ProjectShelfCard> {
                     Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 10,
-                        vertical: 6,
+                        vertical: 5,
                       ),
                       decoration: BoxDecoration(
-                        color: Colors.white,
+                        color: const Color(0xFFF3EFE6),
                         borderRadius: BorderRadius.circular(
-                          AppDesignTokens.radiusFull,
+                          AppDesignTokens.radiusMedium,
                         ),
-                        border: Border.all(color: const Color(0x66FFFFFF)),
                       ),
                       child: Text(
                         widget.project.lastOpenedAtMs > 0 ? '继续写' : '打开',
                         style: const TextStyle(
                           fontFamily: AppDesignTokens.fontCaption,
                           fontSize: AppDesignTokens.fontSizeSmall,
-                          fontWeight: AppDesignTokens.weightMedium,
-                          color: Color(0xFF243226),
+                          fontWeight: AppDesignTokens.weightSemibold,
+                          color: Color(0xFF2E231D),
                         ),
                       ),
                     ),
                   ],
                 ),
-              ),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  top: -5,
+                  right: 16,
+                  child: Container(
+                    width: 14,
+                    height: 22,
+                    decoration: const BoxDecoration(
+                      color: Color(0xFFD9541E),
+                      borderRadius: BorderRadius.vertical(
+                        top: Radius.circular(3),
+                        bottom: Radius.circular(2),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ),

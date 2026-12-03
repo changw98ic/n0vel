@@ -29,9 +29,9 @@ class _ChapterListPanel extends StatelessWidget {
       groups.putIfAbsent(chapter, () => []).add(scene);
     }
     return Material(
-      color: palette.surface,
+      color: palette.sidebar,
       shape: Border(right: BorderSide(color: palette.border)),
-      elevation: AppDesignTokens.elevationMedium,
+      elevation: AppDesignTokens.elevationLow,
       child: Padding(
         padding: const EdgeInsets.all(AppDesignTokens.space12),
         child: Column(
@@ -274,6 +274,19 @@ class _WorkbenchStudioRail extends StatelessWidget {
                   ),
                 ),
               ),
+              if (selected)
+                Positioned(
+                  left: -6,
+                  top: 8,
+                  bottom: 8,
+                  child: Container(
+                    width: 3,
+                    decoration: BoxDecoration(
+                      color: appImpastoVermilion,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
               if (showDot)
                 Positioned(
                   top: 6,
@@ -281,8 +294,8 @@ class _WorkbenchStudioRail extends StatelessWidget {
                   child: Container(
                     width: 6,
                     height: 6,
-                    decoration: BoxDecoration(
-                      color: palette.primary,
+                    decoration: const BoxDecoration(
+                      color: appImpastoVermilion,
                       shape: BoxShape.circle,
                     ),
                   ),
@@ -294,7 +307,7 @@ class _WorkbenchStudioRail extends StatelessWidget {
     }
 
     return Material(
-      color: palette.surface,
+      color: palette.sidebar,
       shape: Border(left: BorderSide(color: palette.border)),
       child: SizedBox(
         width: width,

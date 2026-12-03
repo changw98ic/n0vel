@@ -2,24 +2,25 @@ import 'package:flutter/material.dart';
 
 import '../theme/app_design_tokens.dart';
 
-const Color appCanvasColor = Color(0xFFF7F2E8);
-const Color appSurfaceColor = Color(0xFFF5F3EE); // surface-primary
-const Color appElevatedColor = Color(0xFFFBFAF6);
-const Color appSubtleColor = Color(0xFFEEE6DA);
-const Color appBorderColor = Color(0xFFD6DDD0);
-const Color appBorderStrongColor = Color(0xFF8DAA95);
-const Color appPrimaryColor = Color(0xFF2D5E3A);
-const Color appSecondaryTextColor = Color(0xFF7A9A80);
-const Color appTertiaryTextColor = Color(0xFF6E746A);
-const Color appSuccessColor = Color(0xFF5B7A5A);
-const Color appDangerColor = Color(0xFF9A5444);
-const Color appInfoColor = Color(0xFF5C6E85);
-const Color appForegroundPrimary = Color(0xFF1B3A28);
-const Color appSurfaceInverse = Color(0xFF1B3A28);
-const Color appForegroundInverse = Color(0xFFFFFFFF);
-const Color appButtonPrimaryFill = Color(0xFF243226);
+const Color appCanvasColor = Color(0xFFF3EFE6);
+const Color appSurfaceColor = Color(0xFFF8F4EC);
+const Color appElevatedColor = Color(0xFFFCF9F3);
+const Color appSubtleColor = Color(0xFFE7DFD0);
+const Color appBorderColor = Color(0xFFD6CBB7);
+const Color appBorderStrongColor = Color(0xFFB5A58E);
+const Color appImpastoVermilion = Color(0xFFD9541E);
+const Color appPrimaryColor = Color(0xFFA83A10);
+const Color appSecondaryTextColor = Color(0xFF5C493E);
+const Color appTertiaryTextColor = Color(0xFF6B584C);
+const Color appSuccessColor = Color(0xFF3B6239);
+const Color appDangerColor = Color(0xFFA63420);
+const Color appInfoColor = Color(0xFF2E5278);
+const Color appForegroundPrimary = Color(0xFF2E231D);
+const Color appSurfaceInverse = Color(0xFF2E231D);
+const Color appForegroundInverse = Color(0xFFF3EFE6);
+const Color appButtonPrimaryFill = Color(0xFF2E231D);
 const Color appButtonSecondaryFill = Color(0xFFF3EFE6);
-const Color appButtonSecondaryBorder = Color(0xFFD8D2C6);
+const Color appButtonSecondaryBorder = Color(0xFFCBBFA9);
 
 abstract final class DesktopLayoutTokens {
   static const double compactPageBreakpoint = 860;
@@ -131,11 +132,11 @@ class DesktopPalette extends ThemeExtension<DesktopPalette> {
 
   final Color darkPanel;
   final Color darkPanelBorder;
-  final Color darkPanelForeground = const Color(0xFFF5F3EE);
-  final Color darkPanelMuted = const Color(0xFFDDE5D8);
-  final Color darkPanelDanger = const Color(0xFFFFB4AB);
-  final Color darkPanelControlFill = const Color(0xFFFBFAF6);
-  final Color darkPanelControlBorder = const Color(0xFFB2C0AE);
+  final Color darkPanelForeground = const Color(0xFFF3EFE6);
+  final Color darkPanelMuted = const Color(0xFFD2C5B8);
+  final Color darkPanelDanger = const Color(0xFFF28B72);
+  final Color darkPanelControlFill = const Color(0xFFFAF7F0);
+  final Color darkPanelControlBorder = const Color(0xFF6B5649);
   final Color navGlass;
   final Color navBorder;
   final Color navActive;
@@ -381,45 +382,58 @@ BoxDecoration navBarDecoration(BuildContext context) {
 }
 
 BoxDecoration frostedSidebarDecoration(BuildContext context) {
+  final palette = desktopPalette(context);
   return BoxDecoration(
-    color: const Color(0x7AFFFFFF),
-    borderRadius: BorderRadius.circular(AppDesignTokens.radiusXLarge),
-    border: Border.all(color: const Color(0x99FFFFFF)),
-    boxShadow: const [
+    color: palette.sidebar,
+    borderRadius: BorderRadius.circular(AppDesignTokens.radiusLarge),
+    border: Border.all(color: palette.border),
+    boxShadow: [
       BoxShadow(
-        color: Color(0x181F2A1D),
-        blurRadius: 40,
-        offset: Offset(0, 18),
+        color: palette.shadowBase.withValues(alpha: 0.12),
+        blurRadius: 0,
+        offset: const Offset(3, 4),
+      ),
+      BoxShadow(
+        color: palette.shadowBase.withValues(alpha: 0.08),
+        blurRadius: 20,
+        offset: const Offset(0, 10),
       ),
     ],
   );
 }
 
 BoxDecoration frostedEditorDecoration(BuildContext context) {
+  final palette = desktopPalette(context);
   return BoxDecoration(
-    color: const Color(0xB8FFFFFF),
-    borderRadius: BorderRadius.circular(AppDesignTokens.radiusXLarge),
-    border: Border.all(color: const Color(0x99FFFFFF)),
-    boxShadow: const [
+    color: palette.surface,
+    borderRadius: BorderRadius.circular(AppDesignTokens.radiusLarge),
+    border: Border.all(color: palette.border),
+    boxShadow: [
       BoxShadow(
-        color: Color(0x181F2A1D),
-        blurRadius: 40,
-        offset: Offset(0, 18),
+        color: palette.shadowBase.withValues(alpha: 0.10),
+        blurRadius: 0,
+        offset: const Offset(3, 4),
+      ),
+      BoxShadow(
+        color: palette.shadowBase.withValues(alpha: 0.07),
+        blurRadius: 24,
+        offset: const Offset(0, 12),
       ),
     ],
   );
 }
 
 BoxDecoration darkAiPanelDecoration(BuildContext context) {
+  final palette = desktopPalette(context);
   return BoxDecoration(
-    color: const Color(0xE6203626),
-    borderRadius: BorderRadius.circular(AppDesignTokens.radiusXLarge),
-    border: Border.all(color: const Color(0x26FFFFFF)),
-    boxShadow: const [
+    color: palette.darkPanel,
+    borderRadius: BorderRadius.circular(AppDesignTokens.radiusLarge),
+    border: Border.all(color: palette.darkPanelBorder),
+    boxShadow: [
       BoxShadow(
-        color: Color(0x241F2A1D),
-        blurRadius: 44,
-        offset: Offset(0, 20),
+        color: palette.shadowBase.withValues(alpha: 0.22),
+        blurRadius: 28,
+        offset: const Offset(0, 14),
       ),
     ],
   );
