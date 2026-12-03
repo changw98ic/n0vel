@@ -7,6 +7,8 @@ class _ChapterListPanel extends StatelessWidget {
     required this.onSelectScene,
     required this.onCreateScene,
     required this.onCollapse,
+    this.onOpenOutline,
+    this.onOpenWorkSettings,
   });
 
   final List<SceneRecord> scenes;
@@ -14,6 +16,8 @@ class _ChapterListPanel extends StatelessWidget {
   final ValueChanged<SceneRecord> onSelectScene;
   final VoidCallback onCreateScene;
   final VoidCallback onCollapse;
+  final VoidCallback? onOpenOutline;
+  final VoidCallback? onOpenWorkSettings;
 
   @override
   Widget build(BuildContext context) {
@@ -96,6 +100,265 @@ class _ChapterListPanel extends StatelessWidget {
                 ],
               ),
             ),
+            if (onOpenOutline != null || onOpenWorkSettings != null) ...[
+              Divider(color: palette.border, height: AppDesignTokens.space16),
+              Wrap(
+                spacing: AppDesignTokens.space4,
+                runSpacing: AppDesignTokens.space4,
+                children: [
+                  if (onOpenOutline != null)
+                    TextButton.icon(
+                      onPressed: onOpenOutline,
+                      icon: const Icon(
+                        Icons.account_tree_outlined,
+                        size: AppDesignTokens.iconSmall,
+                      ),
+                      label: const Text('大纲管理'),
+                    ),
+                  if (onOpenWorkSettings != null)
+                    TextButton.icon(
+                      onPressed: onOpenWorkSettings,
+                      icon: const Icon(
+                        Icons.folder_outlined,
+                        size: AppDesignTokens.iconSmall,
+                      ),
+                      label: const Text('作品资料'),
+                    ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+enum _DrawerEdge { left, right }
+
+class _SmoothSlidingDrawerHost extends StatefulWidget {
+  const _SmoothSlidingDrawerHost({
+    required this.edge,
+    required this.isOpen,
+    required this.width,
+    required this.child,
+  });
+
+  final _DrawerEdge edge;
+  final bool isOpen;
+  final double width;
+  final Widget? child;
+
+  @override
+  State<_SmoothSlidingDrawerHost> createState() =>
+      _SmoothSlidingDrawerHostState();
+}
+
+class _SmoothSlidingDrawerHostState extends State<_SmoothSlidingDrawerHost> {
+  Widget? _renderedChild;
+
+  @override
+  void initState() {
+    super.initState();
+    _renderedChild = widget.child;
+  }
+
+  @override
+  void didUpdateWidget(_SmoothSlidingDrawerHost oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.child != null) {
+      _renderedChild = widget.child;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final activeChild = widget.child ?? _renderedChild;
+    final offset = widget.isOpen ? 0.0 : -widget.width;
+    return AnimatedPositioned(
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOutCubic,
+      top: 0,
+      bottom: 0,
+      left: widget.edge == _DrawerEdge.left ? offset : null,
+      right: widget.edge == _DrawerEdge.right ? offset : null,
+      width: widget.width,
+      onEnd: () {
+        if (!widget.isOpen && mounted && _renderedChild != null) {
+          setState(() => _renderedChild = null);
+        }
+      },
+      child: IgnorePointer(
+        ignoring: !widget.isOpen,
+        child: activeChild == null
+            ? const SizedBox.shrink()
+            : AnimatedSwitcher(
+                duration: const Duration(milliseconds: 160),
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeInCubic,
+                child: activeChild,
+              ),
+      ),
+    );
+  }
+}
+
+class _WorkbenchStudioRail extends StatelessWidget {
+  const _WorkbenchStudioRail({
+    required this.activePanel,
+    required this.isSnapshotOpen,
+    required this.isDialogueActive,
+    required this.reviewAvailable,
+    required this.hasRevisionBadge,
+    required this.onToggleRevision,
+    required this.onToggleDialogue,
+    required this.onToggleStoryContext,
+    required this.onToggleAi,
+    required this.onToggleSnapshots,
+    required this.onRunLocalCheck,
+    required this.onOpenSettings,
+  });
+
+  static const double width = 48;
+
+  final WorkbenchToolPanel? activePanel;
+  final bool isSnapshotOpen;
+  final bool isDialogueActive;
+  final bool reviewAvailable;
+  final bool hasRevisionBadge;
+  final VoidCallback onToggleRevision;
+  final VoidCallback onToggleDialogue;
+  final VoidCallback onToggleStoryContext;
+  final VoidCallback onToggleAi;
+  final VoidCallback onToggleSnapshots;
+  final VoidCallback onRunLocalCheck;
+  final VoidCallback onOpenSettings;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = desktopPalette(context);
+
+    Widget railButton({
+      required IconData icon,
+      required String tooltip,
+      required VoidCallback onPressed,
+      Key? key,
+      bool selected = false,
+      bool showDot = false,
+    }) {
+      return Tooltip(
+        message: tooltip,
+        waitDuration: const Duration(milliseconds: 300),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: AppDesignTokens.space4),
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Material(
+                color: selected ? palette.subtle : Colors.transparent,
+                borderRadius: AppDesignTokens.borderRadiusMedium,
+                child: InkWell(
+                  key: key,
+                  borderRadius: AppDesignTokens.borderRadiusMedium,
+                  onTap: onPressed,
+                  child: SizedBox(
+                    width: 36,
+                    height: 36,
+                    child: Icon(
+                      icon,
+                      size: AppDesignTokens.iconMedium,
+                      color: selected
+                          ? palette.primary
+                          : palette.secondaryText,
+                    ),
+                  ),
+                ),
+              ),
+              if (showDot)
+                Positioned(
+                  top: 6,
+                  right: 6,
+                  child: Container(
+                    width: 6,
+                    height: 6,
+                    decoration: BoxDecoration(
+                      color: palette.primary,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Material(
+      color: palette.surface,
+      shape: Border(left: BorderSide(color: palette.border)),
+      child: SizedBox(
+        width: width,
+        child: Column(
+          children: [
+            const SizedBox(height: AppDesignTokens.space8),
+            if (reviewAvailable) ...[
+              railButton(
+                icon: Icons.fact_check_outlined,
+                tooltip: '审校与评分',
+                selected: activePanel == WorkbenchToolPanel.revision,
+                showDot: hasRevisionBadge,
+                onPressed: onToggleRevision,
+              ),
+              railButton(
+                icon: Icons.forum_outlined,
+                tooltip: '对白模式',
+                selected:
+                    isDialogueActive ||
+                    activePanel == WorkbenchToolPanel.dialogue,
+                onPressed: onToggleDialogue,
+              ),
+            ],
+            railButton(
+              icon: Icons.auto_stories_outlined,
+              tooltip: '故事上下文',
+              selected: activePanel == WorkbenchToolPanel.resources,
+              onPressed: onToggleStoryContext,
+            ),
+            railButton(
+              key: WorkbenchShellPage.aiToolButtonKey,
+              icon: Icons.auto_awesome_outlined,
+              tooltip: 'AI 写作助手',
+              selected: activePanel == WorkbenchToolPanel.ai,
+              onPressed: onToggleAi,
+            ),
+            railButton(
+              key: WorkbenchShellPage.openVersionsButtonKey,
+              icon: Icons.history,
+              tooltip: '版本恢复点',
+              selected: isSnapshotOpen,
+              onPressed: onToggleSnapshots,
+            ),
+            if (reviewAvailable) ...[
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppDesignTokens.space12,
+                  vertical: AppDesignTokens.space4,
+                ),
+                child: Divider(color: palette.border, height: 1),
+              ),
+              railButton(
+                icon: Icons.spellcheck,
+                tooltip: '本地快检（0 Token）',
+                onPressed: onRunLocalCheck,
+              ),
+            ],
+            const Spacer(),
+            railButton(
+              icon: Icons.tune_outlined,
+              tooltip: 'AI 连接与设置',
+              onPressed: onOpenSettings,
+            ),
+            const SizedBox(height: AppDesignTokens.space8),
           ],
         ),
       ),

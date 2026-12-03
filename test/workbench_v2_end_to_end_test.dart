@@ -848,6 +848,52 @@ void main() {
       original,
     );
   });
+
+  testWidgets('studio rail exposes V2 tools and drawers slide smoothly', (
+    tester,
+  ) async {
+    await _start(tester, '港口的夜色很静。');
+
+    expect(find.byTooltip('返回书架'), findsOneWidget);
+    expect(find.byTooltip('审校与评分'), findsOneWidget);
+    expect(find.byTooltip('对白模式'), findsOneWidget);
+    expect(find.byTooltip('故事上下文'), findsOneWidget);
+    expect(find.byTooltip('本地快检（0 Token）'), findsOneWidget);
+    expect(find.text('作品资料'), findsNothing);
+    expect(find.text('大纲'), findsNothing);
+
+    await tester.tap(find.byKey(WorkbenchShellPage.chapterListToggleKey));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 90));
+    final midLeftX = tester
+        .getTopLeft(find.byKey(WorkbenchShellPage.menuDrawerPanelKey))
+        .dx;
+    expect(midLeftX, lessThan(0));
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(find.byKey(WorkbenchShellPage.menuDrawerPanelKey)).dx,
+      moreOrLessEquals(0, epsilon: 0.5),
+    );
+
+    await tester.tap(find.byTooltip('关闭章节抽屉'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 90));
+    expect(find.text('正文章节'), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(find.text('正文章节'), findsNothing);
+
+    await tester.tap(find.byTooltip('审校与评分'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 90));
+    final midRightX = tester
+        .getTopLeft(find.byKey(WorkbenchShellPage.toolWindowKey))
+        .dx;
+    await tester.pumpAndSettle();
+    final settledRightX = tester
+        .getTopLeft(find.byKey(WorkbenchShellPage.toolWindowKey))
+        .dx;
+    expect(midRightX, greaterThan(settledRightX));
+  });
 }
 
 Future<ServiceRegistry> _start(

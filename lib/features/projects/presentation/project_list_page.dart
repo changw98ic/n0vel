@@ -48,7 +48,7 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
   int _headerTabIndex = 0;
   bool _deletingProject = false;
 
-  static const _headerTabs = ['书架', '最近编辑', '进行中'];
+  static const _headerTabs = ['书架', '最近编辑'];
 
   static const _sortOptions = <AppListSortOption<ProjectRecord>>[
     AppListSortOption(label: '打开时间', compare: _compareByRecent),
@@ -129,6 +129,13 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
             onPressed: () => AppNavigator.push(context, AppRoutes.importExport),
             child: const Text('导入'),
           ),
+          const SizedBox(width: 4),
+          IconButton(
+            tooltip: '设置与 AI 连接',
+            visualDensity: VisualDensity.compact,
+            onPressed: () => AppNavigator.push(context, AppRoutes.settings),
+            icon: const Icon(Icons.tune_outlined, size: 18),
+          ),
         ],
       ),
       body: _buildBody(context, projects),
@@ -156,12 +163,10 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
           padding: const EdgeInsets.fromLTRB(56, 36, 56, 0),
           child: Row(
             children: [
-              const Text(
+              Text(
                 '我的书架',
-                style: TextStyle(
-                  fontFamily: AppDesignTokens.fontCaption,
-                  fontSize: 13,
-                  color: Color(0xFF77736A),
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                  color: palette.tertiaryText,
                 ),
               ),
               const Spacer(),
@@ -174,30 +179,28 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
                   onChanged: (_) => setState(() {}),
                   decoration: InputDecoration(
                     hintText: '搜索作品',
-                    hintStyle: const TextStyle(
-                      fontFamily: AppDesignTokens.fontCaption,
-                      fontSize: AppDesignTokens.fontSizeBody,
-                      color: Color(0xFF999489),
+                    hintStyle: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: palette.tertiaryText,
                     ),
-                    prefixIcon: const Icon(
+                    prefixIcon: Icon(
                       Icons.search,
                       size: 16,
-                      color: Color(0xFF999489),
+                      color: palette.tertiaryText,
                     ),
                     contentPadding: const EdgeInsets.symmetric(horizontal: 12),
                     filled: true,
-                    fillColor: const Color(0xFFFBFAF6),
+                    fillColor: palette.elevated,
                     enabledBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(
                         AppDesignTokens.radiusLarge,
                       ),
-                      borderSide: const BorderSide(color: Color(0xFFD8D2C6)),
+                      borderSide: BorderSide(color: palette.border),
                     ),
                     focusedBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(
                         AppDesignTokens.radiusLarge,
                       ),
-                      borderSide: const BorderSide(color: Color(0xFFD8D2C6)),
+                      borderSide: BorderSide(color: palette.primary),
                     ),
                   ),
                 ),

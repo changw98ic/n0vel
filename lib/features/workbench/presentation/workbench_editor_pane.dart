@@ -38,6 +38,9 @@ class WorkbenchEditorPane extends StatefulWidget {
     required this.onOpenCommandPalette,
     required this.onToggleDeepFocus,
     required this.onToggleAi,
+    this.projectTitle = '',
+    this.onOpenShelf,
+    this.onOpenReadingMode,
     this.onHoverChanged,
     this.onQuickMarkTrigger,
     this.contextMenuBuilder,
@@ -46,6 +49,9 @@ class WorkbenchEditorPane extends StatefulWidget {
   });
 
   final SceneRecord? scene;
+  final String projectTitle;
+  final VoidCallback? onOpenShelf;
+  final VoidCallback? onOpenReadingMode;
   final DraftPersistenceStatus persistenceStatus;
   final WorkbenchTextEditingController draftController;
   final FocusNode focusNode;
@@ -96,7 +102,6 @@ class _WorkbenchEditorPaneState extends State<WorkbenchEditorPane> {
     return Material(
       key: WorkbenchShellPage.editorPaneKey,
       color: palette.surface,
-      borderRadius: AppDesignTokens.borderRadiusLarge,
       clipBehavior: Clip.antiAlias,
       child: Stack(
         fit: StackFit.expand,
@@ -105,13 +110,15 @@ class _WorkbenchEditorPaneState extends State<WorkbenchEditorPane> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               AnimatedSize(
-                duration: AppDesignTokens.durationFast,
+                duration: const Duration(milliseconds: 240),
+                curve: Curves.easeOutCubic,
                 alignment: Alignment.topCenter,
                 child: isDeep || scene == null
                     ? const SizedBox(width: double.infinity)
                     : Column(
                         children: [
                           _toolbar(context, scene),
+                          Divider(color: palette.border, height: 1),
                           _withinMeasure(widget.contextPeek),
                         ],
                       ),
@@ -137,7 +144,8 @@ class _WorkbenchEditorPaneState extends State<WorkbenchEditorPane> {
                 ),
               ),
               AnimatedSize(
-                duration: AppDesignTokens.durationFast,
+                duration: const Duration(milliseconds: 240),
+                curve: Curves.easeOutCubic,
                 alignment: Alignment.bottomCenter,
                 child: isDeep || scene == null
                     ? const SizedBox(width: double.infinity)
@@ -226,16 +234,54 @@ class _WorkbenchEditorPaneState extends State<WorkbenchEditorPane> {
 
     final chapters = button(
       Icons.view_sidebar_outlined,
-      '切换章节抽屉',
+      '切换章节抽屉 ($modifier\\)',
       widget.onToggleChapterDrawer,
       key: WorkbenchShellPage.chapterListToggleKey,
       selected: widget.isChapterDrawerOpen,
     );
+    final shelf = widget.onOpenShelf == null
+        ? null
+        : Tooltip(
+            message: '返回书架',
+            child: InkWell(
+              borderRadius: AppDesignTokens.borderRadiusMedium,
+              onTap: widget.onOpenShelf,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppDesignTokens.space8,
+                  vertical: AppDesignTokens.space4,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.arrow_back_ios_new,
+                      size: 13,
+                      color: palette.tertiaryText,
+                    ),
+                    const SizedBox(width: AppDesignTokens.space4),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 140),
+                      child: Text(
+                        widget.projectTitle.isEmpty
+                            ? '书架'
+                            : widget.projectTitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: palette.secondaryText,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
     final ai = button(
       Icons.auto_awesome_outlined,
       'AI 写作助手',
       widget.onToggleAi,
-      key: WorkbenchShellPage.aiToolButtonKey,
       selected: widget.isAiOpen,
     );
     final title = Expanded(
@@ -266,6 +312,17 @@ class _WorkbenchEditorPaneState extends State<WorkbenchEditorPane> {
                 ai,
               ]
             : [
+                if (shelf != null) ...[
+                  shelf,
+                  Container(
+                    width: 1,
+                    height: 16,
+                    margin: const EdgeInsets.symmetric(
+                      horizontal: AppDesignTokens.space4,
+                    ),
+                    color: palette.border,
+                  ),
+                ],
                 chapters,
                 const SizedBox(width: AppDesignTokens.space8),
                 title,
@@ -311,17 +368,22 @@ class _WorkbenchEditorPaneState extends State<WorkbenchEditorPane> {
                       ),
                     ),
                   ),
-                button(
-                  Icons.history,
-                  '版本恢复点',
-                  widget.onOpenSnapshots,
-                  key: WorkbenchShellPage.openVersionsButtonKey,
-                ),
-                ai,
+                if (widget.onOpenReadingMode != null)
+                  button(
+                    Icons.menu_book_outlined,
+                    '阅读模式',
+                    widget.onOpenReadingMode!,
+                    key: WorkbenchShellPage.readingToolButtonKey,
+                  ),
                 button(
                   Icons.terminal,
                   '命令面板 (${modifier}K)',
                   widget.onOpenCommandPalette,
+                ),
+                button(
+                  Icons.center_focus_strong_outlined,
+                  '极致专注 ($modifier${shift}F)',
+                  widget.onToggleDeepFocus,
                 ),
                 PopupMenuButton<VoidCallback>(
                   tooltip: '更多写作操作',

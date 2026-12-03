@@ -196,9 +196,12 @@ void main() {
         size: const Size(480, 720),
         theme: AppTheme.dark(),
       );
-      for (final tab in ['书架', '作品资料', '大纲', '正文']) {
-        expect(find.text(tab), findsOneWidget);
-      }
+      expect(find.byTooltip('返回书架'), findsOneWidget);
+      expect(find.byTooltip('故事上下文'), findsOneWidget);
+      expect(find.byTooltip('AI 写作助手'), findsOneWidget);
+      expect(find.byTooltip('版本恢复点'), findsOneWidget);
+      expect(find.text('作品资料'), findsNothing);
+      expect(find.text('大纲'), findsNothing);
       final editorBackground = tester
           .widget<Material>(find.byKey(WorkbenchShellPage.editorPaneKey))
           .color!;

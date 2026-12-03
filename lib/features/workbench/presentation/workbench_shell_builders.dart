@@ -64,6 +64,27 @@ Widget _buildShellBody(_WorkbenchShellPageState state, BuildContext context) {
       ? _buildRightDrawer(state, context, pluginPanel, settingsStore)
       : null;
 
+  final hasRevisionBadge =
+      reviewAvailable &&
+      (ref.watch(quickMarkStoreProvider).openAnnotations.isNotEmpty ||
+          ref.watch(chapterQualityReportStoreProvider).latestReadyReport !=
+              null);
+  final activeRightDrawer = orb.isSnapshotDrawerOpen
+      ? WorkbenchSnapshotDrawer(
+          key: ValueKey(('snapshot', draftStore.activeProjectId)),
+          entries: versionStore.entries,
+          currentText: state._draftController.text,
+          onSaveSnapshot: state._saveSnapshot,
+          onRestoreSnapshot: (entry) {
+            if (state._isActiveScope(draftStore.activeProjectId)) {
+              state._restoreSnapshot(entry);
+            }
+          },
+          onClose: state._closeRightDrawer,
+        )
+      : toolDrawer;
+  final isRightDrawerOpen = activeRightDrawer != null;
+
   return PopScope(
     canPop: !state._isEditorDirty && !state._draftOperationInProgress,
     onPopInvokedWithResult: (didPop, _) {
@@ -71,257 +92,256 @@ Widget _buildShellBody(_WorkbenchShellPageState state, BuildContext context) {
       if (didPop || route == null || route.isFirst) return;
       state._navigateAfterSaving(() => Navigator.of(context).pop());
     },
-    child: DesktopShellFrame(
-      header: AnimatedSize(
-        duration: AppDesignTokens.durationFast,
-        alignment: Alignment.topCenter,
-        child: isDeep
-            ? const SizedBox(width: double.infinity)
-            : SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: SizedBox(
-                  width: math.max(
-                    MediaQuery.sizeOf(context).width,
-                    AppDesignTokens.breakpointNarrow,
-                  ),
-                  child: DesktopHeaderBar(
-                    tabs: const ['书架', '作品资料', '大纲', '正文'],
-                    activeTabIndex: 3,
-                    onTabChanged: (index) {
-                      if (index == 0) state._openShelf();
-                      if (index == 1) {
-                        state._openRoute(AppRoutes.workSettingsHub);
-                      }
-                      if (index == 2) state._openRoute(AppRoutes.scenes);
-                    },
-                    actions: [
-                      TextButton.icon(
-                        onPressed: state._openReadingMode,
-                        icon: const Icon(Icons.menu_book_outlined, size: 18),
-                        label: const Text('阅读模式'),
-                        key: WorkbenchShellPage.readingToolButtonKey,
+    child: Scaffold(
+      backgroundColor: palette.surface,
+      body: SafeArea(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final drawerWidth = math.min(
+                    constraints.maxWidth,
+                    DesktopLayoutTokens.workbenchToolWindowWidth,
+                  );
+                  final chapterWidth = math.min(
+                    constraints.maxWidth,
+                    DesktopLayoutTokens.workbenchChapterSidebarWidth,
+                  );
+                  final sceneScopeId = draftStore.activeProjectId;
+                  final rightInset = isRightDrawerOpen ? drawerWidth : 0.0;
+                  final leftInset = orb.isChapterDrawerOpen
+                      ? chapterWidth
+                      : 0.0;
+                  final canvasWidth = math.max(
+                    0.0,
+                    constraints.maxWidth - leftInset - rightInset,
+                  );
+                  final findBesideDrawer =
+                      constraints.maxWidth - rightInset >=
+                      AppDesignTokens.space48 * 4 +
+                          AppDesignTokens.space12 +
+                          AppDesignTokens.space8 * 2;
+                  final findRight = findBesideDrawer ? rightInset : 0.0;
+                  return WorkbenchEditorPane(
+                    scene: scene,
+                    projectTitle: workspace.currentProjectOrNull?.title ?? '',
+                    onOpenShelf: state._openShelf,
+                    onOpenReadingMode: state._openReadingMode,
+                    persistenceStatus: draftStore.persistenceStatus,
+                    draftController: state._draftController,
+                    focusNode: state._draftFocusNode,
+                    scrollController: state._editorScrollController,
+                    undoController: state._undoController,
+                    editorKey: state._editorKey,
+                    typography: EditorTypographyConfig(
+                      fontSize: settings.editorFontSize,
+                      lineHeight: settings.editorLineHeight,
+                      maxWidth: settings.editorMaxWidth,
+                    ),
+                    focusTier: orb.focusTier,
+                    contextPeek: contextPeek,
+                    isDirty: state._isEditorDirty,
+                    readOnly: state._draftOperationInProgress,
+                    isChapterDrawerOpen: orb.isChapterDrawerOpen,
+                    isAiOpen: orb.activeToolPanel == WorkbenchToolPanel.ai,
+                    onToggleChapterDrawer: state._toggleChapterDrawer,
+                    onCreateFirstChapter: state._createScene,
+                    onChangeWritingStatus: scene == null
+                        ? null
+                        : (status) => state._changeWritingStatus(scene, status),
+                    onFind: state._openFindBar,
+                    onReplace: () => state._openFindBar(replace: true),
+                    onOpenSnapshots: state._toggleSnapshotDrawer,
+                    onOpenCommandPalette: state._openCommandPalette,
+                    onToggleDeepFocus: state._toggleDeepFocus,
+                    onToggleAi: () =>
+                        state._toggleToolPanel(WorkbenchToolPanel.ai),
+                    moreActions: {
+                      '大纲与分场管理': () => state._openRoute(AppRoutes.scenes),
+                      '作品资料与设定': () =>
+                          state._openRoute(AppRoutes.workSettingsHub),
+                      if (hasAccount) '免费 AI 账号': state._openFreeAiAccount,
+                      '设置': () => state._openSettingsAndRestoreAnchor(
+                        closeToolPanel: false,
                       ),
-                    ],
-                  ),
-                ),
-              ),
-      ),
-      body: LayoutBuilder(
-        builder: (context, constraints) {
-          final drawerWidth = math.min(
-            constraints.maxWidth,
-            DesktopLayoutTokens.workbenchToolWindowWidth,
-          );
-          final chapterWidth = math.min(
-            constraints.maxWidth,
-            DesktopLayoutTokens.workbenchChapterSidebarWidth,
-          );
-          final sceneScopeId = draftStore.activeProjectId;
-          final rightInset = toolDrawer != null || orb.isSnapshotDrawerOpen
-              ? drawerWidth
-              : 0.0;
-          final leftInset = orb.isChapterDrawerOpen ? chapterWidth : 0.0;
-          final canvasWidth = math.max(
-            0.0,
-            constraints.maxWidth - leftInset - rightInset,
-          );
-          final findBesideDrawer =
-              constraints.maxWidth - rightInset >=
-              AppDesignTokens.space48 * 4 +
-                  AppDesignTokens.space12 +
-                  AppDesignTokens.space8 * 2;
-          final findRight = findBesideDrawer ? rightInset : 0.0;
-          return WorkbenchEditorPane(
-            scene: scene,
-            persistenceStatus: draftStore.persistenceStatus,
-            draftController: state._draftController,
-            focusNode: state._draftFocusNode,
-            scrollController: state._editorScrollController,
-            undoController: state._undoController,
-            editorKey: state._editorKey,
-            typography: EditorTypographyConfig(
-              fontSize: settings.editorFontSize,
-              lineHeight: settings.editorLineHeight,
-              maxWidth: settings.editorMaxWidth,
-            ),
-            focusTier: orb.focusTier,
-            contextPeek: contextPeek,
-            isDirty: state._isEditorDirty,
-            readOnly: state._draftOperationInProgress,
-            isChapterDrawerOpen: orb.isChapterDrawerOpen,
-            isAiOpen: orb.activeToolPanel == WorkbenchToolPanel.ai,
-            onToggleChapterDrawer: state._toggleChapterDrawer,
-            onCreateFirstChapter: state._createScene,
-            onChangeWritingStatus: scene == null
-                ? null
-                : (status) => state._changeWritingStatus(scene, status),
-            onFind: state._openFindBar,
-            onReplace: () => state._openFindBar(replace: true),
-            onOpenSnapshots: state._toggleSnapshotDrawer,
-            onOpenCommandPalette: state._openCommandPalette,
-            onToggleDeepFocus: state._toggleDeepFocus,
-            onToggleAi: () => state._toggleToolPanel(WorkbenchToolPanel.ai),
-            moreActions: {
-              if (reviewAvailable && scene != null) ...{
-                '对白模式': state._toggleDialogueMode,
-                '审校与评分': () =>
-                    state._openWorkbenchPanel(WorkbenchToolPanel.revision),
-                '本地快检（0 Token）': state._runLocalCheck,
-              },
-              '故事上下文': state._openStoryContext,
-              if (hasAccount) '账号与 AI 连接': state._openFreeAiAccount,
-            },
-            onQuickMarkTrigger:
-                reviewAvailable && !state._draftOperationInProgress
-                ? state._handleQuickMarkPointer
-                : null,
-            contextMenuBuilder:
-                reviewAvailable && !state._draftOperationInProgress
-                ? state._buildSelectionMenu
-                : null,
-            onHoverChanged: reviewAvailable ? state._handleEntityHover : null,
-            topEdgeBanner: hints.isEmpty
-                ? null
-                : WorkbenchForeshadowingHintBanner(
-                    hints: hints,
-                    onInspect: () =>
-                        state._openStoryContext(hints.first.foreshadowingId),
-                    onDismiss: () => state._updateView(
-                      () =>
-                          state._dismissedForeshadowingScopes.add(sceneScopeId),
-                    ),
-                  ),
-            canvasOverlays: [
-              if (orb.isChapterDrawerOpen)
-                Positioned.fill(
-                  child: GestureDetector(
-                    onTap: state._toggleChapterDrawer,
-                    child: ColoredBox(
-                      color: palette.shadowBase.withValues(alpha: 0.14),
-                    ),
-                  ),
-                ),
-              Positioned(
-                top: 0,
-                bottom: 0,
-                left: 0,
-                child: AnimatedSwitcher(
-                  duration: AppDesignTokens.durationFast,
-                  transitionBuilder: (child, animation) => _drawerTransition(
-                    child,
-                    animation,
-                    from: const Offset(-1, 0),
-                  ),
-                  child: orb.isChapterDrawerOpen
-                      ? SizedBox(
-                          key: WorkbenchShellPage.menuDrawerPanelKey,
-                          width: chapterWidth,
-                          child: _ChapterListPanel(
-                            scenes: workspace.scenes,
-                            currentSceneId: scene?.id ?? '',
-                            onSelectScene: state._selectScene,
-                            onCreateScene: state._createScene,
-                            onCollapse: state._toggleChapterDrawer,
+                    },
+                    onQuickMarkTrigger:
+                        reviewAvailable && !state._draftOperationInProgress
+                        ? state._handleQuickMarkPointer
+                        : null,
+                    contextMenuBuilder:
+                        reviewAvailable && !state._draftOperationInProgress
+                        ? state._buildSelectionMenu
+                        : null,
+                    onHoverChanged: reviewAvailable
+                        ? state._handleEntityHover
+                        : null,
+                    topEdgeBanner: hints.isEmpty
+                        ? null
+                        : WorkbenchForeshadowingHintBanner(
+                            hints: hints,
+                            onInspect: () => state._openStoryContext(
+                              hints.first.foreshadowingId,
+                            ),
+                            onDismiss: () => state._updateView(
+                              () => state._dismissedForeshadowingScopes.add(
+                                sceneScopeId,
+                              ),
+                            ),
                           ),
-                        )
-                      : const SizedBox.shrink(),
-                ),
-              ),
-              if (banners.isNotEmpty)
-                Positioned(
-                  top: 0,
-                  left: AppDesignTokens.space12,
-                  right:
-                      ((toolDrawer != null || orb.isSnapshotDrawerOpen) &&
-                          constraints.maxWidth - drawerWidth >= chapterWidth)
-                      ? drawerWidth + AppDesignTokens.space12
-                      : AppDesignTokens.space12,
-                  child: Column(children: banners),
-                ),
-              Positioned(
-                top: 0,
-                bottom: 0,
-                right: 0,
-                width: drawerWidth,
-                child: AnimatedSwitcher(
-                  duration: AppDesignTokens.durationFast,
-                  transitionBuilder: (child, animation) => _drawerTransition(
-                    child,
-                    animation,
-                    from: const Offset(1, 0),
-                  ),
-                  layoutBuilder: (current, previous) => Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      for (final child in previous) IgnorePointer(child: child),
-                      ?current,
+                    canvasOverlays: [
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          ignoring: !orb.isChapterDrawerOpen,
+                          child: GestureDetector(
+                            onTap: state._toggleChapterDrawer,
+                            child: AnimatedOpacity(
+                              opacity: orb.isChapterDrawerOpen ? 1.0 : 0.0,
+                              duration: const Duration(milliseconds: 240),
+                              curve: Curves.easeOutCubic,
+                              child: ColoredBox(
+                                color: palette.shadowBase.withValues(
+                                  alpha: 0.16,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      _SmoothSlidingDrawerHost(
+                        edge: _DrawerEdge.left,
+                        isOpen: orb.isChapterDrawerOpen,
+                        width: chapterWidth,
+                        child: orb.isChapterDrawerOpen
+                            ? SizedBox(
+                                key: WorkbenchShellPage.menuDrawerPanelKey,
+                                width: chapterWidth,
+                                child: _ChapterListPanel(
+                                  scenes: workspace.scenes,
+                                  currentSceneId: scene?.id ?? '',
+                                  onSelectScene: state._selectScene,
+                                  onCreateScene: state._createScene,
+                                  onCollapse: state._toggleChapterDrawer,
+                                  onOpenOutline: () {
+                                    state._toggleChapterDrawer();
+                                    state._openRoute(AppRoutes.scenes);
+                                  },
+                                  onOpenWorkSettings: () {
+                                    state._toggleChapterDrawer();
+                                    state._openRoute(AppRoutes.workSettingsHub);
+                                  },
+                                ),
+                              )
+                            : null,
+                      ),
+                      if (banners.isNotEmpty)
+                        Positioned(
+                          top: 0,
+                          left: AppDesignTokens.space12,
+                          right:
+                              (isRightDrawerOpen &&
+                                  constraints.maxWidth - drawerWidth >=
+                                      chapterWidth)
+                              ? drawerWidth + AppDesignTokens.space12
+                              : AppDesignTokens.space12,
+                          child: Column(children: banners),
+                        ),
+                      _SmoothSlidingDrawerHost(
+                        edge: _DrawerEdge.right,
+                        isOpen: isRightDrawerOpen,
+                        width: drawerWidth,
+                        child: activeRightDrawer,
+                      ),
+                      if (state._hoverMatch case final match?
+                          when canvasWidth >= AppDesignTokens.space48 * 3)
+                        Positioned.fill(
+                          child: _buildEntityHoverOverlay(
+                            state,
+                            match,
+                            leftInset: leftInset,
+                            rightInset: rightInset,
+                          ),
+                        ),
+                      if (orb.isFindBarOpen)
+                        Positioned(
+                          top: rightInset > 0 && !findBesideDrawer
+                              ? AppDesignTokens.space48
+                              : 0,
+                          right: findRight,
+                          width: math.min(
+                            constraints.maxWidth - findRight,
+                            WorkbenchFindReplaceBar.maxWidth +
+                                AppDesignTokens.space12,
+                          ),
+                          child: IgnorePointer(
+                            ignoring: state._draftOperationInProgress,
+                            child: WorkbenchFindReplaceBar(
+                              key: ValueKey(sceneScopeId),
+                              controller: state._draftController,
+                              focusNode: state._findFocusNode,
+                              showReplace: orb.isReplaceMode,
+                              onShowReplaceChanged: (replace) =>
+                                  orb.openFindBar(replace: replace),
+                              onClose: state._closeFindBar,
+                              onDecorationsChanged: (spans) {
+                                if (orb.isFindBarOpen) {
+                                  state._draftController.setLayerDecorations(
+                                    DecorationLayer.searchHit,
+                                    spans,
+                                  );
+                                }
+                              },
+                              onActiveMatchChanged: (range) => state
+                                  ._editorKey
+                                  .currentState
+                                  ?.scrollToOffset(range.start),
+                              onBeforeReplaceAll: state._captureBeforeReplaceAll,
+                            ),
+                          ),
+                        ),
                     ],
-                  ),
-                  child: orb.isSnapshotDrawerOpen
-                      ? WorkbenchSnapshotDrawer(
-                          key: ValueKey(sceneScopeId),
-                          entries: versionStore.entries,
-                          currentText: state._draftController.text,
-                          onSaveSnapshot: state._saveSnapshot,
-                          onRestoreSnapshot: (entry) {
-                            if (state._isActiveScope(sceneScopeId)) {
-                              state._restoreSnapshot(entry);
-                            }
-                          },
-                          onClose: state._closeRightDrawer,
-                        )
-                      : toolDrawer,
-                ),
+                  );
+                },
               ),
-              if (state._hoverMatch case final match?
-                  when canvasWidth >= AppDesignTokens.space48 * 3)
-                Positioned.fill(
-                  child: _buildEntityHoverOverlay(
-                    state,
-                    match,
-                    leftInset: leftInset,
-                    rightInset: rightInset,
-                  ),
-                ),
-              if (orb.isFindBarOpen)
-                Positioned(
-                  top: rightInset > 0 && !findBesideDrawer
-                      ? AppDesignTokens.space48
-                      : 0,
-                  right: findRight,
-                  width: math.min(
-                    constraints.maxWidth - findRight,
-                    WorkbenchFindReplaceBar.maxWidth + AppDesignTokens.space12,
-                  ),
+            ),
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 240),
+              curve: Curves.easeOutCubic,
+              width: isDeep ? 0 : _WorkbenchStudioRail.width,
+              child: ClipRect(
+                child: OverflowBox(
+                  alignment: Alignment.topRight,
+                  minWidth: _WorkbenchStudioRail.width,
+                  maxWidth: _WorkbenchStudioRail.width,
                   child: IgnorePointer(
-                    ignoring: state._draftOperationInProgress,
-                    child: WorkbenchFindReplaceBar(
-                      key: ValueKey(sceneScopeId),
-                      controller: state._draftController,
-                      focusNode: state._findFocusNode,
-                      showReplace: orb.isReplaceMode,
-                      onShowReplaceChanged: (replace) =>
-                          orb.openFindBar(replace: replace),
-                      onClose: state._closeFindBar,
-                      onDecorationsChanged: (spans) {
-                        if (orb.isFindBarOpen) {
-                          state._draftController.setLayerDecorations(
-                            DecorationLayer.searchHit,
-                            spans,
-                          );
-                        }
-                      },
-                      onActiveMatchChanged: (range) => state
-                          ._editorKey
-                          .currentState
-                          ?.scrollToOffset(range.start),
-                      onBeforeReplaceAll: state._captureBeforeReplaceAll,
+                    ignoring: isDeep,
+                    child: _WorkbenchStudioRail(
+                      activePanel: orb.activeToolPanel,
+                      isSnapshotOpen: orb.isSnapshotDrawerOpen,
+                      isDialogueActive: orb.isDialogueModeActive,
+                      reviewAvailable: reviewAvailable && scene != null,
+                      hasRevisionBadge: hasRevisionBadge,
+                      onToggleRevision: () =>
+                          state._toggleToolPanel(WorkbenchToolPanel.revision),
+                      onToggleDialogue: state._toggleDialogueMode,
+                      onToggleStoryContext: state._toggleStoryContext,
+                      onToggleAi: () =>
+                          state._toggleToolPanel(WorkbenchToolPanel.ai),
+                      onToggleSnapshots: state._toggleSnapshotDrawer,
+                      onRunLocalCheck: state._runLocalCheck,
+                      onOpenSettings: () =>
+                          state._openSettingsAndRestoreAnchor(
+                            closeToolPanel: false,
+                          ),
                     ),
                   ),
                 ),
-            ],
-          );
-        },
+              ),
+            ),
+          ],
+        ),
       ),
     ),
   );
@@ -493,17 +513,7 @@ Widget _buildRightDrawer(
   );
 }
 
-Widget _drawerTransition(
-  Widget child,
-  Animation<double> animation, {
-  required Offset from,
-}) => FadeTransition(
-  opacity: animation,
-  child: SlideTransition(
-    position: Tween(begin: from, end: Offset.zero).animate(animation),
-    child: child,
-  ),
-);
+
 
 Widget _buildDialogueDrawer(_WorkbenchShellPageState state) {
   state.ref.watch(dialogueSpeakerStoreProvider);
