@@ -37,6 +37,13 @@ cp -a "$bundle_dir/." "$pkg_dir/opt/novel_writer/"
 chmod 0755 "$pkg_dir/opt/novel_writer/novel_writer"
 ln -s /opt/novel_writer/novel_writer "$pkg_dir/usr/bin/novel_writer"
 
+mkdir -p "$pkg_dir/opt/novel_writer/lib"
+sqlite_lib="$(ldconfig -p | awk '/libsqlite3\.so\.0.*x86-64/ {print $NF; exit}')"
+if [[ -n "$sqlite_lib" && -f "$sqlite_lib" ]]; then
+  cp -L "$sqlite_lib" "$pkg_dir/opt/novel_writer/lib/libsqlite3.so.0"
+  ln -sf libsqlite3.so.0 "$pkg_dir/opt/novel_writer/lib/libsqlite3.so"
+fi
+
 if [[ -f "macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_512.png" ]]; then
   cp "macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_512.png" \
     "$pkg_dir/usr/share/icons/hicolor/512x512/apps/novel_writer.png"

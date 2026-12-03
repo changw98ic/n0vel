@@ -54,6 +54,7 @@ class _NovelWriterAppState extends State<NovelWriterApp>
   @override
   void initState() {
     super.initState();
+    ensureLinuxSqlite3Loaded();
     WidgetsBinding.instance.addObserver(this);
     registerAppRoutes();
 
