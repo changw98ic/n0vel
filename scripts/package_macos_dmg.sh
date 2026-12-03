@@ -35,10 +35,16 @@ staging_dir="$(mktemp -d)"
 trap 'rm -rf "$staging_dir"' EXIT
 
 ditto "$app_path" "$staging_dir/n0vel.app"
-if [[ -x "sidecar/pi-agent/dist/n0vel-pi-sidecar" ]]; then
-  cp "sidecar/pi-agent/dist/n0vel-pi-sidecar" "$staging_dir/n0vel.app/Contents/Resources/n0vel-pi-sidecar"
-  chmod 0755 "$staging_dir/n0vel.app/Contents/Resources/n0vel-pi-sidecar"
+pi_sidecar="sidecar/pi-agent/dist/n0vel-pi-sidecar"
+if [[ ! -x "$pi_sidecar" ]]; then
+  echo "Expected compiled Pi sidecar binary not found: $pi_sidecar" >&2
+  exit 1
 fi
+cp "$pi_sidecar" "$staging_dir/n0vel.app/Contents/Resources/n0vel-pi-sidecar"
+chmod 0755 "$staging_dir/n0vel.app/Contents/Resources/n0vel-pi-sidecar"
+codesign --force --sign - "$staging_dir/n0vel.app/Contents/Resources/n0vel-pi-sidecar"
+codesign --force --deep --sign - "$staging_dir/n0vel.app"
+codesign --verify --deep --strict --verbose=2 "$staging_dir/n0vel.app"
 ln -s /Applications "$staging_dir/Applications"
 
 hdiutil create \

@@ -111,7 +111,9 @@ class WorkbenchOrchestrator extends AppStoreListenable {
     this.piSidecarClient,
     this.learningLoopStore,
     required this.eventLog,
-  });
+  }) {
+    _bootstrapPiSidecar();
+  }
 
   // Data layer
   final AppDraftStore draftStore;
@@ -145,6 +147,23 @@ class WorkbenchOrchestrator extends AppStoreListenable {
   final Map<String, String> _chatDraftInputByScope = {};
   final Map<String, String> _chatStreamingByScope = {};
   final Set<String> _chatBusyScopes = {};
+  List<String> _piAvailableModels = const [];
+
+  void _bootstrapPiSidecar() {
+    final client = piSidecarClient;
+    if (client == null || !client.isSupported) return;
+    final projectId = workspaceStore.currentProjectId;
+    unawaited(
+      client.health(projectId: projectId.isEmpty ? null : projectId).then((h) {
+        if (!h.available) return;
+        _piAvailableModels = List.unmodifiable(h.availableModels);
+        if (projectId.isNotEmpty) {
+          learningLoopStore?.setRules(projectId, h.learnedRules);
+        }
+        notifyListeners();
+      }),
+    );
+  }
   bool _isChapterDrawerOpen = false;
   late FocusTier _focusTier = settingsStore.snapshot.defaultFocusTier == 'deep'
       ? FocusTier.deep
@@ -171,6 +190,10 @@ class WorkbenchOrchestrator extends AppStoreListenable {
   String get chatStreamingReply =>
       _chatStreamingByScope[draftStore.activeProjectId] ?? '';
   bool get isPiSidecarActive => aiController.isPiSidecarActive;
+  bool get hasPiAuthModels => _piAvailableModels.isNotEmpty;
+  bool get isPiAuthorizedForCurrentMode =>
+      aiController.isPiAuthorized(hasPiAuthModels: hasPiAuthModels);
+  List<String> get piAvailableModels => _piAvailableModels;
   List<String> get learnedRules =>
       learningLoopStore?.rulesForProject(workspaceStore.currentProjectId) ??
       const [];
@@ -183,21 +206,26 @@ class WorkbenchOrchestrator extends AppStoreListenable {
 
   Future<void> triggerLearningDistillation() async {
     final store = learningLoopStore;
-    if (store == null) return;
+    if (store == null || !isPiAuthorizedForCurrentMode) return;
     await store.distillNow(
       projectId: workspaceStore.currentProjectId,
-      providerConfig: aiController.buildPiProviderConfig(),
+      providerConfig: aiController.buildPiProviderConfig(
+        hasPiAuthModels: hasPiAuthModels,
+      ),
     );
     notifyListeners();
   }
 
-  void addManualLearnedRule(String rule) {
-    learningLoopStore?.addManualRule(workspaceStore.currentProjectId, rule);
+  Future<void> addManualLearnedRule(String rule) async {
+    await learningLoopStore?.addManualRule(
+      workspaceStore.currentProjectId,
+      rule,
+    );
     notifyListeners();
   }
 
-  void removeLearnedRule(String rule) {
-    learningLoopStore?.removeRule(workspaceStore.currentProjectId, rule);
+  Future<void> removeLearnedRule(String rule) async {
+    await learningLoopStore?.removeRule(workspaceStore.currentProjectId, rule);
     notifyListeners();
   }
 
@@ -216,8 +244,9 @@ class WorkbenchOrchestrator extends AppStoreListenable {
   String? get activePluginPanelId => _activePluginPanelId;
 
   bool get canGenerateAi =>
-      settingsStore.hasAnyReadyConfiguration &&
-      !settingsStore.hasPersistenceIssue;
+      (settingsStore.hasAnyReadyConfiguration &&
+          !settingsStore.hasPersistenceIssue) ||
+      isPiAuthorizedForCurrentMode;
   String get draftText => draftStore.snapshot.text;
   bool get canDeleteCurrentScene => workspaceStore.canDeleteCurrentScene;
 
@@ -267,6 +296,7 @@ class WorkbenchOrchestrator extends AppStoreListenable {
         metadata: snapshotMetadata,
         draftText: snapshotText,
         openMarkCount: openMarkCount,
+        hasPiAuthModels: hasPiAuthModels,
         sessionKey: scope,
         onDelta: (delta) {
           _chatStreamingByScope[scope] =

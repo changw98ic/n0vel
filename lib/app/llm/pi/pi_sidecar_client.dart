@@ -13,6 +13,7 @@ class PiSidecarHealth {
   const PiSidecarHealth({
     required this.available,
     this.engine = 'pi-sdk',
+    this.pid,
     this.skills = const [],
     this.learnedRules = const [],
     this.availableModels = const [],
@@ -21,6 +22,7 @@ class PiSidecarHealth {
 
   final bool available;
   final String engine;
+  final int? pid;
   final List<PiSidecarSkillSummary> skills;
   final List<String> learnedRules;
   final List<String> availableModels;
@@ -51,24 +53,45 @@ class PiLearningSample {
   };
 }
 
+class PiBatchRevisionMark {
+  const PiBatchRevisionMark({
+    required this.id,
+    required this.quotedText,
+    required this.prompt,
+  });
+
+  final String id;
+  final String quotedText;
+  final String prompt;
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'quotedText': quotedText,
+    'prompt': prompt,
+  };
+}
+
 class PiProviderConfig {
   const PiProviderConfig({
     this.provider,
     this.model,
     this.apiKey,
     this.baseUrl,
+    this.usePiAuth = false,
   });
 
   final String? provider;
   final String? model;
   final String? apiKey;
   final String? baseUrl;
+  final bool usePiAuth;
 
   Map<String, Object?> toJson() => {
     if (provider != null && provider!.isNotEmpty) 'provider': provider,
     if (model != null && model!.isNotEmpty) 'model': model,
     if (apiKey != null && apiKey!.isNotEmpty) 'apiKey': apiKey,
     if (baseUrl != null && baseUrl!.isNotEmpty) 'baseUrl': baseUrl,
+    if (usePiAuth) 'usePiAuth': true,
   };
 }
 
@@ -77,6 +100,10 @@ abstract interface class PiSidecarClient {
 
   Future<PiSidecarHealth> health({String? projectId});
 
+  Future<List<String>> getRules(String projectId);
+
+  Future<List<String>> setRules(String projectId, List<String> rules);
+
   Future<String> chat({
     required String sessionKey,
     required String message,
@@ -84,9 +111,18 @@ abstract interface class PiSidecarClient {
     required String draftExcerpt,
     required int openMarkCount,
     String? projectId,
-    List<String> learnedRules = const [],
+    List<String>? learnedRules,
     PiProviderConfig providerConfig = const PiProviderConfig(),
     void Function(String delta)? onDelta,
+  });
+
+  Future<Map<String, String>> batchRevise({
+    required String projectId,
+    required String draftText,
+    required List<PiBatchRevisionMark> marks,
+    required String storyContext,
+    List<String>? learnedRules,
+    PiProviderConfig providerConfig = const PiProviderConfig(),
   });
 
   Future<List<String>> runLearningLoop({

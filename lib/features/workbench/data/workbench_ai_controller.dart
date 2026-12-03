@@ -67,9 +67,22 @@ class WorkbenchAiController {
   bool get isPiSidecarActive =>
       piSidecarClient != null && piSidecarClient!.isSupported;
 
-  PiProviderConfig buildPiProviderConfig() {
+  bool isPiAuthorized({required bool hasPiAuthModels}) {
+    if (!isPiSidecarActive) return false;
     final s = settingsStore.snapshot;
-    if (s.aiConnectionMode == AiConnectionMode.byok) {
+    if (s.aiConnectionMode != AiConnectionMode.byok) return false;
+    if (settingsStore.hasAnyReadyConfiguration &&
+        !settingsStore.hasPersistenceIssue) {
+      return true;
+    }
+    return hasPiAuthModels;
+  }
+
+  PiProviderConfig buildPiProviderConfig({required bool hasPiAuthModels}) {
+    final s = settingsStore.snapshot;
+    if (s.aiConnectionMode == AiConnectionMode.byok &&
+        settingsStore.hasAnyReadyConfiguration &&
+        !settingsStore.hasPersistenceIssue) {
       return PiProviderConfig(
         provider: s.providerName.trim().toLowerCase(),
         model: s.model.trim(),
@@ -77,7 +90,33 @@ class WorkbenchAiController {
         baseUrl: s.baseUrl.trim(),
       );
     }
+    if (s.aiConnectionMode == AiConnectionMode.byok && hasPiAuthModels) {
+      return const PiProviderConfig(usePiAuth: true);
+    }
     return const PiProviderConfig();
+  }
+
+  String _composeStoryContext(AiRequestMetadata metadata) {
+    final characters = workspaceStore.characters
+        .map(
+          (c) =>
+              '${c.name}${c.role.isNotEmpty ? '（${c.role}）' : ''}'
+              '${c.summary.isNotEmpty ? '：${c.summary}' : (c.note.isNotEmpty ? '：${c.note}' : '')}',
+        )
+        .join('\n');
+    final worldNodes = workspaceStore.worldNodes
+        .map(
+          (w) =>
+              '${w.title}${w.type.isNotEmpty ? '（${w.type}）' : ''}'
+              '${w.summary.isNotEmpty ? '：${w.summary}' : (w.ruleSummary.isNotEmpty ? '：${w.ruleSummary}' : '')}',
+        )
+        .join('\n');
+    return [
+      if (metadata.sceneSummary.isNotEmpty) '场景：${metadata.sceneSummary}',
+      if (metadata.styleSummary.isNotEmpty) '风格：${metadata.styleSummary}',
+      if (characters.isNotEmpty) '角色设定：\n$characters',
+      if (worldNodes.isNotEmpty) '世界观设定：\n$worldNodes',
+    ].join('\n\n');
   }
 
   AiRequestMetadata buildRequestMetadata({
@@ -166,6 +205,7 @@ class WorkbenchAiController {
     required AiRequestMetadata metadata,
     required String draftText,
     required int openMarkCount,
+    bool hasPiAuthModels = false,
     String? sessionKey,
     void Function(String delta)? onDelta,
     String? correlationId,
@@ -173,33 +213,15 @@ class WorkbenchAiController {
     final excerpt = draftText.length > 4000
         ? '${draftText.substring(0, 4000)}\n…（正文过长，已截取前 4000 字）'
         : draftText;
-    final characters = workspaceStore.characters
-        .map(
-          (c) =>
-              '${c.name}${c.role.isNotEmpty ? '（${c.role}）' : ''}'
-              '${c.summary.isNotEmpty ? '：${c.summary}' : (c.note.isNotEmpty ? '：${c.note}' : '')}',
-        )
-        .join('\n');
-    final worldNodes = workspaceStore.worldNodes
-        .map(
-          (w) =>
-              '${w.title}${w.type.isNotEmpty ? '（${w.type}）' : ''}'
-              '${w.summary.isNotEmpty ? '：${w.summary}' : (w.ruleSummary.isNotEmpty ? '：${w.ruleSummary}' : '')}',
-        )
-        .join('\n');
-    final storyContext = [
-      if (metadata.sceneSummary.isNotEmpty) '场景：${metadata.sceneSummary}',
-      if (metadata.styleSummary.isNotEmpty) '风格：${metadata.styleSummary}',
-      if (characters.isNotEmpty) '角色设定：\n$characters',
-      if (worldNodes.isNotEmpty) '世界观设定：\n$worldNodes',
-    ].join('\n\n');
+    final storyContext = _composeStoryContext(metadata);
     final latestUserMessage = history.last.text;
 
-    if (isPiSidecarActive &&
-        settingsStore.snapshot.aiConnectionMode == AiConnectionMode.byok) {
+    if (isPiAuthorized(hasPiAuthModels: hasPiAuthModels)) {
       final projectId = workspaceStore.currentProjectId;
-      final learnedRules =
-          learningLoopStore?.rulesForProject(projectId) ?? const <String>[];
+      final store = learningLoopStore;
+      final learnedRules = store != null && store.isProjectLoaded(projectId)
+          ? store.rulesForProject(projectId)
+          : null;
       try {
         final reply = await piSidecarClient!.chat(
           sessionKey: sessionKey ?? workspaceStore.currentSceneScopeId,
@@ -209,7 +231,9 @@ class WorkbenchAiController {
           draftExcerpt: excerpt,
           openMarkCount: openMarkCount,
           learnedRules: learnedRules,
-          providerConfig: buildPiProviderConfig(),
+          providerConfig: buildPiProviderConfig(
+            hasPiAuthModels: hasPiAuthModels,
+          ),
           onDelta: onDelta,
         );
         if (reply.isEmpty) {
@@ -352,10 +376,72 @@ class WorkbenchAiController {
     String original,
     List<WorkbenchAiSelectionDraft> selections,
     AiRequestMetadata metadata,
-    String? correlationId,
-  ) async {
+    String? correlationId, {
+    bool hasPiAuthModels = false,
+  }) async {
     final sorted = List<WorkbenchAiSelectionDraft>.from(selections)
       ..sort((left, right) => left.start.compareTo(right.start));
+
+    if (isPiAuthorized(hasPiAuthModels: hasPiAuthModels) && sorted.isNotEmpty) {
+      final projectId = workspaceStore.currentProjectId;
+      final store = learningLoopStore;
+      final learnedRules = store != null && store.isProjectLoaded(projectId)
+          ? store.rulesForProject(projectId)
+          : null;
+      final marks = <PiBatchRevisionMark>[
+        for (var i = 0; i < sorted.length; i += 1)
+          PiBatchRevisionMark(
+            id: 'mark-$i',
+            quotedText: original.substring(sorted[i].start, sorted[i].end),
+            prompt: sorted[i].prompt.isEmpty
+                ? WorkbenchAiRevisionHelpers.defaultIntent(continueMode: false)
+                : sorted[i].prompt,
+          ),
+      ];
+      final revisions = await piSidecarClient!.batchRevise(
+        projectId: projectId,
+        draftText: original,
+        marks: marks,
+        storyContext: _composeStoryContext(metadata),
+        learnedRules: learnedRules,
+        providerConfig: buildPiProviderConfig(hasPiAuthModels: hasPiAuthModels),
+      );
+      final piBlocks = <WorkbenchAiReviewBlock>[];
+      for (var i = 0; i < sorted.length; i += 1) {
+        final markId = 'mark-$i';
+        final replacement = revisions[markId];
+        if (replacement == null) {
+          throw AiRequestException(
+            title: '批量修订结果不完整',
+            message: 'Pi 内核缺少标注 $markId 的修订结果。',
+          );
+        }
+        final originalText = original.substring(
+          sorted[i].start,
+          sorted[i].end,
+        );
+        piBlocks.add(
+          WorkbenchAiReviewBlock(
+            blockLabel: '片段 ${i + 1}',
+            previousText: WorkbenchAiRevisionHelpers.contextWindow(
+              original,
+              end: sorted[i].start,
+              backwards: true,
+            ),
+            originalText: originalText,
+            nextText: WorkbenchAiRevisionHelpers.contextWindow(
+              original,
+              start: sorted[i].end,
+            ),
+            authorPrompt: marks[i].prompt,
+            suggestionText: replacement,
+            selection: sorted[i],
+          ),
+        );
+      }
+      return piBlocks;
+    }
+
     final blocks = <WorkbenchAiReviewBlock>[];
     for (var index = 0; index < sorted.length; index += 1) {
       final previousText = WorkbenchAiRevisionHelpers.contextWindow(

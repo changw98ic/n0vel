@@ -1,5 +1,6 @@
+import { createHash } from "node:crypto";
 import { createInterface } from "node:readline";
-import type { Model } from "@earendil-works/pi-ai";
+import type { AssistantMessage, Model } from "@earendil-works/pi-ai";
 import {
   createAgentSession,
   createExtensionRuntime,
@@ -18,7 +19,14 @@ import {
 
 interface RpcRequest {
   id: string;
-  method: "health" | "chat" | "batch_revise" | "learn_loop" | "reset_session";
+  method:
+    | "health"
+    | "chat"
+    | "batch_revise"
+    | "learn_loop"
+    | "rules_get"
+    | "rules_set"
+    | "reset_session";
   params?: Record<string, unknown>;
 }
 
@@ -27,6 +35,7 @@ interface ProviderParams {
   model?: string;
   apiKey?: string;
   baseUrl?: string;
+  usePiAuth?: boolean;
 }
 
 interface LearningSample {
@@ -51,22 +60,73 @@ async function getModelRuntime(): Promise<ModelRuntime> {
   return cachedRuntime;
 }
 
-function buildCustomModel(params: ProviderParams): Model<"openai-completions"> | null {
+function isLoopbackHost(hostname: string): boolean {
+  const normalized = hostname.toLowerCase();
+  return (
+    normalized === "localhost" ||
+    normalized === "127.0.0.1" ||
+    normalized === "::1" ||
+    normalized === "[::1]"
+  );
+}
+
+function validateBaseUrl(rawUrl: string): URL {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error(`无效的模型服务地址：${rawUrl}`);
+  }
+  if (parsed.protocol === "https:") {
+    return parsed;
+  }
+  if (parsed.protocol === "http:" && isLoopbackHost(parsed.hostname)) {
+    return parsed;
+  }
+  throw new Error(`远程模型服务必须使用 HTTPS：${rawUrl}`);
+}
+
+function normalizeAnthropicBaseUrl(rawUrl: string): string {
+  const cleaned = rawUrl.replace(/\/+$/, "");
+  if (cleaned.endsWith("/v1/messages")) {
+    return cleaned.slice(0, -"/v1/messages".length);
+  }
+  if (cleaned.endsWith("/v1")) {
+    return cleaned.slice(0, -"/v1".length);
+  }
+  return cleaned;
+}
+
+function isAnthropicProvider(provider: string, baseUrl: string): boolean {
+  const p = provider.toLowerCase();
+  const u = baseUrl.toLowerCase();
+  return p.includes("anthropic") || p.includes("claude") || u.includes("anthropic.com");
+}
+
+function buildExplicitModel(params: ProviderParams): Model<any> | null {
   const modelId = params.model?.trim();
-  const baseUrl = params.baseUrl?.trim();
-  if (!modelId || !baseUrl) return null;
+  const rawBaseUrl = params.baseUrl?.trim();
+  if (!modelId || !rawBaseUrl) return null;
+
+  const parsed = validateBaseUrl(rawBaseUrl);
   const provider = params.provider?.trim() || "openai-compatible";
+  const anthropic = isAnthropicProvider(provider, rawBaseUrl);
+  const baseUrl = anthropic
+    ? normalizeAnthropicBaseUrl(rawBaseUrl)
+    : rawBaseUrl.replace(/\/+$/, "");
+
   return {
     id: modelId,
     name: modelId,
-    api: "openai-completions",
-    provider,
+    api: anthropic ? "anthropic-messages" : "openai-completions",
+    provider: anthropic ? "anthropic" : provider,
     baseUrl,
     reasoning: false,
     input: ["text"],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     contextWindow: 128000,
     maxTokens: 8192,
+    ...(isLoopbackHost(parsed.hostname) ? {} : {}),
   };
 }
 
@@ -74,9 +134,44 @@ async function resolveModel(
   runtime: ModelRuntime,
   params: ProviderParams,
 ): Promise<Model<any>> {
-  const provider = params.provider?.trim();
-  const modelId = params.model?.trim();
-  const apiKey = params.apiKey?.trim();
+  const provider = params.provider?.trim() ?? "";
+  const modelId = params.model?.trim() ?? "";
+  const apiKey = params.apiKey?.trim() ?? "";
+  const rawBaseUrl = params.baseUrl?.trim() ?? "";
+
+  if (rawBaseUrl) {
+    const explicit = buildExplicitModel(params);
+    if (!explicit) {
+      throw new Error("使用自定义服务地址时必须同时提供模型名称。");
+    }
+    const parsed = validateBaseUrl(rawBaseUrl);
+    const effectiveKey =
+      apiKey || (isLoopbackHost(parsed.hostname) ? "local-keyless" : "");
+    if (!effectiveKey) {
+      throw new Error("远程自定义模型服务需要提供 API Key。");
+    }
+    runtime.registerProvider(explicit.provider, {
+      baseUrl: explicit.baseUrl,
+      apiKey: effectiveKey,
+      api: explicit.api,
+      models: [
+        {
+          id: explicit.id,
+          name: explicit.name,
+          reasoning: explicit.reasoning,
+          input: explicit.input,
+          cost: explicit.cost,
+          contextWindow: explicit.contextWindow,
+          maxTokens: explicit.maxTokens,
+        },
+      ],
+    });
+    const registered = runtime.getModel(explicit.provider, explicit.id);
+    if (!registered) {
+      throw new Error(`无法注册自定义模型：${explicit.provider}/${explicit.id}`);
+    }
+    return registered;
+  }
 
   if (provider && apiKey) {
     await runtime.setRuntimeApiKey(provider, apiKey);
@@ -87,19 +182,14 @@ async function resolveModel(
     if (known) return known;
   }
 
-  const custom = buildCustomModel(params);
-  if (custom) {
-    if (apiKey) {
-      await runtime.setRuntimeApiKey(custom.provider, apiKey);
+  if (params.usePiAuth) {
+    const available = await runtime.getAvailable();
+    if (available.length > 0) {
+      return available[0];
     }
-    return custom;
   }
 
-  const available = await runtime.getAvailable();
-  if (available.length > 0) {
-    return available[0];
-  }
-  throw new Error("未检测到可用的 Pi 模型或 API Key，请先配置模型连接或登录 Pi。");
+  throw new Error("未配置可用的模型连接，请先在设置中配置模型或登录 Pi。");
 }
 
 function buildResourceLoader(systemPrompt: string): ResourceLoader {
@@ -122,6 +212,10 @@ function buildResourceLoader(systemPrompt: string): ResourceLoader {
   };
 }
 
+function hashText(text: string): string {
+  return createHash("sha256").update(text).digest("hex");
+}
+
 async function getOrCreateSession(
   sessionKey: string,
   systemPrompt: string,
@@ -129,7 +223,8 @@ async function getOrCreateSession(
 ): Promise<AgentSession> {
   const runtime = await getModelRuntime();
   const model = await resolveModel(runtime, providerParams);
-  const signature = `${model.provider}:${model.id}:${providerParams.baseUrl || ""}:${systemPrompt.length}`;
+  const promptHash = hashText(systemPrompt);
+  const signature = `${model.provider}:${model.id}:${model.baseUrl || ""}:${promptHash}`;
   const existing = sessions.get(sessionKey);
   if (existing && existing.signature === signature) {
     return existing.session;
@@ -141,7 +236,7 @@ async function getOrCreateSession(
   const cwd = process.cwd();
   const settingsManager = SettingsManager.inMemory({
     compaction: { enabled: true },
-    retry: { enabled: true, maxRetries: 2 },
+    retry: { enabled: false },
   });
   const { session } = await createAgentSession({
     cwd,
@@ -157,11 +252,20 @@ async function getOrCreateSession(
   return session;
 }
 
+function extractAssistantText(message: AssistantMessage): string {
+  return message.content
+    .filter((block): block is { type: "text"; text: string } => block.type === "text")
+    .map((block) => block.text)
+    .join("")
+    .trim();
+}
+
 async function runPrompt(
   session: AgentSession,
   prompt: string,
   requestId: string,
 ): Promise<string> {
+  let turnAssistant: AssistantMessage | null = null;
   const unsubscribe = session.subscribe((event) => {
     if (
       event.type === "message_update" &&
@@ -172,14 +276,44 @@ async function runPrompt(
         id: requestId,
         text: event.assistantMessageEvent.delta,
       });
+    } else if (
+      event.type === "message_end" &&
+      event.message.role === "assistant"
+    ) {
+      turnAssistant = event.message as AssistantMessage;
     }
   });
   try {
     await session.prompt(prompt);
-    return (session.getLastAssistantText() || "").trim();
   } finally {
     unsubscribe();
   }
+
+  if (!turnAssistant) {
+    throw new Error("模型未返回本轮回复，请检查模型连接与鉴权状态。");
+  }
+  const finalMsg = turnAssistant as AssistantMessage;
+  if (finalMsg.stopReason === "error" || finalMsg.stopReason === "aborted") {
+    throw new Error(
+      finalMsg.errorMessage?.trim() ||
+        `模型请求未完成（${finalMsg.stopReason}）。`,
+    );
+  }
+  const text = extractAssistantText(finalMsg);
+  if (!text) {
+    throw new Error("模型返回了空内容，请检查模型配置或稍后重试。");
+  }
+  return text;
+}
+
+function providerParamsFrom(params: Record<string, unknown>): ProviderParams {
+  return {
+    provider: typeof params.provider === "string" ? params.provider : undefined,
+    model: typeof params.model === "string" ? params.model : undefined,
+    apiKey: typeof params.apiKey === "string" ? params.apiKey : undefined,
+    baseUrl: typeof params.baseUrl === "string" ? params.baseUrl : undefined,
+    usePiAuth: params.usePiAuth === true,
+  };
 }
 
 async function handleRequest(req: RpcRequest): Promise<void> {
@@ -188,25 +322,48 @@ async function handleRequest(req: RpcRequest): Promise<void> {
     switch (req.method) {
       case "health": {
         const skills = loadActiveSkills();
-        const projectId = typeof params.projectId === "string" ? params.projectId : undefined;
+        const projectId =
+          typeof params.projectId === "string" ? params.projectId : undefined;
         const learned = readLearnedRules(projectId);
-        let availableModels: string[] = [];
-        try {
-          const runtime = await getModelRuntime();
-          const available = await runtime.getAvailable();
-          availableModels = available.map((m) => `${m.provider}/${m.id}`);
-        } catch {
-          availableModels = [];
-        }
+        const runtime = await getModelRuntime();
+        const available = await runtime.getAvailable();
+        const availableModels = available.map((m) => `${m.provider}/${m.id}`);
         emit({
           id: req.id,
           ok: true,
           result: {
             engine: "pi-sdk",
+            pid: process.pid,
             skills: skills.map((s) => ({ name: s.name, label: s.label })),
             learnedRules: learned,
             availableModels,
           },
+        });
+        return;
+      }
+
+      case "rules_get": {
+        const projectId =
+          typeof params.projectId === "string" ? params.projectId : undefined;
+        emit({
+          id: req.id,
+          ok: true,
+          result: { rules: readLearnedRules(projectId) },
+        });
+        return;
+      }
+
+      case "rules_set": {
+        const projectId =
+          typeof params.projectId === "string" ? params.projectId : undefined;
+        if (!Array.isArray(params.rules)) {
+          throw new Error("rules 必须为字符串数组。");
+        }
+        const saved = writeLearnedRules(params.rules.map(String), projectId);
+        emit({
+          id: req.id,
+          ok: true,
+          result: { rules: saved },
         });
         return;
       }
@@ -224,24 +381,29 @@ async function handleRequest(req: RpcRequest): Promise<void> {
 
       case "chat": {
         const sessionKey = String(params.sessionKey ?? "default");
-        const projectId = typeof params.projectId === "string" ? params.projectId : undefined;
+        const projectId =
+          typeof params.projectId === "string" ? params.projectId : undefined;
         const message = String(params.message ?? "").trim();
         if (!message) throw new Error("消息不能为空。");
         const storyContext = String(params.storyContext ?? "").trim();
         const draftExcerpt = String(params.draftExcerpt ?? "").trim();
         const openMarkCount = Number(params.openMarkCount ?? 0);
-        const passedRules = Array.isArray(params.learnedRules)
-          ? params.learnedRules.map(String)
-          : readLearnedRules(projectId);
+        const learnedRules =
+          params.learnedRules !== undefined && Array.isArray(params.learnedRules)
+            ? params.learnedRules.map(String)
+            : readLearnedRules(projectId);
 
         const skills = loadActiveSkills();
-        const systemPrompt = composeEditorialSystemPrompt(skills, passedRules, "chat");
-        const session = await getOrCreateSession(sessionKey, systemPrompt, {
-          provider: params.provider as string | undefined,
-          model: params.model as string | undefined,
-          apiKey: params.apiKey as string | undefined,
-          baseUrl: params.baseUrl as string | undefined,
-        });
+        const systemPrompt = composeEditorialSystemPrompt(
+          skills,
+          learnedRules,
+          "chat",
+        );
+        const session = await getOrCreateSession(
+          sessionKey,
+          systemPrompt,
+          providerParamsFrom(params),
+        );
 
         const userTurn = [
           storyContext ? `【作品与场景设定】\n${storyContext}` : "",
@@ -258,22 +420,30 @@ async function handleRequest(req: RpcRequest): Promise<void> {
       }
 
       case "batch_revise": {
-        const projectId = typeof params.projectId === "string" ? params.projectId : undefined;
+        const projectId =
+          typeof params.projectId === "string" ? params.projectId : undefined;
         const draftText = String(params.draftText ?? "");
         const marks = Array.isArray(params.marks) ? params.marks : [];
+        if (marks.length === 0) {
+          throw new Error("批量修订需要至少一条标注。");
+        }
         const storyContext = String(params.storyContext ?? "").trim();
-        const passedRules = Array.isArray(params.learnedRules)
-          ? params.learnedRules.map(String)
-          : readLearnedRules(projectId);
+        const learnedRules =
+          params.learnedRules !== undefined && Array.isArray(params.learnedRules)
+            ? params.learnedRules.map(String)
+            : readLearnedRules(projectId);
         const skills = loadActiveSkills();
-        const systemPrompt = composeEditorialSystemPrompt(skills, passedRules, "batch_revise");
+        const systemPrompt = composeEditorialSystemPrompt(
+          skills,
+          learnedRules,
+          "batch_revise",
+        );
         const sessionKey = `batch::${projectId || "default"}::${Date.now()}`;
-        const session = await getOrCreateSession(sessionKey, systemPrompt, {
-          provider: params.provider as string | undefined,
-          model: params.model as string | undefined,
-          apiKey: params.apiKey as string | undefined,
-          baseUrl: params.baseUrl as string | undefined,
-        });
+        const session = await getOrCreateSession(
+          sessionKey,
+          systemPrompt,
+          providerParamsFrom(params),
+        );
         try {
           const prompt = [
             storyContext ? `【作品设定】\n${storyContext}` : "",
@@ -283,8 +453,20 @@ async function handleRequest(req: RpcRequest): Promise<void> {
           ]
             .filter(Boolean)
             .join("\n\n");
-          const text = await runPrompt(session, prompt, req.id);
-          emit({ id: req.id, ok: true, result: { text } });
+          const raw = await runPrompt(session, prompt, req.id);
+          const jsonMatch = raw.match(/\{[\s\S]*\}/);
+          if (!jsonMatch) {
+            throw new Error("批量修订返回格式无效：未找到 JSON 对象。");
+          }
+          const parsed = JSON.parse(jsonMatch[0]) as { revisions?: unknown };
+          if (!Array.isArray(parsed.revisions)) {
+            throw new Error("批量修订返回格式无效：缺少 revisions 数组。");
+          }
+          emit({
+            id: req.id,
+            ok: true,
+            result: { revisions: parsed.revisions },
+          });
         } finally {
           session.dispose();
           sessions.delete(sessionKey);
@@ -293,26 +475,33 @@ async function handleRequest(req: RpcRequest): Promise<void> {
       }
 
       case "learn_loop": {
-        const projectId = typeof params.projectId === "string" ? params.projectId : undefined;
-        const samples = (Array.isArray(params.samples) ? params.samples : []) as LearningSample[];
-        const existingRules = Array.isArray(params.existingRules)
-          ? params.existingRules.map(String)
-          : readLearnedRules(projectId);
+        const projectId =
+          typeof params.projectId === "string" ? params.projectId : undefined;
+        const samples = (
+          Array.isArray(params.samples) ? params.samples : []
+        ) as LearningSample[];
+        const existingRules =
+          params.existingRules !== undefined &&
+          Array.isArray(params.existingRules)
+            ? params.existingRules.map(String)
+            : readLearnedRules(projectId);
 
         if (samples.length === 0) {
-          emit({ id: req.id, ok: true, result: { rules: existingRules } });
-          return;
+          throw new Error("没有可用于复盘学习的批改样本。");
         }
 
         const skills = loadActiveSkills();
-        const systemPrompt = composeEditorialSystemPrompt(skills, existingRules, "learn_loop");
+        const systemPrompt = composeEditorialSystemPrompt(
+          skills,
+          existingRules,
+          "learn_loop",
+        );
         const sessionKey = `learn::${projectId || "default"}::${Date.now()}`;
-        const session = await getOrCreateSession(sessionKey, systemPrompt, {
-          provider: params.provider as string | undefined,
-          model: params.model as string | undefined,
-          apiKey: params.apiKey as string | undefined,
-          baseUrl: params.baseUrl as string | undefined,
-        });
+        const session = await getOrCreateSession(
+          sessionKey,
+          systemPrompt,
+          providerParamsFrom(params),
+        );
         try {
           const prompt = [
             `【已有偏好】\n${existingRules.length ? existingRules.map((r) => `- ${r}`).join("\n") : "（暂无）"}`,
@@ -321,16 +510,17 @@ async function handleRequest(req: RpcRequest): Promise<void> {
           ].join("\n\n");
           const raw = await runPrompt(session, prompt, req.id);
           const jsonMatch = raw.match(/\{[\s\S]*\}/);
-          let nextRules = existingRules;
-          if (jsonMatch) {
-            const parsed = JSON.parse(jsonMatch[0]) as { rules?: unknown };
-            if (Array.isArray(parsed.rules)) {
-              nextRules = writeLearnedRules(
-                parsed.rules.map(String),
-                projectId,
-              );
-            }
+          if (!jsonMatch) {
+            throw new Error("复盘学习返回格式无效：未找到 JSON 对象。");
           }
+          const parsed = JSON.parse(jsonMatch[0]) as { rules?: unknown };
+          if (!Array.isArray(parsed.rules)) {
+            throw new Error("复盘学习返回格式无效：缺少 rules 数组。");
+          }
+          const nextRules = writeLearnedRules(
+            parsed.rules.map(String),
+            projectId,
+          );
           emit({ id: req.id, ok: true, result: { rules: nextRules } });
         } finally {
           session.dispose();

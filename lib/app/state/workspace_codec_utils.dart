@@ -86,13 +86,13 @@ const List<AuditIssueRecord> defaultAuditIssues = <AuditIssueRecord>[
     id: 'audit-warehouse-floor',
     title: '误把仓库当一层',
     evidence: '仓库层数认知与旧港地图不一致，可能导致后续追逐段空间关系错位。',
-    target: '场景 99',
+    target: '场景 03',
   ),
   AuditIssueRecord(
     id: 'audit-timeline-gap',
     title: '时间线跳跃',
     evidence: '同一小时内出现了两次不可能同时成立的行动记录。',
-    target: '场景 04',
+    target: '场景 05',
   ),
 ];
 

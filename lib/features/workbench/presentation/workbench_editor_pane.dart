@@ -293,138 +293,160 @@ class _WorkbenchEditorPaneState extends State<WorkbenchEditorPane> {
       ),
     );
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppDesignTokens.space12,
-        vertical: AppDesignTokens.space8,
-      ),
-      child: Row(
-        children: reveal
-            ? [
-                TextButton(
-                  onPressed: widget.onToggleDeepFocus,
-                  child: const Text('退出极致专注 (Esc)'),
-                ),
-                const SizedBox(width: AppDesignTokens.space8),
-                title,
-                chapters,
-                ai,
-              ]
-            : [
-                if (shelf != null) ...[
-                  shelf,
-                  Container(
-                    width: 1,
-                    height: 16,
-                    margin: const EdgeInsets.symmetric(
-                      horizontal: AppDesignTokens.space4,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxWidth < 480;
+        return Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppDesignTokens.space12,
+            vertical: AppDesignTokens.space8,
+          ),
+          child: Row(
+            children: reveal
+                ? [
+                    TextButton(
+                      onPressed: widget.onToggleDeepFocus,
+                      child: const Text('退出极致专注 (Esc)'),
                     ),
-                    color: palette.border,
-                  ),
-                ],
-                chapters,
-                const SizedBox(width: AppDesignTokens.space8),
-                title,
-                if (scene != null)
-                  PopupMenuButton<SceneWritingStatus>(
-                    tooltip: '修改写作状态',
-                    initialValue: scene.writingStatus,
-                    onSelected: widget.onChangeWritingStatus,
-                    itemBuilder: (_) => [
-                      for (final status in SceneWritingStatus.values)
-                        PopupMenuItem(
-                          value: status,
-                          child: Text(status.workbenchLabel),
+                    const SizedBox(width: AppDesignTokens.space8),
+                    title,
+                    chapters,
+                    ai,
+                  ]
+                : [
+                    if (shelf != null && !compact) ...[
+                      shelf,
+                      Container(
+                        width: 1,
+                        height: 16,
+                        margin: const EdgeInsets.symmetric(
+                          horizontal: AppDesignTokens.space4,
                         ),
-                    ],
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: palette.subtle,
-                        border: Border.all(color: palette.border),
-                        borderRadius: BorderRadius.circular(
-                          AppDesignTokens.radiusFull,
+                        color: palette.border,
+                      ),
+                    ] else if (widget.onOpenShelf != null && compact)
+                      button(
+                        Icons.arrow_back_ios_new,
+                        '返回书架',
+                        widget.onOpenShelf!,
+                      ),
+                    chapters,
+                    const SizedBox(width: AppDesignTokens.space8),
+                    title,
+                    if (scene != null && !compact)
+                      PopupMenuButton<SceneWritingStatus>(
+                        tooltip: '修改写作状态',
+                        initialValue: scene.writingStatus,
+                        onSelected: widget.onChangeWritingStatus,
+                        itemBuilder: (_) => [
+                          for (final status in SceneWritingStatus.values)
+                            PopupMenuItem(
+                              value: status,
+                              child: Text(status.workbenchLabel),
+                            ),
+                        ],
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: palette.subtle,
+                            border: Border.all(color: palette.border),
+                            borderRadius: BorderRadius.circular(
+                              AppDesignTokens.radiusFull,
+                            ),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: AppDesignTokens.space8,
+                              vertical: AppDesignTokens.space4,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  scene.writingStatus.workbenchLabel,
+                                  style: theme.textTheme.labelMedium,
+                                ),
+                                Icon(
+                                  Icons.keyboard_arrow_down,
+                                  size: AppDesignTokens.iconSmall,
+                                  color: palette.tertiaryText,
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
                       ),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: AppDesignTokens.space8,
-                          vertical: AppDesignTokens.space4,
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              scene.writingStatus.workbenchLabel,
-                              style: theme.textTheme.labelMedium,
-                            ),
-                            Icon(
-                              Icons.keyboard_arrow_down,
-                              size: AppDesignTokens.iconSmall,
-                              color: palette.tertiaryText,
-                            ),
-                          ],
-                        ),
+                    if (widget.onOpenReadingMode != null && !compact)
+                      button(
+                        Icons.menu_book_outlined,
+                        '阅读模式',
+                        widget.onOpenReadingMode!,
+                        key: WorkbenchShellPage.readingToolButtonKey,
                       ),
+                    if (!compact)
+                      button(
+                        Icons.terminal,
+                        '命令面板 (${modifier}K)',
+                        widget.onOpenCommandPalette,
+                      ),
+                    if (!compact)
+                      button(
+                        Icons.center_focus_strong_outlined,
+                        '极致专注 ($modifier${shift}F)',
+                        widget.onToggleDeepFocus,
+                      ),
+                    PopupMenuButton<VoidCallback>(
+                      tooltip: '更多写作操作',
+                      iconSize: AppDesignTokens.iconMedium,
+                      onSelected: (action) => action(),
+                      itemBuilder: (_) {
+                        final undo = widget.undoController;
+                        return [
+                          if (compact && widget.onOpenReadingMode != null)
+                            PopupMenuItem(
+                              value: widget.onOpenReadingMode!,
+                              child: const Text('阅读模式'),
+                            ),
+                          if (compact)
+                            PopupMenuItem(
+                              value: widget.onOpenCommandPalette,
+                              child: Text('命令面板 (${modifier}K)'),
+                            ),
+                          PopupMenuItem(
+                            value: undo.undo,
+                            enabled: undo.value.canUndo && !widget.readOnly,
+                            child: Text('撤销 (${modifier}Z)'),
+                          ),
+                          PopupMenuItem(
+                            value: undo.redo,
+                            enabled: undo.value.canRedo && !widget.readOnly,
+                            child: Text('重做 ($modifier${shift}Z)'),
+                          ),
+                          PopupMenuItem(
+                            value: widget.onFind,
+                            child: Text('查找正文 (${modifier}F)'),
+                          ),
+                          PopupMenuItem(
+                            value: widget.onReplace,
+                            child: Text('查找并替换 (${modifier}H)'),
+                          ),
+                          PopupMenuItem(
+                            value: widget.onToggleDeepFocus,
+                            child: Text('进入极致专注 ($modifier${shift}F)'),
+                          ),
+                          if (widget.moreActions.isNotEmpty)
+                            const PopupMenuDivider(),
+                          for (final entry in widget.moreActions.entries)
+                            PopupMenuItem(
+                              value: entry.value,
+                              child: Text(entry.key),
+                            ),
+                        ];
+                      },
                     ),
-                  ),
-                if (widget.onOpenReadingMode != null)
-                  button(
-                    Icons.menu_book_outlined,
-                    '阅读模式',
-                    widget.onOpenReadingMode!,
-                    key: WorkbenchShellPage.readingToolButtonKey,
-                  ),
-                button(
-                  Icons.terminal,
-                  '命令面板 (${modifier}K)',
-                  widget.onOpenCommandPalette,
-                ),
-                button(
-                  Icons.center_focus_strong_outlined,
-                  '极致专注 ($modifier${shift}F)',
-                  widget.onToggleDeepFocus,
-                ),
-                PopupMenuButton<VoidCallback>(
-                  tooltip: '更多写作操作',
-                  iconSize: AppDesignTokens.iconMedium,
-                  onSelected: (action) => action(),
-                  itemBuilder: (_) {
-                    final undo = widget.undoController;
-                    return [
-                      PopupMenuItem(
-                        value: undo.undo,
-                        enabled: undo.value.canUndo && !widget.readOnly,
-                        child: Text('撤销 (${modifier}Z)'),
-                      ),
-                      PopupMenuItem(
-                        value: undo.redo,
-                        enabled: undo.value.canRedo && !widget.readOnly,
-                        child: Text('重做 ($modifier${shift}Z)'),
-                      ),
-                      PopupMenuItem(
-                        value: widget.onFind,
-                        child: Text('查找正文 (${modifier}F)'),
-                      ),
-                      PopupMenuItem(
-                        value: widget.onReplace,
-                        child: Text('查找并替换 (${modifier}H)'),
-                      ),
-                      PopupMenuItem(
-                        value: widget.onToggleDeepFocus,
-                        child: Text('进入极致专注 ($modifier${shift}F)'),
-                      ),
-                      if (widget.moreActions.isNotEmpty)
-                        const PopupMenuDivider(),
-                      for (final entry in widget.moreActions.entries)
-                        PopupMenuItem(
-                          value: entry.value,
-                          child: Text(entry.key),
-                        ),
-                    ];
-                  },
-                ),
-              ],
-      ),
+                  ],
+          ),
+        );
+      },
     );
   }
 

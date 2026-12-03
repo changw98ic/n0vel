@@ -5,8 +5,9 @@ import 'dart:io';
 import 'pi_sidecar_client.dart';
 
 class _PendingRequest {
-  _PendingRequest(this.completer, this.onDelta);
+  _PendingRequest(this.process, this.completer, this.onDelta);
 
+  final Process process;
   final Completer<Map<String, Object?>> completer;
   final void Function(String delta)? onDelta;
 }
@@ -18,6 +19,7 @@ class IoPiSidecarClient implements PiSidecarClient {
   final List<String>? argumentsOverride;
 
   Process? _process;
+  Future<Process>? _startingProcess;
   StreamSubscription<String>? _stdoutSub;
   StreamSubscription<String>? _stderrSub;
   final Map<String, _PendingRequest> _pending = {};
@@ -55,13 +57,25 @@ class IoPiSidecarClient implements PiSidecarClient {
   @override
   bool get isSupported => !_disposed && _resolveLaunchCommand() != null;
 
-  Future<Process> _ensureStarted() async {
+  Future<Process> _ensureStarted() {
     if (_disposed) {
       throw StateError('PiSidecarClient has been disposed.');
     }
     final existing = _process;
-    if (existing != null) return existing;
+    if (existing != null) return Future.value(existing);
+    final inflight = _startingProcess;
+    if (inflight != null) return inflight;
 
+    final startFuture = _startProcess();
+    _startingProcess = startFuture;
+    return startFuture.whenComplete(() {
+      if (identical(_startingProcess, startFuture)) {
+        _startingProcess = null;
+      }
+    });
+  }
+
+  Future<Process> _startProcess() async {
     final command = _resolveLaunchCommand();
     if (command == null) {
       throw StateError('未找到内置 Pi Sidecar 可执行文件。');
@@ -71,6 +85,10 @@ class IoPiSidecarClient implements PiSidecarClient {
       command.$2,
       runInShell: false,
     );
+    if (_disposed) {
+      process.kill();
+      throw StateError('PiSidecarClient disposed during startup.');
+    }
     _process = process;
     _stdoutSub = process.stdout
         .transform(utf8.decoder)
@@ -84,8 +102,11 @@ class IoPiSidecarClient implements PiSidecarClient {
       process.exitCode.then((code) {
         if (identical(_process, process)) {
           _process = null;
-          _failAllPending(StateError('Pi Sidecar 进程意外退出（exitCode=$code）。'));
         }
+        _failPendingForProcess(
+          process,
+          StateError('Pi Sidecar 进程意外退出（exitCode=$code）。'),
+        );
       }),
     );
     return process;
@@ -126,6 +147,19 @@ class IoPiSidecarClient implements PiSidecarClient {
     }
   }
 
+  void _failPendingForProcess(Process process, Object error) {
+    final ids = [
+      for (final entry in _pending.entries)
+        if (identical(entry.value.process, process)) entry.key,
+    ];
+    for (final id in ids) {
+      final entry = _pending.remove(id);
+      if (entry != null && !entry.completer.isCompleted) {
+        entry.completer.completeError(error);
+      }
+    }
+  }
+
   void _failAllPending(Object error) {
     final entries = List<_PendingRequest>.from(_pending.values);
     _pending.clear();
@@ -145,9 +179,13 @@ class IoPiSidecarClient implements PiSidecarClient {
     final process = await _ensureStarted();
     final id = 'pi-${++_nextId}';
     final completer = Completer<Map<String, Object?>>();
-    _pending[id] = _PendingRequest(completer, onDelta);
+    _pending[id] = _PendingRequest(process, completer, onDelta);
     process.stdin.writeln(
-      jsonEncode(<String, Object?>{'id': id, 'method': method, 'params': params}),
+      jsonEncode(<String, Object?>{
+        'id': id,
+        'method': method,
+        'params': params,
+      }),
     );
     return completer.future.timeout(
       timeout,
@@ -190,6 +228,7 @@ class IoPiSidecarClient implements PiSidecarClient {
       return PiSidecarHealth(
         available: true,
         engine: res['engine']?.toString() ?? 'pi-sdk',
+        pid: res['pid'] is int ? res['pid'] as int : null,
         skills: skills,
         learnedRules: rules,
         availableModels: models,
@@ -200,6 +239,34 @@ class IoPiSidecarClient implements PiSidecarClient {
   }
 
   @override
+  Future<List<String>> getRules(String projectId) async {
+    final res = await _call(
+      'rules_get',
+      {'projectId': projectId},
+      timeout: const Duration(seconds: 15),
+    );
+    final raw = res['rules'];
+    if (raw is! List) {
+      throw StateError('Pi Sidecar rules_get 返回格式无效。');
+    }
+    return raw.map((e) => e.toString()).where((e) => e.isNotEmpty).toList();
+  }
+
+  @override
+  Future<List<String>> setRules(String projectId, List<String> rules) async {
+    final res = await _call(
+      'rules_set',
+      {'projectId': projectId, 'rules': rules},
+      timeout: const Duration(seconds: 15),
+    );
+    final raw = res['rules'];
+    if (raw is! List) {
+      throw StateError('Pi Sidecar rules_set 返回格式无效。');
+    }
+    return raw.map((e) => e.toString()).where((e) => e.isNotEmpty).toList();
+  }
+
+  @override
   Future<String> chat({
     required String sessionKey,
     required String message,
@@ -207,7 +274,7 @@ class IoPiSidecarClient implements PiSidecarClient {
     required String draftExcerpt,
     required int openMarkCount,
     String? projectId,
-    List<String> learnedRules = const [],
+    List<String>? learnedRules,
     PiProviderConfig providerConfig = const PiProviderConfig(),
     void Function(String delta)? onDelta,
   }) async {
@@ -220,12 +287,46 @@ class IoPiSidecarClient implements PiSidecarClient {
         'draftExcerpt': draftExcerpt,
         'openMarkCount': openMarkCount,
         'projectId': ?projectId,
-        'learnedRules': learnedRules,
+        'learnedRules': ?learnedRules,
         ...providerConfig.toJson(),
       },
       onDelta: onDelta,
     );
     return res['text']?.toString().trim() ?? '';
+  }
+
+  @override
+  Future<Map<String, String>> batchRevise({
+    required String projectId,
+    required String draftText,
+    required List<PiBatchRevisionMark> marks,
+    required String storyContext,
+    List<String>? learnedRules,
+    PiProviderConfig providerConfig = const PiProviderConfig(),
+  }) async {
+    final res = await _call('batch_revise', {
+      'projectId': projectId,
+      'draftText': draftText,
+      'marks': [for (final m in marks) m.toJson()],
+      'storyContext': storyContext,
+      'learnedRules': ?learnedRules,
+      ...providerConfig.toJson(),
+    });
+    final raw = res['revisions'];
+    if (raw is! List) {
+      throw StateError('Pi Sidecar batch_revise 返回缺少 revisions 数组。');
+    }
+    final result = <String, String>{};
+    for (final item in raw) {
+      if (item is Map) {
+        final id = item['id']?.toString() ?? '';
+        final replacement = item['replacement']?.toString() ?? '';
+        if (id.isNotEmpty) {
+          result[id] = replacement;
+        }
+      }
+    }
+    return result;
   }
 
   @override
@@ -242,10 +343,10 @@ class IoPiSidecarClient implements PiSidecarClient {
       ...providerConfig.toJson(),
     });
     final raw = res['rules'];
-    if (raw is List) {
-      return raw.map((e) => e.toString()).where((e) => e.isNotEmpty).toList();
+    if (raw is! List) {
+      throw StateError('Pi Sidecar learn_loop 返回缺少 rules 数组。');
     }
-    return existingRules;
+    return raw.map((e) => e.toString()).where((e) => e.isNotEmpty).toList();
   }
 
   @override
@@ -266,9 +367,7 @@ class IoPiSidecarClient implements PiSidecarClient {
     final process = _process;
     _process = null;
     if (process != null) {
-      try {
-        await process.stdin.close();
-      } catch (_) {}
+      await process.stdin.close();
       process.kill();
     }
     _failAllPending(StateError('PiSidecarClient disposed.'));

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
@@ -5,6 +7,8 @@ import '../../features/workbench/data/chapter_quality_engine.dart';
 import '../events/app_event_bus.dart';
 import '../llm/acp/agy_acp_process_manager.dart';
 import '../llm/app_llm_client_contract.dart';
+import '../llm/pi/learning_loop_store.dart';
+import '../llm/pi/pi_sidecar_client.dart';
 import '../logging/app_event_log.dart';
 import '../state/app_store_listenable.dart';
 
@@ -101,6 +105,10 @@ class ServiceRegistry {
         instance.dispose();
       } else if (instance is AppEventLog) {
         instance.dispose();
+      } else if (instance is LearningLoopStore) {
+        instance.dispose();
+      } else if (instance is PiSidecarClient) {
+        unawaited(instance.dispose());
       }
     }
     _instances.clear();

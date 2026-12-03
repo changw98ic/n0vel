@@ -45,9 +45,10 @@ if (-not (Test-Path $bundledSqlite)) {
 }
 
 $piSidecar = Join-Path $repoRoot "sidecar\pi-agent\dist\n0vel-pi-sidecar.exe"
-if (Test-Path $piSidecar) {
-  Copy-Item $piSidecar (Join-Path $releaseDir "n0vel-pi-sidecar.exe") -Force
+if (-not (Test-Path $piSidecar)) {
+  throw "Expected compiled Pi sidecar binary not found: $piSidecar"
 }
+Copy-Item $piSidecar (Join-Path $releaseDir "n0vel-pi-sidecar.exe") -Force
 
 $distDir = Join-Path $repoRoot "dist"
 New-Item -ItemType Directory -Force -Path $distDir | Out-Null

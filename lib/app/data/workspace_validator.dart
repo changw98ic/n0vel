@@ -255,6 +255,26 @@ WorkspaceValidationResult validateWorkspaceData(WorkspaceData data) {
   final issues = <ValidationIssue>[];
 
   if (data.projects.isEmpty) {
+    if (data.currentProjectId.isNotEmpty) {
+      issues.add(
+        ValidationIssue(
+          severity: ValidationSeverity.error,
+          field: 'WorkspaceData.currentProjectId',
+          message: '空书架不能指向不存在的项目 ID：${data.currentProjectId}。',
+        ),
+      );
+    }
+    if (data.charactersByProjectId.isNotEmpty ||
+        data.scenesByProjectId.isNotEmpty ||
+        data.worldNodesByProjectId.isNotEmpty) {
+      issues.add(
+        const ValidationIssue(
+          severity: ValidationSeverity.error,
+          field: 'WorkspaceData.projects',
+          message: '空书架中存在孤立的项目资源数据。',
+        ),
+      );
+    }
     return WorkspaceValidationResult(issues: issues);
   }
 

@@ -1312,7 +1312,10 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
       openMarkCount: openMarkCount,
     );
     if (!mounted) return;
-    if (succeeded && presetPrompt == null && _draftStore.activeProjectId == scope) {
+    if (succeeded &&
+        presetPrompt == null &&
+        _draftStore.activeProjectId == scope &&
+        _aiPromptController.text.trim() == prompt) {
       _aiPromptController.clear();
       _orb.saveChatDraftInput(scope, '');
     }
@@ -1473,6 +1476,7 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
       selections,
       metadata,
       null,
+      hasPiAuthModels: _orb.hasPiAuthModels,
     );
     if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
     if (!_isActiveScope(scope) || _draftStore.snapshot.text != original) {
@@ -1480,6 +1484,7 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
       return;
     }
     List<int> acceptedIndices = const [];
+    var reviewSubmitted = false;
     await showAiReviewDialog(
       context: context,
       reviewTitle: 'AI 批量修订',
@@ -1504,8 +1509,12 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
         }
         return null;
       },
-      onAcceptedBlockIndices: (indices) => acceptedIndices = indices,
+      onAcceptedBlockIndices: (indices) {
+        acceptedIndices = indices;
+        reviewSubmitted = true;
+      },
       onAccepted: () {
+        reviewSubmitted = true;
         _syncDraftFromStore();
         _updateView(() => _selectedAnnotationIds = {});
         _draftFocusNode.requestFocus();
@@ -1523,7 +1532,7 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
       });
     }
     final learningStore = _orb.learningLoopStore;
-    if (learningStore != null && blocks.isNotEmpty) {
+    if (reviewSubmitted && learningStore != null && blocks.isNotEmpty) {
       final acceptedSet = acceptedIndices.toSet();
       final samples = <PiLearningSample>[
         for (var i = 0; i < blocks.length; i++)
@@ -1540,7 +1549,7 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
       final projectId = _orb.workspaceStore.currentProjectId;
       learningStore.recordRevisionSamples(projectId, samples);
       if (learningStore.pendingSamplesForProject(projectId).length >= 3 &&
-          _orb.isPiSidecarActive) {
+          _orb.isPiAuthorizedForCurrentMode) {
         unawaited(_orb.triggerLearningDistillation());
       }
     }

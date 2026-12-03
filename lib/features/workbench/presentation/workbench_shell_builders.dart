@@ -545,9 +545,12 @@ Widget _buildRightDrawer(
                       pendingLearningSampleCount:
                           orb.pendingLearningSampleCount,
                       isLearningDistilling: orb.isLearningDistilling,
-                      onTriggerLearningDistillation: () =>
-                          unawaited(orb.triggerLearningDistillation()),
-                      onRemoveLearnedRule: orb.removeLearnedRule,
+                      onTriggerLearningDistillation:
+                          orb.isPiAuthorizedForCurrentMode
+                          ? () => unawaited(orb.triggerLearningDistillation())
+                          : null,
+                      onRemoveLearnedRule: (rule) =>
+                          unawaited(orb.removeLearnedRule(rule)),
                       openMarkCount: state._revisionToolsAvailable
                           ? ref
                                 .watch(quickMarkStoreProvider)

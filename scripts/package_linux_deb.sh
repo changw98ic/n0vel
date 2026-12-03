@@ -35,10 +35,13 @@ mkdir -p \
 
 cp -a "$bundle_dir/." "$pkg_dir/opt/novel_writer/"
 chmod 0755 "$pkg_dir/opt/novel_writer/novel_writer"
-if [[ -x "sidecar/pi-agent/dist/n0vel-pi-sidecar" ]]; then
-  cp "sidecar/pi-agent/dist/n0vel-pi-sidecar" "$pkg_dir/opt/novel_writer/n0vel-pi-sidecar"
-  chmod 0755 "$pkg_dir/opt/novel_writer/n0vel-pi-sidecar"
+pi_sidecar="sidecar/pi-agent/dist/n0vel-pi-sidecar"
+if [[ ! -x "$pi_sidecar" ]]; then
+  echo "Expected compiled Pi sidecar binary not found: $pi_sidecar" >&2
+  exit 1
 fi
+cp "$pi_sidecar" "$pkg_dir/opt/novel_writer/n0vel-pi-sidecar"
+chmod 0755 "$pkg_dir/opt/novel_writer/n0vel-pi-sidecar"
 ln -s /opt/novel_writer/novel_writer "$pkg_dir/usr/bin/novel_writer"
 
 mkdir -p "$pkg_dir/opt/novel_writer/lib"
