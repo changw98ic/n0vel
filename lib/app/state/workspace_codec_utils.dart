@@ -127,41 +127,19 @@ const String defaultAuditActionFeedback = '等待处理';
 // Default Builders
 // ============================================================================
 
-List<ProjectRecord> buildDefaultProjects() {
+List<ProjectRecord> buildDefaultProjects() => const [];
+
+ProjectRecord buildSampleProject() {
   final now = DateTime.now();
-  return [
-    ProjectRecord(
-      id: 'project-yuechao',
-      sceneId: 'scene-05-witness-room',
-      title: '月潮回声',
-      genre: '悬疑 / 8.7 万字',
-      summary: '证人房间的对峙停在最危险的地方，只差最后一步就会撬开旧港城的暗线。',
-      recentLocation: '第 3 章 / 场景 05 · 证人房间对峙',
-      lastOpenedAtMs: now.millisecondsSinceEpoch,
-    ),
-    ProjectRecord(
-      id: 'project-yangang',
-      sceneId: 'scene-12-warehouse-talk',
-      title: '盐港档案',
-      genre: '都市现实 / 4.3 万字',
-      summary: '仓库夜谈刚写到一半，线人给出的口供还没有被彻底拆开。',
-      recentLocation: '第 1 卷 / 场景 12 · 仓库夜谈',
-      lastOpenedAtMs: now
-          .subtract(const Duration(days: 1))
-          .millisecondsSinceEpoch,
-    ),
-    ProjectRecord(
-      id: 'project-huijin',
-      sceneId: 'scene-03-platform-farewell',
-      title: '灰烬天气',
-      genre: '成长 / 2.1 万字',
-      summary: '站台告别之后的那场沉默还没补完，整段情绪需要再收紧一次。',
-      recentLocation: '第 2 章 / 场景 03 · 站台告别',
-      lastOpenedAtMs: now
-          .subtract(const Duration(days: 3))
-          .millisecondsSinceEpoch,
-    ),
-  ];
+  return ProjectRecord(
+    id: 'project-yuechao',
+    sceneId: 'scene-05-witness-room',
+    title: '月潮回声',
+    genre: '悬疑 / 示例作品',
+    summary: '证人房间的对峙停在最危险的地方，只差最后一步就会撬开旧港城的暗线。',
+    recentLocation: '第 3 章 / 场景 05 · 证人房间对峙',
+    lastOpenedAtMs: now.millisecondsSinceEpoch,
+  );
 }
 
 Map<String, List<CharacterRecord>> buildDefaultProjectCharacters(

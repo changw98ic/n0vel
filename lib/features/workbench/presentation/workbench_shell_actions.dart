@@ -60,14 +60,14 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
       _dismissEntityHover();
     } else if (_orb.isFindBarOpen) {
       _closeFindBar();
+    } else if (_orb.focusTier == FocusTier.deep) {
+      _toggleDeepFocus();
     } else if (_peekKey.currentState?.collapse() == true) {
       _draftFocusNode.requestFocus();
     } else if (_closeRightDrawer()) {
       return;
     } else if (_orb.isChapterDrawerOpen) {
       _toggleChapterDrawer();
-    } else if (_orb.focusTier == FocusTier.deep) {
-      _toggleDeepFocus();
     }
   }
 
@@ -1267,12 +1267,42 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
       editor,
       onQuickMark: (category, note) =>
           _saveQuickMark(scope, text, selection, category, note),
-      onInlineAiPreset: (preset) => _runInlineAi(preset, selection, text),
-      canRunInlineAi: () =>
-          _orb.canGenerateAi &&
-          !_revisionAiBusy &&
-          !_orb.isGeneratingAi &&
-          !_draftOperationInProgress,
+      onAskAiAboutSelection: () => _askAiAboutSelection(selection, text),
+    );
+  }
+
+  void _askAiAboutSelection(TextSelection selection, String text) {
+    if (!selection.isValid ||
+        selection.isCollapsed ||
+        selection.end > text.length) {
+      return;
+    }
+    final excerpt = text.substring(selection.start, selection.end).trim();
+    if (excerpt.isEmpty) return;
+    final quote = excerpt.length > 160
+        ? '${excerpt.substring(0, 160)}…'
+        : excerpt;
+    _aiPromptController.text = '关于这段：「$quote」\n';
+    _aiPromptController.selection = TextSelection.collapsed(
+      offset: _aiPromptController.text.length,
+    );
+    if (_orb.activeToolPanel != WorkbenchToolPanel.ai) {
+      _orb.toggleToolPanel(WorkbenchToolPanel.ai);
+    }
+  }
+
+  Future<void> _sendEditorialChatMessage([String? presetPrompt]) async {
+    final prompt = (presetPrompt ?? _aiPromptController.text).trim();
+    if (prompt.isEmpty) return;
+    if (presetPrompt == null) {
+      _aiPromptController.clear();
+    }
+    final openMarkCount = _revisionToolsAvailable
+        ? ref.read(quickMarkStoreProvider).openAnnotations.length
+        : 0;
+    await _orb.sendEditorialChatMessage(
+      prompt,
+      openMarkCount: openMarkCount,
     );
   }
 
@@ -1385,32 +1415,6 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
         settings: _orb.settingsStore.snapshot,
         sceneContext: _orb.sceneContextStore.snapshot,
       );
-
-  Future<void> _runInlineAi(
-    InlineAiPreset preset,
-    TextSelection selection,
-    String originalText,
-  ) => _runRevisionAi('${preset.label}失败', () async {
-    if (_draftController.text != originalText) {
-      _showWorkbenchMessage('正文已变化，请重新选择要修改的正文。');
-      return;
-    }
-    _syncDraftForRevision();
-    await runInlineSelectionAiAction(
-      context: context,
-      preset: preset,
-      selection: selection,
-      metadata: _revisionAiMetadata,
-      draftStore: _draftStore,
-      versionStore: _orb.versionStore,
-      historyStore: _orb.historyStore,
-      aiController: _orb.aiController,
-      onAccepted: () {
-        _syncDraftFromStore();
-        _draftFocusNode.requestFocus();
-      },
-    );
-  });
 
   void _syncDraftForRevision() {
     if (_draftController.text != _draftStore.snapshot.text) {

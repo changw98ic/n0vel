@@ -8,6 +8,16 @@ import '../../../app/state/app_simulation_store.dart';
 import '../../../app/state/app_workspace_store.dart';
 import '../presentation/workbench_ai_revision_helpers.dart';
 
+class EditorialChatMessage {
+  const EditorialChatMessage({
+    required this.isUser,
+    required this.text,
+  });
+
+  final bool isUser;
+  final String text;
+}
+
 class AiRequestMetadata {
   const AiRequestMetadata({
     required this.providerSummary,
@@ -105,6 +115,58 @@ class WorkbenchAiController {
       return '未选择动态风格';
     }
     return '${profile.name} · 强度 ${workspaceStore.styleIntensity}';
+  }
+
+  Future<String> requestEditorialChatReply({
+    required List<EditorialChatMessage> history,
+    required AiRequestMetadata metadata,
+    required String draftText,
+    required int openMarkCount,
+    String? correlationId,
+  }) async {
+    final excerpt = draftText.length > 2600
+        ? '${draftText.substring(0, 2600)}\n…(已截断)'
+        : draftText;
+    final transcript = history
+        .map((msg) => '${msg.isUser ? '作者' : '编辑搭档'}：${msg.text}')
+        .join('\n');
+    final effectivePrompt = [
+      '【编辑对话模式】请以中文长篇小说编辑搭档的身份直接回复作者。不要代笔续写或整段改写正文，专注核查设定、分析逻辑与节奏并给出具体建议。',
+      if (openMarkCount > 0) '当前章节有 $openMarkCount 条待处理标注。',
+      '对话记录：\n$transcript',
+    ].join('\n');
+    final promptInvocation = AppProductPromptRegistry.current.invocation(
+      stageId: 'workbench',
+      callSiteId: 'rewrite',
+    );
+    final resolvedVariables = <String, Object?>{
+      'taskType': 'editorial_chat',
+      'effectivePrompt': effectivePrompt,
+      'providerSummary': metadata.providerSummary,
+      'endpointLabel': metadata.endpointLabel,
+      'styleSummary': metadata.styleSummary,
+      'sceneSummary': metadata.sceneSummary,
+      'characterSummary': metadata.characterSummary,
+      'worldSummary': metadata.worldSummary,
+      'simulationSummary': metadata.simulationSummary,
+      'previousText': '',
+      'originalText': excerpt,
+      'nextText': '',
+    };
+    final messages = promptInvocation.render(resolvedVariables).messages;
+    final result = await settingsStore.requestAiCompletion(
+      messages: messages,
+      promptReleaseRef: promptInvocation.promptReleaseRef,
+      promptInvocationEvidence: promptInvocation.evidence(
+        messages: messages,
+        resolvedVariables: resolvedVariables,
+      ),
+      stageId: promptInvocation.stageId,
+      callSiteId: promptInvocation.callSiteId,
+      variantId: promptInvocation.variantId,
+      generationBundleHash: promptInvocation.generationBundleHash,
+    );
+    return (result.text ?? '').trim();
   }
 
   Future<String> _requestAiOutput({

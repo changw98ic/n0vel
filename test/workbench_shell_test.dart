@@ -38,7 +38,6 @@ import 'package:novel_writer/features/review_tasks/data/review_task_storage.dart
 import 'package:novel_writer/features/review_tasks/data/review_task_store.dart';
 import 'package:novel_writer/features/story_generation/plugin/multi_agent_story_studio_plugin.dart';
 import 'package:novel_writer/features/workbench/editor/workbench_editor_controller.dart';
-import 'package:novel_writer/features/workbench/presentation/workbench_ai_review_dialog.dart';
 import 'package:novel_writer/features/workbench/presentation/workbench_command_palette.dart';
 import 'package:novel_writer/features/workbench/presentation/workbench_find_replace_bar.dart';
 import 'package:novel_writer/features/workbench/presentation/workbench_shell_page.dart';
@@ -198,7 +197,7 @@ void main() {
       );
       expect(find.byTooltip('返回书架'), findsOneWidget);
       expect(find.byTooltip('故事上下文'), findsOneWidget);
-      expect(find.byTooltip('AI 写作助手'), findsOneWidget);
+      expect(find.byTooltip('AI 对话'), findsOneWidget);
       expect(find.byTooltip('版本恢复点'), findsOneWidget);
       expect(find.text('作品资料'), findsNothing);
       expect(find.text('大纲'), findsNothing);
@@ -211,23 +210,21 @@ void main() {
         greaterThanOrEqualTo(4.5),
       );
 
-      await tester.tap(find.byKey(WorkbenchShellPage.aiToolButtonKey));
-      await tester.pumpAndSettle();
-      expect(find.text('AI 写作助手'), findsOneWidget);
+      expect(find.text('AI 对话'), findsOneWidget);
       final panelBackground = Color.alphaBlend(
         tester
             .widget<Material>(find.byKey(WorkbenchShellPage.toolWindowKey))
             .color!,
         editorBackground,
       );
-      final settingsButton = find.text('前往设置');
-      final buttonStyle = TextButtonTheme.of(
-        tester.element(settingsButton),
-      ).style!;
-      final buttonText = buttonStyle.foregroundColor!.resolve({})!;
+      expect(find.text('前往配置 AI'), findsOneWidget);
+      final titleText = tester
+          .widget<Text>(find.text('AI 对话'))
+          .style!
+          .color!;
       expect(
-        _contrastRatio(buttonText, panelBackground),
-        greaterThanOrEqualTo(5),
+        _contrastRatio(titleText, panelBackground),
+        greaterThanOrEqualTo(4.5),
       );
       expect(tester.takeException(), isNull);
     });
@@ -241,7 +238,7 @@ void main() {
       final toggle = find.byKey(WorkbenchShellPage.chapterListToggleKey);
       final measure = tester.getRect(field);
       expect(drawer, findsNothing);
-      expect(find.byKey(WorkbenchShellPage.toolWindowKey), findsNothing);
+      expect(find.byKey(WorkbenchShellPage.toolWindowKey), findsOneWidget);
 
       await tester.tap(toggle);
       await tester.pumpAndSettle();
@@ -511,27 +508,17 @@ void main() {
       final field = find.byKey(WorkbenchShellPage.editorTextFieldKey);
       await tester.enterText(field, '晚潮来到码头。');
       await tester.pumpAndSettle();
-      tester.widget<TextField>(field).controller!.selection =
-          const TextSelection(baseOffset: 0, extentOffset: 2);
-      await tester.tap(find.byKey(WorkbenchShellPage.aiToolButtonKey));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(WorkbenchShellPage.aiAddSelectionButtonKey));
-      await tester.pumpAndSettle();
 
-      expect(find.text('片段 1'), findsOneWidget);
-      expect(
-        find.descendant(
-          of: find.byKey(WorkbenchShellPage.toolWindowKey),
-          matching: find.text('晚潮'),
-        ),
-        findsOneWidget,
-      );
+      expect(find.byKey(WorkbenchShellPage.toolWindowKey), findsOneWidget);
+      expect(find.text('编辑搭档已就绪'), findsOneWidget);
+      expect(find.text('改写'), findsNothing);
+      expect(find.text('续写'), findsNothing);
       expect(find.textContaining('模拟摘要'), findsNothing);
       expect(find.byKey(WorkbenchShellPage.runSnapshotPanelKey), findsNothing);
     });
 
     testWidgets(
-      'reviews a single AI request and allows retry after a snapshot failure',
+      'sends an editorial chat message with scene context and renders reply',
       (tester) async {
         await registry.resolve<AppSettingsStore>().save(
           providerName: '本地测试服务',
@@ -546,69 +533,20 @@ void main() {
           '山风吹过空屋。',
         );
         await tester.pumpAndSettle();
-        await tester.tap(find.byKey(WorkbenchShellPage.aiToolButtonKey));
+        final promptField = find.byKey(WorkbenchShellPage.aiPromptFieldKey);
+        await tester.enterText(promptField, '这段氛围怎么加强？');
         await tester.pumpAndSettle();
-        final generate = find.byKey(WorkbenchShellPage.aiGenerateButtonKey);
-        expect(tester.widget<FilledButton>(generate).onPressed, isNotNull);
-        await tester.showKeyboard(
-          find.byKey(WorkbenchShellPage.aiPromptFieldKey),
-        );
-        await tester.testTextInput.receiveAction(TextInputAction.send);
+        await tester.tap(find.byKey(WorkbenchShellPage.aiGenerateButtonKey));
         await tester.pumpAndSettle();
 
-        expect(find.text('AI 修改确认'), findsOneWidget);
         expect(llmClient.requests, hasLength(1));
         final prompt = llmClient.requests.single.messages
             .map((message) => message.content)
             .join();
         expect(prompt, contains('山风吹过空屋。'));
-        expect(prompt, isNot(contains('夜雨还没有停。')));
+        expect(prompt, contains('这段氛围怎么加强？'));
+        expect(find.text('空屋只听得见风。'), findsOneWidget);
         expect(drafts.snapshot.text, '山风吹过空屋。');
-        final dialog = find.byType(WorkbenchAiReviewDialog);
-        expect(
-          find.descendant(of: dialog, matching: find.text('调整语气与节奏')),
-          findsOneWidget,
-        );
-        expect(
-          find.descendant(
-            of: dialog,
-            matching: find.textContaining('本地测试服务 · test-model'),
-          ),
-          findsNothing,
-        );
-        await tester.tap(find.text('请求详情'));
-        await tester.pumpAndSettle();
-        expect(
-          find.descendant(
-            of: dialog,
-            matching: find.textContaining('本地测试服务 · test-model'),
-          ),
-          findsOneWidget,
-        );
-        await tester.tap(find.byType(Checkbox));
-        await tester.pumpAndSettle();
-        expect(
-          tester
-              .widget<FilledButton>(find.widgetWithText(FilledButton, '接受变更'))
-              .onPressed,
-          isNull,
-        );
-        await tester.tap(find.byType(Checkbox));
-        await tester.pumpAndSettle();
-
-        versionStorage.fail = true;
-        await tester.tap(find.text('接受变更'));
-        await tester.pumpAndSettle();
-        expect(find.textContaining('测试恢复点保存失败'), findsOneWidget);
-        expect(drafts.snapshot.text, '山风吹过空屋。');
-        expect(versions.entries, isEmpty);
-
-        versionStorage.fail = false;
-        await tester.tap(find.text('接受变更'));
-        await tester.pumpAndSettle();
-        expect(find.text('AI 修改确认'), findsNothing);
-        expect(drafts.snapshot.text, '空屋只听得见风。');
-        expect(versions.entries.first.content, drafts.snapshot.text);
       },
     );
 

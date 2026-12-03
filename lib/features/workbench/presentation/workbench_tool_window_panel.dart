@@ -4,6 +4,7 @@ import '../../../app/state/app_ai_history_store.dart';
 import '../../../app/state/app_settings_store.dart';
 import '../../../app/theme/app_design_tokens.dart';
 import '../../../app/widgets/desktop_shell.dart';
+import '../data/workbench_ai_controller.dart';
 import 'workbench_ai_revision_helpers.dart';
 import 'workbench_shell_page.dart';
 
@@ -31,6 +32,12 @@ class ToolWindowPanel extends StatelessWidget {
     required this.onReplayAiHistory,
     required this.onDeleteAiHistoryEntry,
     required this.onOpenSettings,
+    this.chatMessages = const [],
+    this.chatError,
+    this.openMarkCount = 0,
+    this.onSendChatMessage,
+    this.onClearChat,
+    this.onOpenRevisionStudio,
     super.key,
   });
 
@@ -54,6 +61,12 @@ class ToolWindowPanel extends StatelessWidget {
   final ValueChanged<AiHistoryEntry> onReplayAiHistory;
   final ValueChanged<AiHistoryEntry> onDeleteAiHistoryEntry;
   final VoidCallback onOpenSettings;
+  final List<EditorialChatMessage> chatMessages;
+  final String? chatError;
+  final int openMarkCount;
+  final ValueChanged<String?>? onSendChatMessage;
+  final VoidCallback? onClearChat;
+  final VoidCallback? onOpenRevisionStudio;
 
   @override
   Widget build(BuildContext context) {

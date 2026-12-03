@@ -28,6 +28,9 @@ class ProjectListPage extends ConsumerStatefulWidget {
     'project-list-new-project-button',
   );
   static const searchFieldKey = ValueKey<String>('project-list-search-field');
+  static const loadSampleButtonKey = ValueKey<String>(
+    'project-list-load-sample-button',
+  );
   static const projectNameFieldKey = ValueKey<String>(
     'project-list-name-field',
   );
@@ -93,60 +96,96 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
     if (widget.uiState == ProjectListUiState.databaseReadFailed) {
       return _buildDatabaseFailureShell(context);
     }
-    final projects = _visibleProjects(_projects(context));
-    return DesktopShellFrame(
-      header: DesktopHeaderBar(
-        tabs: _headerTabs,
-        activeTabIndex: _headerTabIndex,
-        onTabChanged: (i) {
-          setState(() {
-            _headerTabIndex = i;
-            if (i == 1) {
-              _filterIndex = 1; // 最近打开
-            } else if (i == 2) {
-              _filterIndex = 2; // 进行中
-            } else {
-              _filterIndex = 0; // 全部作品
-            }
-          });
-        },
-        actions: [
-          AppListSortDropdown<ProjectRecord>(
-            options: _sortOptions,
-            selectedIndex: _sortIndex,
-            onChanged: (i) => setState(() => _sortIndex = i),
-          ),
-          const SizedBox(width: 8),
-          FilledButton(
-            key: ProjectListPage.newProjectButtonKey,
-            onPressed: _createProject,
-            child: const Text('新建作品'),
-          ),
-          const SizedBox(width: 8),
-          OutlinedButton(
-            onPressed: () => AppNavigator.push(context, AppRoutes.importExport),
-            child: const Text('导入'),
-          ),
-          const SizedBox(width: 4),
-          IconButton(
-            tooltip: '设置与 AI 连接',
-            visualDensity: VisualDensity.compact,
-            onPressed: () => AppNavigator.push(context, AppRoutes.settings),
-            icon: const Icon(Icons.tune_outlined, size: 18),
-          ),
-        ],
-      ),
-      body: _buildBody(context, projects),
-      statusBar: DesktopStatusStrip(
-        leftText: _footerStatus(projectCount: _projects(context).length),
-        rightText: '${_sortOptions[_sortIndex].label} · 本地书架',
+    final allProjects = _projects(context);
+    final projects = _visibleProjects(allProjects);
+    final palette = desktopPalette(context);
+    final theme = Theme.of(context);
+    return Scaffold(
+      backgroundColor: palette.canvas,
+      body: SafeArea(
+        child: Column(
+          children: [
+            Container(
+              height: 56,
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppDesignTokens.space24,
+              ),
+              decoration: BoxDecoration(
+                color: palette.canvas,
+                border: Border(bottom: BorderSide(color: palette.border)),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 4,
+                    height: 18,
+                    decoration: BoxDecoration(
+                      color: appImpastoVermilion,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Text(
+                    'n0vel',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: AppDesignTokens.weightBold,
+                      letterSpacing: 0.4,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Text(
+                    '本地书架',
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: palette.tertiaryText,
+                    ),
+                  ),
+                  const Spacer(),
+                  if (allProjects.isNotEmpty) ...[
+                    AppListSortDropdown<ProjectRecord>(
+                      options: _sortOptions,
+                      selectedIndex: _sortIndex,
+                      onChanged: (i) => setState(() => _sortIndex = i),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                  FilledButton.icon(
+                    key: ProjectListPage.newProjectButtonKey,
+                    onPressed: _createProject,
+                    icon: const Icon(Icons.add, size: 16),
+                    label: const Text('新建作品'),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton(
+                    onPressed: () =>
+                        AppNavigator.push(context, AppRoutes.importExport),
+                    child: const Text('导入'),
+                  ),
+                  const SizedBox(width: 4),
+                  IconButton(
+                    tooltip: '设置与 AI 连接',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () =>
+                        AppNavigator.push(context, AppRoutes.settings),
+                    icon: const Icon(Icons.tune_outlined, size: 18),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(child: _buildBody(context, allProjects, projects)),
+          ],
+        ),
       ),
     );
   }
 
-  Widget _buildBody(BuildContext context, List<ProjectRecord> projects) {
+  Widget _buildBody(
+    BuildContext context,
+    List<ProjectRecord> allProjects,
+    List<ProjectRecord> projects,
+  ) {
     final palette = desktopPalette(context);
-    if (widget.uiState == ProjectListUiState.empty) {
+    if (widget.uiState == ProjectListUiState.empty ||
+        (allProjects.isEmpty && _searchController.text.trim().isEmpty)) {
       return _buildEmptyShelfState(context);
     }
     if (widget.uiState == ProjectListUiState.searchNoResults ||
@@ -385,14 +424,128 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
   }
 
   Widget _buildEmptyShelfState(BuildContext context) {
-    return AppEmptyState(
-      style: AppEmptyStateStyle.prominent,
-      title: '还没有作品',
-      message: '点击右上角「新建作品」开始创作。',
-      actions: [
-        FilledButton(onPressed: _createProject, child: const Text('新建作品')),
-      ],
+    final palette = desktopPalette(context);
+    final theme = Theme.of(context);
+    Widget stepCard(String index, String title, String subtitle) => Container(
+      width: 220,
+      padding: const EdgeInsets.all(AppDesignTokens.space16),
+      decoration: BoxDecoration(
+        color: palette.surface,
+        borderRadius: BorderRadius.circular(AppDesignTokens.radiusLarge),
+        border: Border.all(color: palette.border),
+        boxShadow: [
+          BoxShadow(
+            color: palette.shadowBase.withValues(alpha: 0.14),
+            blurRadius: 0,
+            offset: const Offset(3, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            index,
+            style: theme.textTheme.labelMedium?.copyWith(
+              color: appImpastoVermilion,
+              fontWeight: AppDesignTokens.weightBold,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            title,
+            style: theme.textTheme.titleSmall?.copyWith(
+              color: palette.foregroundPrimary,
+              fontWeight: AppDesignTokens.weightBold,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            subtitle,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: palette.secondaryText,
+              height: 1.5,
+            ),
+          ),
+        ],
+      ),
     );
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.symmetric(horizontal: 56, vertical: 48),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 740),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              width: 32,
+              height: 4,
+              decoration: BoxDecoration(
+                color: appImpastoVermilion,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              '开始写你的第一部作品',
+              style: theme.textTheme.headlineMedium?.copyWith(
+                color: palette.foregroundPrimary,
+                fontWeight: AppDesignTokens.weightBold,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '书架默认保持干净，不塞假数据。你可以直接新建作品开写，也可以先加载一本示例书体验完整流程。',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: palette.secondaryText,
+                height: 1.6,
+              ),
+            ),
+            const SizedBox(height: 24),
+            Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              children: [
+                FilledButton.icon(
+                  onPressed: _createProject,
+                  icon: const Icon(Icons.edit_outlined, size: 16),
+                  label: const Text('新建第一部作品'),
+                ),
+                OutlinedButton.icon(
+                  key: ProjectListPage.loadSampleButtonKey,
+                  onPressed: _loadSampleAndOpen,
+                  icon: const Icon(Icons.menu_book_outlined, size: 16),
+                  label: const Text('加载《月潮回声》示例体验'),
+                ),
+                TextButton.icon(
+                  onPressed: () =>
+                      AppNavigator.push(context, AppRoutes.settings),
+                  icon: const Icon(Icons.tune_outlined, size: 16),
+                  label: const Text('配置 AI 连接（可先跳过）'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 36),
+            Wrap(
+              spacing: 16,
+              runSpacing: 16,
+              children: [
+                stepCard('01', '左侧正文直接开写', '新建作品即进编辑器，正文靠左排版，不浪费桌面视野。'),
+                stepCard('02', '右侧常驻 AI 对话', '随时聊剧情、查角色和世界观设定、讨论修改建议。'),
+                stepCard('03', '标注 + 批量修改', '写稿时随手打标注，写完统一交给 AI 逐条对比采纳。'),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _loadSampleAndOpen() {
+    final sample = ref.read(appWorkspaceStoreProvider).loadSampleProject();
+    _openEditor(context, sample);
   }
 
   Future<void> _confirmDeleteProject(
@@ -503,7 +656,7 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
       _searchController.clear();
     });
     if (!mounted) return;
-    _openWorkSettings(context, project);
+    _openEditor(context, project);
   }
 
   List<ProjectRecord> _visibleProjects(List<ProjectRecord> projects) {
@@ -519,21 +672,4 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
 
   List<ProjectRecord> _projects(BuildContext context) =>
       ref.watch(appWorkspaceStoreProvider).projects;
-
-  String _footerStatus({required int projectCount}) {
-    switch (widget.uiState) {
-      case ProjectListUiState.ready:
-        return '本地书架';
-      case ProjectListUiState.empty:
-        return '当前还没有本地作品';
-      case ProjectListUiState.searchNoResults:
-        return '当前搜索没有命中作品';
-      case ProjectListUiState.databaseReadFailed:
-        return '数据库读取失败';
-      case ProjectListUiState.importFailed:
-        return '导入失败：工程包结构不完整';
-      case ProjectListUiState.deleteConfirm:
-        return '等待删除确认';
-    }
-  }
 }

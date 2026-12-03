@@ -12,7 +12,6 @@ import 'package:novel_writer/features/workbench/domain/quick_mark_models.dart';
 import 'package:novel_writer/features/workbench/domain/story_context_models.dart';
 import 'package:novel_writer/features/workbench/presentation/workbench_dialogue_panel.dart';
 import 'package:novel_writer/features/workbench/presentation/workbench_entity_hover_card.dart';
-import 'package:novel_writer/features/workbench/presentation/workbench_inline_ai_actions.dart';
 import 'package:novel_writer/features/workbench/presentation/workbench_quick_mark_menu.dart';
 import 'package:novel_writer/features/workbench/presentation/workbench_story_context_drawer.dart';
 
@@ -257,9 +256,8 @@ void main() {
           );
           addTearDown(controller.dispose);
           final editor = find.byType(EditableText);
-          InlineAiPreset? selectedPreset;
+          var askedAi = false;
           ({QuickMarkCategory category, String note})? selectedMark;
-          var aiConfigured = true;
           tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
             SystemChannels.platform,
             (call) async =>
@@ -278,8 +276,7 @@ void main() {
                         editableTextState,
                         onQuickMark: (category, note) =>
                             selectedMark = (category: category, note: note),
-                        onInlineAiPreset: (preset) => selectedPreset = preset,
-                        canRunInlineAi: () => aiConfigured,
+                        onAskAiAboutSelection: () => askedAi = true,
                       ),
                 ),
               ),
@@ -309,14 +306,11 @@ void main() {
             kind: PointerDeviceKind.mouse,
           );
           await tester.pumpAndSettle();
-          for (final label in ['剪切', '复制', '粘贴', '全选', '快速标注']) {
+          for (final label in ['剪切', '复制', '粘贴', '全选', '快速标注', '带入 AI 对话讨论']) {
             expect(find.text(label), findsOneWidget);
           }
-          for (final preset in InlineAiPreset.values) {
-            expect(find.text(preset.label), findsOneWidget);
-          }
-          await _tap(tester, find.text(InlineAiPreset.dialogue.label));
-          expect(selectedPreset, InlineAiPreset.dialogue);
+          await _tap(tester, find.text('带入 AI 对话讨论'));
+          expect(askedAi, isTrue);
 
           await showMenuForSelection(
             const TextSelection(baseOffset: 0, extentOffset: 13),
@@ -328,19 +322,7 @@ void main() {
           await showMenuForSelection(const TextSelection.collapsed(offset: 4));
           expect(find.text('全选'), findsOneWidget);
           expect(find.text('快速标注'), findsNothing);
-          for (final preset in InlineAiPreset.values) {
-            expect(find.text(preset.label), findsNothing);
-          }
-
-          aiConfigured = false;
-          await showMenuForSelection(
-            const TextSelection(baseOffset: 0, extentOffset: 13),
-          );
-          expect(find.text('配置 AI 后可用'), findsOneWidget);
-          expect(find.text('快速标注'), findsOneWidget);
-          for (final preset in InlineAiPreset.values) {
-            expect(find.text(preset.label), findsNothing);
-          }
+          expect(find.text('带入 AI 对话讨论'), findsNothing);
         },
       );
 

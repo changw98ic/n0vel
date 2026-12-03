@@ -84,6 +84,12 @@ Widget _buildShellBody(_WorkbenchShellPageState state, BuildContext context) {
         )
       : toolDrawer;
   final isRightDrawerOpen = activeRightDrawer != null;
+  final viewportWidth = MediaQuery.sizeOf(context).width;
+  final dockRightPane = viewportWidth >= 960;
+  final dockedRightWidth = math.min(
+    420.0,
+    math.max(340.0, viewportWidth * 0.34),
+  );
 
   return PopScope(
     canPop: !state._isEditorDirty && !state._draftOperationInProgress,
@@ -110,7 +116,8 @@ Widget _buildShellBody(_WorkbenchShellPageState state, BuildContext context) {
                     DesktopLayoutTokens.workbenchChapterSidebarWidth,
                   );
                   final sceneScopeId = draftStore.activeProjectId;
-                  final rightInset = isRightDrawerOpen ? drawerWidth : 0.0;
+                  final rightInset =
+                      (!dockRightPane && isRightDrawerOpen) ? drawerWidth : 0.0;
                   final leftInset = orb.isChapterDrawerOpen
                       ? chapterWidth
                       : 0.0;
@@ -248,12 +255,13 @@ Widget _buildShellBody(_WorkbenchShellPageState state, BuildContext context) {
                               : AppDesignTokens.space12,
                           child: Column(children: banners),
                         ),
-                      _SmoothSlidingDrawerHost(
-                        edge: _DrawerEdge.right,
-                        isOpen: isRightDrawerOpen,
-                        width: drawerWidth,
-                        child: activeRightDrawer,
-                      ),
+                      if (!dockRightPane)
+                        _SmoothSlidingDrawerHost(
+                          edge: _DrawerEdge.right,
+                          isOpen: isRightDrawerOpen,
+                          width: drawerWidth,
+                          child: activeRightDrawer,
+                        ),
                       if (state._hoverMatch case final match?
                           when canvasWidth >= AppDesignTokens.space48 * 3)
                         Positioned.fill(
@@ -306,6 +314,30 @@ Widget _buildShellBody(_WorkbenchShellPageState state, BuildContext context) {
                 },
               ),
             ),
+            if (dockRightPane)
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 240),
+                curve: Curves.easeOutCubic,
+                width: (isRightDrawerOpen && !isDeep) ? dockedRightWidth : 0,
+                child: ClipRect(
+                  child: OverflowBox(
+                    alignment: Alignment.topLeft,
+                    minWidth: dockedRightWidth,
+                    maxWidth: dockedRightWidth,
+                    child: IgnorePointer(
+                      ignoring: !isRightDrawerOpen || isDeep,
+                      child: activeRightDrawer == null
+                          ? const SizedBox.shrink()
+                          : AnimatedSwitcher(
+                              duration: const Duration(milliseconds: 160),
+                              switchInCurve: Curves.easeOutCubic,
+                              switchOutCurve: Curves.easeInCubic,
+                              child: activeRightDrawer,
+                            ),
+                    ),
+                  ),
+                ),
+              ),
             AnimatedContainer(
               duration: const Duration(milliseconds: 240),
               curve: Curves.easeOutCubic,
@@ -428,7 +460,7 @@ Widget _buildRightDrawer(
   final title =
       pluginPanel?.label ??
       switch (activePanel!) {
-        WorkbenchToolPanel.ai => 'AI 写作助手',
+        WorkbenchToolPanel.ai => 'AI 对话',
         WorkbenchToolPanel.settings => '设置快捷面板',
         _ => throw StateError('Unexpected workbench panel: $activePanel'),
       };
@@ -495,6 +527,21 @@ Widget _buildRightDrawer(
                       onAddCurrentSelection:
                           state._addCurrentSelectionFromEditor,
                       onRemoveSelection: state._removeSelection,
+                      chatMessages: orb.chatMessages,
+                      chatError: orb.chatError,
+                      openMarkCount: state._revisionToolsAvailable
+                          ? ref
+                                .watch(quickMarkStoreProvider)
+                                .openAnnotations
+                                .length
+                          : 0,
+                      onSendChatMessage: state._sendEditorialChatMessage,
+                      onClearChat: orb.clearChatMessages,
+                      onOpenRevisionStudio: state._revisionToolsAvailable
+                          ? () => state._toggleToolPanel(
+                              WorkbenchToolPanel.revision,
+                            )
+                          : null,
                     ),
             ),
           ],

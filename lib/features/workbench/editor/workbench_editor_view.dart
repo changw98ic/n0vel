@@ -288,7 +288,8 @@ class WorkbenchEditorState extends State<WorkbenchEditor>
         onPointerSignal: _handlePointerSignal,
         child: ColoredBox(
           color: widget.backgroundColor ?? palette.surface,
-          child: Center(
+          child: Align(
+            alignment: Alignment.topLeft,
             child: ConstrainedBox(
               constraints: BoxConstraints(maxWidth: typography.maxWidth),
               child: Stack(
@@ -310,7 +311,10 @@ class WorkbenchEditorState extends State<WorkbenchEditor>
                       hintText: widget.hintText,
                       hintStyle: style.copyWith(color: palette.tertiaryText),
                       border: InputBorder.none,
-                      contentPadding: const EdgeInsets.all(
+                      contentPadding: const EdgeInsets.fromLTRB(
+                        36,
+                        AppDesignTokens.space24,
+                        AppDesignTokens.space24,
                         AppDesignTokens.space24,
                       ),
                     ),

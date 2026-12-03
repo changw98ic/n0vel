@@ -193,13 +193,12 @@ class _WorkbenchEditorPaneState extends State<WorkbenchEditorPane> {
     contextMenuBuilder: widget.contextMenuBuilder,
   );
 
-  Widget _withinMeasure(Widget child) => Center(
+  Widget _withinMeasure(Widget child) => Align(
+    alignment: Alignment.topLeft,
     child: ConstrainedBox(
       constraints: BoxConstraints(maxWidth: widget.typography.maxWidth),
       child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppDesignTokens.space24,
-        ),
+        padding: const EdgeInsets.fromLTRB(36, 0, AppDesignTokens.space24, 0),
         child: SizedBox(width: double.infinity, child: child),
       ),
     ),

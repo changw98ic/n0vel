@@ -4,7 +4,6 @@ import '../../../app/theme/app_design_tokens.dart';
 import '../../../app/widgets/desktop_status_modal.dart';
 import '../../../app/widgets/desktop_theme.dart';
 import '../domain/quick_mark_models.dart';
-import 'workbench_inline_ai_actions.dart';
 
 Color quickMarkCategoryAccent(
   QuickMarkCategory category,
@@ -128,8 +127,7 @@ Widget buildWorkbenchSelectionContextMenu(
   BuildContext context,
   EditableTextState editableTextState, {
   required void Function(QuickMarkCategory category, String note) onQuickMark,
-  required ValueChanged<InlineAiPreset> onInlineAiPreset,
-  required bool Function() canRunInlineAi,
+  required VoidCallback onAskAiAboutSelection,
 }) {
   final palette = desktopPalette(context);
   final theme = Theme.of(context);
@@ -177,28 +175,10 @@ Widget buildWorkbenchSelectionContextMenu(
               onQuickMark(result.category, result.note);
             }
           }),
-          if (canRunInlineAi())
-            for (final preset in InlineAiPreset.values)
-              action(preset.label, () {
-                editableTextState.hideToolbar();
-                onInlineAiPreset(preset);
-              })
-          else
-            Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppDesignTokens.space20,
-                vertical: AppDesignTokens.space8,
-              ),
-              child: Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: Text(
-                  '配置 AI 后可用',
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    color: palette.tertiaryText,
-                  ),
-                ),
-              ),
-            ),
+          action('带入 AI 对话讨论', () {
+            editableTextState.hideToolbar();
+            onAskAiAboutSelection();
+          }),
         ],
       ],
     ),

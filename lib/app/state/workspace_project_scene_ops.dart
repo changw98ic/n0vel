@@ -50,6 +50,45 @@ mixin _ProjectSceneOps on _WorkspaceFields {
     return project;
   }
 
+  ProjectRecord loadSampleProject() {
+    final existing = _projects
+        .where((project) => project.id == 'project-yuechao')
+        .firstOrNull;
+    if (existing != null) {
+      openProject(existing.id);
+      return existing;
+    }
+    final sample = buildSampleProject();
+    _projects = sortProjects([sample, ..._projects]);
+    _currentProjectId = sample.id;
+    _scenesByProjectId[sample.id] = defaultScenesForProject(sample);
+    _charactersByProjectId[sample.id] = List<CharacterRecord>.from(
+      defaultCharacters,
+    );
+    _worldNodesByProjectId[sample.id] = List<WorldNodeRecord>.from(
+      defaultWorldNodes,
+    );
+    _auditIssuesByProjectId[sample.id] = List<AuditIssueRecord>.from(
+      defaultAuditIssues,
+    );
+    _styleByProjectId[sample.id] = defaultStyleState();
+    _auditUiByProjectId[sample.id] = const ProjectAuditUiState(
+      selectedIssueId: '',
+      selectedIssueIndex: 0,
+      filter: AuditIssueFilter.all,
+      actionFeedback: defaultAuditActionFeedback,
+    );
+    _commitMutation();
+    _publishWorkspaceEvent(ProjectCreatedEvent(projectId: sample.id));
+    _publishWorkspaceEvent(
+      ProjectScopeChangedEvent(
+        projectId: sample.id,
+        sceneScopeId: currentSceneScopeId,
+      ),
+    );
+    return sample;
+  }
+
   void deleteProject(ProjectRecord project) {
     final nextProjects = _projects
         .where((candidate) => candidate.id != project.id)

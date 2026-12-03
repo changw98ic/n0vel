@@ -219,7 +219,7 @@ class _WorkbenchStudioRail extends StatelessWidget {
     required this.onOpenSettings,
   });
 
-  static const double width = 48;
+  static const double width = 56;
 
   final WorkbenchToolPanel? activePanel;
   final bool isSnapshotOpen;
@@ -240,17 +240,19 @@ class _WorkbenchStudioRail extends StatelessWidget {
 
     Widget railButton({
       required IconData icon,
+      required String label,
       required String tooltip,
       required VoidCallback onPressed,
       Key? key,
       bool selected = false,
       bool showDot = false,
     }) {
+      final theme = Theme.of(context);
       return Tooltip(
         message: tooltip,
         waitDuration: const Duration(milliseconds: 300),
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: AppDesignTokens.space4),
+          padding: const EdgeInsets.symmetric(vertical: 3),
           child: Stack(
             clipBehavior: Clip.none,
             children: [
@@ -262,14 +264,33 @@ class _WorkbenchStudioRail extends StatelessWidget {
                   borderRadius: AppDesignTokens.borderRadiusMedium,
                   onTap: onPressed,
                   child: SizedBox(
-                    width: 36,
-                    height: 36,
-                    child: Icon(
-                      icon,
-                      size: AppDesignTokens.iconMedium,
-                      color: selected
-                          ? palette.primary
-                          : palette.secondaryText,
+                    width: 44,
+                    height: 44,
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          icon,
+                          size: 18,
+                          color: selected
+                              ? palette.primary
+                              : palette.secondaryText,
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          label,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            fontSize: 10,
+                            height: 1.1,
+                            color: selected
+                                ? palette.foregroundPrimary
+                                : palette.tertiaryText,
+                            fontWeight: selected
+                                ? AppDesignTokens.weightSemibold
+                                : AppDesignTokens.weightRegular,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -289,8 +310,8 @@ class _WorkbenchStudioRail extends StatelessWidget {
                 ),
               if (showDot)
                 Positioned(
-                  top: 6,
-                  right: 6,
+                  top: 5,
+                  right: 5,
                   child: Container(
                     width: 6,
                     height: 6,
@@ -314,16 +335,26 @@ class _WorkbenchStudioRail extends StatelessWidget {
         child: Column(
           children: [
             const SizedBox(height: AppDesignTokens.space8),
+            railButton(
+              key: WorkbenchShellPage.aiToolButtonKey,
+              icon: Icons.auto_awesome_outlined,
+              label: '对话',
+              tooltip: 'AI 对话',
+              selected: activePanel == WorkbenchToolPanel.ai,
+              onPressed: onToggleAi,
+            ),
             if (reviewAvailable) ...[
               railButton(
                 icon: Icons.fact_check_outlined,
-                tooltip: '审校与评分',
+                label: '批改',
+                tooltip: '标注与批量修改',
                 selected: activePanel == WorkbenchToolPanel.revision,
                 showDot: hasRevisionBadge,
                 onPressed: onToggleRevision,
               ),
               railButton(
                 icon: Icons.forum_outlined,
+                label: '对白',
                 tooltip: '对白模式',
                 selected:
                     isDialogueActive ||
@@ -333,20 +364,15 @@ class _WorkbenchStudioRail extends StatelessWidget {
             ],
             railButton(
               icon: Icons.auto_stories_outlined,
+              label: '设定',
               tooltip: '故事上下文',
               selected: activePanel == WorkbenchToolPanel.resources,
               onPressed: onToggleStoryContext,
             ),
             railButton(
-              key: WorkbenchShellPage.aiToolButtonKey,
-              icon: Icons.auto_awesome_outlined,
-              tooltip: 'AI 写作助手',
-              selected: activePanel == WorkbenchToolPanel.ai,
-              onPressed: onToggleAi,
-            ),
-            railButton(
               key: WorkbenchShellPage.openVersionsButtonKey,
               icon: Icons.history,
+              label: '快照',
               tooltip: '版本恢复点',
               selected: isSnapshotOpen,
               onPressed: onToggleSnapshots,
@@ -361,6 +387,7 @@ class _WorkbenchStudioRail extends StatelessWidget {
               ),
               railButton(
                 icon: Icons.spellcheck,
+                label: '快检',
                 tooltip: '本地快检（0 Token）',
                 onPressed: onRunLocalCheck,
               ),
@@ -368,6 +395,7 @@ class _WorkbenchStudioRail extends StatelessWidget {
             const Spacer(),
             railButton(
               icon: Icons.tune_outlined,
+              label: '设置',
               tooltip: 'AI 连接与设置',
               onPressed: onOpenSettings,
             ),

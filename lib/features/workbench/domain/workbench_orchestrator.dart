@@ -125,10 +125,12 @@ class WorkbenchOrchestrator extends AppStoreListenable {
     eventLog: eventLog,
   );
 
-  WorkbenchToolPanel? _activeToolPanel;
+  WorkbenchToolPanel? _activeToolPanel = WorkbenchToolPanel.ai;
   AiToolMode _aiToolMode = AiToolMode.rewrite;
   bool _isGeneratingAi = false;
   final List<WorkbenchAiSelectionDraft> _aiSelections = [];
+  final List<EditorialChatMessage> _chatMessages = [];
+  String? _chatError;
   bool _isChapterDrawerOpen = false;
   late FocusTier _focusTier = settingsStore.snapshot.defaultFocusTier == 'deep'
       ? FocusTier.deep
@@ -145,6 +147,9 @@ class WorkbenchOrchestrator extends AppStoreListenable {
   bool get isGeneratingAi => _isGeneratingAi;
   List<WorkbenchAiSelectionDraft> get aiSelections =>
       List.unmodifiable(_aiSelections);
+  List<EditorialChatMessage> get chatMessages =>
+      List.unmodifiable(_chatMessages);
+  String? get chatError => _chatError;
   bool get isChapterDrawerOpen => _isChapterDrawerOpen;
   FocusTier get focusTier => _focusTier;
   bool get isFindBarOpen => _isFindBarOpen;
@@ -157,6 +162,45 @@ class WorkbenchOrchestrator extends AppStoreListenable {
       !settingsStore.hasPersistenceIssue;
   String get draftText => draftStore.snapshot.text;
   bool get canDeleteCurrentScene => workspaceStore.canDeleteCurrentScene;
+
+  void clearChatMessages() {
+    if (_chatMessages.isEmpty && _chatError == null) return;
+    _chatMessages.clear();
+    _chatError = null;
+    notifyListeners();
+  }
+
+  Future<void> sendEditorialChatMessage(
+    String input, {
+    required int openMarkCount,
+  }) async {
+    final trimmed = input.trim();
+    if (trimmed.isEmpty || _isGeneratingAi || !canGenerateAi) return;
+    _chatMessages.add(EditorialChatMessage(isUser: true, text: trimmed));
+    _chatError = null;
+    _isGeneratingAi = true;
+    notifyListeners();
+    try {
+      final reply = await aiController.requestEditorialChatReply(
+        history: List.unmodifiable(_chatMessages),
+        metadata: buildRequestMetadata(),
+        draftText: draftStore.snapshot.text,
+        openMarkCount: openMarkCount,
+        correlationId: eventLog.newCorrelationId('ai-chat'),
+      );
+      _chatMessages.add(
+        EditorialChatMessage(
+          isUser: false,
+          text: reply.isEmpty ? '（模型未返回内容）' : reply,
+        ),
+      );
+    } catch (error) {
+      _chatError = error.toString();
+    } finally {
+      _isGeneratingAi = false;
+      notifyListeners();
+    }
+  }
 
   void toggleToolPanel(WorkbenchToolPanel panel) {
     _activeToolPanel = _activeToolPanel == panel ? null : panel;
