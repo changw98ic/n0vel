@@ -88,11 +88,9 @@ class _WorkbenchDialoguePanelState extends State<WorkbenchDialoguePanel> {
             widget.segments,
             filter.speaker,
           );
-    Widget row(DialogueSegment segment) => Column(
-      children: [
-        Divider(color: palette.border),
-        _buildSegment(segment),
-      ],
+    Widget row(DialogueSegment segment) => Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: _buildSegment(segment),
     );
 
     return SizedBox(

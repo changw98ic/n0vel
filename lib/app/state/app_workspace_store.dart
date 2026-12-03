@@ -518,6 +518,17 @@ class AppWorkspaceStore extends AppStoreListenable
     _commitMutation();
   }
 
+  void updateSceneSummary({required String sceneId, required String summary}) {
+    final scenes = _scenesForCurrentProject();
+    final index = scenes.indexWhere((scene) => scene.id == sceneId);
+    final trimmed = summary.trim();
+    if (index == -1 || scenes[index].summary == trimmed) return;
+
+    scenes[index] = scenes[index].copyWith(summary: trimmed);
+    _scenesByProjectId[_currentProjectId] = scenes;
+    _commitMutation();
+  }
+
   @override
   final AppWorkspaceStorage _storage;
 

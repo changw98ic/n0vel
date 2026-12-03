@@ -404,6 +404,10 @@ Widget _buildStoryContextDrawer(
     sceneGoal: scene?.summary ?? '',
     beatSummaries: beats,
     previousSceneTail: tail,
+    onUpdateSceneGoal: scene == null
+        ? null
+        : (goal) =>
+              workspace.updateSceneSummary(sceneId: scene.id, summary: goal),
     initialFocusedEntityId: state._focusedStoryEntityId,
     focusRequest: state._storyFocusRequest,
     onOpenCharacters: () => state._openRoute(AppRoutes.characters),
@@ -540,6 +544,7 @@ Widget _buildRightDrawer(
                       chatMessages: orb.chatMessages,
                       chatStreamingReply: orb.chatStreamingReply,
                       chatActivityStatus: orb.chatActivityStatus,
+                      chatActivitySteps: orb.chatActivitySteps,
                       chatError: orb.chatError,
                       chatFailedPrompt: orb.chatFailedPrompt,
                       isPiSidecarActive: orb.isPiSidecarActive,

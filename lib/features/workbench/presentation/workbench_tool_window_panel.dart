@@ -38,6 +38,7 @@ class ToolWindowPanel extends StatelessWidget {
     this.chatMessages = const [],
     this.chatStreamingReply = '',
     this.chatActivityStatus = '',
+    this.chatActivitySteps = const [],
     this.chatError,
     this.chatFailedPrompt,
     this.openMarkCount = 0,
@@ -77,6 +78,7 @@ class ToolWindowPanel extends StatelessWidget {
   final List<EditorialChatMessage> chatMessages;
   final String chatStreamingReply;
   final String chatActivityStatus;
+  final List<String> chatActivitySteps;
   final String? chatError;
   final String? chatFailedPrompt;
   final int openMarkCount;

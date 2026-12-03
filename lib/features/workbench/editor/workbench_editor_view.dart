@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -294,93 +293,119 @@ class WorkbenchEditorState extends State<WorkbenchEditor>
         onPointerSignal: _handlePointerSignal,
         child: ColoredBox(
           color: widget.backgroundColor ?? palette.surface,
-          child: AnimatedAlign(
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
-            alignment: widget.expandToFullCanvas
-                ? Alignment.topCenter
-                : Alignment.topLeft,
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxWidth: widget.expandToFullCanvas
-                    ? math.max(typography.maxWidth, 920.0)
-                    : typography.maxWidth,
-              ),
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  TextField(
-                    key: widget.textFieldKey,
-                    controller: widget.controller,
-                    focusNode: widget.focusNode,
-                    scrollController: widget.scrollController,
-                    undoController: widget.undoController,
-                    readOnly: widget.readOnly,
-                    maxLines: null,
-                    expands: true,
-                    textAlignVertical: TextAlignVertical.top,
-                    inputFormatters: widget.enableAutoParagraphIndent
-                        ? const [ChineseParagraphIndentFormatter()]
-                        : null,
-                    style: style.copyWith(letterSpacing: 0.2),
-                    cursorColor: appImpastoVermilion,
-                    cursorWidth: 2,
-                    decoration: InputDecoration(
-                      hintText: widget.hintText,
-                      hintStyle: style.copyWith(color: palette.tertiaryText),
-                      border: InputBorder.none,
-                      enabledBorder: InputBorder.none,
-                      focusedBorder: InputBorder.none,
-                      filled: false,
-                      contentPadding: EdgeInsets.fromLTRB(
-                        widget.expandToFullCanvas ? 48 : 36,
-                        AppDesignTokens.space24,
-                        widget.expandToFullCanvas
-                            ? 48
-                            : AppDesignTokens.space24,
-                        AppDesignTokens.space48,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final expanded = widget.expandToFullCanvas;
+              final outerHorizontal = expanded
+                  ? (constraints.maxWidth * 0.05).clamp(20.0, 64.0)
+                  : 20.0;
+              final innerHorizontal = expanded
+                  ? (constraints.maxWidth * 0.04).clamp(28.0, 64.0)
+                  : 32.0;
+              return Padding(
+                padding: EdgeInsets.fromLTRB(
+                  outerHorizontal,
+                  14,
+                  outerHorizontal,
+                  8,
+                ),
+                child: Align(
+                  alignment: Alignment.topLeft,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: expanded
+                          ? double.infinity
+                          : typography.maxWidth + 40,
+                    ),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: palette.elevated,
+                        borderRadius: AppDesignTokens.borderRadiusMedium,
+                        border: Border.all(
+                          color: palette.border.withValues(alpha: 0.7),
+                        ),
+                      ),
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          TextField(
+                            key: widget.textFieldKey,
+                            controller: widget.controller,
+                            focusNode: widget.focusNode,
+                            scrollController: widget.scrollController,
+                            undoController: widget.undoController,
+                            readOnly: widget.readOnly,
+                            maxLines: null,
+                            expands: true,
+                            textAlignVertical: TextAlignVertical.top,
+                            inputFormatters: widget.enableAutoParagraphIndent
+                                ? const [ChineseParagraphIndentFormatter()]
+                                : null,
+                            style: style.copyWith(letterSpacing: 0.25),
+                            cursorColor: appImpastoVermilion,
+                            cursorWidth: 2,
+                            decoration: InputDecoration(
+                              hintText: widget.hintText,
+                              hintStyle: style.copyWith(
+                                color: palette.tertiaryText,
+                              ),
+                              border: InputBorder.none,
+                              enabledBorder: InputBorder.none,
+                              focusedBorder: InputBorder.none,
+                              filled: false,
+                              contentPadding: EdgeInsets.fromLTRB(
+                                innerHorizontal,
+                                28,
+                                innerHorizontal,
+                                56,
+                              ),
+                            ),
+                            contextMenuBuilder: (context, editable) {
+                              if (_isMac &&
+                                  widget.onQuickMarkTrigger != null &&
+                                  _isControlClick(kPrimaryButton)) {
+                                return const SizedBox.shrink();
+                              }
+                              return widget.contextMenuBuilder?.call(
+                                    context,
+                                    editable,
+                                  ) ??
+                                  AdaptiveTextSelectionToolbar.editableText(
+                                    editableTextState: editable,
+                                  );
+                            },
+                          ),
+                          // Claim these mouse gestures before the field's own tap
+                          // recognizers can move the caret or replace the selection.
+                          RawGestureDetector(
+                            behavior: HitTestBehavior.translucent,
+                            gestures: {
+                              EagerGestureRecognizer:
+                                  GestureRecognizerFactoryWithHandlers<
+                                    EagerGestureRecognizer
+                                  >(
+                                    () => EagerGestureRecognizer(
+                                      supportedDevices: {
+                                        PointerDeviceKind.mouse,
+                                      },
+                                      allowedButtonsFilter: (buttons) =>
+                                          _actionForButtons(buttons) != null,
+                                    ),
+                                    (_) {},
+                                  ),
+                            },
+                            child: Listener(
+                              behavior: HitTestBehavior.translucent,
+                              onPointerDown: _handlePointerDown,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    contextMenuBuilder: (context, editable) {
-                      if (_isMac &&
-                          widget.onQuickMarkTrigger != null &&
-                          _isControlClick(kPrimaryButton)) {
-                        return const SizedBox.shrink();
-                      }
-                      return widget.contextMenuBuilder?.call(
-                            context,
-                            editable,
-                          ) ??
-                          AdaptiveTextSelectionToolbar.editableText(
-                            editableTextState: editable,
-                          );
-                    },
                   ),
-                  // Claim these mouse gestures before the field's own tap
-                  // recognizers can move the caret or replace the selection.
-                  RawGestureDetector(
-                    behavior: HitTestBehavior.translucent,
-                    gestures: {
-                      EagerGestureRecognizer:
-                          GestureRecognizerFactoryWithHandlers<
-                            EagerGestureRecognizer
-                          >(
-                            () => EagerGestureRecognizer(
-                              supportedDevices: {PointerDeviceKind.mouse},
-                              allowedButtonsFilter: (buttons) =>
-                                  _actionForButtons(buttons) != null,
-                            ),
-                            (_) {},
-                          ),
-                    },
-                    child: Listener(
-                      behavior: HitTestBehavior.translucent,
-                      onPointerDown: _handlePointerDown,
-                    ),
-                  ),
-                ],
-              ),
-            ),
+                ),
+              );
+            },
           ),
         ),
       ),

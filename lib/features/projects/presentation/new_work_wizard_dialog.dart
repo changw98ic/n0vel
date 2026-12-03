@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../../app/llm/pi/pi_sidecar_client.dart';
@@ -64,9 +66,12 @@ class _NewWorkWizardDialogState extends State<_NewWorkWizardDialog> {
   PiCoCreateWorkPlan? _plan;
   bool _generating = false;
   String? _error;
+  Timer? _progressTimer;
+  int _progressTicks = 0;
 
   @override
   void dispose() {
+    _progressTimer?.cancel();
     _titleController.dispose();
     _genreController.dispose();
     _premiseController.dispose();
@@ -92,15 +97,20 @@ class _NewWorkWizardDialogState extends State<_NewWorkWizardDialog> {
   Future<void> _generateWithAi() async {
     final client = widget.piSidecarClient;
     if (client == null || !client.isSupported) {
-      setState(() => _error = '当前环境未检测到 Pi 内核，可直接创建作品后在工作台补充设定。');
+      setState(() => _error = '未检测到 AI 内核，可直接创建作品。');
       return;
     }
     final title = _titleController.text.trim();
     final premise = _premiseController.text.trim();
     if (title.isEmpty && premise.isEmpty) {
-      setState(() => _error = '请先输入书名或一句核心灵感。');
+      setState(() => _error = '请先输入书名或故事灵感。');
       return;
     }
+    _progressTimer?.cancel();
+    _progressTicks = 0;
+    _progressTimer = Timer.periodic(const Duration(milliseconds: 500), (_) {
+      if (mounted) setState(() => _progressTicks++);
+    });
     setState(() {
       _generating = true;
       _error = null;
@@ -120,6 +130,7 @@ class _NewWorkWizardDialogState extends State<_NewWorkWizardDialog> {
       if (!mounted) return;
       setState(() => _error = error.toString());
     } finally {
+      _progressTimer?.cancel();
       if (mounted) {
         setState(() => _generating = false);
       }
@@ -233,8 +244,8 @@ class _NewWorkWizardDialogState extends State<_NewWorkWizardDialog> {
                         minLines: 2,
                         maxLines: 3,
                         decoration: const InputDecoration(
-                          labelText: '核心灵感（可选，供 AI 共创大纲与设定）',
-                          hintText: '一句话写下你想写的故事冲突、主角处境或世界观前提…',
+                          labelText: '故事灵感',
+                          hintText: '核心冲突、主角或设定（选填）',
                         ),
                       ),
                       const SizedBox(height: 12),
@@ -248,12 +259,63 @@ class _NewWorkWizardDialogState extends State<_NewWorkWizardDialog> {
                             ),
                             label: Text(
                               _generating
-                                  ? 'AI 正在共创大纲与设定…'
-                                  : (plan == null ? '让 AI 共创大纲与设定' : '重新生成'),
+                                  ? '共创中…'
+                                  : (plan == null ? 'AI 共创大纲与设定' : '重新生成'),
                             ),
                           ),
                         ],
                       ),
+                      if (_generating) ...[
+                        const SizedBox(height: 10),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
+                          decoration: BoxDecoration(
+                            color: palette.elevated,
+                            borderRadius: AppDesignTokens.borderRadiusMedium,
+                            border: Border.all(
+                              color: appImpastoVermilion.withValues(
+                                alpha: 0.45,
+                              ),
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              AnimatedOpacity(
+                                opacity: _progressTicks.isEven ? 1.0 : 0.35,
+                                duration: const Duration(milliseconds: 350),
+                                child: Container(
+                                  width: 8,
+                                  height: 8,
+                                  decoration: const BoxDecoration(
+                                    color: appImpastoVermilion,
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  _progressTicks >= 12
+                                      ? '正在整理角色与世界观设定…'
+                                      : _progressTicks >= 5
+                                      ? '正在拆解初始章节大纲…'
+                                      : '正在构思故事梗概…',
+                                  style: theme.textTheme.labelMedium,
+                                ),
+                              ),
+                              Text(
+                                '${_progressTicks ~/ 2}s',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: palette.tertiaryText,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                       if (_error != null) ...[
                         const SizedBox(height: 10),
                         Text(

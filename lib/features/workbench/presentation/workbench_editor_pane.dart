@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
@@ -122,7 +120,10 @@ class _WorkbenchEditorPaneState extends State<WorkbenchEditorPane> {
                     : Column(
                         children: [
                           _toolbar(context, scene),
-                          Divider(color: palette.border, height: 1),
+                          Divider(
+                            color: palette.border.withValues(alpha: 0.65),
+                            height: 1,
+                          ),
                         ],
                       ),
               ),
@@ -197,26 +198,27 @@ class _WorkbenchEditorPaneState extends State<WorkbenchEditorPane> {
     contextMenuBuilder: widget.contextMenuBuilder,
   );
 
-  Widget _withinMeasure(Widget child) => AnimatedAlign(
-    duration: const Duration(milliseconds: 220),
-    curve: Curves.easeOutCubic,
-    alignment: widget.isRightPaneOpen ? Alignment.topLeft : Alignment.topCenter,
-    child: ConstrainedBox(
-      constraints: BoxConstraints(
-        maxWidth: widget.isRightPaneOpen
-            ? widget.typography.maxWidth
-            : math.max(widget.typography.maxWidth, 920.0),
-      ),
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          widget.isRightPaneOpen ? 36 : 48,
-          0,
-          widget.isRightPaneOpen ? AppDesignTokens.space24 : 48,
-          0,
+  Widget _withinMeasure(Widget child) => LayoutBuilder(
+    builder: (context, constraints) {
+      final expanded = !widget.isRightPaneOpen;
+      final horizontal = expanded
+          ? (constraints.maxWidth * 0.05).clamp(20.0, 64.0)
+          : 20.0;
+      return Align(
+        alignment: Alignment.topLeft,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: expanded
+                ? double.infinity
+                : widget.typography.maxWidth + 80,
+          ),
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: horizontal),
+            child: SizedBox(width: double.infinity, child: child),
+          ),
         ),
-        child: SizedBox(width: double.infinity, child: child),
-      ),
-    ),
+      );
+    },
   );
 
   Widget _toolbar(
@@ -251,12 +253,79 @@ class _WorkbenchEditorPaneState extends State<WorkbenchEditorPane> {
       ),
     );
 
-    final chapters = button(
-      Icons.view_sidebar_outlined,
-      '章节目录 ($modifier\\)',
-      widget.onToggleChapterDrawer,
-      key: WorkbenchShellPage.chapterListToggleKey,
-      selected: widget.isChapterDrawerOpen,
+    Widget subtleAction({
+      required IconData icon,
+      required String label,
+      required String tooltip,
+      required VoidCallback onPressed,
+      Key? key,
+      bool selected = false,
+    }) => Tooltip(
+      message: tooltip,
+      child: InkWell(
+        key: key,
+        borderRadius: AppDesignTokens.borderRadiusSmall,
+        onTap: onPressed,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                icon,
+                size: 15,
+                color: selected ? palette.primary : palette.secondaryText,
+              ),
+              const SizedBox(width: 4),
+              Text(
+                label,
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: selected ? palette.primary : palette.secondaryText,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    final chapterSwitcher = Tooltip(
+      message: '章节目录 ($modifier\\)',
+      child: InkWell(
+        key: WorkbenchShellPage.chapterListToggleKey,
+        borderRadius: AppDesignTokens.borderRadiusSmall,
+        onTap: widget.onToggleChapterDrawer,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: Text(
+                  scene?.title ?? '未命名章节',
+                  key: WorkbenchShellPage.editorSurfaceHeaderKey,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    color: palette.foregroundPrimary,
+                    fontWeight: AppDesignTokens.weightSemibold,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              const SizedBox(width: 4),
+              Icon(
+                widget.isChapterDrawerOpen
+                    ? Icons.keyboard_arrow_up
+                    : Icons.keyboard_arrow_down,
+                size: 16,
+                color: widget.isChapterDrawerOpen
+                    ? palette.primary
+                    : palette.tertiaryText,
+              ),
+            ],
+          ),
+        ),
+      ),
     );
     final shelf = widget.onOpenShelf == null
         ? null
@@ -266,7 +335,7 @@ class _WorkbenchEditorPaneState extends State<WorkbenchEditorPane> {
               borderRadius: AppDesignTokens.borderRadiusSmall,
               onTap: widget.onOpenShelf,
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -285,7 +354,7 @@ class _WorkbenchEditorPaneState extends State<WorkbenchEditorPane> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.labelMedium?.copyWith(
-                          color: palette.secondaryText,
+                          color: palette.tertiaryText,
                         ),
                       ),
                     ),
@@ -300,26 +369,14 @@ class _WorkbenchEditorPaneState extends State<WorkbenchEditorPane> {
       widget.onToggleAi,
       selected: widget.isAiOpen,
     );
-    final title = Expanded(
-      child: Text(
-        scene?.title ?? '',
-        key: WorkbenchShellPage.editorSurfaceHeaderKey,
-        style: theme.textTheme.titleSmall?.copyWith(
-          color: palette.foregroundPrimary,
-          fontWeight: AppDesignTokens.weightSemibold,
-        ),
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
-    );
 
     return LayoutBuilder(
       builder: (context, constraints) {
         final compact = constraints.maxWidth < 460;
         return SizedBox(
-          height: 44,
+          height: 48,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Row(
               children: reveal
                   ? [
@@ -328,34 +385,51 @@ class _WorkbenchEditorPaneState extends State<WorkbenchEditorPane> {
                         child: const Text('退出专注 (Esc)'),
                       ),
                       const SizedBox(width: AppDesignTokens.space8),
-                      title,
-                      chapters,
+                      Expanded(
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: chapterSwitcher,
+                        ),
+                      ),
                       ai,
                     ]
                   : [
                       if (shelf != null && !compact) ...[
                         shelf,
-                        const SizedBox(width: 2),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          child: Text(
+                            '/',
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              color: palette.borderStrong,
+                            ),
+                          ),
+                        ),
                       ] else if (widget.onOpenShelf != null && compact)
                         button(
                           Icons.arrow_back_ios_new,
                           '返回书架',
                           widget.onOpenShelf!,
                         ),
-                      chapters,
-                      const SizedBox(width: 8),
-                      title,
+                      Expanded(
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: chapterSwitcher,
+                        ),
+                      ),
                       if (widget.onAutoFormat != null && !compact)
-                        button(
-                          Icons.format_indent_increase_rounded,
-                          '自动排版',
-                          widget.onAutoFormat!,
+                        subtleAction(
+                          icon: Icons.format_indent_increase_rounded,
+                          label: '排版',
+                          tooltip: '一键自动排版（首行缩进与段距）',
+                          onPressed: widget.onAutoFormat!,
                         ),
                       if (!compact)
-                        button(
-                          Icons.center_focus_strong_outlined,
-                          '专注模式 ($modifier${shift}F)',
-                          widget.onToggleDeepFocus,
+                        subtleAction(
+                          icon: Icons.center_focus_strong_outlined,
+                          label: '专注',
+                          tooltip: '专注模式 ($modifier${shift}F)',
+                          onPressed: widget.onToggleDeepFocus,
                         ),
                       PopupMenuButton<VoidCallback>(
                         tooltip: '更多',

@@ -23,6 +23,7 @@ class WorkbenchStoryContextDrawer extends StatefulWidget {
     this.sceneGoal = '',
     this.beatSummaries = const [],
     this.previousSceneTail = '',
+    this.onUpdateSceneGoal,
     this.initialFocusedEntityId,
     this.focusRequest = 0,
     required this.onClose,
@@ -33,6 +34,7 @@ class WorkbenchStoryContextDrawer extends StatefulWidget {
   final String sceneGoal;
   final List<String> beatSummaries;
   final String previousSceneTail;
+  final ValueChanged<String>? onUpdateSceneGoal;
   final String? initialFocusedEntityId;
   final int focusRequest;
   final VoidCallback onClose;
@@ -48,6 +50,16 @@ class _WorkbenchStoryContextDrawerState
   final _focusedEntry = GlobalKey();
   _ContextTab _tab = _ContextTab.continuity;
   bool _showPreviousTail = false;
+  bool _editingGoal = false;
+  late final TextEditingController _goalController = TextEditingController(
+    text: widget.sceneGoal,
+  );
+
+  @override
+  void dispose() {
+    _goalController.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -58,6 +70,9 @@ class _WorkbenchStoryContextDrawerState
   @override
   void didUpdateWidget(WorkbenchStoryContextDrawer oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.sceneGoal != widget.sceneGoal && !_editingGoal) {
+      _goalController.text = widget.sceneGoal;
+    }
     if (oldWidget.initialFocusedEntityId != widget.initialFocusedEntityId ||
         oldWidget.focusRequest != widget.focusRequest ||
         (oldWidget.contextData == null && widget.contextData != null)) {
@@ -121,25 +136,20 @@ class _WorkbenchStoryContextDrawerState
                   ),
                 ],
               ),
-              if (widget.sceneGoal.trim().isNotEmpty ||
-                  widget.beatSummaries.any((b) => b.trim().isNotEmpty) ||
-                  widget.previousSceneTail.trim().isNotEmpty) ...[
-                const SizedBox(height: AppDesignTokens.space8),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(AppDesignTokens.space12),
-                  decoration: BoxDecoration(
-                    color: palette.canvas,
-                    border: Border.all(color: palette.border),
-                    borderRadius: AppDesignTokens.borderRadiusMedium,
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (widget.sceneGoal.trim().isNotEmpty ||
-                          widget.beatSummaries.any(
-                            (b) => b.trim().isNotEmpty,
-                          )) ...[
+              const SizedBox(height: AppDesignTokens.space8),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(AppDesignTokens.space12),
+                decoration: BoxDecoration(
+                  color: palette.canvas,
+                  border: Border.all(color: palette.border),
+                  borderRadius: AppDesignTokens.borderRadiusMedium,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
                         Text(
                           '本场目标',
                           style: theme.textTheme.labelMedium?.copyWith(
@@ -147,72 +157,131 @@ class _WorkbenchStoryContextDrawerState
                             fontWeight: AppDesignTokens.weightSemibold,
                           ),
                         ),
-                        const SizedBox(height: 4),
-                        if (widget.sceneGoal.trim().isNotEmpty)
-                          SelectableText(
-                            widget.sceneGoal.trim(),
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: palette.foregroundPrimary,
-                              height: 1.5,
-                            ),
-                          ),
-                        for (final beat in widget.beatSummaries.where(
-                          (b) => b.trim().isNotEmpty,
-                        ))
-                          Padding(
-                            padding: const EdgeInsets.only(top: 3),
-                            child: Text(
-                              '· ${beat.trim()}',
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: palette.secondaryText,
-                                height: 1.45,
+                        const Spacer(),
+                        if (widget.onUpdateSceneGoal != null && !_editingGoal)
+                          InkWell(
+                            borderRadius: AppDesignTokens.borderRadiusSmall,
+                            onTap: () {
+                              _goalController.text = widget.sceneGoal;
+                              setState(() => _editingGoal = true);
+                            },
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 4,
+                                vertical: 2,
                               ),
-                            ),
-                          ),
-                      ],
-                      if (widget.previousSceneTail.trim().isNotEmpty) ...[
-                        if (widget.sceneGoal.trim().isNotEmpty ||
-                            widget.beatSummaries.any(
-                              (b) => b.trim().isNotEmpty,
-                            ))
-                          const SizedBox(height: 6),
-                        InkWell(
-                          onTap: () => setState(
-                            () => _showPreviousTail = !_showPreviousTail,
-                          ),
-                          child: Row(
-                            children: [
-                              Text(
-                                '接续上文',
+                              child: Text(
+                                widget.sceneGoal.trim().isEmpty ? '添加' : '编辑',
                                 style: theme.textTheme.labelSmall?.copyWith(
                                   color: palette.secondaryText,
                                 ),
                               ),
-                              Icon(
-                                _showPreviousTail
-                                    ? Icons.keyboard_arrow_up
-                                    : Icons.keyboard_arrow_down,
-                                size: 14,
-                                color: palette.tertiaryText,
-                              ),
-                            ],
-                          ),
-                        ),
-                        if (_showPreviousTail) ...[
-                          const SizedBox(height: 4),
-                          SelectableText(
-                            widget.previousSceneTail.trim(),
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: palette.secondaryText,
-                              height: 1.5,
                             ),
                           ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    if (_editingGoal) ...[
+                      TextField(
+                        controller: _goalController,
+                        autofocus: true,
+                        minLines: 2,
+                        maxLines: 4,
+                        style: theme.textTheme.bodySmall,
+                        decoration: const InputDecoration(
+                          isDense: true,
+                          hintText: '写下本场要推进的剧情或情绪转折…',
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          TextButton(
+                            onPressed: () {
+                              _goalController.text = widget.sceneGoal;
+                              setState(() => _editingGoal = false);
+                            },
+                            child: const Text('取消'),
+                          ),
+                          const SizedBox(width: 4),
+                          FilledButton(
+                            onPressed: () {
+                              widget.onUpdateSceneGoal?.call(
+                                _goalController.text,
+                              );
+                              setState(() => _editingGoal = false);
+                            },
+                            child: const Text('保存'),
+                          ),
                         ],
+                      ),
+                    ] else if (widget.sceneGoal.trim().isNotEmpty)
+                      SelectableText(
+                        widget.sceneGoal.trim(),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: palette.foregroundPrimary,
+                          height: 1.5,
+                        ),
+                      )
+                    else
+                      Text(
+                        '未设定',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: palette.tertiaryText,
+                        ),
+                      ),
+                    for (final beat in widget.beatSummaries.where(
+                      (b) => b.trim().isNotEmpty,
+                    ))
+                      Padding(
+                        padding: const EdgeInsets.only(top: 3),
+                        child: Text(
+                          '· ${beat.trim()}',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: palette.secondaryText,
+                            height: 1.45,
+                          ),
+                        ),
+                      ),
+                    if (widget.previousSceneTail.trim().isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      InkWell(
+                        onTap: () => setState(
+                          () => _showPreviousTail = !_showPreviousTail,
+                        ),
+                        child: Row(
+                          children: [
+                            Text(
+                              '接续上文',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: palette.secondaryText,
+                              ),
+                            ),
+                            Icon(
+                              _showPreviousTail
+                                  ? Icons.keyboard_arrow_up
+                                  : Icons.keyboard_arrow_down,
+                              size: 14,
+                              color: palette.tertiaryText,
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (_showPreviousTail) ...[
+                        const SizedBox(height: 4),
+                        SelectableText(
+                          widget.previousSceneTail.trim(),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: palette.secondaryText,
+                            height: 1.5,
+                          ),
+                        ),
                       ],
                     ],
-                  ),
+                  ],
                 ),
-              ],
+              ),
               const SizedBox(height: AppDesignTokens.space8),
               SizedBox(
                 width: double.infinity,

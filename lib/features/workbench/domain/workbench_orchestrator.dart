@@ -147,6 +147,7 @@ class WorkbenchOrchestrator extends AppStoreListenable {
   final Map<String, String> _chatDraftInputByScope = {};
   final Map<String, String> _chatStreamingByScope = {};
   final Map<String, String> _chatStatusByScope = {};
+  final Map<String, List<String>> _chatStepsByScope = {};
   final Set<String> _chatBusyScopes = {};
   List<String> _piAvailableModels = const [];
 
@@ -193,6 +194,9 @@ class WorkbenchOrchestrator extends AppStoreListenable {
       _chatStreamingByScope[draftStore.activeProjectId] ?? '';
   String get chatActivityStatus =>
       _chatStatusByScope[draftStore.activeProjectId] ?? '';
+  List<String> get chatActivitySteps => List.unmodifiable(
+    _chatStepsByScope[draftStore.activeProjectId] ?? const [],
+  );
   bool get isPiSidecarActive => aiController.isPiSidecarActive;
   bool get hasPiAuthModels => _piAvailableModels.isNotEmpty;
   bool get isPiAuthorizedForCurrentMode =>
@@ -266,6 +270,7 @@ class WorkbenchOrchestrator extends AppStoreListenable {
     _chatFailedPromptByScope.remove(scope);
     _chatStreamingByScope.remove(scope);
     _chatStatusByScope.remove(scope);
+    _chatStepsByScope.remove(scope);
     if (piSidecarClient != null && piSidecarClient!.isSupported) {
       unawaited(piSidecarClient!.resetSession(scope));
     }
@@ -291,10 +296,19 @@ class WorkbenchOrchestrator extends AppStoreListenable {
     final snapshotMetadata = buildRequestMetadata();
     final requestHistory = List<EditorialChatMessage>.unmodifiable(messages);
     notifyListeners();
+    void recordStep(String label) {
+      _chatStatusByScope[scope] = label;
+      final steps = _chatStepsByScope.putIfAbsent(scope, () => []);
+      if (steps.isEmpty || steps.last != label) {
+        steps.add(label);
+      }
+      notifyListeners();
+    }
+
     try {
       _chatStreamingByScope[scope] = '';
-      _chatStatusByScope[scope] = '正在连接模型…';
-      notifyListeners();
+      _chatStepsByScope[scope] = [];
+      recordStep('连接模型');
       final reply = await aiController.requestEditorialChatReply(
         history: requestHistory,
         metadata: snapshotMetadata,
@@ -302,12 +316,9 @@ class WorkbenchOrchestrator extends AppStoreListenable {
         openMarkCount: openMarkCount,
         hasPiAuthModels: hasPiAuthModels,
         sessionKey: scope,
-        onStatus: (status) {
-          _chatStatusByScope[scope] = status;
-          notifyListeners();
-        },
+        onStatus: recordStep,
         onDelta: (delta) {
-          _chatStatusByScope[scope] = '正在生成回复…';
+          recordStep('正在生成回复…');
           _chatStreamingByScope[scope] =
               '${_chatStreamingByScope[scope] ?? ''}$delta';
           notifyListeners();
@@ -316,6 +327,7 @@ class WorkbenchOrchestrator extends AppStoreListenable {
       );
       _chatStreamingByScope.remove(scope);
       _chatStatusByScope.remove(scope);
+      _chatStepsByScope.remove(scope);
       _chatMessagesByScope
           .putIfAbsent(scope, () => [])
           .add(EditorialChatMessage(isUser: false, text: reply));
@@ -323,6 +335,7 @@ class WorkbenchOrchestrator extends AppStoreListenable {
     } on AiRequestException catch (error) {
       _chatStreamingByScope.remove(scope);
       _chatStatusByScope.remove(scope);
+      _chatStepsByScope.remove(scope);
       _chatMessagesByScope[scope]?.remove(pendingMessage);
       _chatErrorByScope[scope] = error.message;
       _chatFailedPromptByScope[scope] = trimmed;
@@ -330,6 +343,7 @@ class WorkbenchOrchestrator extends AppStoreListenable {
     } catch (error) {
       _chatStreamingByScope.remove(scope);
       _chatStatusByScope.remove(scope);
+      _chatStepsByScope.remove(scope);
       _chatMessagesByScope[scope]?.remove(pendingMessage);
       _chatErrorByScope[scope] = error.toString();
       _chatFailedPromptByScope[scope] = trimmed;
@@ -337,6 +351,7 @@ class WorkbenchOrchestrator extends AppStoreListenable {
     } finally {
       _chatBusyScopes.remove(scope);
       _chatStatusByScope.remove(scope);
+      _chatStepsByScope.remove(scope);
       notifyListeners();
     }
   }

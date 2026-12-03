@@ -1066,26 +1066,46 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
         ),
     ]);
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final dialogueSegments = _dialogueSegments;
     final dialogueBaseHighlight = isDark
-        ? palette.info.withValues(alpha: 0.28)
-        : const Color(0xFFDCE8F2);
+        ? const Color(0xFF1E4E5F)
+        : const Color(0xFFB7DFEA);
     final dialogueActiveHighlight = isDark
-        ? appImpastoVermilion.withValues(alpha: 0.36)
-        : const Color(0xFFF6C7B3);
-    _draftController.setLayerDecorations(DecorationLayer.dialogue, [
-      for (final segment in _dialogueSegments)
+        ? const Color(0xFF7A3118)
+        : const Color(0xFFF3A683);
+    final dialogueSpans = <TextDecorationSpan>[
+      if (dialogueSegments.isNotEmpty && _draftController.text.isNotEmpty)
+        TextDecorationSpan(
+          id: 'dialogue:dim-narration',
+          layer: DecorationLayer.dialogue,
+          start: 0,
+          end: _draftController.text.length,
+          priority: 0,
+          style: TextStyle(
+            color: palette.foregroundPrimary.withValues(
+              alpha: isDark ? 0.36 : 0.38,
+            ),
+          ),
+        ),
+      for (final segment in dialogueSegments)
         TextDecorationSpan(
           id: 'dialogue:${segment.index}',
           layer: DecorationLayer.dialogue,
           start: segment.startOffset,
           end: segment.endOffset,
+          priority: 1,
           style: TextStyle(
+            color: palette.foregroundPrimary,
             backgroundColor: segment.index == _activeDialogueIndex
                 ? dialogueActiveHighlight
                 : dialogueBaseHighlight,
           ),
         ),
-    ]);
+    ];
+    _draftController.setLayerDecorations(
+      DecorationLayer.dialogue,
+      dialogueSpans,
+    );
   }
 
   void _jumpDialogue(int step) {

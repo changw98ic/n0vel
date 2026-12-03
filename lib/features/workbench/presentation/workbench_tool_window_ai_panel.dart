@@ -34,7 +34,10 @@ class _EditorialAiChatPanelState extends State<_EditorialAiChatPanel> {
     final streamed =
         widget.panel.chatStreamingReply.length >
         oldWidget.panel.chatStreamingReply.length;
-    if (newCount > oldCount || errorAppeared || streamed) {
+    final statusChanged =
+        widget.panel.chatActivityStatus != oldWidget.panel.chatActivityStatus ||
+        (widget.panel.isGeneratingAi && !oldWidget.panel.isGeneratingAi);
+    if (newCount > oldCount || errorAppeared || streamed || statusChanged) {
       final userJustSent =
           newCount > oldCount && widget.panel.chatMessages.last.isUser;
       if (userJustSent || !_showJumpToLatest) {
@@ -395,6 +398,7 @@ class _EditorialAiChatPanelState extends State<_EditorialAiChatPanel> {
                         status: panel.chatActivityStatus.isEmpty
                             ? '正在思考…'
                             : panel.chatActivityStatus,
+                        steps: panel.chatActivitySteps,
                       ),
                   ],
                   if (panel.chatError case final error?) ...[
@@ -504,9 +508,10 @@ class _EditorialAiChatPanelState extends State<_EditorialAiChatPanel> {
 }
 
 class _AiWorkingStatusCard extends StatefulWidget {
-  const _AiWorkingStatusCard({required this.status});
+  const _AiWorkingStatusCard({required this.status, this.steps = const []});
 
   final String status;
+  final List<String> steps;
 
   @override
   State<_AiWorkingStatusCard> createState() => _AiWorkingStatusCardState();
@@ -514,14 +519,14 @@ class _AiWorkingStatusCard extends StatefulWidget {
 
 class _AiWorkingStatusCardState extends State<_AiWorkingStatusCard> {
   Timer? _timer;
-  int _elapsedSeconds = 0;
+  int _ticks = 0;
 
   @override
   void initState() {
     super.initState();
-    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+    _timer = Timer.periodic(const Duration(milliseconds: 500), (_) {
       if (mounted) {
-        setState(() => _elapsedSeconds++);
+        setState(() => _ticks++);
       }
     });
   }
@@ -532,59 +537,86 @@ class _AiWorkingStatusCardState extends State<_AiWorkingStatusCard> {
     super.dispose();
   }
 
+  String _resolvedStatus(int elapsedSeconds) {
+    if (widget.status != '连接模型') return widget.status;
+    if (elapsedSeconds >= 6) return '正在组织回复…';
+    if (elapsedSeconds >= 2) return '正在阅读当前章节与设定…';
+    return '正在连接模型…';
+  }
+
   @override
   Widget build(BuildContext context) {
     final palette = desktopPalette(context);
     final theme = Theme.of(context);
+    final elapsedSeconds = _ticks ~/ 2;
+    final pulse = _ticks.isEven ? 1.0 : 0.35;
+    final completedSteps = widget.steps.length > 1
+        ? widget.steps.sublist(0, widget.steps.length - 1)
+        : const <String>[];
+
     return Container(
       margin: const EdgeInsets.only(bottom: AppDesignTokens.space8),
       padding: const EdgeInsets.symmetric(
         horizontal: AppDesignTokens.space12,
-        vertical: AppDesignTokens.space8,
+        vertical: 10,
       ),
       decoration: BoxDecoration(
-        color: palette.canvas,
+        color: palette.elevated,
         borderRadius: AppDesignTokens.borderRadiusMedium,
-        border: Border.all(color: palette.border),
+        border: Border.all(color: appImpastoVermilion.withValues(alpha: 0.45)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          for (final step in completedSteps)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Row(
+                children: [
+                  Icon(Icons.check, size: 12, color: palette.success),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      step,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: palette.tertiaryText,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           Row(
             children: [
-              const SizedBox(
-                width: 12,
-                height: 12,
-                child: CircularProgressIndicator(
-                  strokeWidth: 1.8,
-                  color: appImpastoVermilion,
+              AnimatedOpacity(
+                opacity: pulse,
+                duration: const Duration(milliseconds: 350),
+                child: Container(
+                  width: 8,
+                  height: 8,
+                  decoration: const BoxDecoration(
+                    color: appImpastoVermilion,
+                    shape: BoxShape.circle,
+                  ),
                 ),
               ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  widget.status,
+                  _resolvedStatus(elapsedSeconds),
                   style: theme.textTheme.labelMedium?.copyWith(
                     color: palette.foregroundPrimary,
+                    fontWeight: AppDesignTokens.weightMedium,
                   ),
                 ),
               ),
               Text(
-                '${_elapsedSeconds}s',
+                '${elapsedSeconds}s',
                 style: theme.textTheme.labelSmall?.copyWith(
                   color: palette.tertiaryText,
                 ),
               ),
             ],
-          ),
-          const SizedBox(height: 6),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(2),
-            child: LinearProgressIndicator(
-              minHeight: 2,
-              color: appImpastoVermilion,
-              backgroundColor: palette.border,
-            ),
           ),
         ],
       ),

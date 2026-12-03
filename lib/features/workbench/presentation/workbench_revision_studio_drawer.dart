@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../../app/theme/app_design_tokens.dart';
@@ -112,12 +114,12 @@ class _WorkbenchRevisionStudioDrawerState
               Row(
                 children: [
                   Expanded(
-                    child: Text('审校与评分', style: theme.textTheme.titleMedium),
+                    child: Text('批改', style: theme.textTheme.titleSmall),
                   ),
                   IconButton(
                     tooltip: '关闭审校与评分',
                     onPressed: widget.onClose,
-                    icon: const Icon(Icons.close),
+                    icon: const Icon(Icons.close, size: 18),
                   ),
                 ],
               ),
@@ -131,10 +133,7 @@ class _WorkbenchRevisionStudioDrawerState
                   side: BorderSide(color: palette.border),
                 ),
                 segments: const [
-                  ButtonSegment(
-                    value: _RevisionTab.review,
-                    label: Text('审校与标注'),
-                  ),
+                  ButtonSegment(value: _RevisionTab.review, label: Text('标注')),
                   ButtonSegment(
                     value: _RevisionTab.rating,
                     label: Text('章节评分 (V2)'),
@@ -208,26 +207,11 @@ class _WorkbenchRevisionStudioDrawerState
       ),
       if (widget.isGeneratingAi) ...[
         const SizedBox(height: AppDesignTokens.space8),
-        Row(
-          children: [
-            const Icon(
-              Icons.auto_awesome,
-              size: 14,
-              color: appImpastoVermilion,
-            ),
-            const SizedBox(width: 6),
-            Text(
-              'AI 正在处理选中标注…',
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: palette.secondaryText,
-              ),
-            ),
-          ],
-        ),
+        _BatchRevisionWorkingBanner(count: selected.length),
       ],
       if (widget.annotations.isEmpty) ...[
         const SizedBox(height: AppDesignTokens.space8),
-        const Text('本章暂无标注'),
+        const Text('暂无标注'),
       ],
       for (final item in widget.annotations) ...[
         Divider(color: palette.border),
@@ -316,8 +300,11 @@ class _WorkbenchRevisionStudioDrawerState
                         color: quickMarkCategoryAccent(item.category, palette),
                       ),
                       Text(
-                        item.category.label,
-                        style: theme.textTheme.labelLarge,
+                        item.note.isNotEmpty ? item.note : item.category.label,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: palette.foregroundPrimary,
+                          fontWeight: AppDesignTokens.weightMedium,
+                        ),
                       ),
                       if (anchor.matchState == AnchorMatchState.reanchored)
                         _badge(context, '已重新定位'),
@@ -328,13 +315,22 @@ class _WorkbenchRevisionStudioDrawerState
                     ],
                   ),
                   const SizedBox(height: AppDesignTokens.space4),
-                  Text(
-                    anchor.quotedText,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
+                  Container(
+                    padding: const EdgeInsets.only(left: 8),
+                    decoration: BoxDecoration(
+                      border: Border(
+                        left: BorderSide(color: palette.borderStrong, width: 2),
+                      ),
+                    ),
+                    child: Text(
+                      anchor.quotedText,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: palette.secondaryText,
+                      ),
+                    ),
                   ),
-                  if (item.note.isNotEmpty)
-                    Text(item.note, style: theme.textTheme.bodySmall),
                 ],
               ),
             ),
@@ -552,4 +548,82 @@ class _WorkbenchRevisionStudioDrawerState
 
   static String _delta(double delta) =>
       '${delta > 0 ? '+' : ''}${delta.toStringAsFixed(1)}';
+}
+
+class _BatchRevisionWorkingBanner extends StatefulWidget {
+  const _BatchRevisionWorkingBanner({required this.count});
+
+  final int count;
+
+  @override
+  State<_BatchRevisionWorkingBanner> createState() =>
+      _BatchRevisionWorkingBannerState();
+}
+
+class _BatchRevisionWorkingBannerState
+    extends State<_BatchRevisionWorkingBanner> {
+  Timer? _timer;
+  int _ticks = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(milliseconds: 500), (_) {
+      if (mounted) setState(() => _ticks++);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = desktopPalette(context);
+    final theme = Theme.of(context);
+    final label = widget.count > 0
+        ? 'AI 正在修订 ${widget.count} 条标注…'
+        : 'AI 正在生成修订方案…';
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: palette.elevated,
+        borderRadius: AppDesignTokens.borderRadiusMedium,
+        border: Border.all(color: appImpastoVermilion.withValues(alpha: 0.45)),
+      ),
+      child: Row(
+        children: [
+          AnimatedOpacity(
+            opacity: _ticks.isEven ? 1.0 : 0.35,
+            duration: const Duration(milliseconds: 350),
+            child: Container(
+              width: 8,
+              height: 8,
+              decoration: const BoxDecoration(
+                color: appImpastoVermilion,
+                shape: BoxShape.circle,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              label,
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: palette.foregroundPrimary,
+              ),
+            ),
+          ),
+          Text(
+            '${_ticks ~/ 2}s',
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: palette.tertiaryText,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
