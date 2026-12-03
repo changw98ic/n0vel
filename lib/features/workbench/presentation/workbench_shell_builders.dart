@@ -117,8 +117,7 @@ Widget _buildShellBody(_WorkbenchShellPageState state, BuildContext context) {
                     DesktopLayoutTokens.workbenchChapterSidebarWidth,
                   );
                   final sceneScopeId = draftStore.activeProjectId;
-                  final rightInset =
-                      (!dockRightPane && isRightDrawerVisible)
+                  final rightInset = (!dockRightPane && isRightDrawerVisible)
                       ? drawerWidth
                       : 0.0;
                   final leftInset = orb.isChapterDrawerOpen
@@ -310,7 +309,8 @@ Widget _buildShellBody(_WorkbenchShellPageState state, BuildContext context) {
                                   ._editorKey
                                   .currentState
                                   ?.scrollToOffset(range.start),
-                              onBeforeReplaceAll: state._captureBeforeReplaceAll,
+                              onBeforeReplaceAll:
+                                  state._captureBeforeReplaceAll,
                             ),
                           ),
                         ),
@@ -371,10 +371,9 @@ Widget _buildShellBody(_WorkbenchShellPageState state, BuildContext context) {
                           state._toggleToolPanel(WorkbenchToolPanel.ai),
                       onToggleSnapshots: state._toggleSnapshotDrawer,
                       onRunLocalCheck: state._runLocalCheck,
-                      onOpenSettings: () =>
-                          state._openSettingsAndRestoreAnchor(
-                            closeToolPanel: false,
-                          ),
+                      onOpenSettings: () => state._openSettingsAndRestoreAnchor(
+                        closeToolPanel: false,
+                      ),
                     ),
                   ),
                 ),
@@ -572,8 +571,6 @@ Widget _buildRightDrawer(
     ),
   );
 }
-
-
 
 Widget _buildDialogueDrawer(_WorkbenchShellPageState state) {
   state.ref.watch(dialogueSpeakerStoreProvider);

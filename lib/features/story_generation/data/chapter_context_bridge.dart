@@ -658,7 +658,9 @@ class ChapterContextBridge implements ChapterContextBridgeService {
           summaryEntries.add('[前章情感] ${s.chapterTitle}: ${s.emotionalArcs}');
         }
         if (s.worldStateChanges.isNotEmpty) {
-          summaryEntries.add('[前章世界观] ${s.chapterTitle}: ${s.worldStateChanges}');
+          summaryEntries.add(
+            '[前章世界观] ${s.chapterTitle}: ${s.worldStateChanges}',
+          );
         }
         if (s.foreshadowingStatus.isNotEmpty) {
           summaryEntries.add(

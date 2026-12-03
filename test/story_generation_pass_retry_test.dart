@@ -915,10 +915,7 @@ void main() {
       );
       expect(attempt.generationFingerprint, isNull);
       expect(attempt.evaluationParserRelease, invocation.release.parserRelease);
-      expect(
-        attempt.evaluationPhase,
-        StoryGenerationEvaluationPhase.quality,
-      );
+      expect(attempt.evaluationPhase, StoryGenerationEvaluationPhase.quality);
       expect(attempt.evidenceComplete, isTrue);
 
       final privateJson = evidence.toEnvelope().toPrivateJson();

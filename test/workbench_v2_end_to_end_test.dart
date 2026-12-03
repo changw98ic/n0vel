@@ -844,54 +844,55 @@ void main() {
     expect(_controller(tester).text, original);
   });
 
-  testWidgets('studio rail exposes V2 tools and docked right pane does not overlap prose', (
-    tester,
-  ) async {
-    await _start(tester, '港口的夜色很静。');
+  testWidgets(
+    'studio rail exposes V2 tools and docked right pane does not overlap prose',
+    (tester) async {
+      await _start(tester, '港口的夜色很静。');
 
-    expect(find.byTooltip('返回书架'), findsOneWidget);
-    expect(find.byTooltip('AI 对话'), findsOneWidget);
-    expect(find.byTooltip('标注与批量修改'), findsOneWidget);
-    expect(find.byTooltip('对白模式'), findsOneWidget);
-    expect(find.byTooltip('故事上下文'), findsOneWidget);
-    expect(find.byTooltip('本地快检（0 Token）'), findsOneWidget);
-    expect(find.text('对话'), findsOneWidget);
-    expect(find.text('批改'), findsOneWidget);
-    expect(find.text('作品资料'), findsNothing);
-    expect(find.text('大纲'), findsNothing);
+      expect(find.byTooltip('返回书架'), findsOneWidget);
+      expect(find.byTooltip('AI 对话'), findsOneWidget);
+      expect(find.byTooltip('标注与批量修改'), findsOneWidget);
+      expect(find.byTooltip('对白模式'), findsOneWidget);
+      expect(find.byTooltip('故事上下文'), findsOneWidget);
+      expect(find.byTooltip('本地快检（0 Token）'), findsOneWidget);
+      expect(find.text('对话'), findsOneWidget);
+      expect(find.text('批改'), findsOneWidget);
+      expect(find.text('作品资料'), findsNothing);
+      expect(find.text('大纲'), findsNothing);
 
-    final editorRect = tester.getRect(
-      find.byKey(WorkbenchShellPage.editorPaneKey),
-    );
-    final rightRect = tester.getRect(
-      find.byKey(WorkbenchShellPage.toolWindowKey),
-    );
-    expect(editorRect.right, lessThanOrEqualTo(rightRect.left + 0.5));
+      final editorRect = tester.getRect(
+        find.byKey(WorkbenchShellPage.editorPaneKey),
+      );
+      final rightRect = tester.getRect(
+        find.byKey(WorkbenchShellPage.toolWindowKey),
+      );
+      expect(editorRect.right, lessThanOrEqualTo(rightRect.left + 0.5));
 
-    await tester.tap(find.byKey(WorkbenchShellPage.chapterListToggleKey));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 90));
-    final midLeftX = tester
-        .getTopLeft(find.byKey(WorkbenchShellPage.menuDrawerPanelKey))
-        .dx;
-    expect(midLeftX, lessThan(0));
-    await tester.pumpAndSettle();
-    expect(
-      tester.getTopLeft(find.byKey(WorkbenchShellPage.menuDrawerPanelKey)).dx,
-      moreOrLessEquals(0, epsilon: 0.5),
-    );
+      await tester.tap(find.byKey(WorkbenchShellPage.chapterListToggleKey));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 90));
+      final midLeftX = tester
+          .getTopLeft(find.byKey(WorkbenchShellPage.menuDrawerPanelKey))
+          .dx;
+      expect(midLeftX, lessThan(0));
+      await tester.pumpAndSettle();
+      expect(
+        tester.getTopLeft(find.byKey(WorkbenchShellPage.menuDrawerPanelKey)).dx,
+        moreOrLessEquals(0, epsilon: 0.5),
+      );
 
-    await tester.tap(find.byTooltip('关闭章节抽屉'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 90));
-    expect(find.text('正文章节'), findsOneWidget);
-    await tester.pumpAndSettle();
-    expect(find.text('正文章节'), findsNothing);
+      await tester.tap(find.byTooltip('关闭章节抽屉'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 90));
+      expect(find.text('正文章节'), findsOneWidget);
+      await tester.pumpAndSettle();
+      expect(find.text('正文章节'), findsNothing);
 
-    await tester.tap(find.byTooltip('标注与批量修改'));
-    await tester.pumpAndSettle();
-    expect(find.byKey(WorkbenchShellPage.toolWindowKey), findsOneWidget);
-  });
+      await tester.tap(find.byTooltip('标注与批量修改'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(WorkbenchShellPage.toolWindowKey), findsOneWidget);
+    },
+  );
 }
 
 Future<ServiceRegistry> _start(

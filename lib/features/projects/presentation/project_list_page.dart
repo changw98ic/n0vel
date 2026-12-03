@@ -296,67 +296,74 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
         if (noSearchResults)
           Expanded(child: _buildSearchNoResultsState(context))
         else ...[
-        if (widget.uiState == ProjectListUiState.importFailed)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 56),
-            child: ProjectInlineNoticeCard(
-              title: '导入失败',
-              message: '工程包结构不完整，当前书架内容未受影响，可修正包后重试。',
-              accent: palette.danger,
+          if (widget.uiState == ProjectListUiState.importFailed)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 56),
+              child: ProjectInlineNoticeCard(
+                title: '导入失败',
+                message: '工程包结构不完整，当前书架内容未受影响，可修正包后重试。',
+                accent: palette.danger,
+              ),
             ),
-          ),
-        if (widget.uiState == ProjectListUiState.deleteConfirm)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 56),
-            child: ProjectInlineNoticeCard(
-              title: '删除确认',
-              message: '这会移除本地书架中的项目记录，不会删除你手动导出的工程包。',
-              accent: palette.danger,
+          if (widget.uiState == ProjectListUiState.deleteConfirm)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 56),
+              child: ProjectInlineNoticeCard(
+                title: '删除确认',
+                message: '这会移除本地书架中的项目记录，不会删除你手动导出的工程包。',
+                accent: palette.danger,
+              ),
             ),
-          ),
-        Expanded(
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              const crossAxisSpacing = 16.0;
-              const mainAxisSpacing = 16.0;
-              final horizontalPadding = constraints.maxWidth < 600
-                  ? 20.0
-                  : 56.0;
-              final columns = (constraints.maxWidth / 280).floor().clamp(1, 6);
-              final availableWidth =
-                  constraints.maxWidth - horizontalPadding * 2;
-              final cardWidth =
-                  (availableWidth - crossAxisSpacing * (columns - 1)) / columns;
-              const cardHeight = 320.0;
-              final aspectRatio = cardWidth / cardHeight;
-              return AppPremiumScrollbar(
-                controller: _gridScrollController,
-                child: GridView.builder(
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                const crossAxisSpacing = 16.0;
+                const mainAxisSpacing = 16.0;
+                final horizontalPadding = constraints.maxWidth < 600
+                    ? 20.0
+                    : 56.0;
+                final columns = (constraints.maxWidth / 280).floor().clamp(
+                  1,
+                  6,
+                );
+                final availableWidth =
+                    constraints.maxWidth - horizontalPadding * 2;
+                final cardWidth =
+                    (availableWidth - crossAxisSpacing * (columns - 1)) /
+                    columns;
+                const cardHeight = 320.0;
+                final aspectRatio = cardWidth / cardHeight;
+                return AppPremiumScrollbar(
                   controller: _gridScrollController,
-                  padding: EdgeInsets.fromLTRB(
-                    horizontalPadding,
-                    16,
-                    horizontalPadding,
-                    20,
+                  child: GridView.builder(
+                    controller: _gridScrollController,
+                    padding: EdgeInsets.fromLTRB(
+                      horizontalPadding,
+                      16,
+                      horizontalPadding,
+                      20,
+                    ),
+                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: columns,
+                      childAspectRatio: aspectRatio,
+                      crossAxisSpacing: crossAxisSpacing,
+                      mainAxisSpacing: mainAxisSpacing,
+                    ),
+                    itemCount: projects.length,
+                    itemBuilder: (context, index) => ProjectShelfCard(
+                      project: projects[index],
+                      onTap: () => _openEditor(context, projects[index]),
+                      onSecondaryTap: (offset) => _showCardContextMenu(
+                        context,
+                        projects[index],
+                        offset,
+                      ),
+                    ),
                   ),
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: columns,
-                    childAspectRatio: aspectRatio,
-                    crossAxisSpacing: crossAxisSpacing,
-                    mainAxisSpacing: mainAxisSpacing,
-                  ),
-                  itemCount: projects.length,
-                  itemBuilder: (context, index) => ProjectShelfCard(
-                    project: projects[index],
-                    onTap: () => _openEditor(context, projects[index]),
-                    onSecondaryTap: (offset) =>
-                        _showCardContextMenu(context, projects[index], offset),
-                  ),
-                ),
-              );
-            },
+                );
+              },
+            ),
           ),
-        ),
         ],
       ],
     );

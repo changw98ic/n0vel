@@ -138,69 +138,69 @@ class _ProjectShelfCardState extends State<ProjectShelfCard> {
                         ),
                       ),
                       child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    Text(
-                      widget.project.title,
-                      style: const TextStyle(
-                        fontFamily: AppDesignTokens.fontHeading,
-                        fontSize: AppDesignTokens.fontSizeHeadline,
-                        color: Colors.white,
-                        fontWeight: AppDesignTokens.weightBold,
-                        height: AppDesignTokens.lineHeightTight,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          Text(
+                            widget.project.title,
+                            style: const TextStyle(
+                              fontFamily: AppDesignTokens.fontHeading,
+                              fontSize: AppDesignTokens.fontSizeHeadline,
+                              color: Colors.white,
+                              fontWeight: AppDesignTokens.weightBold,
+                              height: AppDesignTokens.lineHeightTight,
+                            ),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            widget.project.genre.isNotEmpty
+                                ? '长篇 / ${widget.project.genre}'
+                                : '长篇',
+                            style: const TextStyle(
+                              fontFamily: AppDesignTokens.fontCaption,
+                              fontSize: AppDesignTokens.fontSizeCaption,
+                              color: Color(0xFFE4E4E7),
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            widget.project.tag,
+                            style: const TextStyle(
+                              fontFamily: AppDesignTokens.fontCaption,
+                              fontSize: AppDesignTokens.fontSizeCaption,
+                              color: Color(0xFFD4D4D8),
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          const SizedBox(height: 12),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF3EFE6),
+                              borderRadius: BorderRadius.circular(
+                                AppDesignTokens.radiusMedium,
+                              ),
+                            ),
+                            child: Text(
+                              widget.project.lastOpenedAtMs > 0 ? '继续写' : '打开',
+                              style: const TextStyle(
+                                fontFamily: AppDesignTokens.fontCaption,
+                                fontSize: AppDesignTokens.fontSizeSmall,
+                                fontWeight: AppDesignTokens.weightSemibold,
+                                color: Color(0xFF2E231D),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      widget.project.genre.isNotEmpty
-                          ? '长篇 / ${widget.project.genre}'
-                          : '长篇',
-                      style: const TextStyle(
-                        fontFamily: AppDesignTokens.fontCaption,
-                        fontSize: AppDesignTokens.fontSizeCaption,
-                        color: Color(0xFFE4E4E7),
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      widget.project.tag,
-                      style: const TextStyle(
-                        fontFamily: AppDesignTokens.fontCaption,
-                        fontSize: AppDesignTokens.fontSizeCaption,
-                        color: Color(0xFFD4D4D8),
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    const SizedBox(height: 12),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF3EFE6),
-                        borderRadius: BorderRadius.circular(
-                          AppDesignTokens.radiusMedium,
-                        ),
-                      ),
-                      child: Text(
-                        widget.project.lastOpenedAtMs > 0 ? '继续写' : '打开',
-                        style: const TextStyle(
-                          fontFamily: AppDesignTokens.fontCaption,
-                          fontSize: AppDesignTokens.fontSizeSmall,
-                          fontWeight: AppDesignTokens.weightSemibold,
-                          color: Color(0xFF2E231D),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
                     ),
                   ),
                 ),

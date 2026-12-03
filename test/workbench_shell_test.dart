@@ -218,10 +218,7 @@ void main() {
         editorBackground,
       );
       expect(find.text('前往配置 AI'), findsOneWidget);
-      final titleText = tester
-          .widget<Text>(find.text('AI 对话'))
-          .style!
-          .color!;
+      final titleText = tester.widget<Text>(find.text('AI 对话')).style!.color!;
       expect(
         _contrastRatio(titleText, panelBackground),
         greaterThanOrEqualTo(4.5),

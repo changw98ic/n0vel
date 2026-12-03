@@ -27,7 +27,9 @@ class _UnsupportedPiSidecarClient implements PiSidecarClient {
     PiProviderConfig providerConfig = const PiProviderConfig(),
     void Function(String delta)? onDelta,
   }) {
-    throw UnsupportedError('Pi Sidecar is only supported on desktop platforms.');
+    throw UnsupportedError(
+      'Pi Sidecar is only supported on desktop platforms.',
+    );
   }
 
   @override
@@ -39,7 +41,9 @@ class _UnsupportedPiSidecarClient implements PiSidecarClient {
     List<String>? learnedRules,
     PiProviderConfig providerConfig = const PiProviderConfig(),
   }) {
-    throw UnsupportedError('Pi Sidecar is only supported on desktop platforms.');
+    throw UnsupportedError(
+      'Pi Sidecar is only supported on desktop platforms.',
+    );
   }
 
   @override
@@ -49,7 +53,9 @@ class _UnsupportedPiSidecarClient implements PiSidecarClient {
     required List<String> existingRules,
     PiProviderConfig providerConfig = const PiProviderConfig(),
   }) {
-    throw UnsupportedError('Pi Sidecar is only supported on desktop platforms.');
+    throw UnsupportedError(
+      'Pi Sidecar is only supported on desktop platforms.',
+    );
   }
 
   @override

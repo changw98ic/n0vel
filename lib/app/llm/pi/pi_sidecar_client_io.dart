@@ -202,11 +202,9 @@ class IoPiSidecarClient implements PiSidecarClient {
       return const PiSidecarHealth(available: false, error: '未检测到 Pi Sidecar');
     }
     try {
-      final res = await _call(
-        'health',
-        {'projectId': ?projectId},
-        timeout: const Duration(seconds: 15),
-      );
+      final res = await _call('health', {
+        'projectId': ?projectId,
+      }, timeout: const Duration(seconds: 15));
       final rawSkills = res['skills'];
       final skills = <PiSidecarSkillSummary>[
         if (rawSkills is List)
@@ -240,11 +238,9 @@ class IoPiSidecarClient implements PiSidecarClient {
 
   @override
   Future<List<String>> getRules(String projectId) async {
-    final res = await _call(
-      'rules_get',
-      {'projectId': projectId},
-      timeout: const Duration(seconds: 15),
-    );
+    final res = await _call('rules_get', {
+      'projectId': projectId,
+    }, timeout: const Duration(seconds: 15));
     final raw = res['rules'];
     if (raw is! List) {
       throw StateError('Pi Sidecar rules_get 返回格式无效。');
@@ -254,11 +250,10 @@ class IoPiSidecarClient implements PiSidecarClient {
 
   @override
   Future<List<String>> setRules(String projectId, List<String> rules) async {
-    final res = await _call(
-      'rules_set',
-      {'projectId': projectId, 'rules': rules},
-      timeout: const Duration(seconds: 15),
-    );
+    final res = await _call('rules_set', {
+      'projectId': projectId,
+      'rules': rules,
+    }, timeout: const Duration(seconds: 15));
     final raw = res['rules'];
     if (raw is! List) {
       throw StateError('Pi Sidecar rules_set 返回格式无效。');
@@ -278,20 +273,16 @@ class IoPiSidecarClient implements PiSidecarClient {
     PiProviderConfig providerConfig = const PiProviderConfig(),
     void Function(String delta)? onDelta,
   }) async {
-    final res = await _call(
-      'chat',
-      {
-        'sessionKey': sessionKey,
-        'message': message,
-        'storyContext': storyContext,
-        'draftExcerpt': draftExcerpt,
-        'openMarkCount': openMarkCount,
-        'projectId': ?projectId,
-        'learnedRules': ?learnedRules,
-        ...providerConfig.toJson(),
-      },
-      onDelta: onDelta,
-    );
+    final res = await _call('chat', {
+      'sessionKey': sessionKey,
+      'message': message,
+      'storyContext': storyContext,
+      'draftExcerpt': draftExcerpt,
+      'openMarkCount': openMarkCount,
+      'projectId': ?projectId,
+      'learnedRules': ?learnedRules,
+      ...providerConfig.toJson(),
+    }, onDelta: onDelta);
     return res['text']?.toString().trim() ?? '';
   }
 
@@ -352,11 +343,9 @@ class IoPiSidecarClient implements PiSidecarClient {
   @override
   Future<void> resetSession(String sessionKey) async {
     if (_process == null) return;
-    await _call(
-      'reset_session',
-      {'sessionKey': sessionKey},
-      timeout: const Duration(seconds: 10),
-    );
+    await _call('reset_session', {
+      'sessionKey': sessionKey,
+    }, timeout: const Duration(seconds: 10));
   }
 
   @override

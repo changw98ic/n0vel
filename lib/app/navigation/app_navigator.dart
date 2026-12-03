@@ -48,8 +48,10 @@ class AppNavigator {
   }) {
     final builder = _routes[name];
     if (builder == null) {
-      throw StateError('No route registered for "$name". '
-          'Registered routes: ${_routes.keys.join(', ')}');
+      throw StateError(
+        'No route registered for "$name". '
+        'Registered routes: ${_routes.keys.join(', ')}',
+      );
     }
     return Navigator.of(context).push<void>(
       MaterialPageRoute<void>(builder: (ctx) => builder(ctx, arguments)),

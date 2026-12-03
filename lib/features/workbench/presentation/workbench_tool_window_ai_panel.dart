@@ -186,8 +186,7 @@ class _EditorialAiChatPanelState extends State<_EditorialAiChatPanel> {
                               tooltip: '移除此偏好',
                               visualDensity: VisualDensity.compact,
                               iconSize: 14,
-                              onPressed: () =>
-                                  panel.onRemoveLearnedRule!(rule),
+                              onPressed: () => panel.onRemoveLearnedRule!(rule),
                               icon: const Icon(Icons.close),
                             ),
                         ],
@@ -286,7 +285,7 @@ class _EditorialAiChatPanelState extends State<_EditorialAiChatPanel> {
                           Text(
                             warning != null
                                 ? (panel.settingsFeedback.message ??
-                                    _activeConnectionSummary(panel.settings))
+                                      _activeConnectionSummary(panel.settings))
                                 : '配置 AI 后可随时在这里查设定、聊剧情、要修改建议；未配置时左侧写作、标注与本地快检均可正常使用。',
                             style: caption,
                           ),
@@ -361,7 +360,7 @@ class _EditorialAiChatPanelState extends State<_EditorialAiChatPanel> {
                                 onTap: panel.isGeneratingAi
                                     ? null
                                     : () =>
-                                        panel.onSendChatMessage?.call(prompt),
+                                          panel.onSendChatMessage?.call(prompt),
                                 child: Container(
                                   width: double.infinity,
                                   padding: const EdgeInsets.symmetric(
@@ -463,7 +462,8 @@ class _EditorialAiChatPanelState extends State<_EditorialAiChatPanel> {
                           Wrap(
                             spacing: 8,
                             children: [
-                              if (panel.chatFailedPrompt case final retryPrompt?)
+                              if (panel.chatFailedPrompt
+                                  case final retryPrompt?)
                                 OutlinedButton(
                                   onPressed: panel.isGeneratingAi
                                       ? null

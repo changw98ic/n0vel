@@ -21,10 +21,7 @@ mixin _ResourceStyleOps on _WorkspaceFields {
       summary: '新角色已创建，可继续补充设定、关系和场景引用。',
       referenceSummary: '创建后可补充角色引用摘要与关联场景。',
     );
-    _charactersByProjectId[projectId] = [
-      character,
-      ...existing,
-    ];
+    _charactersByProjectId[projectId] = [character, ...existing];
     _commitMutation();
     return character;
   }

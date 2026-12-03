@@ -52,9 +52,7 @@ class _FakePiSidecarClient implements PiSidecarClient {
     required String storyContext,
     List<String>? learnedRules,
     PiProviderConfig providerConfig = const PiProviderConfig(),
-  }) async => {
-    for (final m in marks) m.id: '${m.quotedText}（已修）',
-  };
+  }) async => {for (final m in marks) m.id: '${m.quotedText}（已修）'};
 
   @override
   Future<List<String>> runLearningLoop({
@@ -76,36 +74,33 @@ class _FakePiSidecarClient implements PiSidecarClient {
 }
 
 void main() {
-  test(
-    'LearningLoopStore persists manual edits and distills rules',
-    () async {
-      final fake = _FakePiSidecarClient();
-      final store = LearningLoopStore(sidecarClient: fake);
-      addTearDown(store.dispose);
+  test('LearningLoopStore persists manual edits and distills rules', () async {
+    final fake = _FakePiSidecarClient();
+    final store = LearningLoopStore(sidecarClient: fake);
+    addTearDown(store.dispose);
 
-      store.recordRevisionSamples('p1', const [
-        PiLearningSample(
-          quoted: '空气仿佛凝固了。',
-          suggested: '屋里一时没人说话。',
-          finalText: '屋里一时没人说话。',
-          outcome: 'accepted',
-          note: '去AI味',
-        ),
-      ]);
-      expect(store.pendingSamplesForProject('p1'), hasLength(1));
+    store.recordRevisionSamples('p1', const [
+      PiLearningSample(
+        quoted: '空气仿佛凝固了。',
+        suggested: '屋里一时没人说话。',
+        finalText: '屋里一时没人说话。',
+        outcome: 'accepted',
+        note: '去AI味',
+      ),
+    ]);
+    expect(store.pendingSamplesForProject('p1'), hasLength(1));
 
-      final rules = await store.distillNow(projectId: 'p1');
-      expect(rules, ['对白保持短促口语化', '段尾不加总结性旁白']);
-      expect(store.pendingSamplesForProject('p1'), isEmpty);
-      expect(fake.lastSamples, hasLength(1));
+    final rules = await store.distillNow(projectId: 'p1');
+    expect(rules, ['对白保持短促口语化', '段尾不加总结性旁白']);
+    expect(store.pendingSamplesForProject('p1'), isEmpty);
+    expect(fake.lastSamples, hasLength(1));
 
-      await store.addManualRule('p1', '避免频繁使用省略号');
-      expect(fake.storedRules, contains('避免频繁使用省略号'));
+    await store.addManualRule('p1', '避免频繁使用省略号');
+    expect(fake.storedRules, contains('避免频繁使用省略号'));
 
-      await store.removeRule('p1', '对白保持短促口语化');
-      expect(fake.storedRules, isNot(contains('对白保持短促口语化')));
-    },
-  );
+    await store.removeRule('p1', '对白保持短促口语化');
+    expect(fake.storedRules, isNot(contains('对白保持短促口语化')));
+  });
 
   test(
     'compiled Pi sidecar handles concurrent health, rules persistence, HTTPS check, and turn-2 401',

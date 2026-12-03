@@ -117,10 +117,7 @@ void main() {
             if (system.contains('scene judge review')) {
               expect(system, contains('不属于本次 LLM 评审的否决理由'));
               taskTypes.add('judge');
-              expect(
-                user,
-                contains('任务：scene_judge_review:preliminaryReview'),
-              );
+              expect(user, contains('任务：scene_judge_review:preliminaryReview'));
               expect(user, contains('评审类别：prose, scene_plan'));
             } else if (system.contains('scene consistency review')) {
               taskTypes.add('consistency');
@@ -1075,7 +1072,9 @@ Analysis: 正文完全是模型元分析，不是小说正文。
           hasLength(4),
         );
         expect(
-          run.attempts.map((attempt) => attempt.resolvedVariablesDigest).toSet(),
+          run.attempts
+              .map((attempt) => attempt.resolvedVariablesDigest)
+              .toSet(),
           hasLength(4),
         );
 

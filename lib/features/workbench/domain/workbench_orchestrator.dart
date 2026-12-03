@@ -164,6 +164,7 @@ class WorkbenchOrchestrator extends AppStoreListenable {
       }),
     );
   }
+
   bool _isChapterDrawerOpen = false;
   late FocusTier _focusTier = settingsStore.snapshot.defaultFocusTier == 'deep'
       ? FocusTier.deep
@@ -234,8 +235,7 @@ class WorkbenchOrchestrator extends AppStoreListenable {
     _chatDraftInputByScope[scope] = text;
   }
 
-  String chatDraftInputFor(String scope) =>
-      _chatDraftInputByScope[scope] ?? '';
+  String chatDraftInputFor(String scope) => _chatDraftInputByScope[scope] ?? '';
   bool get isChapterDrawerOpen => _isChapterDrawerOpen;
   FocusTier get focusTier => _focusTier;
   bool get isFindBarOpen => _isFindBarOpen;
@@ -274,9 +274,7 @@ class WorkbenchOrchestrator extends AppStoreListenable {
   }) async {
     final trimmed = input.trim();
     final scope = draftStore.activeProjectId;
-    if (trimmed.isEmpty ||
-        _chatBusyScopes.contains(scope) ||
-        !canGenerateAi) {
+    if (trimmed.isEmpty || _chatBusyScopes.contains(scope) || !canGenerateAi) {
       return false;
     }
     final messages = _chatMessagesByScope.putIfAbsent(scope, () => []);

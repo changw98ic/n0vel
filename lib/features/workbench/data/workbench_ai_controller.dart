@@ -13,10 +13,7 @@ import '../../../app/state/app_workspace_store.dart';
 import '../presentation/workbench_ai_revision_helpers.dart';
 
 class EditorialChatMessage {
-  const EditorialChatMessage({
-    required this.isUser,
-    required this.text,
-  });
+  const EditorialChatMessage({required this.isUser, required this.text});
 
   final bool isUser;
   final String text;
@@ -416,10 +413,7 @@ class WorkbenchAiController {
             message: 'Pi 内核缺少标注 $markId 的修订结果。',
           );
         }
-        final originalText = original.substring(
-          sorted[i].start,
-          sorted[i].end,
-        );
+        final originalText = original.substring(sorted[i].start, sorted[i].end);
         piBlocks.add(
           WorkbenchAiReviewBlock(
             blockLabel: '片段 ${i + 1}',
