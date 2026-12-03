@@ -1,0 +1,151 @@
+name: Release Desktop
+
+permissions:
+  contents: write
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version (e.g. v2.0.0-preview.1)
+        required: true
+        default: v2.0.0-preview.1
+      publish_release:
+        description: Publish GitHub Release
+        type: boolean
+        default: true
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  build-macos-arm64-dmg:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: "3.41.9"
+          cache: true
+
+      - name: Precache macOS artifacts
+        run: flutter precache --macos
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build macOS ARM64 DMG
+        env:
+          RELEASE_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
+        run: bash scripts/package_macos_dmg.sh
+
+      - name: Upload macOS DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: n0vel-macos-arm64-dmg
+          path: |
+            dist/*.dmg
+            dist/*.dmg.sha256
+          if-no-files-found: error
+
+  build-linux-deb:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Install Linux desktop dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            clang \
+            cmake \
+            ninja-build \
+            pkg-config \
+            libgtk-3-dev \
+            liblzma-dev \
+            libsqlite3-dev
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: "3.41.9"
+          cache: true
+
+      - name: Precache Linux artifacts
+        run: flutter precache --linux
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build Linux DEB package
+        env:
+          RELEASE_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
+        run: bash scripts/package_linux_deb.sh
+
+      - name: Upload Linux DEB artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: n0vel-linux-amd64-deb
+          path: |
+            dist/*.deb
+            dist/*.deb.sha256
+          if-no-files-found: error
+
+  publish-release:
+    needs:
+      - build-macos-arm64-dmg
+      - build-linux-deb
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download macOS artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: n0vel-macos-arm64-dmg
+          path: release-assets
+
+      - name: Download Linux artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: n0vel-linux-amd64-deb
+          path: release-assets
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
+        run: |
+          ls -la release-assets
+          prerelease_flag=""
+          if [[ "$TAG_NAME" == *-* ]]; then
+            prerelease_flag="--prerelease"
+          fi
+          notes_file="$(mktemp)"
+          {
+            echo "## n0vel Desktop Release ($TAG_NAME)"
+            echo ""
+            echo "### 安装包"
+            echo "- **macOS (Apple Silicon / M 系列)**: \`*.dmg\`（未公证预览版，首次打开如遇 Gatekeeper 提示，可在终端执行 \`xattr -dr com.apple.quarantine /Applications/n0vel.app\` 或在系统设置 → 隐私与安全性中允许打开）"
+            echo "- **Linux (amd64 / Debian & Ubuntu)**: \`*.deb\`（安装命令：\`sudo apt install ./n0vel_*_amd64.deb\`）"
+            echo ""
+            echo "### SHA-256 校验"
+            echo '```text'
+            cat release-assets/*.sha256
+            echo '```'
+          } > "$notes_file"
+
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" release-assets/* --clobber
+            gh release edit "$TAG_NAME" --notes-file "$notes_file"
+          else
+            gh release create "$TAG_NAME" release-assets/* \
+              --title "$TAG_NAME" \
+              --notes-file "$notes_file" \
+              $prerelease_flag
+          fi
