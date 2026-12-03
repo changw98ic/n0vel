@@ -255,13 +255,7 @@ WorkspaceValidationResult validateWorkspaceData(WorkspaceData data) {
   final issues = <ValidationIssue>[];
 
   if (data.projects.isEmpty) {
-    issues.add(
-      const ValidationIssue(
-        severity: ValidationSeverity.error,
-        field: 'WorkspaceData.projects',
-        message: '工作区至少需要一个项目。',
-      ),
-    );
+    return WorkspaceValidationResult(issues: issues);
   }
 
   final projectIds = <String>{};

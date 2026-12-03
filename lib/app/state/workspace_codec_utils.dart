@@ -25,7 +25,7 @@ const List<CharacterRecord> defaultCharacters = <CharacterRecord>[
     need: '在保命和忠诚之间做一次明确选择',
     summary: '说话更快，信息密度高，遇到追问会先交代事实再谈立场。',
     referenceSummary: '主要在证人房间提供交通调度信息并牵动后续仓库夜谈。',
-    linkedSceneIds: ['scene-05-witness-room', 'scene-12-warehouse-talk'],
+    linkedSceneIds: ['scene-05-witness-room'],
   ),
   CharacterRecord(
     id: 'character-fuxingzhou',
@@ -49,7 +49,7 @@ const List<WorldNodeRecord> defaultWorldNodes = <WorldNodeRecord>[
     summary: '进入风暴预警后的仓库，出入口需要重新验证定位和通行状态。',
     ruleSummary: '风暴预警触发后，所有出入口二次核验。',
     referenceSummary: '会直接影响雨夜码头与仓库夜谈两场的行动路线。',
-    linkedSceneIds: ['scene-03-rainy-dock', 'scene-12-warehouse-talk'],
+    linkedSceneIds: ['scene-03-rainy-dock', 'scene-05-witness-room'],
   ),
   WorldNodeRecord(
     id: 'world-storm',
@@ -71,7 +71,7 @@ const List<WorldNodeRecord> defaultWorldNodes = <WorldNodeRecord>[
     summary: '会导致仓库门禁记录偏移，给追逐段制造错位信息。',
     ruleSummary: '旧脚本触发时，门禁记录会与真实通行不一致。',
     referenceSummary: '是仓库层数记录偏移与时间线跳跃两条问题的共同来源。',
-    linkedSceneIds: ['scene-05-witness-room', 'scene-12-warehouse-talk'],
+    linkedSceneIds: ['scene-05-witness-room'],
   ),
 ];
 
@@ -126,6 +126,11 @@ const String defaultAuditActionFeedback = '等待处理';
 // ============================================================================
 // Default Builders
 // ============================================================================
+
+const String sampleYuechaoWitnessRoomDraft =
+    '证人房间的吊灯晃了一下，把桌面上那份被海水泡皱的调度单切成了明暗两半。柳溪没有急着翻页，只是盯着对面的岳人——他指节发白，袖口还沾着旧港码头的铁锈灰。\n\n'
+    '“风暴预警拉响前两小时，所有外来船都不准靠泊。”柳溪把调度单往前推了半寸，“可你的签字落在十一点四十。告诉我，那条船到底是谁放进来的？”\n\n'
+    '岳人喉结动了动，目光越过她的肩头看了一眼紧闭的铁门：“不是我放的。巡检系统里那套失效脚本又自己跑了一遍——傅行舟的人比你早十分钟到码头。”';
 
 List<ProjectRecord> buildDefaultProjects() => const [];
 

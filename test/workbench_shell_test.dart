@@ -540,6 +540,9 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(llmClient.requests, hasLength(1));
+        final systemPrompt = llmClient.requests.single.messages.first.content;
+        expect(systemPrompt, contains('写作编辑搭档'));
+        expect(systemPrompt, isNot(contains('只输出最终改写结果')));
         final prompt = llmClient.requests.single.messages
             .map((message) => message.content)
             .join();
@@ -547,6 +550,53 @@ void main() {
         expect(prompt, contains('这段氛围怎么加强？'));
         expect(find.text('空屋只听得见风。'), findsOneWidget);
         expect(drafts.snapshot.text, '山风吹过空屋。');
+      },
+    );
+
+    testWidgets(
+      'editorial chat isolates scenes and surfaces auth failure without fake reply',
+      (tester) async {
+        await registry.resolve<AppSettingsStore>().save(
+          providerName: '本地测试服务',
+          baseUrl: 'http://127.0.0.1:3456/v1',
+          model: 'test-model',
+          apiKey: '',
+          timeoutMs: 1000,
+        );
+        await _pumpWorkbench(tester, registry);
+
+        llmClient.nextResult = const AppLlmChatResult.failure(
+          failureKind: AppLlmFailureKind.unauthorized,
+          detail: '401 invalid api key',
+        );
+        final promptField = find.byKey(WorkbenchShellPage.aiPromptFieldKey);
+        await tester.enterText(promptField, '检查第二章逻辑');
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(WorkbenchShellPage.aiGenerateButtonKey));
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('请求失败'), findsOneWidget);
+        expect(find.text('重试'), findsOneWidget);
+        expect(find.text('（模型未返回内容）'), findsNothing);
+        expect(
+          tester.widget<TextField>(promptField).controller!.text,
+          '检查第二章逻辑',
+        );
+
+        llmClient.nextResult = const AppLlmChatResult.success(
+          text: '建议补一句环境细节。',
+        );
+        await tester.tap(find.text('重试'));
+        await tester.pumpAndSettle();
+        expect(find.text('建议补一句环境细节。'), findsOneWidget);
+
+        final firstScene = workspace.scenes.first;
+        workspace.updateCurrentScene(
+          sceneId: firstScene.id,
+          recentLocation: firstScene.displayLocation,
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('建议补一句环境细节。'), findsNothing);
       },
     );
 
@@ -681,11 +731,14 @@ class _ControlledVersionStorage extends InMemoryAppVersionStorage {
 
 class _WorkbenchLlmClient implements AppLlmClient {
   final requests = <AppLlmChatRequest>[];
+  AppLlmChatResult? nextResult;
 
   @override
   Future<AppLlmChatResult> chat(AppLlmChatRequest request) async {
     requests.add(request);
-    return const AppLlmChatResult.success(text: '空屋只听得见风。');
+    final override = nextResult;
+    nextResult = null;
+    return override ?? const AppLlmChatResult.success(text: '空屋只听得见风。');
   }
 
   @override

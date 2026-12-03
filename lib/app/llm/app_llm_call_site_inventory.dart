@@ -13,6 +13,7 @@ enum AppLlmCallSiteDisposition {
 abstract final class AppLlmCallSiteIds {
   static const workbenchRewrite = 'prompt.workbench.rewrite.zh';
   static const workbenchContinue = 'prompt.workbench.continue.zh';
+  static const workbenchEditorialChat = 'prompt.workbench.editorial-chat.zh';
   static const simulationRealAgentTurn = 'prompt.simulation.real-agent-turn.zh';
   static const settingsConnectionProbe =
       'operational.settings.connection-probe';
@@ -127,7 +128,7 @@ final class AppLlmCallSiteInventory {
   );
 
   static const String expectedContentHash =
-      'sha256:e3842d017662a8a1e1fda433039c55caa06de87c659b5aa435eea831f91372b7';
+      'sha256:c062424b2a0aa7a478a91075e66254cc2307656990f52236fec628a6a8a48de6';
 
   final List<AppLlmCallSiteInventoryEntry> entries;
 
@@ -694,6 +695,13 @@ _entries = <AppLlmCallSiteInventoryEntry>[
     'continue',
     'lib/features/workbench/data/workbench_ai_controller.dart',
     'User-facing workbench continuation prompt release.',
+  ),
+  _productPrompt(
+    AppLlmCallSiteIds.workbenchEditorialChat,
+    'workbench',
+    'editorial-chat',
+    'lib/features/workbench/data/workbench_ai_controller.dart',
+    'User-facing workbench editorial chat prompt release.',
   ),
   _productPrompt(
     AppLlmCallSiteIds.simulationRealAgentTurn,

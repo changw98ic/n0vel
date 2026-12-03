@@ -84,6 +84,7 @@ Widget _buildShellBody(_WorkbenchShellPageState state, BuildContext context) {
         )
       : toolDrawer;
   final isRightDrawerOpen = activeRightDrawer != null;
+  final isRightDrawerVisible = isRightDrawerOpen && !isDeep;
   final viewportWidth = MediaQuery.sizeOf(context).width;
   final dockRightPane = viewportWidth >= 960;
   final dockedRightWidth = math.min(
@@ -117,7 +118,9 @@ Widget _buildShellBody(_WorkbenchShellPageState state, BuildContext context) {
                   );
                   final sceneScopeId = draftStore.activeProjectId;
                   final rightInset =
-                      (!dockRightPane && isRightDrawerOpen) ? drawerWidth : 0.0;
+                      (!dockRightPane && isRightDrawerVisible)
+                      ? drawerWidth
+                      : 0.0;
                   final leftInset = orb.isChapterDrawerOpen
                       ? chapterWidth
                       : 0.0;
@@ -258,9 +261,11 @@ Widget _buildShellBody(_WorkbenchShellPageState state, BuildContext context) {
                       if (!dockRightPane)
                         _SmoothSlidingDrawerHost(
                           edge: _DrawerEdge.right,
-                          isOpen: isRightDrawerOpen,
+                          isOpen: isRightDrawerVisible,
                           width: drawerWidth,
-                          child: activeRightDrawer,
+                          child: isRightDrawerVisible
+                              ? activeRightDrawer
+                              : null,
                         ),
                       if (state._hoverMatch case final match?
                           when canvasWidth >= AppDesignTokens.space48 * 3)
@@ -318,22 +323,25 @@ Widget _buildShellBody(_WorkbenchShellPageState state, BuildContext context) {
               AnimatedContainer(
                 duration: const Duration(milliseconds: 240),
                 curve: Curves.easeOutCubic,
-                width: (isRightDrawerOpen && !isDeep) ? dockedRightWidth : 0,
+                width: isRightDrawerVisible ? dockedRightWidth : 0,
                 child: ClipRect(
                   child: OverflowBox(
                     alignment: Alignment.topLeft,
                     minWidth: dockedRightWidth,
                     maxWidth: dockedRightWidth,
-                    child: IgnorePointer(
-                      ignoring: !isRightDrawerOpen || isDeep,
-                      child: activeRightDrawer == null
-                          ? const SizedBox.shrink()
-                          : AnimatedSwitcher(
-                              duration: const Duration(milliseconds: 160),
-                              switchInCurve: Curves.easeOutCubic,
-                              switchOutCurve: Curves.easeInCubic,
-                              child: activeRightDrawer,
-                            ),
+                    child: ExcludeFocus(
+                      excluding: !isRightDrawerVisible,
+                      child: IgnorePointer(
+                        ignoring: !isRightDrawerVisible,
+                        child: activeRightDrawer == null
+                            ? const SizedBox.shrink()
+                            : AnimatedSwitcher(
+                                duration: const Duration(milliseconds: 160),
+                                switchInCurve: Curves.easeOutCubic,
+                                switchOutCurve: Curves.easeInCubic,
+                                child: activeRightDrawer,
+                              ),
+                      ),
                     ),
                   ),
                 ),
@@ -527,8 +535,10 @@ Widget _buildRightDrawer(
                       onAddCurrentSelection:
                           state._addCurrentSelectionFromEditor,
                       onRemoveSelection: state._removeSelection,
+                      aiPromptFocusNode: state._aiPromptFocusNode,
                       chatMessages: orb.chatMessages,
                       chatError: orb.chatError,
+                      chatFailedPrompt: orb.chatFailedPrompt,
                       openMarkCount: state._revisionToolsAvailable
                           ? ref
                                 .watch(quickMarkStoreProvider)

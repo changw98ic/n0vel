@@ -49,7 +49,6 @@ import 'workbench_context_peek_bar.dart';
 import 'workbench_find_replace_bar.dart';
 import 'workbench_dialogue_panel.dart';
 import 'workbench_entity_hover_card.dart';
-import 'workbench_inline_ai_actions.dart';
 import 'workbench_quick_mark_menu.dart';
 import 'workbench_revision_studio_drawer.dart';
 import 'workbench_story_context_drawer.dart';
@@ -159,6 +158,7 @@ class WorkbenchShellPage extends ConsumerStatefulWidget {
 class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
   late final WorkbenchOrchestrator _orb;
   final TextEditingController _aiPromptController = TextEditingController();
+  final FocusNode _aiPromptFocusNode = FocusNode();
   final FocusNode _draftFocusNode = FocusNode();
   final FocusNode _findFocusNode = FocusNode();
   final ScrollController _editorScrollController = ScrollController();
@@ -319,11 +319,17 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
     _syncingDraft = true;
     try {
       if (changedScene) {
+        _orb.saveChatDraftInput(_activeDraftScopeId, _aiPromptController.text);
         if (_revisionToolsAvailable) {
           _flushDraftReview(refreshHints: false);
           _pendingQuickMarkRestoreScope = scopeId;
         }
         _activeDraftScopeId = scopeId;
+        final restoredChatDraft = _orb.chatDraftInputFor(scopeId);
+        _aiPromptController.value = TextEditingValue(
+          text: restoredChatDraft,
+          selection: TextSelection.collapsed(offset: restoredChatDraft.length),
+        );
         _dialogueCache = null;
         _findingCache = null;
         _foreshadowingCache = null;
@@ -373,6 +379,7 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
     _orb.removeListener(_onOrchestratorChanged);
     _orb.dispose();
     _aiPromptController.dispose();
+    _aiPromptFocusNode.dispose();
     _draftFocusNode.dispose();
     _findFocusNode.dispose();
     _editorScrollController

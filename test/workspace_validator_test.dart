@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:novel_writer/app/data/workspace_data.dart';
+import 'package:novel_writer/app/state/workspace_codec_utils.dart'
+    show buildSampleProject;
 import 'package:novel_writer/app/data/workspace_validator.dart';
 import 'package:novel_writer/app/state/app_workspace_defaults.dart';
 
@@ -307,7 +309,7 @@ void main() {
         expect(result.isValid, isTrue, reason: result.issues.join('\n'));
       });
 
-      test('empty projects list is an error', () {
+      test('empty projects list is valid for a fresh empty shelf', () {
         const data = WorkspaceData(
           projects: [],
           charactersByProjectId: {},
@@ -320,15 +322,11 @@ void main() {
           currentProjectId: '',
         );
         final result = validateWorkspaceData(data);
-        expect(result.hasErrors, isTrue);
-        expect(
-          result.issues.any((i) => i.field == 'WorkspaceData.projects'),
-          isTrue,
-        );
+        expect(result.hasErrors, isFalse);
       });
 
       test('missing currentProjectId is an error', () {
-        final projects = buildDefaultProjects();
+        final projects = [buildSampleProject()];
         final data = WorkspaceData(
           projects: projects,
           charactersByProjectId: const {},

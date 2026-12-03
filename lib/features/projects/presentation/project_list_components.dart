@@ -25,12 +25,12 @@ class _ProjectShelfCardState extends State<ProjectShelfCard> {
   static const _coverColors = [
     Color(0xFF2E231D),
     Color(0xFFC24616),
-    Color(0xFF28445C),
-    Color(0xFF8C5B28),
-    Color(0xFF474E36),
     Color(0xFF5A2E34),
+    Color(0xFF8C5B28),
     Color(0xFF3D342E),
     Color(0xFF6E3B26),
+    Color(0xFF4A352A),
+    Color(0xFFA83A10),
   ];
 
   bool _hovered = false;
@@ -104,9 +104,7 @@ class _ProjectShelfCardState extends State<ProjectShelfCard> {
                       : const Offset(4, 5),
                 ),
                 BoxShadow(
-                  color: const Color(
-                    0x242E231D,
-                  ).withValues(alpha: shadowAlpha / 0.13),
+                  color: const Color(0xFF2E231D).withValues(alpha: shadowAlpha),
                   blurRadius: shadowBlur,
                   offset: shadowOffset,
                 ),

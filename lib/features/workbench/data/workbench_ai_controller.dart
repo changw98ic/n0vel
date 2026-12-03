@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import '../../../app/logging/app_event_log.dart';
 import '../../../app/logging/app_event_log_privacy.dart';
 import '../../../app/llm/app_llm_client.dart';
@@ -117,44 +119,13 @@ class WorkbenchAiController {
     return '${profile.name} · 强度 ${workspaceStore.styleIntensity}';
   }
 
-  Future<String> requestEditorialChatReply({
-    required List<EditorialChatMessage> history,
-    required AiRequestMetadata metadata,
-    required String draftText,
-    required int openMarkCount,
-    String? correlationId,
-  }) async {
-    final excerpt = draftText.length > 2600
-        ? '${draftText.substring(0, 2600)}\n…(已截断)'
-        : draftText;
-    final transcript = history
-        .map((msg) => '${msg.isUser ? '作者' : '编辑搭档'}：${msg.text}')
-        .join('\n');
-    final effectivePrompt = [
-      '【编辑对话模式】请以中文长篇小说编辑搭档的身份直接回复作者。不要代笔续写或整段改写正文，专注核查设定、分析逻辑与节奏并给出具体建议。',
-      if (openMarkCount > 0) '当前章节有 $openMarkCount 条待处理标注。',
-      '对话记录：\n$transcript',
-    ].join('\n');
-    final promptInvocation = AppProductPromptRegistry.current.invocation(
-      stageId: 'workbench',
-      callSiteId: 'rewrite',
-    );
-    final resolvedVariables = <String, Object?>{
-      'taskType': 'editorial_chat',
-      'effectivePrompt': effectivePrompt,
-      'providerSummary': metadata.providerSummary,
-      'endpointLabel': metadata.endpointLabel,
-      'styleSummary': metadata.styleSummary,
-      'sceneSummary': metadata.sceneSummary,
-      'characterSummary': metadata.characterSummary,
-      'worldSummary': metadata.worldSummary,
-      'simulationSummary': metadata.simulationSummary,
-      'previousText': '',
-      'originalText': excerpt,
-      'nextText': '',
-    };
-    final messages = promptInvocation.render(resolvedVariables).messages;
-    final result = await settingsStore.requestAiCompletion(
+  Future<AppLlmChatResult> _dispatchProductCompletion({
+    required AppProductPromptInvocation promptInvocation,
+    required List<AppLlmChatMessage> messages,
+    required Map<String, Object?> resolvedVariables,
+  }) {
+    // llm-call-site: boundary.workbench.product-request
+    return settingsStore.requestAiCompletion(
       messages: messages,
       promptReleaseRef: promptInvocation.promptReleaseRef,
       promptInvocationEvidence: promptInvocation.evidence(
@@ -166,7 +137,75 @@ class WorkbenchAiController {
       variantId: promptInvocation.variantId,
       generationBundleHash: promptInvocation.generationBundleHash,
     );
-    return (result.text ?? '').trim();
+  }
+
+  Future<String> requestEditorialChatReply({
+    required List<EditorialChatMessage> history,
+    required AiRequestMetadata metadata,
+    required String draftText,
+    required int openMarkCount,
+    String? correlationId,
+  }) async {
+    final excerpt = draftText.length > 4000
+        ? '${draftText.substring(0, 4000)}\n…（正文过长，已截取前 4000 字）'
+        : draftText;
+    final characters = workspaceStore.characters
+        .map(
+          (c) =>
+              '${c.name}${c.role.isNotEmpty ? '（${c.role}）' : ''}'
+              '${c.summary.isNotEmpty ? '：${c.summary}' : (c.note.isNotEmpty ? '：${c.note}' : '')}',
+        )
+        .join('\n');
+    final worldNodes = workspaceStore.worldNodes
+        .map(
+          (w) =>
+              '${w.title}${w.type.isNotEmpty ? '（${w.type}）' : ''}'
+              '${w.summary.isNotEmpty ? '：${w.summary}' : (w.ruleSummary.isNotEmpty ? '：${w.ruleSummary}' : '')}',
+        )
+        .join('\n');
+    final storyContext = [
+      if (metadata.sceneSummary.isNotEmpty) '场景：${metadata.sceneSummary}',
+      if (metadata.styleSummary.isNotEmpty) '风格：${metadata.styleSummary}',
+      if (characters.isNotEmpty) '角色设定：\n$characters',
+      if (worldNodes.isNotEmpty) '世界观设定：\n$worldNodes',
+    ].join('\n\n');
+    final priorTurns = history.length > 1
+        ? history.sublist(math.max(0, history.length - 13), history.length - 1)
+        : const <EditorialChatMessage>[];
+    final conversationHistory = priorTurns.isEmpty
+        ? '（首轮对话）'
+        : priorTurns
+              .map((msg) => '${msg.isUser ? '作者' : '编辑搭档'}：${msg.text}')
+              .join('\n');
+    final latestUserMessage = history.last.text;
+    final promptInvocation = AppProductPromptRegistry.current.invocation(
+      stageId: 'workbench',
+      callSiteId: 'editorial-chat',
+    );
+    final resolvedVariables = <String, Object?>{
+      'storyContext': storyContext.isEmpty ? '（当前作品暂无额外设定）' : storyContext,
+      'draftExcerpt': excerpt.trim().isEmpty ? '（当前章节暂无正文）' : excerpt,
+      'openMarkCount': '$openMarkCount',
+      'conversationHistory': conversationHistory,
+      'userMessage': latestUserMessage,
+    };
+    final messages = promptInvocation.render(resolvedVariables).messages;
+    final result = await _dispatchProductCompletion(
+      promptInvocation: promptInvocation,
+      messages: messages,
+      resolvedVariables: resolvedVariables,
+    );
+    if (!result.succeeded) {
+      throw buildRequestException(result);
+    }
+    final text = (result.text ?? '').trim();
+    if (text.isEmpty) {
+      throw const AiRequestException(
+        title: 'AI 对话失败',
+        message: '模型返回了空内容，请稍后重试或检查模型配置。',
+      );
+    }
+    return text;
   }
 
   Future<String> _requestAiOutput({
@@ -210,18 +249,10 @@ class WorkbenchAiController {
       'nextText': nextText,
     };
     final messages = promptInvocation.render(resolvedVariables).messages;
-    // llm-call-site: boundary.workbench.product-request
-    final result = await settingsStore.requestAiCompletion(
+    final result = await _dispatchProductCompletion(
+      promptInvocation: promptInvocation,
       messages: messages,
-      promptReleaseRef: promptInvocation.promptReleaseRef,
-      promptInvocationEvidence: promptInvocation.evidence(
-        messages: messages,
-        resolvedVariables: resolvedVariables,
-      ),
-      stageId: promptInvocation.stageId,
-      callSiteId: promptInvocation.callSiteId,
-      variantId: promptInvocation.variantId,
-      generationBundleHash: promptInvocation.generationBundleHash,
+      resolvedVariables: resolvedVariables,
     );
     if (result.succeeded) {
       final text = result.text!.trim();

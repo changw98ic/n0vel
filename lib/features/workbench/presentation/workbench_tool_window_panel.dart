@@ -32,8 +32,10 @@ class ToolWindowPanel extends StatelessWidget {
     required this.onReplayAiHistory,
     required this.onDeleteAiHistoryEntry,
     required this.onOpenSettings,
+    this.aiPromptFocusNode,
     this.chatMessages = const [],
     this.chatError,
+    this.chatFailedPrompt,
     this.openMarkCount = 0,
     this.onSendChatMessage,
     this.onClearChat,
@@ -61,8 +63,10 @@ class ToolWindowPanel extends StatelessWidget {
   final ValueChanged<AiHistoryEntry> onReplayAiHistory;
   final ValueChanged<AiHistoryEntry> onDeleteAiHistoryEntry;
   final VoidCallback onOpenSettings;
+  final FocusNode? aiPromptFocusNode;
   final List<EditorialChatMessage> chatMessages;
   final String? chatError;
+  final String? chatFailedPrompt;
   final int openMarkCount;
   final ValueChanged<String?>? onSendChatMessage;
   final VoidCallback? onClearChat;

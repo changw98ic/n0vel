@@ -129,8 +129,11 @@ class WorkbenchOrchestrator extends AppStoreListenable {
   AiToolMode _aiToolMode = AiToolMode.rewrite;
   bool _isGeneratingAi = false;
   final List<WorkbenchAiSelectionDraft> _aiSelections = [];
-  final List<EditorialChatMessage> _chatMessages = [];
-  String? _chatError;
+  final Map<String, List<EditorialChatMessage>> _chatMessagesByScope = {};
+  final Map<String, String?> _chatErrorByScope = {};
+  final Map<String, String?> _chatFailedPromptByScope = {};
+  final Map<String, String> _chatDraftInputByScope = {};
+  final Set<String> _chatBusyScopes = {};
   bool _isChapterDrawerOpen = false;
   late FocusTier _focusTier = settingsStore.snapshot.defaultFocusTier == 'deep'
       ? FocusTier.deep
@@ -144,12 +147,24 @@ class WorkbenchOrchestrator extends AppStoreListenable {
   bool get isDialogueModeActive =>
       _activeToolPanel == WorkbenchToolPanel.dialogue;
   AiToolMode get aiToolMode => _aiToolMode;
-  bool get isGeneratingAi => _isGeneratingAi;
+  bool get isGeneratingAi =>
+      _isGeneratingAi || _chatBusyScopes.contains(draftStore.activeProjectId);
   List<WorkbenchAiSelectionDraft> get aiSelections =>
       List.unmodifiable(_aiSelections);
-  List<EditorialChatMessage> get chatMessages =>
-      List.unmodifiable(_chatMessages);
-  String? get chatError => _chatError;
+  List<EditorialChatMessage> get chatMessages => List.unmodifiable(
+    _chatMessagesByScope[draftStore.activeProjectId] ?? const [],
+  );
+  String? get chatError => _chatErrorByScope[draftStore.activeProjectId];
+  String? get chatFailedPrompt =>
+      _chatFailedPromptByScope[draftStore.activeProjectId];
+
+  void saveChatDraftInput(String scope, String text) {
+    if (scope.isEmpty) return;
+    _chatDraftInputByScope[scope] = text;
+  }
+
+  String chatDraftInputFor(String scope) =>
+      _chatDraftInputByScope[scope] ?? '';
   bool get isChapterDrawerOpen => _isChapterDrawerOpen;
   FocusTier get focusTier => _focusTier;
   bool get isFindBarOpen => _isFindBarOpen;
@@ -164,40 +179,64 @@ class WorkbenchOrchestrator extends AppStoreListenable {
   bool get canDeleteCurrentScene => workspaceStore.canDeleteCurrentScene;
 
   void clearChatMessages() {
-    if (_chatMessages.isEmpty && _chatError == null) return;
-    _chatMessages.clear();
-    _chatError = null;
+    final scope = draftStore.activeProjectId;
+    final list = _chatMessagesByScope[scope];
+    if ((list == null || list.isEmpty) &&
+        _chatErrorByScope[scope] == null &&
+        _chatFailedPromptByScope[scope] == null) {
+      return;
+    }
+    _chatMessagesByScope.remove(scope);
+    _chatErrorByScope.remove(scope);
+    _chatFailedPromptByScope.remove(scope);
     notifyListeners();
   }
 
-  Future<void> sendEditorialChatMessage(
+  Future<bool> sendEditorialChatMessage(
     String input, {
     required int openMarkCount,
   }) async {
     final trimmed = input.trim();
-    if (trimmed.isEmpty || _isGeneratingAi || !canGenerateAi) return;
-    _chatMessages.add(EditorialChatMessage(isUser: true, text: trimmed));
-    _chatError = null;
-    _isGeneratingAi = true;
+    final scope = draftStore.activeProjectId;
+    if (trimmed.isEmpty ||
+        _chatBusyScopes.contains(scope) ||
+        !canGenerateAi) {
+      return false;
+    }
+    final messages = _chatMessagesByScope.putIfAbsent(scope, () => []);
+    final pendingMessage = EditorialChatMessage(isUser: true, text: trimmed);
+    messages.add(pendingMessage);
+    _chatErrorByScope.remove(scope);
+    _chatFailedPromptByScope.remove(scope);
+    _chatBusyScopes.add(scope);
+    final snapshotText = draftStore.snapshot.text;
+    final snapshotMetadata = buildRequestMetadata();
+    final requestHistory = List<EditorialChatMessage>.unmodifiable(messages);
     notifyListeners();
     try {
       final reply = await aiController.requestEditorialChatReply(
-        history: List.unmodifiable(_chatMessages),
-        metadata: buildRequestMetadata(),
-        draftText: draftStore.snapshot.text,
+        history: requestHistory,
+        metadata: snapshotMetadata,
+        draftText: snapshotText,
         openMarkCount: openMarkCount,
         correlationId: eventLog.newCorrelationId('ai-chat'),
       );
-      _chatMessages.add(
-        EditorialChatMessage(
-          isUser: false,
-          text: reply.isEmpty ? '（模型未返回内容）' : reply,
-        ),
-      );
+      _chatMessagesByScope
+          .putIfAbsent(scope, () => [])
+          .add(EditorialChatMessage(isUser: false, text: reply));
+      return true;
+    } on AiRequestException catch (error) {
+      _chatMessagesByScope[scope]?.remove(pendingMessage);
+      _chatErrorByScope[scope] = error.message;
+      _chatFailedPromptByScope[scope] = trimmed;
+      return false;
     } catch (error) {
-      _chatError = error.toString();
+      _chatMessagesByScope[scope]?.remove(pendingMessage);
+      _chatErrorByScope[scope] = error.toString();
+      _chatFailedPromptByScope[scope] = trimmed;
+      return false;
     } finally {
-      _isGeneratingAi = false;
+      _chatBusyScopes.remove(scope);
       notifyListeners();
     }
   }

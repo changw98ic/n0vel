@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../app/di/app_providers.dart';
 import '../../../app/navigation/app_navigator.dart';
 import '../../../app/state/app_workspace_store.dart';
+import '../../../app/state/workspace_codec_utils.dart';
 import '../../../app/widgets/app_dialog.dart';
 import '../../../app/widgets/app_empty_state.dart';
 import '../../../app/widgets/app_list_filter.dart';
@@ -106,69 +107,90 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
         child: Column(
           children: [
             Container(
-              height: 56,
+              constraints: const BoxConstraints(minHeight: 56),
               padding: const EdgeInsets.symmetric(
                 horizontal: AppDesignTokens.space24,
+                vertical: AppDesignTokens.space8,
               ),
               decoration: BoxDecoration(
                 color: palette.canvas,
                 border: Border(bottom: BorderSide(color: palette.border)),
               ),
-              child: Row(
-                children: [
-                  Container(
-                    width: 4,
-                    height: 18,
-                    decoration: BoxDecoration(
-                      color: appImpastoVermilion,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Text(
-                    'n0vel',
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: AppDesignTokens.weightBold,
-                      letterSpacing: 0.4,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Text(
-                    '本地书架',
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      color: palette.tertiaryText,
-                    ),
-                  ),
-                  const Spacer(),
-                  if (allProjects.isNotEmpty) ...[
-                    AppListSortDropdown<ProjectRecord>(
-                      options: _sortOptions,
-                      selectedIndex: _sortIndex,
-                      onChanged: (i) => setState(() => _sortIndex = i),
-                    ),
-                    const SizedBox(width: 8),
-                  ],
-                  FilledButton.icon(
-                    key: ProjectListPage.newProjectButtonKey,
-                    onPressed: _createProject,
-                    icon: const Icon(Icons.add, size: 16),
-                    label: const Text('新建作品'),
-                  ),
-                  const SizedBox(width: 8),
-                  OutlinedButton(
-                    onPressed: () =>
-                        AppNavigator.push(context, AppRoutes.importExport),
-                    child: const Text('导入'),
-                  ),
-                  const SizedBox(width: 4),
-                  IconButton(
-                    tooltip: '设置与 AI 连接',
-                    visualDensity: VisualDensity.compact,
-                    onPressed: () =>
-                        AppNavigator.push(context, AppRoutes.settings),
-                    icon: const Icon(Icons.tune_outlined, size: 18),
-                  ),
-                ],
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final compact = constraints.maxWidth < 520;
+                  return Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 12,
+                    runSpacing: 8,
+                    children: [
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 4,
+                            height: 18,
+                            decoration: BoxDecoration(
+                              color: appImpastoVermilion,
+                              borderRadius: BorderRadius.circular(2),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Text(
+                            'n0vel',
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontWeight: AppDesignTokens.weightBold,
+                              letterSpacing: 0.4,
+                            ),
+                          ),
+                          if (!compact) ...[
+                            const SizedBox(width: 10),
+                            Text(
+                              '本地书架',
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                color: palette.tertiaryText,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      Wrap(
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          if (allProjects.isNotEmpty)
+                            AppListSortDropdown<ProjectRecord>(
+                              options: _sortOptions,
+                              selectedIndex: _sortIndex,
+                              onChanged: (i) => setState(() => _sortIndex = i),
+                            ),
+                          FilledButton.icon(
+                            key: ProjectListPage.newProjectButtonKey,
+                            onPressed: _createProject,
+                            icon: const Icon(Icons.add, size: 16),
+                            label: const Text('新建作品'),
+                          ),
+                          OutlinedButton(
+                            onPressed: () => AppNavigator.push(
+                              context,
+                              AppRoutes.importExport,
+                            ),
+                            child: const Text('导入'),
+                          ),
+                          IconButton(
+                            tooltip: '设置与 AI 连接',
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () =>
+                                AppNavigator.push(context, AppRoutes.settings),
+                            icon: const Icon(Icons.tune_outlined, size: 18),
+                          ),
+                        ],
+                      ),
+                    ],
+                  );
+                },
               ),
             ),
             Expanded(child: _buildBody(context, allProjects, projects)),
@@ -188,78 +210,92 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
         (allProjects.isEmpty && _searchController.text.trim().isEmpty)) {
       return _buildEmptyShelfState(context);
     }
-    if (widget.uiState == ProjectListUiState.searchNoResults ||
-        projects.isEmpty) {
-      return _buildSearchNoResultsState(context);
-    }
+    final noSearchResults =
+        widget.uiState == ProjectListUiState.searchNoResults ||
+        projects.isEmpty;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(56, 36, 56, 0),
-          child: Row(
-            children: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final horizontal = constraints.maxWidth < 600 ? 20.0 : 56.0;
+            final searchWidth = (constraints.maxWidth - horizontal * 2 - 110)
+                .clamp(160.0, 300.0);
+            return Padding(
+              padding: EdgeInsets.fromLTRB(horizontal, 28, horizontal, 0),
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 12,
+                runSpacing: 10,
                 children: [
-                  Container(
-                    width: 4,
-                    height: 18,
-                    decoration: BoxDecoration(
-                      color: appImpastoVermilion,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 4,
+                        height: 18,
+                        decoration: BoxDecoration(
+                          color: appImpastoVermilion,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Text(
+                        '我的书架',
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(
+                              color: palette.foregroundPrimary,
+                              fontWeight: AppDesignTokens.weightBold,
+                            ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 10),
-                  Text(
-                    '我的书架',
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      color: palette.foregroundPrimary,
-                      fontWeight: AppDesignTokens.weightBold,
+                  SizedBox(
+                    width: searchWidth,
+                    height: 40,
+                    child: TextField(
+                      key: ProjectListPage.searchFieldKey,
+                      controller: _searchController,
+                      onChanged: (_) => setState(() {}),
+                      decoration: InputDecoration(
+                        hintText: '搜索作品',
+                        hintStyle: Theme.of(context).textTheme.bodyMedium
+                            ?.copyWith(color: palette.tertiaryText),
+                        prefixIcon: Icon(
+                          Icons.search,
+                          size: 16,
+                          color: palette.tertiaryText,
+                        ),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                        ),
+                        filled: true,
+                        fillColor: palette.elevated,
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(
+                            AppDesignTokens.radiusLarge,
+                          ),
+                          borderSide: BorderSide(color: palette.borderStrong),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(
+                            AppDesignTokens.radiusLarge,
+                          ),
+                          borderSide: BorderSide(color: palette.primary),
+                        ),
+                      ),
                     ),
                   ),
                 ],
               ),
-              const Spacer(),
-              SizedBox(
-                width: 300,
-                height: 40,
-                child: TextField(
-                  key: ProjectListPage.searchFieldKey,
-                  controller: _searchController,
-                  onChanged: (_) => setState(() {}),
-                  decoration: InputDecoration(
-                    hintText: '搜索作品',
-                    hintStyle: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: palette.tertiaryText,
-                    ),
-                    prefixIcon: Icon(
-                      Icons.search,
-                      size: 16,
-                      color: palette.tertiaryText,
-                    ),
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-                    filled: true,
-                    fillColor: palette.elevated,
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(
-                        AppDesignTokens.radiusLarge,
-                      ),
-                      borderSide: BorderSide(color: palette.border),
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(
-                        AppDesignTokens.radiusLarge,
-                      ),
-                      borderSide: BorderSide(color: palette.primary),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
+            );
+          },
         ),
+        if (noSearchResults)
+          Expanded(child: _buildSearchNoResultsState(context))
+        else ...[
         if (widget.uiState == ProjectListUiState.importFailed)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 56),
@@ -283,8 +319,10 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
             builder: (context, constraints) {
               const crossAxisSpacing = 16.0;
               const mainAxisSpacing = 16.0;
-              const horizontalPadding = 56.0;
-              final columns = (constraints.maxWidth / 280).floor().clamp(2, 6);
+              final horizontalPadding = constraints.maxWidth < 600
+                  ? 20.0
+                  : 56.0;
+              final columns = (constraints.maxWidth / 280).floor().clamp(1, 6);
               final availableWidth =
                   constraints.maxWidth - horizontalPadding * 2;
               final cardWidth =
@@ -295,7 +333,7 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
                 controller: _gridScrollController,
                 child: GridView.builder(
                   controller: _gridScrollController,
-                  padding: const EdgeInsets.fromLTRB(
+                  padding: EdgeInsets.fromLTRB(
                     horizontalPadding,
                     16,
                     horizontalPadding,
@@ -319,6 +357,7 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
             },
           ),
         ),
+        ],
       ],
     );
   }
@@ -448,7 +487,7 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
           Text(
             index,
             style: theme.textTheme.labelMedium?.copyWith(
-              color: appImpastoVermilion,
+              color: palette.primary,
               fontWeight: AppDesignTokens.weightBold,
             ),
           ),
@@ -544,7 +583,12 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
   }
 
   void _loadSampleAndOpen() {
-    final sample = ref.read(appWorkspaceStoreProvider).loadSampleProject();
+    final workspace = ref.read(appWorkspaceStoreProvider);
+    final sample = workspace.loadSampleProject();
+    final draftStore = ref.read(appDraftStoreProvider);
+    if (draftStore.snapshot.text.trim().isEmpty) {
+      draftStore.updateText(sampleYuechaoWitnessRoomDraft);
+    }
     _openEditor(context, sample);
   }
 

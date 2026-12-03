@@ -457,6 +457,7 @@ void main() {
         llm: llm,
         prepare: (registry) {
           final workspace = registry.resolve<AppWorkspaceStore>();
+          workspace.createWorldNode();
           final node = workspace.worldNodes.first;
           workspace.updateWorldNode(nodeId: node.id, ruleSummary: '塔门是红色。');
         },

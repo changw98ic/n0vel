@@ -1279,31 +1279,43 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
     }
     final excerpt = text.substring(selection.start, selection.end).trim();
     if (excerpt.isEmpty) return;
-    final quote = excerpt.length > 160
-        ? '${excerpt.substring(0, 160)}…'
+    final quote = excerpt.length > 200
+        ? '${excerpt.substring(0, 200)}…'
         : excerpt;
-    _aiPromptController.text = '关于这段：「$quote」\n';
-    _aiPromptController.selection = TextSelection.collapsed(
-      offset: _aiPromptController.text.length,
+    final existing = _aiPromptController.text.trimRight();
+    final nextText = existing.isEmpty
+        ? '关于这段：「$quote」\n'
+        : '$existing\n关于这段：「$quote」\n';
+    _aiPromptController.value = TextEditingValue(
+      text: nextText,
+      selection: TextSelection.collapsed(offset: nextText.length),
     );
     if (_orb.activeToolPanel != WorkbenchToolPanel.ai) {
       _orb.toggleToolPanel(WorkbenchToolPanel.ai);
+    }
+    if (_orb.canGenerateAi) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _aiPromptFocusNode.requestFocus();
+      });
     }
   }
 
   Future<void> _sendEditorialChatMessage([String? presetPrompt]) async {
     final prompt = (presetPrompt ?? _aiPromptController.text).trim();
     if (prompt.isEmpty) return;
-    if (presetPrompt == null) {
-      _aiPromptController.clear();
-    }
+    final scope = _draftStore.activeProjectId;
     final openMarkCount = _revisionToolsAvailable
         ? ref.read(quickMarkStoreProvider).openAnnotations.length
         : 0;
-    await _orb.sendEditorialChatMessage(
+    final succeeded = await _orb.sendEditorialChatMessage(
       prompt,
       openMarkCount: openMarkCount,
     );
+    if (!mounted) return;
+    if (succeeded && presetPrompt == null && _draftStore.activeProjectId == scope) {
+      _aiPromptController.clear();
+      _orb.saveChatDraftInput(scope, '');
+    }
   }
 
   Future<void> _saveQuickMark(

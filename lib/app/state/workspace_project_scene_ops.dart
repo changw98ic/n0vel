@@ -534,18 +534,12 @@ mixin _ProjectSceneOps on _WorkspaceFields {
   // ---------------------------------------------------------------------------
 
   void _initializeProjectResources(String targetProjectId) {
-    _charactersByProjectId[targetProjectId] = List<CharacterRecord>.from(
-      defaultCharacters,
-    );
+    _charactersByProjectId[targetProjectId] = <CharacterRecord>[];
     _scenesByProjectId[targetProjectId] = defaultScenesForProject(
       projectById(targetProjectId) ?? currentProject,
     );
-    _worldNodesByProjectId[targetProjectId] = List<WorldNodeRecord>.from(
-      defaultWorldNodes,
-    );
-    _auditIssuesByProjectId[targetProjectId] = _auditIssuesForProject(
-      targetProjectId,
-    );
+    _worldNodesByProjectId[targetProjectId] = <WorldNodeRecord>[];
+    _auditIssuesByProjectId[targetProjectId] = <AuditIssueRecord>[];
     _styleByProjectId[targetProjectId] = _styleStateForProject(targetProjectId);
     _auditUiByProjectId[targetProjectId] = _auditUiStateForProject(
       targetProjectId,
