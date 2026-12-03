@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:math' as math;
 
 import '../../../app/logging/app_event_log.dart';
@@ -177,7 +178,8 @@ class WorkbenchAiController {
     return '${profile.name} · 强度 ${workspaceStore.styleIntensity}';
   }
 
-  Future<AppLlmChatResult> _dispatchProductCompletion({
+  static Future<AppLlmChatResult> _dispatchProductCompletionWithStore({
+    required AppSettingsStore settingsStore,
     required AppProductPromptInvocation promptInvocation,
     required List<AppLlmChatMessage> messages,
     required Map<String, Object?> resolvedVariables,
@@ -196,6 +198,17 @@ class WorkbenchAiController {
       generationBundleHash: promptInvocation.generationBundleHash,
     );
   }
+
+  Future<AppLlmChatResult> _dispatchProductCompletion({
+    required AppProductPromptInvocation promptInvocation,
+    required List<AppLlmChatMessage> messages,
+    required Map<String, Object?> resolvedVariables,
+  }) => _dispatchProductCompletionWithStore(
+    settingsStore: settingsStore,
+    promptInvocation: promptInvocation,
+    messages: messages,
+    resolvedVariables: resolvedVariables,
+  );
 
   Future<String> requestEditorialChatReply({
     required List<EditorialChatMessage> history,
@@ -249,6 +262,41 @@ class WorkbenchAiController {
       }
     }
 
+    var effectiveStoryContext = storyContext;
+    final sidecar = piSidecarClient;
+    if (sidecar != null &&
+        sidecar.isSupported &&
+        _shouldRunWebSearch(latestUserMessage)) {
+      final searchQuery = _extractWebSearchQuery(
+        latestUserMessage,
+        metadata.sceneSummary,
+        excerpt,
+      );
+      if (searchQuery.isNotEmpty) {
+        onStatus?.call('正在联网搜索资料…');
+        try {
+          final results = await sidecar.webSearch(query: searchQuery, limit: 5);
+          final formatted = results.isNotEmpty
+              ? [
+                  '【实时联网检索结果（系统已通过联网工具实时抓取，请直接基于以下资料回答并附上来源链接，不要声称无法联网）】',
+                  '检索词：$searchQuery',
+                  for (var i = 0; i < results.length; i++)
+                    '${i + 1}. ${results[i].title}\n   链接：${results[i].url}\n   摘要：${results[i].snippet}',
+                ].join('\n')
+              : '【实时联网检索结果】检索词「$searchQuery」未返回公开网页结果。';
+          effectiveStoryContext = effectiveStoryContext.isEmpty
+              ? formatted
+              : '$effectiveStoryContext\n\n$formatted';
+        } catch (error) {
+          final failureNote = '【实时联网检索异常】$error';
+          effectiveStoryContext = effectiveStoryContext.isEmpty
+              ? failureNote
+              : '$effectiveStoryContext\n\n$failureNote';
+        }
+        onStatus?.call('正在整理检索结果并生成回复…');
+      }
+    }
+
     final priorTurns = history.length > 1
         ? history.sublist(math.max(0, history.length - 13), history.length - 1)
         : const <EditorialChatMessage>[];
@@ -262,7 +310,9 @@ class WorkbenchAiController {
       callSiteId: 'editorial-chat',
     );
     final resolvedVariables = <String, Object?>{
-      'storyContext': storyContext.isEmpty ? '（当前作品暂无额外设定）' : storyContext,
+      'storyContext': effectiveStoryContext.isEmpty
+          ? '（当前作品暂无额外设定）'
+          : effectiveStoryContext,
       'draftExcerpt': excerpt.trim().isEmpty ? '（当前章节暂无正文）' : excerpt,
       'openMarkCount': '$openMarkCount',
       'conversationHistory': conversationHistory,
@@ -285,6 +335,127 @@ class WorkbenchAiController {
       );
     }
     return text;
+  }
+
+  static bool _shouldRunWebSearch(String message) {
+    final trimmed = message.trim();
+    if (trimmed.isEmpty) return false;
+    return RegExp(
+      r'联网|搜索|查证|查一下|查资料|背景资料|实时|最新|百科|历史|朝代|地理|资料|出处|真假|考据',
+    ).hasMatch(trimmed);
+  }
+
+  static String _extractWebSearchQuery(
+    String message,
+    String sceneSummary,
+    String excerpt,
+  ) {
+    final cleaned = message
+        .replaceAll(
+          RegExp(r'帮我|请你|请|联网查证|联网搜索|联网查询|联网|搜索|查证|查一下|查资料|背景资料|资料|一下'),
+          ' ',
+        )
+        .replaceAll(RegExp(r'[，。！？、：:；;\s]+'), ' ')
+        .trim();
+    if (cleaned.length >= 2) {
+      return cleaned.length > 80 ? cleaned.substring(0, 80) : cleaned;
+    }
+    final fallback = sceneSummary.trim().isNotEmpty
+        ? sceneSummary.trim()
+        : excerpt.trim();
+    if (fallback.isEmpty) return '';
+    return fallback.length > 48 ? fallback.substring(0, 48) : fallback;
+  }
+
+  static Future<PiCoCreateWorkPlan> coCreateWorkViaSettings({
+    required AppSettingsStore settingsStore,
+    required String title,
+    String genre = '',
+    String premise = '',
+    String feedback = '',
+  }) async {
+    final promptInvocation = AppProductPromptRegistry.current.invocation(
+      stageId: 'workbench',
+      callSiteId: 'editorial-chat',
+    );
+    final requestText = [
+      '请根据以下构想，为一部中文小说共创初始企划，并只输出一个合法 JSON 对象，不要包含 Markdown 代码块或任何额外解释：',
+      '{"summary":"作品梗概（100-180字）","scenes":[{"chapterLabel":"第 1 章","title":"章节名","summary":"本场核心目标与冲突"},{"chapterLabel":"第 2 章","title":"章节名","summary":"..."},{"chapterLabel":"第 3 章","title":"章节名","summary":"..."}],"characters":[{"name":"姓名","role":"主角/关键配角","summary":"身份、动机与性格"}],"worldNodes":[{"title":"世界观条目","type":"地点/势力/规则","summary":"简明设定"}]}',
+      '作品名：${title.isEmpty ? '未定' : title}',
+      if (genre.isNotEmpty) '题材：$genre',
+      if (premise.isNotEmpty) '核心灵感：$premise',
+      if (feedback.isNotEmpty) '作者补充要求：$feedback',
+    ].join('\n');
+    final resolvedVariables = <String, Object?>{
+      'storyContext': '新建作品共创企划',
+      'draftExcerpt': '（尚未开始正文写作）',
+      'openMarkCount': '0',
+      'conversationHistory': '（首轮对话）',
+      'userMessage': requestText,
+    };
+    final messages = promptInvocation.render(resolvedVariables).messages;
+    final result = await _dispatchProductCompletionWithStore(
+      settingsStore: settingsStore,
+      promptInvocation: promptInvocation,
+      messages: messages,
+      resolvedVariables: resolvedVariables,
+    );
+    if (!result.succeeded) {
+      throw StateError(
+        result.detail?.trim().isNotEmpty == true ? result.detail! : 'AI 请求失败',
+      );
+    }
+    final raw = (result.text ?? '').trim();
+    final jsonMatch = RegExp(r'\{[\s\S]*\}').firstMatch(raw);
+    if (jsonMatch == null) {
+      throw StateError('AI 未返回有效企划结构，请重试。');
+    }
+    final decoded = jsonDecode(jsonMatch.group(0)!);
+    if (decoded is! Map) {
+      throw StateError('AI 企划格式无效，请重试。');
+    }
+    final scenes = <({String chapterLabel, String title, String summary})>[];
+    if (decoded['scenes'] is List) {
+      for (final item in decoded['scenes'] as List) {
+        if (item is Map) {
+          scenes.add((
+            chapterLabel: item['chapterLabel']?.toString() ?? '第 1 章',
+            title: item['title']?.toString() ?? '未命名章节',
+            summary: item['summary']?.toString() ?? '',
+          ));
+        }
+      }
+    }
+    final characters = <({String name, String role, String summary})>[];
+    if (decoded['characters'] is List) {
+      for (final item in decoded['characters'] as List) {
+        if (item is Map) {
+          characters.add((
+            name: item['name']?.toString() ?? '',
+            role: item['role']?.toString() ?? '角色',
+            summary: item['summary']?.toString() ?? '',
+          ));
+        }
+      }
+    }
+    final worldNodes = <({String title, String type, String summary})>[];
+    if (decoded['worldNodes'] is List) {
+      for (final item in decoded['worldNodes'] as List) {
+        if (item is Map) {
+          worldNodes.add((
+            title: item['title']?.toString() ?? '',
+            type: item['type']?.toString() ?? '设定',
+            summary: item['summary']?.toString() ?? '',
+          ));
+        }
+      }
+    }
+    return PiCoCreateWorkPlan(
+      summary: decoded['summary']?.toString().trim() ?? '',
+      scenes: scenes,
+      characters: characters.where((c) => c.name.trim().isNotEmpty).toList(),
+      worldNodes: worldNodes.where((w) => w.title.trim().isNotEmpty).toList(),
+    );
   }
 
   Future<String> _requestAiOutput({

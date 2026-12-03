@@ -415,6 +415,34 @@ class IoPiSidecarClient implements PiSidecarClient {
   }
 
   @override
+  Future<List<PiWebSearchResult>> webSearch({
+    required String query,
+    int limit = 5,
+  }) async {
+    final res = await _call('web_search', {
+      'query': query,
+      'limit': limit,
+    }, timeout: const Duration(seconds: 25));
+    final raw = res['results'];
+    final results = <PiWebSearchResult>[];
+    if (raw is List) {
+      for (final item in raw) {
+        if (item is Map) {
+          final title = item['title']?.toString().trim() ?? '';
+          final url = item['url']?.toString().trim() ?? '';
+          final snippet = item['snippet']?.toString().trim() ?? '';
+          if (title.isNotEmpty && url.isNotEmpty) {
+            results.add(
+              PiWebSearchResult(title: title, url: url, snippet: snippet),
+            );
+          }
+        }
+      }
+    }
+    return results;
+  }
+
+  @override
   Future<void> resetSession(String sessionKey) async {
     if (_process == null) return;
     await _call('reset_session', {

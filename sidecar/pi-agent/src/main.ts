@@ -16,7 +16,7 @@ import {
   readLearnedRules,
   writeLearnedRules,
 } from "./skills";
-import { createWebResearchTools } from "./web_tools";
+import { createWebResearchTools, runWebSearch } from "./web_tools";
 
 interface RpcRequest {
   id: string;
@@ -28,7 +28,8 @@ interface RpcRequest {
     | "learn_loop"
     | "rules_get"
     | "rules_set"
-    | "reset_session";
+    | "reset_session"
+    | "web_search";
   params?: Record<string, unknown>;
 }
 
@@ -372,6 +373,19 @@ async function handleRequest(req: RpcRequest): Promise<void> {
             learnedRules: learned,
             availableModels,
           },
+        });
+        return;
+      }
+
+      case "web_search": {
+        const query = String(params.query ?? "").trim();
+        if (!query) throw new Error("搜索关键词不能为空。");
+        const limit = Number(params.limit ?? 5);
+        const results = await runWebSearch(query, limit);
+        emit({
+          id: req.id,
+          ok: true,
+          result: { results },
         });
         return;
       }

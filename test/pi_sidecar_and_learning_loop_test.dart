@@ -83,6 +83,18 @@ class _FakePiSidecarClient implements PiSidecarClient {
   }
 
   @override
+  Future<List<PiWebSearchResult>> webSearch({
+    required String query,
+    int limit = 5,
+  }) async => const [
+    PiWebSearchResult(
+      title: '测试资料',
+      url: 'https://example.com/research',
+      snippet: '测试摘要内容',
+    ),
+  ];
+
+  @override
   Future<void> resetSession(String sessionKey) async {}
 
   @override

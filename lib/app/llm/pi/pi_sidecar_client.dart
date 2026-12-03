@@ -85,6 +85,18 @@ class PiCoCreateWorkPlan {
   final List<({String title, String type, String summary})> worldNodes;
 }
 
+class PiWebSearchResult {
+  const PiWebSearchResult({
+    required this.title,
+    required this.url,
+    required this.snippet,
+  });
+
+  final String title;
+  final String url;
+  final String snippet;
+}
+
 class PiProviderConfig {
   const PiProviderConfig({
     this.provider,
@@ -153,6 +165,11 @@ abstract interface class PiSidecarClient {
     required List<PiLearningSample> samples,
     required List<String> existingRules,
     PiProviderConfig providerConfig = const PiProviderConfig(),
+  });
+
+  Future<List<PiWebSearchResult>> webSearch({
+    required String query,
+    int limit = 5,
   });
 
   Future<void> resetSession(String sessionKey);

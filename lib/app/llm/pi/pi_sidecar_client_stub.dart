@@ -73,6 +73,12 @@ class _UnsupportedPiSidecarClient implements PiSidecarClient {
   }
 
   @override
+  Future<List<PiWebSearchResult>> webSearch({
+    required String query,
+    int limit = 5,
+  }) async => const [];
+
+  @override
   Future<void> resetSession(String sessionKey) async {}
 
   @override

@@ -6,6 +6,7 @@ import '../../../app/llm/pi/pi_sidecar_client.dart';
 import '../../../app/state/app_settings_store.dart';
 import '../../../app/theme/app_design_tokens.dart';
 import '../../../app/widgets/desktop_shell.dart';
+import '../../workbench/data/workbench_ai_controller.dart';
 
 class NewWorkCreationResult {
   const NewWorkCreationResult({
@@ -95,15 +96,27 @@ class _NewWorkWizardDialogState extends State<_NewWorkWizardDialog> {
   }
 
   Future<void> _generateWithAi() async {
-    final client = widget.piSidecarClient;
-    if (client == null || !client.isSupported) {
-      setState(() => _error = '未检测到 AI 内核，可直接创建作品。');
-      return;
-    }
     final title = _titleController.text.trim();
     final premise = _premiseController.text.trim();
     if (title.isEmpty && premise.isEmpty) {
       setState(() => _error = '请先输入书名或故事灵感。');
+      return;
+    }
+    final settings = widget.settingsStore;
+    final snap = settings.snapshot;
+    final client = widget.piSidecarClient;
+    final usePiForByok =
+        snap.aiConnectionMode == AiConnectionMode.byok &&
+        settings.hasAnyReadyConfiguration &&
+        !settings.hasPersistenceIssue &&
+        client != null &&
+        client.isSupported;
+    final useSettingsCompletion =
+        settings.hasAnyReadyConfiguration && !settings.hasPersistenceIssue;
+    if (!usePiForByok &&
+        !useSettingsCompletion &&
+        (client == null || !client.isSupported)) {
+      setState(() => _error = '请先在设置中配置 AI 连接，或直接创建作品。');
       return;
     }
     _progressTimer?.cancel();
@@ -116,13 +129,32 @@ class _NewWorkWizardDialogState extends State<_NewWorkWizardDialog> {
       _error = null;
     });
     try {
-      final plan = await client.coCreateWork(
-        title: title,
-        genre: _genreController.text.trim(),
-        premise: premise,
-        feedback: _feedbackController.text.trim(),
-        providerConfig: _providerConfig(),
-      );
+      final PiCoCreateWorkPlan plan;
+      if (usePiForByok) {
+        plan = await client.coCreateWork(
+          title: title,
+          genre: _genreController.text.trim(),
+          premise: premise,
+          feedback: _feedbackController.text.trim(),
+          providerConfig: _providerConfig(),
+        );
+      } else if (useSettingsCompletion) {
+        plan = await WorkbenchAiController.coCreateWorkViaSettings(
+          settingsStore: settings,
+          title: title,
+          genre: _genreController.text.trim(),
+          premise: premise,
+          feedback: _feedbackController.text.trim(),
+        );
+      } else {
+        plan = await client!.coCreateWork(
+          title: title,
+          genre: _genreController.text.trim(),
+          premise: premise,
+          feedback: _feedbackController.text.trim(),
+          providerConfig: _providerConfig(),
+        );
+      }
       if (!mounted) return;
       _feedbackController.clear();
       setState(() => _plan = plan);
