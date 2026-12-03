@@ -1522,6 +1522,28 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
         }
       });
     }
+    final learningStore = _orb.learningLoopStore;
+    if (learningStore != null && blocks.isNotEmpty) {
+      final acceptedSet = acceptedIndices.toSet();
+      final samples = <PiLearningSample>[
+        for (var i = 0; i < blocks.length; i++)
+          PiLearningSample(
+            quoted: blocks[i].originalText,
+            suggested: blocks[i].suggestionText,
+            finalText: acceptedSet.contains(i)
+                ? blocks[i].suggestionText
+                : blocks[i].originalText,
+            outcome: acceptedSet.contains(i) ? 'accepted' : 'rejected',
+            note: i < sorted.length ? sorted[i].note : '',
+          ),
+      ];
+      final projectId = _orb.workspaceStore.currentProjectId;
+      learningStore.recordRevisionSamples(projectId, samples);
+      if (learningStore.pendingSamplesForProject(projectId).length >= 3 &&
+          _orb.isPiSidecarActive) {
+        unawaited(_orb.triggerLearningDistillation());
+      }
+    }
   });
 
   List<StoryMemoryChunk> _canonMemories(AppWorkspaceStore workspace) {

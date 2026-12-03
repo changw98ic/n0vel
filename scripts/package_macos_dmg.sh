@@ -35,6 +35,10 @@ staging_dir="$(mktemp -d)"
 trap 'rm -rf "$staging_dir"' EXIT
 
 ditto "$app_path" "$staging_dir/n0vel.app"
+if [[ -x "sidecar/pi-agent/dist/n0vel-pi-sidecar" ]]; then
+  cp "sidecar/pi-agent/dist/n0vel-pi-sidecar" "$staging_dir/n0vel.app/Contents/Resources/n0vel-pi-sidecar"
+  chmod 0755 "$staging_dir/n0vel.app/Contents/Resources/n0vel-pi-sidecar"
+fi
 ln -s /Applications "$staging_dir/Applications"
 
 hdiutil create \

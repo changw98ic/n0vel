@@ -6,6 +6,8 @@ import '../logging/app_event_log.dart';
 import '../events/app_event_bus.dart';
 import '../llm/app_llm_client.dart';
 import '../llm/app_llm_request_pool.dart';
+import '../llm/pi/learning_loop_store.dart';
+import '../llm/pi/pi_sidecar_client.dart';
 import '../state/app_ai_history_store.dart';
 import '../state/app_auto_backup.dart';
 import '../state/app_draft_store.dart';
@@ -89,6 +91,12 @@ void registerCoreServices(ServiceRegistry registry) {
         await backupService.pruneBackups(keepCount: 10);
       },
     ),
+  );
+
+  registry.registerFactory<PiSidecarClient>((_) => createPiSidecarClient());
+
+  registry.registerFactory<LearningLoopStore>(
+    (r) => LearningLoopStore(sidecarClient: r.resolve<PiSidecarClient>()),
   );
 
   registry.registerFactory<AppAiHistoryStore>(

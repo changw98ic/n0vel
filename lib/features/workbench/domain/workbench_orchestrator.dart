@@ -1,3 +1,7 @@
+import 'dart:async';
+
+import '../../../app/llm/pi/learning_loop_store.dart';
+import '../../../app/llm/pi/pi_sidecar_client.dart';
 import '../../../app/logging/app_event_log.dart';
 import '../../../app/logging/app_event_log_privacy.dart';
 import '../../../app/state/app_ai_history_store.dart';
@@ -104,6 +108,8 @@ class WorkbenchOrchestrator extends AppStoreListenable {
     this.simulationStore,
     required this.authorFeedbackStore,
     this.storyRunStore,
+    this.piSidecarClient,
+    this.learningLoopStore,
     required this.eventLog,
   });
 
@@ -117,12 +123,16 @@ class WorkbenchOrchestrator extends AppStoreListenable {
   final AppSimulationStore? simulationStore;
   final AuthorFeedbackStore authorFeedbackStore;
   final StoryGenerationRunStore? storyRunStore;
+  final PiSidecarClient? piSidecarClient;
+  final LearningLoopStore? learningLoopStore;
   final AppEventLog eventLog;
 
   late final WorkbenchAiController aiController = WorkbenchAiController(
     settingsStore: settingsStore,
     workspaceStore: workspaceStore,
     eventLog: eventLog,
+    piSidecarClient: piSidecarClient,
+    learningLoopStore: learningLoopStore,
   );
 
   WorkbenchToolPanel? _activeToolPanel = WorkbenchToolPanel.ai;
@@ -133,6 +143,7 @@ class WorkbenchOrchestrator extends AppStoreListenable {
   final Map<String, String?> _chatErrorByScope = {};
   final Map<String, String?> _chatFailedPromptByScope = {};
   final Map<String, String> _chatDraftInputByScope = {};
+  final Map<String, String> _chatStreamingByScope = {};
   final Set<String> _chatBusyScopes = {};
   bool _isChapterDrawerOpen = false;
   late FocusTier _focusTier = settingsStore.snapshot.defaultFocusTier == 'deep'
@@ -157,6 +168,38 @@ class WorkbenchOrchestrator extends AppStoreListenable {
   String? get chatError => _chatErrorByScope[draftStore.activeProjectId];
   String? get chatFailedPrompt =>
       _chatFailedPromptByScope[draftStore.activeProjectId];
+  String get chatStreamingReply =>
+      _chatStreamingByScope[draftStore.activeProjectId] ?? '';
+  bool get isPiSidecarActive => aiController.isPiSidecarActive;
+  List<String> get learnedRules =>
+      learningLoopStore?.rulesForProject(workspaceStore.currentProjectId) ??
+      const [];
+  int get pendingLearningSampleCount =>
+      learningLoopStore
+          ?.pendingSamplesForProject(workspaceStore.currentProjectId)
+          .length ??
+      0;
+  bool get isLearningDistilling => learningLoopStore?.isDistilling ?? false;
+
+  Future<void> triggerLearningDistillation() async {
+    final store = learningLoopStore;
+    if (store == null) return;
+    await store.distillNow(
+      projectId: workspaceStore.currentProjectId,
+      providerConfig: aiController.buildPiProviderConfig(),
+    );
+    notifyListeners();
+  }
+
+  void addManualLearnedRule(String rule) {
+    learningLoopStore?.addManualRule(workspaceStore.currentProjectId, rule);
+    notifyListeners();
+  }
+
+  void removeLearnedRule(String rule) {
+    learningLoopStore?.removeRule(workspaceStore.currentProjectId, rule);
+    notifyListeners();
+  }
 
   void saveChatDraftInput(String scope, String text) {
     if (scope.isEmpty) return;
@@ -189,6 +232,10 @@ class WorkbenchOrchestrator extends AppStoreListenable {
     _chatMessagesByScope.remove(scope);
     _chatErrorByScope.remove(scope);
     _chatFailedPromptByScope.remove(scope);
+    _chatStreamingByScope.remove(scope);
+    if (piSidecarClient != null && piSidecarClient!.isSupported) {
+      unawaited(piSidecarClient!.resetSession(scope));
+    }
     notifyListeners();
   }
 
@@ -214,23 +261,33 @@ class WorkbenchOrchestrator extends AppStoreListenable {
     final requestHistory = List<EditorialChatMessage>.unmodifiable(messages);
     notifyListeners();
     try {
+      _chatStreamingByScope[scope] = '';
       final reply = await aiController.requestEditorialChatReply(
         history: requestHistory,
         metadata: snapshotMetadata,
         draftText: snapshotText,
         openMarkCount: openMarkCount,
+        sessionKey: scope,
+        onDelta: (delta) {
+          _chatStreamingByScope[scope] =
+              '${_chatStreamingByScope[scope] ?? ''}$delta';
+          notifyListeners();
+        },
         correlationId: eventLog.newCorrelationId('ai-chat'),
       );
+      _chatStreamingByScope.remove(scope);
       _chatMessagesByScope
           .putIfAbsent(scope, () => [])
           .add(EditorialChatMessage(isUser: false, text: reply));
       return true;
     } on AiRequestException catch (error) {
+      _chatStreamingByScope.remove(scope);
       _chatMessagesByScope[scope]?.remove(pendingMessage);
       _chatErrorByScope[scope] = error.message;
       _chatFailedPromptByScope[scope] = trimmed;
       return false;
     } catch (error) {
+      _chatStreamingByScope.remove(scope);
       _chatMessagesByScope[scope]?.remove(pendingMessage);
       _chatErrorByScope[scope] = error.toString();
       _chatFailedPromptByScope[scope] = trimmed;

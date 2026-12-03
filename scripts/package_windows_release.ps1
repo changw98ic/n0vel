@@ -44,6 +44,11 @@ if (-not (Test-Path $bundledSqlite)) {
   throw "64-bit sqlite3.dll was not found to bundle into $releaseDir"
 }
 
+$piSidecar = Join-Path $repoRoot "sidecar\pi-agent\dist\n0vel-pi-sidecar.exe"
+if (Test-Path $piSidecar) {
+  Copy-Item $piSidecar (Join-Path $releaseDir "n0vel-pi-sidecar.exe") -Force
+}
+
 $distDir = Join-Path $repoRoot "dist"
 New-Item -ItemType Directory -Force -Path $distDir | Out-Null
 

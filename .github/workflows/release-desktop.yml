@@ -38,6 +38,15 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Build Pi SDK sidecar (macOS)
+        run: |
+          cd sidecar/pi-agent
+          bun install --frozen-lockfile
+          bun run build:binary
+
       - name: Build macOS ARM64 DMG
         env:
           RELEASE_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
@@ -83,6 +92,15 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Build Pi SDK sidecar (Linux)
+        run: |
+          cd sidecar/pi-agent
+          bun install --frozen-lockfile
+          bun run build:binary
+
       - name: Build Linux DEB package
         env:
           RELEASE_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
@@ -115,6 +133,16 @@ jobs:
 
       - name: Install dependencies
         run: flutter pub get
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Build Pi SDK sidecar (Windows)
+        shell: pwsh
+        run: |
+          Set-Location sidecar/pi-agent
+          bun install --frozen-lockfile
+          bun run build:binary
 
       - name: Build Windows Setup EXE and Portable ZIP
         shell: pwsh

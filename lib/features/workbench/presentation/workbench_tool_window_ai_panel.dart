@@ -15,6 +15,7 @@ class _EditorialAiChatPanel extends StatefulWidget {
 class _EditorialAiChatPanelState extends State<_EditorialAiChatPanel> {
   final ScrollController _scrollController = ScrollController();
   bool _showJumpToLatest = false;
+  bool _showSkillsDrawer = false;
 
   @override
   void initState() {
@@ -30,7 +31,10 @@ class _EditorialAiChatPanelState extends State<_EditorialAiChatPanel> {
     final errorAppeared =
         widget.panel.chatError != null &&
         widget.panel.chatError != oldWidget.panel.chatError;
-    if (newCount > oldCount || errorAppeared) {
+    final streamed =
+        widget.panel.chatStreamingReply.length >
+        oldWidget.panel.chatStreamingReply.length;
+    if (newCount > oldCount || errorAppeared || streamed) {
       final userJustSent =
           newCount > oldCount && widget.panel.chatMessages.last.isUser;
       if (userJustSent || !_showJumpToLatest) {
@@ -107,6 +111,106 @@ class _EditorialAiChatPanelState extends State<_EditorialAiChatPanel> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        const SizedBox(height: AppDesignTokens.space8),
+        InkWell(
+          borderRadius: AppDesignTokens.borderRadiusMedium,
+          onTap: () => setState(() => _showSkillsDrawer = !_showSkillsDrawer),
+          child: Container(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppDesignTokens.space12,
+              vertical: 6,
+            ),
+            decoration: BoxDecoration(
+              color: palette.canvas,
+              border: Border.all(color: palette.border),
+              borderRadius: AppDesignTokens.borderRadiusMedium,
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.hub_outlined,
+                  size: 14,
+                  color: panel.isPiSidecarActive
+                      ? palette.primary
+                      : palette.tertiaryText,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    '${panel.isPiSidecarActive ? 'Pi SDK 内核' : '内置 Skills'} · 已学习 ${panel.learnedRules.length} 条偏好',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: palette.secondaryText,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                Icon(
+                  _showSkillsDrawer
+                      ? Icons.keyboard_arrow_up
+                      : Icons.keyboard_arrow_down,
+                  size: 16,
+                  color: palette.tertiaryText,
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (_showSkillsDrawer) ...[
+          const SizedBox(height: 6),
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: cardDecoration,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '内置 Skills：编辑搭档身份 · 中文写作规范 · 标注批量修改 · 自循环复盘',
+                  style: caption,
+                ),
+                const SizedBox(height: 8),
+                if (panel.learnedRules.isEmpty)
+                  Text(
+                    '完成标注批量修改后，系统会自动提炼你的文风偏好；也可以在 ~/.n0vel/skills/ 自定义规范。',
+                    style: caption,
+                  )
+                else
+                  for (final rule in panel.learnedRules)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Row(
+                        children: [
+                          Expanded(child: Text('· $rule', style: body)),
+                          if (panel.onRemoveLearnedRule != null)
+                            IconButton(
+                              tooltip: '移除此偏好',
+                              visualDensity: VisualDensity.compact,
+                              iconSize: 14,
+                              onPressed: () =>
+                                  panel.onRemoveLearnedRule!(rule),
+                              icon: const Icon(Icons.close),
+                            ),
+                        ],
+                      ),
+                    ),
+                if (panel.pendingLearningSampleCount > 0 &&
+                    panel.onTriggerLearningDistillation != null) ...[
+                  const SizedBox(height: 6),
+                  OutlinedButton(
+                    onPressed: panel.isLearningDistilling
+                        ? null
+                        : panel.onTriggerLearningDistillation,
+                    child: Text(
+                      panel.isLearningDistilling
+                          ? '正在复盘提炼…'
+                          : '立即复盘学习（${panel.pendingLearningSampleCount} 条新反馈）',
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
         const SizedBox(height: AppDesignTokens.space8),
         if (panel.openMarkCount > 0 && panel.onOpenRevisionStudio != null) ...[
           InkWell(
@@ -313,6 +417,31 @@ class _EditorialAiChatPanelState extends State<_EditorialAiChatPanel> {
                         ),
                       ),
                     ],
+                    if (panel.chatStreamingReply.isNotEmpty)
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: Container(
+                          margin: const EdgeInsets.only(
+                            bottom: AppDesignTokens.space8,
+                          ),
+                          padding: const EdgeInsets.all(
+                            AppDesignTokens.space12,
+                          ),
+                          constraints: const BoxConstraints(maxWidth: 320),
+                          decoration: BoxDecoration(
+                            color: palette.elevated,
+                            borderRadius: AppDesignTokens.borderRadiusMedium,
+                            border: Border.all(color: palette.border),
+                          ),
+                          child: SelectableText(
+                            panel.chatStreamingReply,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: foreground,
+                              height: 1.55,
+                            ),
+                          ),
+                        ),
+                      ),
                   ],
                   if (panel.chatError case final error?) ...[
                     const SizedBox(height: AppDesignTokens.space8),

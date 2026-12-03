@@ -35,6 +35,10 @@ mkdir -p \
 
 cp -a "$bundle_dir/." "$pkg_dir/opt/novel_writer/"
 chmod 0755 "$pkg_dir/opt/novel_writer/novel_writer"
+if [[ -x "sidecar/pi-agent/dist/n0vel-pi-sidecar" ]]; then
+  cp "sidecar/pi-agent/dist/n0vel-pi-sidecar" "$pkg_dir/opt/novel_writer/n0vel-pi-sidecar"
+  chmod 0755 "$pkg_dir/opt/novel_writer/n0vel-pi-sidecar"
+fi
 ln -s /opt/novel_writer/novel_writer "$pkg_dir/usr/bin/novel_writer"
 
 mkdir -p "$pkg_dir/opt/novel_writer/lib"

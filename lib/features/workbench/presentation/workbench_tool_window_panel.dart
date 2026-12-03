@@ -34,9 +34,16 @@ class ToolWindowPanel extends StatelessWidget {
     required this.onOpenSettings,
     this.aiPromptFocusNode,
     this.chatMessages = const [],
+    this.chatStreamingReply = '',
     this.chatError,
     this.chatFailedPrompt,
     this.openMarkCount = 0,
+    this.isPiSidecarActive = false,
+    this.learnedRules = const [],
+    this.pendingLearningSampleCount = 0,
+    this.isLearningDistilling = false,
+    this.onTriggerLearningDistillation,
+    this.onRemoveLearnedRule,
     this.onSendChatMessage,
     this.onClearChat,
     this.onOpenRevisionStudio,
@@ -65,9 +72,16 @@ class ToolWindowPanel extends StatelessWidget {
   final VoidCallback onOpenSettings;
   final FocusNode? aiPromptFocusNode;
   final List<EditorialChatMessage> chatMessages;
+  final String chatStreamingReply;
   final String? chatError;
   final String? chatFailedPrompt;
   final int openMarkCount;
+  final bool isPiSidecarActive;
+  final List<String> learnedRules;
+  final int pendingLearningSampleCount;
+  final bool isLearningDistilling;
+  final VoidCallback? onTriggerLearningDistillation;
+  final ValueChanged<String>? onRemoveLearnedRule;
   final ValueChanged<String?>? onSendChatMessage;
   final VoidCallback? onClearChat;
   final VoidCallback? onOpenRevisionStudio;

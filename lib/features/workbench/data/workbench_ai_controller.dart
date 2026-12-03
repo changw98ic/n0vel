@@ -4,6 +4,8 @@ import '../../../app/logging/app_event_log.dart';
 import '../../../app/logging/app_event_log_privacy.dart';
 import '../../../app/llm/app_llm_client.dart';
 import '../../../app/llm/app_product_prompt_registry.dart';
+import '../../../app/llm/pi/learning_loop_store.dart';
+import '../../../app/llm/pi/pi_sidecar_client.dart';
 import '../../../app/state/app_scene_context_store.dart';
 import '../../../app/state/app_settings_store.dart';
 import '../../../app/state/app_simulation_store.dart';
@@ -52,11 +54,31 @@ class WorkbenchAiController {
     required this.settingsStore,
     required this.workspaceStore,
     required this.eventLog,
+    this.piSidecarClient,
+    this.learningLoopStore,
   });
 
   final AppSettingsStore settingsStore;
   final AppWorkspaceStore workspaceStore;
   final AppEventLog eventLog;
+  final PiSidecarClient? piSidecarClient;
+  final LearningLoopStore? learningLoopStore;
+
+  bool get isPiSidecarActive =>
+      piSidecarClient != null && piSidecarClient!.isSupported;
+
+  PiProviderConfig buildPiProviderConfig() {
+    final s = settingsStore.snapshot;
+    if (s.aiConnectionMode == AiConnectionMode.byok) {
+      return PiProviderConfig(
+        provider: s.providerName.trim().toLowerCase(),
+        model: s.model.trim(),
+        apiKey: s.apiKey.trim(),
+        baseUrl: s.baseUrl.trim(),
+      );
+    }
+    return const PiProviderConfig();
+  }
 
   AiRequestMetadata buildRequestMetadata({
     required AppSettingsSnapshot settings,
@@ -144,6 +166,8 @@ class WorkbenchAiController {
     required AiRequestMetadata metadata,
     required String draftText,
     required int openMarkCount,
+    String? sessionKey,
+    void Function(String delta)? onDelta,
     String? correlationId,
   }) async {
     final excerpt = draftText.length > 4000
@@ -169,6 +193,39 @@ class WorkbenchAiController {
       if (characters.isNotEmpty) '角色设定：\n$characters',
       if (worldNodes.isNotEmpty) '世界观设定：\n$worldNodes',
     ].join('\n\n');
+    final latestUserMessage = history.last.text;
+
+    if (isPiSidecarActive &&
+        settingsStore.snapshot.aiConnectionMode == AiConnectionMode.byok) {
+      final projectId = workspaceStore.currentProjectId;
+      final learnedRules =
+          learningLoopStore?.rulesForProject(projectId) ?? const <String>[];
+      try {
+        final reply = await piSidecarClient!.chat(
+          sessionKey: sessionKey ?? workspaceStore.currentSceneScopeId,
+          projectId: projectId,
+          message: latestUserMessage,
+          storyContext: storyContext,
+          draftExcerpt: excerpt,
+          openMarkCount: openMarkCount,
+          learnedRules: learnedRules,
+          providerConfig: buildPiProviderConfig(),
+          onDelta: onDelta,
+        );
+        if (reply.isEmpty) {
+          throw const AiRequestException(
+            title: 'AI 对话失败',
+            message: 'Pi 内核未返回内容，请稍后重试或检查模型配置。',
+          );
+        }
+        return reply;
+      } on AiRequestException {
+        rethrow;
+      } catch (error) {
+        throw AiRequestException(title: 'Pi 内核对话失败', message: error.toString());
+      }
+    }
+
     final priorTurns = history.length > 1
         ? history.sublist(math.max(0, history.length - 13), history.length - 1)
         : const <EditorialChatMessage>[];
@@ -177,7 +234,6 @@ class WorkbenchAiController {
         : priorTurns
               .map((msg) => '${msg.isUser ? '作者' : '编辑搭档'}：${msg.text}')
               .join('\n');
-    final latestUserMessage = history.last.text;
     final promptInvocation = AppProductPromptRegistry.current.invocation(
       stageId: 'workbench',
       callSiteId: 'editorial-chat',

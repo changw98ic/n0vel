@@ -537,8 +537,17 @@ Widget _buildRightDrawer(
                       onRemoveSelection: state._removeSelection,
                       aiPromptFocusNode: state._aiPromptFocusNode,
                       chatMessages: orb.chatMessages,
+                      chatStreamingReply: orb.chatStreamingReply,
                       chatError: orb.chatError,
                       chatFailedPrompt: orb.chatFailedPrompt,
+                      isPiSidecarActive: orb.isPiSidecarActive,
+                      learnedRules: orb.learnedRules,
+                      pendingLearningSampleCount:
+                          orb.pendingLearningSampleCount,
+                      isLearningDistilling: orb.isLearningDistilling,
+                      onTriggerLearningDistillation: () =>
+                          unawaited(orb.triggerLearningDistillation()),
+                      onRemoveLearnedRule: orb.removeLearnedRule,
                       openMarkCount: state._revisionToolsAvailable
                           ? ref
                                 .watch(quickMarkStoreProvider)

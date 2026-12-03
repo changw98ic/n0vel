@@ -7,6 +7,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/di/app_providers.dart';
+import '../../../app/llm/pi/learning_loop_store.dart';
+import '../../../app/llm/pi/pi_sidecar_client.dart';
 import '../../../app/events/app_domain_events.dart';
 import '../../../app/keyboard/app_shortcuts.dart';
 import '../../../app/navigation/app_navigator.dart';
@@ -261,6 +263,7 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
             }
           });
     }
+    final registry = ref.read(serviceRegistryProvider);
     _orb = WorkbenchOrchestrator(
       draftStore: _draftStore,
       versionStore: ref.read(appVersionStoreProvider),
@@ -269,6 +272,12 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
       historyStore: ref.read(appAiHistoryStoreProvider),
       sceneContextStore: ref.read(appSceneContextStoreProvider),
       authorFeedbackStore: ref.read(authorFeedbackStoreProvider),
+      piSidecarClient: registry.isRegistered<PiSidecarClient>()
+          ? registry.resolve<PiSidecarClient>()
+          : null,
+      learningLoopStore: registry.isRegistered<LearningLoopStore>()
+          ? registry.resolve<LearningLoopStore>()
+          : null,
       eventLog: ref.read(appEventLogProvider),
     )..addListener(_onOrchestratorChanged);
     _draftStore.addListener(_syncDraftFromStore);
