@@ -105,7 +105,7 @@ class _EditorialAiChatPanelState extends State<_EditorialAiChatPanel> {
     const starterPrompts = [
       '核对本场人物言行与已有设定是否一致',
       '帮我看看这一段的节奏和逻辑漏洞',
-      '结合当前章节，给我几条可落地的修改建议',
+      '联网查证历史、地理或专业背景资料',
     ];
 
     return Column(

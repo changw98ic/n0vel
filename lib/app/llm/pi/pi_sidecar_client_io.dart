@@ -287,6 +287,65 @@ class IoPiSidecarClient implements PiSidecarClient {
   }
 
   @override
+  Future<PiCoCreateWorkPlan> coCreateWork({
+    required String title,
+    String genre = '',
+    String premise = '',
+    String feedback = '',
+    PiProviderConfig providerConfig = const PiProviderConfig(),
+  }) async {
+    final res = await _call('co_create_work', {
+      'title': title,
+      'genre': genre,
+      'premise': premise,
+      'feedback': feedback,
+      ...providerConfig.toJson(),
+    });
+    final scenes = <({String chapterLabel, String title, String summary})>[];
+    if (res['scenes'] is List) {
+      for (final item in res['scenes'] as List) {
+        if (item is Map) {
+          scenes.add((
+            chapterLabel: item['chapterLabel']?.toString() ?? '第 1 章',
+            title: item['title']?.toString() ?? '未命名章节',
+            summary: item['summary']?.toString() ?? '',
+          ));
+        }
+      }
+    }
+    final characters = <({String name, String role, String summary})>[];
+    if (res['characters'] is List) {
+      for (final item in res['characters'] as List) {
+        if (item is Map) {
+          characters.add((
+            name: item['name']?.toString() ?? '未命名角色',
+            role: item['role']?.toString() ?? '',
+            summary: item['summary']?.toString() ?? '',
+          ));
+        }
+      }
+    }
+    final worldNodes = <({String title, String type, String summary})>[];
+    if (res['worldNodes'] is List) {
+      for (final item in res['worldNodes'] as List) {
+        if (item is Map) {
+          worldNodes.add((
+            title: item['title']?.toString() ?? '未命名设定',
+            type: item['type']?.toString() ?? '设定',
+            summary: item['summary']?.toString() ?? '',
+          ));
+        }
+      }
+    }
+    return PiCoCreateWorkPlan(
+      summary: res['summary']?.toString() ?? '',
+      scenes: scenes,
+      characters: characters,
+      worldNodes: worldNodes,
+    );
+  }
+
+  @override
   Future<Map<String, String>> batchRevise({
     required String projectId,
     required String draftText,

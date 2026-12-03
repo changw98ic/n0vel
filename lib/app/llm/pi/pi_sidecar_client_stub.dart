@@ -33,6 +33,19 @@ class _UnsupportedPiSidecarClient implements PiSidecarClient {
   }
 
   @override
+  Future<PiCoCreateWorkPlan> coCreateWork({
+    required String title,
+    String genre = '',
+    String premise = '',
+    String feedback = '',
+    PiProviderConfig providerConfig = const PiProviderConfig(),
+  }) {
+    throw UnsupportedError(
+      'Pi Sidecar is only supported on desktop platforms.',
+    );
+  }
+
+  @override
   Future<Map<String, String>> batchRevise({
     required String projectId,
     required String draftText,

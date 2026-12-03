@@ -71,6 +71,20 @@ class PiBatchRevisionMark {
   };
 }
 
+class PiCoCreateWorkPlan {
+  const PiCoCreateWorkPlan({
+    required this.summary,
+    required this.scenes,
+    required this.characters,
+    required this.worldNodes,
+  });
+
+  final String summary;
+  final List<({String chapterLabel, String title, String summary})> scenes;
+  final List<({String name, String role, String summary})> characters;
+  final List<({String title, String type, String summary})> worldNodes;
+}
+
 class PiProviderConfig {
   const PiProviderConfig({
     this.provider,
@@ -114,6 +128,14 @@ abstract interface class PiSidecarClient {
     List<String>? learnedRules,
     PiProviderConfig providerConfig = const PiProviderConfig(),
     void Function(String delta)? onDelta,
+  });
+
+  Future<PiCoCreateWorkPlan> coCreateWork({
+    required String title,
+    String genre = '',
+    String premise = '',
+    String feedback = '',
+    PiProviderConfig providerConfig = const PiProviderConfig(),
   });
 
   Future<Map<String, String>> batchRevise({

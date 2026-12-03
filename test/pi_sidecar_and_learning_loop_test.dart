@@ -45,6 +45,20 @@ class _FakePiSidecarClient implements PiSidecarClient {
   }
 
   @override
+  Future<PiCoCreateWorkPlan> coCreateWork({
+    required String title,
+    String genre = '',
+    String premise = '',
+    String feedback = '',
+    PiProviderConfig providerConfig = const PiProviderConfig(),
+  }) async => const PiCoCreateWorkPlan(
+    summary: '测试梗概',
+    scenes: [],
+    characters: [],
+    worldNodes: [],
+  );
+
+  @override
   Future<Map<String, String>> batchRevise({
     required String projectId,
     required String draftText,

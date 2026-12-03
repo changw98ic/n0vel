@@ -2,15 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/di/app_providers.dart';
+import '../../../app/llm/pi/pi_sidecar_client.dart';
 import '../../../app/navigation/app_navigator.dart';
 import '../../../app/state/app_workspace_store.dart';
 import '../../../app/state/workspace_codec_utils.dart';
-import '../../../app/widgets/app_dialog.dart';
 import '../../../app/widgets/app_empty_state.dart';
 import '../../../app/widgets/app_list_filter.dart';
 import '../../../app/widgets/app_scrollbar.dart';
 import '../../../app/widgets/desktop_shell.dart';
 import '../../../app/theme/app_design_tokens.dart';
+import 'new_work_wizard_dialog.dart';
 import 'project_list_components.dart';
 
 enum ProjectListUiState {
@@ -27,6 +28,9 @@ class ProjectListPage extends ConsumerStatefulWidget {
 
   static const newProjectButtonKey = ValueKey<String>(
     'project-list-new-project-button',
+  );
+  static const quickDraftButtonKey = ValueKey<String>(
+    'project-list-quick-draft-button',
   );
   static const searchFieldKey = ValueKey<String>('project-list-search-field');
   static const loadSampleButtonKey = ValueKey<String>(
@@ -105,8 +109,10 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
       backgroundColor: palette.canvas,
       body: SafeArea(
         child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Container(
+              width: double.infinity,
               constraints: const BoxConstraints(minHeight: 56),
               padding: const EdgeInsets.symmetric(
                 horizontal: AppDesignTokens.space24,
@@ -118,75 +124,72 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
               ),
               child: LayoutBuilder(
                 builder: (context, constraints) {
-                  final compact = constraints.maxWidth < 520;
-                  return Wrap(
-                    alignment: WrapAlignment.spaceBetween,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    spacing: 12,
-                    runSpacing: 8,
+                  final compact = constraints.maxWidth < 560;
+                  return Row(
                     children: [
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            width: 4,
-                            height: 18,
-                            decoration: BoxDecoration(
-                              color: appImpastoVermilion,
-                              borderRadius: BorderRadius.circular(2),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Text(
-                            'n0vel',
-                            style: theme.textTheme.titleMedium?.copyWith(
-                              fontWeight: AppDesignTokens.weightBold,
-                              letterSpacing: 0.4,
-                            ),
-                          ),
-                          if (!compact) ...[
-                            const SizedBox(width: 10),
-                            Text(
-                              '本地书架',
-                              style: theme.textTheme.labelMedium?.copyWith(
-                                color: palette.tertiaryText,
-                              ),
-                            ),
-                          ],
-                        ],
+                      Container(
+                        width: 4,
+                        height: 18,
+                        decoration: BoxDecoration(
+                          color: appImpastoVermilion,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
                       ),
-                      Wrap(
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        spacing: 8,
-                        runSpacing: 6,
-                        children: [
-                          if (allProjects.isNotEmpty)
-                            AppListSortDropdown<ProjectRecord>(
-                              options: _sortOptions,
-                              selectedIndex: _sortIndex,
-                              onChanged: (i) => setState(() => _sortIndex = i),
-                            ),
-                          FilledButton.icon(
-                            key: ProjectListPage.newProjectButtonKey,
-                            onPressed: _createProject,
-                            icon: const Icon(Icons.add, size: 16),
-                            label: const Text('新建作品'),
+                      const SizedBox(width: 10),
+                      Text(
+                        'n0vel',
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: AppDesignTokens.weightBold,
+                          letterSpacing: 0.4,
+                        ),
+                      ),
+                      if (!compact) ...[
+                        const SizedBox(width: 16),
+                        TextButton.icon(
+                          key: ProjectListPage.quickDraftButtonKey,
+                          onPressed: _createQuickDraft,
+                          icon: const Icon(Icons.edit_note_outlined, size: 17),
+                          label: const Text('随手写草稿'),
+                        ),
+                        const SizedBox(width: 4),
+                        FilledButton.icon(
+                          key: ProjectListPage.newProjectButtonKey,
+                          onPressed: _createProject,
+                          icon: const Icon(Icons.add, size: 16),
+                          label: const Text('创建新作品'),
+                        ),
+                        const SizedBox(width: 4),
+                        OutlinedButton(
+                          onPressed: () => AppNavigator.push(
+                            context,
+                            AppRoutes.importExport,
                           ),
-                          OutlinedButton(
-                            onPressed: () => AppNavigator.push(
-                              context,
-                              AppRoutes.importExport,
-                            ),
-                            child: const Text('导入'),
-                          ),
-                          IconButton(
-                            tooltip: '设置与 AI 连接',
-                            visualDensity: VisualDensity.compact,
-                            onPressed: () =>
-                                AppNavigator.push(context, AppRoutes.settings),
-                            icon: const Icon(Icons.tune_outlined, size: 18),
-                          ),
-                        ],
+                          child: const Text('导入'),
+                        ),
+                      ],
+                      const Spacer(),
+                      if (compact) ...[
+                        FilledButton(
+                          key: ProjectListPage.newProjectButtonKey,
+                          onPressed: _createProject,
+                          child: const Text('新建'),
+                        ),
+                        const SizedBox(width: 4),
+                      ],
+                      if (allProjects.isNotEmpty) ...[
+                        AppListSortDropdown<ProjectRecord>(
+                          options: _sortOptions,
+                          selectedIndex: _sortIndex,
+                          onChanged: (i) => setState(() => _sortIndex = i),
+                        ),
+                        const SizedBox(width: 4),
+                      ],
+                      IconButton(
+                        tooltip: '设置与 AI 连接',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () =>
+                            AppNavigator.push(context, AppRoutes.settings),
+                        icon: const Icon(Icons.tune_outlined, size: 18),
                       ),
                     ],
                   );
@@ -472,115 +475,108 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
   Widget _buildEmptyShelfState(BuildContext context) {
     final palette = desktopPalette(context);
     final theme = Theme.of(context);
-    Widget stepCard(String index, String title, String subtitle) => Container(
-      width: 220,
-      padding: const EdgeInsets.all(AppDesignTokens.space16),
-      decoration: BoxDecoration(
-        color: palette.surface,
-        borderRadius: BorderRadius.circular(AppDesignTokens.radiusLarge),
-        border: Border.all(color: palette.border),
-        boxShadow: [
-          BoxShadow(
-            color: palette.shadowBase.withValues(alpha: 0.14),
-            blurRadius: 0,
-            offset: const Offset(3, 4),
+    Widget actionCard({
+      required IconData icon,
+      required String title,
+      required String actionLabel,
+      required VoidCallback onTap,
+      bool primary = false,
+    }) => InkWell(
+      borderRadius: BorderRadius.circular(AppDesignTokens.radiusLarge),
+      onTap: onTap,
+      child: Container(
+        width: 280,
+        padding: const EdgeInsets.all(AppDesignTokens.space24),
+        decoration: BoxDecoration(
+          color: primary ? palette.surfaceInverse : palette.surface,
+          borderRadius: BorderRadius.circular(AppDesignTokens.radiusLarge),
+          border: Border.all(
+            color: primary ? palette.surfaceInverse : palette.borderStrong,
           ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            index,
-            style: theme.textTheme.labelMedium?.copyWith(
-              color: palette.primary,
-              fontWeight: AppDesignTokens.weightBold,
+          boxShadow: [
+            BoxShadow(
+              color: palette.shadowBase.withValues(alpha: 0.16),
+              blurRadius: 0,
+              offset: const Offset(4, 5),
             ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            title,
-            style: theme.textTheme.titleSmall?.copyWith(
-              color: palette.foregroundPrimary,
-              fontWeight: AppDesignTokens.weightBold,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            subtitle,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: palette.secondaryText,
-              height: 1.5,
-            ),
-          ),
-        ],
-      ),
-    );
-
-    return SingleChildScrollView(
-      padding: const EdgeInsets.symmetric(horizontal: 56, vertical: 48),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 740),
+          ],
+        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
           children: [
-            Container(
-              width: 32,
-              height: 4,
-              decoration: BoxDecoration(
-                color: appImpastoVermilion,
-                borderRadius: BorderRadius.circular(2),
-              ),
+            Icon(
+              icon,
+              size: 22,
+              color: primary ? appImpastoVermilion : palette.primary,
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 14),
             Text(
-              '开始写你的第一部作品',
-              style: theme.textTheme.headlineMedium?.copyWith(
-                color: palette.foregroundPrimary,
+              title,
+              style: theme.textTheme.titleMedium?.copyWith(
+                color: primary
+                    ? palette.foregroundInverse
+                    : palette.foregroundPrimary,
                 fontWeight: AppDesignTokens.weightBold,
               ),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 12),
             Text(
-              '书架默认保持干净，不塞假数据。你可以直接新建作品开写，也可以先加载一本示例书体验完整流程。',
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: palette.secondaryText,
-                height: 1.6,
+              actionLabel,
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: primary
+                    ? palette.foregroundInverse.withValues(alpha: 0.85)
+                    : palette.primary,
               ),
             ),
-            const SizedBox(height: 24),
+          ],
+        ),
+      ),
+    );
+
+    return Align(
+      alignment: Alignment.topLeft,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 44),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              spacing: 20,
+              runSpacing: 20,
+              children: [
+                actionCard(
+                  icon: Icons.edit_note_outlined,
+                  title: '随手写草稿',
+                  actionLabel: '直接开写并随时与 AI 互动 →',
+                  onTap: _createQuickDraft,
+                  primary: true,
+                ),
+                actionCard(
+                  icon: Icons.auto_awesome_outlined,
+                  title: '创建新作品',
+                  actionLabel: '与 AI 共创大纲、角色与世界观 →',
+                  onTap: _createProject,
+                ),
+              ],
+            ),
+            const SizedBox(height: 28),
             Wrap(
               spacing: 12,
-              runSpacing: 12,
+              runSpacing: 8,
               children: [
-                FilledButton.icon(
-                  onPressed: _createProject,
-                  icon: const Icon(Icons.edit_outlined, size: 16),
-                  label: const Text('新建第一部作品'),
-                ),
                 OutlinedButton.icon(
                   key: ProjectListPage.loadSampleButtonKey,
                   onPressed: _loadSampleAndOpen,
                   icon: const Icon(Icons.menu_book_outlined, size: 16),
-                  label: const Text('加载《月潮回声》示例体验'),
+                  label: const Text('打开示例《月潮回声》'),
                 ),
                 TextButton.icon(
                   onPressed: () =>
                       AppNavigator.push(context, AppRoutes.settings),
                   icon: const Icon(Icons.tune_outlined, size: 16),
-                  label: const Text('配置 AI 连接（可先跳过）'),
+                  label: const Text('AI 连接设置'),
                 ),
-              ],
-            ),
-            const SizedBox(height: 36),
-            Wrap(
-              spacing: 16,
-              runSpacing: 16,
-              children: [
-                stepCard('01', '左侧正文直接开写', '新建作品即进编辑器，正文靠左排版，不浪费桌面视野。'),
-                stepCard('02', '右侧常驻 AI 对话', '随时聊剧情、查角色和世界观设定、讨论修改建议。'),
-                stepCard('03', '标注 + 批量修改', '写稿时随手打标注，写完统一交给 AI 逐条对比采纳。'),
               ],
             ),
           ],
@@ -669,40 +665,54 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
     AppNavigator.push(context, AppRoutes.workSettingsHub);
   }
 
-  Future<void> _createProject() async {
-    final name = await showAppTextInputDialog(
-      context: context,
-      title: '新建作品',
-      description: '为你的新作品起个名字。',
-      hintText: '输入作品名称',
-      fieldKey: ProjectListPage.projectNameFieldKey,
-      confirmText: '创建',
-    );
-    if (name == null || name.isEmpty || !mounted) return;
+  void _createQuickDraft() {
     final store = ref.read(appWorkspaceStoreProvider);
-    if (store.projects.any((p) => p.title == name.trim())) {
-      final proceed = await showDialog<bool>(
-        context: context,
-        barrierLabel: '关闭',
-        builder: (dialogContext) => DesktopModalDialog(
-          title: '作品名称重复',
-          description: '已存在同名作品「${name.trim()}」，是否仍要创建？',
-          body: const SizedBox.shrink(),
-          actions: [
-            OutlinedButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: const Text('继续创建'),
-            ),
-          ],
-        ),
-      );
-      if (proceed != true || !mounted) return;
+    final now = DateTime.now();
+    final label =
+        '随手草稿 ${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    final project = store.createProject(projectName: label);
+    setState(() {
+      _searchController.clear();
+    });
+    _openEditor(context, project);
+  }
+
+  Future<void> _createProject() async {
+    final registry = ref.read(serviceRegistryProvider);
+    final piClient = registry.isRegistered<PiSidecarClient>()
+        ? registry.resolve<PiSidecarClient>()
+        : null;
+    final result = await showNewWorkWizardDialog(
+      context: context,
+      settingsStore: ref.read(appSettingsStoreProvider),
+      piSidecarClient: piClient,
+      titleFieldKey: ProjectListPage.projectNameFieldKey,
+    );
+    if (result == null || !mounted) return;
+    final store = ref.read(appWorkspaceStoreProvider);
+    final project = store.createProject(projectName: result.title);
+    for (final scene in result.scenes) {
+      store.createScene('${scene.chapterLabel} · ${scene.title}');
     }
-    final project = store.createProject(projectName: name);
+    for (final c in result.characters) {
+      final created = store.createCharacter();
+      store.updateCharacter(
+        characterId: created.id,
+        name: c.name,
+        role: c.role,
+        summary: c.summary,
+      );
+    }
+    for (final w in result.worldNodes) {
+      store.createWorldNode();
+      final created = store.worldNodes.last;
+      store.updateWorldNode(
+        nodeId: created.id,
+        title: w.title,
+        type: w.type,
+        summary: w.summary,
+      );
+    }
     setState(() {
       _searchController.clear();
     });

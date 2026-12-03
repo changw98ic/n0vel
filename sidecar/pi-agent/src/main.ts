@@ -16,6 +16,7 @@ import {
   readLearnedRules,
   writeLearnedRules,
 } from "./skills";
+import { createWebResearchTools } from "./web_tools";
 
 interface RpcRequest {
   id: string;
@@ -23,6 +24,7 @@ interface RpcRequest {
     | "health"
     | "chat"
     | "batch_revise"
+    | "co_create_work"
     | "learn_loop"
     | "rules_get"
     | "rules_set"
@@ -220,11 +222,13 @@ async function getOrCreateSession(
   sessionKey: string,
   systemPrompt: string,
   providerParams: ProviderParams,
+  options: { enableWebTools?: boolean } = {},
 ): Promise<AgentSession> {
   const runtime = await getModelRuntime();
   const model = await resolveModel(runtime, providerParams);
   const promptHash = hashText(systemPrompt);
-  const signature = `${model.provider}:${model.id}:${model.baseUrl || ""}:${promptHash}`;
+  const toolsFlag = options.enableWebTools ? "web" : "none";
+  const signature = `${model.provider}:${model.id}:${model.baseUrl || ""}:${toolsFlag}:${promptHash}`;
   const existing = sessions.get(sessionKey);
   if (existing && existing.signature === signature) {
     return existing.session;
@@ -244,7 +248,8 @@ async function getOrCreateSession(
     thinkingLevel: "off",
     modelRuntime: runtime,
     resourceLoader: buildResourceLoader(systemPrompt),
-    noTools: "all",
+    noTools: options.enableWebTools ? "builtin" : "all",
+    customTools: options.enableWebTools ? createWebResearchTools() : undefined,
     sessionManager: SessionManager.inMemory(cwd),
     settingsManager,
   });
@@ -403,6 +408,7 @@ async function handleRequest(req: RpcRequest): Promise<void> {
           sessionKey,
           systemPrompt,
           providerParamsFrom(params),
+          { enableWebTools: true },
         );
 
         const userTurn = [
@@ -416,6 +422,49 @@ async function handleRequest(req: RpcRequest): Promise<void> {
 
         const text = await runPrompt(session, userTurn, req.id);
         emit({ id: req.id, ok: true, result: { text } });
+        return;
+      }
+
+      case "co_create_work": {
+        const title = String(params.title ?? "").trim();
+        const genre = String(params.genre ?? "").trim();
+        const premise = String(params.premise ?? "").trim();
+        const feedback = String(params.feedback ?? "").trim();
+        if (!title && !premise) {
+          throw new Error("请先提供书名或一句核心灵感。");
+        }
+        const skills = loadActiveSkills();
+        const systemPrompt = [
+          composeEditorialSystemPrompt(skills, [], "chat"),
+          '你现在处于「新作品共创向导」阶段。请根据作者的书名、题材、灵感和补充意见，返回严格 JSON：{"summary":"作品一句话简介","scenes":[{"chapterLabel":"第 1 章","title":"章节名","summary":"本章推进要点"}],"characters":[{"name":"角色名","role":"身份定位","summary":"性格与动机"}],"worldNodes":[{"title":"设定名称","type":"规则/地点/组织","summary":"设定说明"}]}。返回 3 章初始大纲、2-3 个核心角色、2-3 条关键世界观设定，只输出 JSON。',
+        ].join("\n\n");
+        const sessionKey = `cocreate::${Date.now()}`;
+        const session = await getOrCreateSession(
+          sessionKey,
+          systemPrompt,
+          providerParamsFrom(params),
+          { enableWebTools: true },
+        );
+        try {
+          const prompt = [
+            title ? `书名：${title}` : "",
+            genre ? `题材：${genre}` : "",
+            premise ? `核心灵感：${premise}` : "",
+            feedback ? `作者调整要求：${feedback}` : "",
+          ]
+            .filter(Boolean)
+            .join("\n");
+          const raw = await runPrompt(session, prompt, req.id);
+          const jsonMatch = raw.match(/\{[\s\S]*\}/);
+          if (!jsonMatch) {
+            throw new Error("AI 共创返回格式无效：未找到 JSON 对象。");
+          }
+          const parsed = JSON.parse(jsonMatch[0]) as Record<string, unknown>;
+          emit({ id: req.id, ok: true, result: parsed });
+        } finally {
+          session.dispose();
+          sessions.delete(sessionKey);
+        }
         return;
       }
 
