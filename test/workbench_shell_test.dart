@@ -41,6 +41,7 @@ import 'package:novel_writer/features/workbench/editor/workbench_editor_controll
 import 'package:novel_writer/features/workbench/presentation/workbench_command_palette.dart';
 import 'package:novel_writer/features/workbench/presentation/workbench_find_replace_bar.dart';
 import 'package:novel_writer/features/workbench/presentation/workbench_shell_page.dart';
+import 'package:novel_writer/features/workbench/presentation/workbench_text_helpers.dart';
 import 'package:novel_writer/features/workbench/presentation/workbench_snapshot_drawer.dart';
 
 void main() {
@@ -217,7 +218,7 @@ void main() {
             .color!,
         editorBackground,
       );
-      expect(find.text('前往配置 AI'), findsOneWidget);
+      expect(find.text('配置 AI'), findsOneWidget);
       final titleText = tester.widget<Text>(find.text('AI 对话')).style!.color!;
       expect(
         _contrastRatio(titleText, panelBackground),
@@ -415,6 +416,8 @@ void main() {
       expect(workspace.currentScene.id, sceneId);
       expect(drafts.snapshot.text, '待写入正文');
       await _expectUndoDisabled(tester);
+      await tester.tap(find.byTooltip('故事上下文'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('接续上文'));
       await tester.pumpAndSettle();
       expect(find.text(tail), findsOneWidget);
@@ -507,11 +510,31 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byKey(WorkbenchShellPage.toolWindowKey), findsOneWidget);
-      expect(find.text('编辑搭档已就绪'), findsOneWidget);
+      expect(find.text('核对本场人物设定'), findsOneWidget);
       expect(find.text('改写'), findsNothing);
       expect(find.text('续写'), findsNothing);
       expect(find.textContaining('模拟摘要'), findsNothing);
       expect(find.byKey(WorkbenchShellPage.runSnapshotPanelKey), findsNothing);
+    });
+
+    test('formats Chinese manuscript paragraphs and auto-indents newlines', () {
+      const raw = '  第一段内容。  \r\n\r\n\r\n\u3000第二段内容。\n   \n第三段。';
+      expect(
+        WorkbenchTextHelpers.formatChineseManuscript(raw),
+        '\u3000\u3000第一段内容。\n\n\u3000\u3000第二段内容。\n\n\u3000\u3000第三段。',
+      );
+      const formatter = ChineseParagraphIndentFormatter();
+      const before = TextEditingValue(
+        text: '第一段。',
+        selection: TextSelection.collapsed(offset: 4),
+      );
+      const afterNewline = TextEditingValue(
+        text: '第一段。\n',
+        selection: TextSelection.collapsed(offset: 5),
+      );
+      final formatted = formatter.formatEditUpdate(before, afterNewline);
+      expect(formatted.text, '第一段。\n\u3000\u3000');
+      expect(formatted.selection, const TextSelection.collapsed(offset: 7));
     });
 
     testWidgets(
@@ -674,7 +697,7 @@ double _contrastRatio(Color first, Color second) {
 }
 
 Future<void> _openWritingMenu(WidgetTester tester) async {
-  await tester.tap(find.byTooltip('更多写作操作'));
+  await tester.tap(find.byTooltip('更多'));
   await tester.pumpAndSettle();
 }
 

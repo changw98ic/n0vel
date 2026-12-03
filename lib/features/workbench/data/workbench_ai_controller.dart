@@ -205,6 +205,7 @@ class WorkbenchAiController {
     bool hasPiAuthModels = false,
     String? sessionKey,
     void Function(String delta)? onDelta,
+    void Function(String status)? onStatus,
     String? correlationId,
   }) async {
     final excerpt = draftText.length > 4000
@@ -232,6 +233,7 @@ class WorkbenchAiController {
             hasPiAuthModels: hasPiAuthModels,
           ),
           onDelta: onDelta,
+          onStatus: onStatus,
         );
         if (reply.isEmpty) {
           throw const AiRequestException(

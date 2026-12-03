@@ -69,6 +69,7 @@ void main() {
       );
       await _shortcut(tester, LogicalKeyboardKey.keyM, shift: true);
       await _tap(tester, find.text('错别字'));
+      await _tap(tester, find.text('确认'));
       expect(marks.openAnnotations.single.anchor.quotedText, '旧门');
       expect(
         _styledText(tester).any(
@@ -96,6 +97,7 @@ void main() {
       await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
       await tester.pumpAndSettle();
       await _tap(tester, find.text('表达不自然'));
+      await _tap(tester, find.text('确认'));
       expect(marks.openAnnotations, hasLength(2));
       expect(marks.openAnnotations.last.anchor.quotedText, '沈渡扶住椅背。');
 
@@ -297,8 +299,9 @@ void main() {
         );
         await controlClick(point, buttons);
         expect(find.text('快速标注'), findsNothing);
-        expect(_controller(tester).selection.textInside(original), '地板响了一声。');
+        expect(find.text('添加标注'), findsOneWidget);
         await _tap(tester, find.text('剧情逻辑问题'));
+        await _tap(tester, find.text('确认'));
       }
       final marks = registry.resolve<QuickMarkStore>().openAnnotations;
       expect(marks.map((mark) => mark.anchor.quotedText), [
@@ -325,8 +328,9 @@ void main() {
       offset: original.indexOf('新门'),
     );
     await _shortcut(tester, LogicalKeyboardKey.keyM, shift: true);
-    expect(controller.selection.textInside(original), '旧门关上了。');
+    expect(find.text('添加标注'), findsOneWidget);
     await _tap(tester, find.text('错别字'));
+    await _tap(tester, find.text('确认'));
     final marks = registry.resolve<QuickMarkStore>();
     expect(marks.openAnnotations.single.anchor.quotedText, '旧门关上了。');
     final workspace = registry.resolve<AppWorkspaceStore>();
@@ -506,8 +510,8 @@ void main() {
       final settings = registry.resolve<AppSettingsStore>();
       expect(settings.snapshot.autoChapterRatingEnabled, isTrue);
 
-      await _tap(tester, find.byTooltip('修改写作状态'));
-      await _tap(tester, find.text('已完成'));
+      await _tap(tester, find.byTooltip('更多'));
+      await _tap(tester, find.text('状态：已完成'));
       await _shortcut(tester, LogicalKeyboardKey.keyJ, shift: true);
       await _tap(tester, find.text('章节评分 (V2)'));
       expect(find.text('后台评分中…'), findsOneWidget);
@@ -805,7 +809,6 @@ void main() {
             .onPressed,
         isNull,
       );
-      expect(find.text('配置可用的 AI 连接后即可评分。'), findsOneWidget);
     },
     variant: const TargetPlatformVariant({TargetPlatform.macOS}),
   );

@@ -47,7 +47,6 @@ import '../editor/workbench_editor_controller.dart';
 import '../editor/workbench_editor_models.dart';
 import '../editor/workbench_editor_view.dart';
 import 'workbench_command_palette.dart';
-import 'workbench_context_peek_bar.dart';
 import 'workbench_find_replace_bar.dart';
 import 'workbench_dialogue_panel.dart';
 import 'workbench_entity_hover_card.dart';
@@ -58,6 +57,7 @@ import 'workbench_snapshot_drawer.dart';
 
 import 'workbench_ai_revision_helpers.dart';
 import 'workbench_editor_helpers.dart';
+import 'workbench_text_helpers.dart';
 import 'workbench_tool_window_panel.dart';
 import 'workbench_types.dart';
 import '../data/workbench_ai_controller.dart';
@@ -164,7 +164,6 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
   final FocusNode _draftFocusNode = FocusNode();
   final FocusNode _findFocusNode = FocusNode();
   final ScrollController _editorScrollController = ScrollController();
-  final _peekKey = GlobalKey<WorkbenchContextPeekBarState>();
   var _editorKey = GlobalKey<WorkbenchEditorState>();
   final _previousSceneTails = <String, Future<String>>{};
   late final WorkbenchTextEditingController _draftController;
@@ -354,7 +353,6 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
         WidgetsBinding.instance.addPostFrameCallback((_) => oldUndo.dispose());
         _pendingReturnAnchor = null;
         _orb.closeFindBar();
-        _peekKey.currentState?.collapse();
         _draftController.clearAllDecorations();
       }
       _orb.clearSelections();

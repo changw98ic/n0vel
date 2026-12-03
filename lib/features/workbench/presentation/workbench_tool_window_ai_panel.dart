@@ -102,11 +102,7 @@ class _EditorialAiChatPanelState extends State<_EditorialAiChatPanel> {
       color: foreground,
       height: 1.55,
     );
-    const starterPrompts = [
-      '核对本场人物言行与已有设定是否一致',
-      '帮我看看这一段的节奏和逻辑漏洞',
-      '联网查证历史、地理或专业背景资料',
-    ];
+    const starterPrompts = ['核对本场人物设定', '分析这段节奏与逻辑', '联网查证背景资料'];
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -137,7 +133,7 @@ class _EditorialAiChatPanelState extends State<_EditorialAiChatPanel> {
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
-                    '${panel.isPiSidecarActive ? 'Pi SDK 内核' : '内置 Skills'} · 已学习 ${panel.learnedRules.length} 条偏好',
+                    '${_activeConnectionSummary(panel.settings)} · 偏好 ${panel.learnedRules.length}',
                     style: theme.textTheme.labelSmall?.copyWith(
                       color: palette.secondaryText,
                     ),
@@ -164,16 +160,8 @@ class _EditorialAiChatPanelState extends State<_EditorialAiChatPanel> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  '内置 Skills：编辑搭档身份 · 中文写作规范 · 标注批量修改 · 自循环复盘',
-                  style: caption,
-                ),
-                const SizedBox(height: 8),
                 if (panel.learnedRules.isEmpty)
-                  Text(
-                    '完成标注批量修改后，系统会自动提炼你的文风偏好；也可以在 ~/.n0vel/skills/ 自定义规范。',
-                    style: caption,
-                  )
+                  Text('暂无已学习偏好', style: caption)
                 else
                   for (final rule in panel.learnedRules)
                     Padding(
@@ -201,8 +189,8 @@ class _EditorialAiChatPanelState extends State<_EditorialAiChatPanel> {
                         : panel.onTriggerLearningDistillation,
                     child: Text(
                       panel.isLearningDistilling
-                          ? '正在复盘提炼…'
-                          : '立即复盘学习（${panel.pendingLearningSampleCount} 条新反馈）',
+                          ? '正在提炼…'
+                          : '提炼偏好（${panel.pendingLearningSampleCount}）',
                     ),
                   ),
                 ],
@@ -274,21 +262,21 @@ class _EditorialAiChatPanelState extends State<_EditorialAiChatPanel> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            warning ?? '尚未连接 AI 模型',
+                            warning ?? '未连接 AI',
                             style: theme.textTheme.titleSmall?.copyWith(
                               color: warning == null
                                   ? foreground
                                   : palette.danger,
                             ),
                           ),
-                          const SizedBox(height: AppDesignTokens.space4),
-                          Text(
-                            warning != null
-                                ? (panel.settingsFeedback.message ??
-                                      _activeConnectionSummary(panel.settings))
-                                : '配置 AI 后可随时在这里查设定、聊剧情、要修改建议；未配置时左侧写作、标注与本地快检均可正常使用。',
-                            style: caption,
-                          ),
+                          if (warning != null &&
+                              panel.settingsFeedback.message != null) ...[
+                            const SizedBox(height: AppDesignTokens.space4),
+                            Text(
+                              panel.settingsFeedback.message!,
+                              style: caption,
+                            ),
+                          ],
                           const SizedBox(height: AppDesignTokens.space8),
                           Wrap(
                             spacing: AppDesignTokens.space4,
@@ -302,7 +290,7 @@ class _EditorialAiChatPanelState extends State<_EditorialAiChatPanel> {
                                 ),
                               FilledButton(
                                 onPressed: panel.onOpenSettings,
-                                child: const Text('前往配置 AI'),
+                                child: const Text('配置 AI'),
                               ),
                               if (diagnosticText != null)
                                 TextButton(
@@ -319,67 +307,26 @@ class _EditorialAiChatPanelState extends State<_EditorialAiChatPanel> {
                         ],
                       ),
                     )
-                  else if (panel.chatMessages.isEmpty) ...[
-                    Container(
-                      padding: const EdgeInsets.all(AppDesignTokens.space12),
-                      decoration: cardDecoration,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Container(
-                                width: 3,
-                                height: 14,
-                                decoration: BoxDecoration(
-                                  color: appImpastoVermilion,
-                                  borderRadius: BorderRadius.circular(2),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                '编辑搭档已就绪',
-                                style: theme.textTheme.titleSmall?.copyWith(
-                                  color: foreground,
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            '${_activeConnectionSummary(panel.settings)} · 随时查设定、问逻辑、聊修改思路；需要改正文时在左侧划词打标注即可批量修改。',
-                            style: caption?.copyWith(height: 1.5),
-                          ),
-                          const SizedBox(height: AppDesignTokens.space12),
-                          for (final prompt in starterPrompts) ...[
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 6),
-                              child: InkWell(
-                                borderRadius:
-                                    AppDesignTokens.borderRadiusMedium,
-                                onTap: panel.isGeneratingAi
-                                    ? null
-                                    : () =>
-                                          panel.onSendChatMessage?.call(prompt),
-                                child: Container(
-                                  width: double.infinity,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                    vertical: 8,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: palette.canvas,
-                                    borderRadius:
-                                        AppDesignTokens.borderRadiusMedium,
-                                    border: Border.all(color: palette.border),
-                                  ),
-                                  child: Text(prompt, style: body),
-                                ),
-                              ),
+                  else if (panel.chatMessages.isEmpty &&
+                      !panel.isGeneratingAi) ...[
+                    const SizedBox(height: AppDesignTokens.space8),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final prompt in starterPrompts)
+                          ActionChip(
+                            label: Text(
+                              prompt,
+                              style: theme.textTheme.labelMedium,
                             ),
-                          ],
-                        ],
-                      ),
+                            backgroundColor: palette.elevated,
+                            side: BorderSide(color: palette.border),
+                            onPressed: panel.isGeneratingAi
+                                ? null
+                                : () => panel.onSendChatMessage?.call(prompt),
+                          ),
+                      ],
                     ),
                   ] else ...[
                     for (final message in panel.chatMessages) ...[
@@ -430,7 +377,9 @@ class _EditorialAiChatPanelState extends State<_EditorialAiChatPanel> {
                           decoration: BoxDecoration(
                             color: palette.elevated,
                             borderRadius: AppDesignTokens.borderRadiusMedium,
-                            border: Border.all(color: palette.border),
+                            border: Border.all(
+                              color: palette.primary.withValues(alpha: 0.45),
+                            ),
                           ),
                           child: SelectableText(
                             panel.chatStreamingReply,
@@ -440,6 +389,12 @@ class _EditorialAiChatPanelState extends State<_EditorialAiChatPanel> {
                             ),
                           ),
                         ),
+                      ),
+                    if (panel.isGeneratingAi)
+                      _AiWorkingStatusCard(
+                        status: panel.chatActivityStatus.isEmpty
+                            ? '正在思考…'
+                            : panel.chatActivityStatus,
                       ),
                   ],
                   if (panel.chatError case final error?) ...[
@@ -517,7 +472,7 @@ class _EditorialAiChatPanelState extends State<_EditorialAiChatPanel> {
             style: theme.textTheme.bodyMedium?.copyWith(color: foreground),
             cursorColor: palette.primary,
             decoration: InputDecoration(
-              hintText: '随时问设定、聊剧情、要修改建议…',
+              hintText: '输入问题…',
               hintStyle: theme.textTheme.bodySmall?.copyWith(color: muted),
               border: controlBorder,
               enabledBorder: controlBorder,
@@ -534,10 +489,105 @@ class _EditorialAiChatPanelState extends State<_EditorialAiChatPanel> {
           FilledButton(
             key: WorkbenchShellPage.aiGenerateButtonKey,
             onPressed: send,
-            child: Text(panel.isGeneratingAi ? '思考中…' : '发送'),
+            child: Text(
+              panel.isGeneratingAi
+                  ? (panel.chatActivityStatus.isEmpty
+                        ? '处理中…'
+                        : panel.chatActivityStatus)
+                  : '发送',
+            ),
           ),
         ],
       ],
+    );
+  }
+}
+
+class _AiWorkingStatusCard extends StatefulWidget {
+  const _AiWorkingStatusCard({required this.status});
+
+  final String status;
+
+  @override
+  State<_AiWorkingStatusCard> createState() => _AiWorkingStatusCardState();
+}
+
+class _AiWorkingStatusCardState extends State<_AiWorkingStatusCard> {
+  Timer? _timer;
+  int _elapsedSeconds = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) {
+        setState(() => _elapsedSeconds++);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = desktopPalette(context);
+    final theme = Theme.of(context);
+    return Container(
+      margin: const EdgeInsets.only(bottom: AppDesignTokens.space8),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppDesignTokens.space12,
+        vertical: AppDesignTokens.space8,
+      ),
+      decoration: BoxDecoration(
+        color: palette.canvas,
+        borderRadius: AppDesignTokens.borderRadiusMedium,
+        border: Border.all(color: palette.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const SizedBox(
+                width: 12,
+                height: 12,
+                child: CircularProgressIndicator(
+                  strokeWidth: 1.8,
+                  color: appImpastoVermilion,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  widget.status,
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: palette.foregroundPrimary,
+                  ),
+                ),
+              ),
+              Text(
+                '${_elapsedSeconds}s',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: palette.tertiaryText,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(2),
+            child: LinearProgressIndicator(
+              minHeight: 2,
+              color: appImpastoVermilion,
+              backgroundColor: palette.border,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

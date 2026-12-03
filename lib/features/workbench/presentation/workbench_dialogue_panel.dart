@@ -109,21 +109,15 @@ class _WorkbenchDialoguePanelState extends State<WorkbenchDialoguePanel> {
               Row(
                 children: [
                   Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('对白模式', style: theme.textTheme.titleMedium),
-                        Text(
-                          '共 ${widget.segments.length} 条对白',
-                          style: theme.textTheme.labelMedium,
-                        ),
-                      ],
+                    child: Text(
+                      '对白（${widget.segments.length}）',
+                      style: theme.textTheme.titleSmall,
                     ),
                   ),
                   IconButton(
                     tooltip: '关闭对白模式',
                     onPressed: widget.onClose,
-                    icon: const Icon(Icons.close),
+                    icon: const Icon(Icons.close, size: 18),
                   ),
                 ],
               ),
@@ -222,91 +216,96 @@ class _WorkbenchDialoguePanelState extends State<WorkbenchDialoguePanel> {
       decoration: active
           ? BoxDecoration(
               color: palette.subtle,
-              border: Border(left: BorderSide(color: palette.accentPrimary)),
+              border: const Border(
+                left: BorderSide(color: appImpastoVermilion, width: 2.5),
+              ),
             )
           : null,
-      child: Row(
-        children: [
-          Expanded(
-            child: InkWell(
-              onTap: () => widget.onSelectSegment(segment),
-              child: Padding(
-                padding: const EdgeInsets.all(AppDesignTokens.space8),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Wrap(
-                      spacing: AppDesignTokens.space8,
-                      runSpacing: AppDesignTokens.space4,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        Text(
-                          '#${segment.index} · 第 ${segment.paragraphIndex} 段',
-                          style: theme.textTheme.labelMedium,
+      child: InkWell(
+        onTap: () => widget.onSelectSegment(segment),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppDesignTokens.space8,
+            vertical: AppDesignTokens.space8,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  PopupMenuButton<Object>(
+                    tooltip: '指定第 ${segment.index} 条对白的说话人',
+                    padding: EdgeInsets.zero,
+                    color: palette.elevated,
+                    surfaceTintColor: palette.elevated,
+                    itemBuilder: (context) => [
+                      for (final name in widget.knownCharacterNames)
+                        PopupMenuItem(value: name, child: Text(name)),
+                      const PopupMenuItem(
+                        value: _SpeakerEdit.custom,
+                        child: Text('自定义说话人…'),
+                      ),
+                      if (segment.isSpeakerManual)
+                        const PopupMenuItem(
+                          value: _SpeakerEdit.clear,
+                          child: Text('清除手动指定'),
                         ),
-                        DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: active ? palette.elevated : palette.subtle,
-                            borderRadius: AppDesignTokens.borderRadiusSmall,
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: AppDesignTokens.space8,
-                              vertical: AppDesignTokens.space4,
-                            ),
-                            child: Text(
+                    ],
+                    onSelected: (choice) => _editSpeaker(segment, choice),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: active ? palette.elevated : palette.surface,
+                        borderRadius: AppDesignTokens.borderRadiusSmall,
+                        border: Border.all(color: palette.border),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 2,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
                               segment.speaker ?? '待确认',
-                              style: theme.textTheme.labelMedium,
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: segment.speaker == null
+                                    ? palette.tertiaryText
+                                    : palette.foregroundPrimary,
+                                fontWeight: AppDesignTokens.weightMedium,
+                              ),
                             ),
-                          ),
+                            if (segment.isSpeakerManual) ...[
+                              const SizedBox(width: 4),
+                              Tooltip(
+                                message: '已手动指定',
+                                child: Icon(
+                                  Icons.person_outline,
+                                  size: 12,
+                                  color: palette.primary,
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
-                        if (segment.isSpeakerManual)
-                          Tooltip(
-                            message: '已手动指定',
-                            child: Icon(
-                              Icons.person_outline,
-                              size: AppDesignTokens.iconSmall,
-                              color: palette.primary,
-                            ),
-                          ),
-                      ],
+                      ),
                     ),
-                    const SizedBox(height: AppDesignTokens.space4),
-                    Text(
-                      segment.innerText,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodyMedium,
-                    ),
-                  ],
+                  ),
+                ],
+              ),
+              const SizedBox(height: 5),
+              Text(
+                segment.innerText,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: palette.foregroundPrimary,
+                  height: 1.5,
                 ),
               ),
-            ),
-          ),
-          PopupMenuButton<Object>(
-            tooltip: '指定第 ${segment.index} 条对白的说话人',
-            icon: const Icon(
-              Icons.edit_outlined,
-              size: AppDesignTokens.iconMedium,
-            ),
-            color: palette.elevated,
-            surfaceTintColor: palette.elevated,
-            itemBuilder: (context) => [
-              for (final name in widget.knownCharacterNames)
-                PopupMenuItem(value: name, child: Text(name)),
-              const PopupMenuItem(
-                value: _SpeakerEdit.custom,
-                child: Text('自定义说话人…'),
-              ),
-              if (segment.isSpeakerManual)
-                const PopupMenuItem(
-                  value: _SpeakerEdit.clear,
-                  child: Text('清除手动指定'),
-                ),
             ],
-            onSelected: (choice) => _editSpeaker(segment, choice),
           ),
-        ],
+        ),
       ),
     );
   }

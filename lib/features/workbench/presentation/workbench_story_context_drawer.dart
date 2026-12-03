@@ -20,6 +20,9 @@ class WorkbenchStoryContextDrawer extends StatefulWidget {
   const WorkbenchStoryContextDrawer({
     super.key,
     required this.contextData,
+    this.sceneGoal = '',
+    this.beatSummaries = const [],
+    this.previousSceneTail = '',
     this.initialFocusedEntityId,
     this.focusRequest = 0,
     required this.onClose,
@@ -27,6 +30,9 @@ class WorkbenchStoryContextDrawer extends StatefulWidget {
   });
 
   final PointInTimeStoryContext? contextData;
+  final String sceneGoal;
+  final List<String> beatSummaries;
+  final String previousSceneTail;
   final String? initialFocusedEntityId;
   final int focusRequest;
   final VoidCallback onClose;
@@ -41,6 +47,7 @@ class _WorkbenchStoryContextDrawerState
     extends State<WorkbenchStoryContextDrawer> {
   final _focusedEntry = GlobalKey();
   _ContextTab _tab = _ContextTab.continuity;
+  bool _showPreviousTail = false;
 
   @override
   void initState() {
@@ -105,39 +112,107 @@ class _WorkbenchStoryContextDrawerState
               Row(
                 children: [
                   Expanded(
-                    child: Wrap(
-                      spacing: AppDesignTokens.space8,
-                      runSpacing: AppDesignTokens.space4,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        Text('故事上下文', style: theme.textTheme.titleMedium),
-                        if (data != null)
-                          DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: palette.subtle,
-                              borderRadius: AppDesignTokens.borderRadiusSmall,
-                            ),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: AppDesignTokens.space8,
-                                vertical: AppDesignTokens.space4,
-                              ),
-                              child: Text(
-                                '第 ${data.sceneIndex + 1} 场视角',
-                                style: theme.textTheme.labelMedium,
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
+                    child: Text('设定与目标', style: theme.textTheme.titleSmall),
                   ),
                   IconButton(
                     tooltip: '关闭故事上下文',
                     onPressed: widget.onClose,
-                    icon: const Icon(Icons.close),
+                    icon: const Icon(Icons.close, size: 18),
                   ),
                 ],
               ),
+              if (widget.sceneGoal.trim().isNotEmpty ||
+                  widget.beatSummaries.any((b) => b.trim().isNotEmpty) ||
+                  widget.previousSceneTail.trim().isNotEmpty) ...[
+                const SizedBox(height: AppDesignTokens.space8),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(AppDesignTokens.space12),
+                  decoration: BoxDecoration(
+                    color: palette.canvas,
+                    border: Border.all(color: palette.border),
+                    borderRadius: AppDesignTokens.borderRadiusMedium,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (widget.sceneGoal.trim().isNotEmpty ||
+                          widget.beatSummaries.any(
+                            (b) => b.trim().isNotEmpty,
+                          )) ...[
+                        Text(
+                          '本场目标',
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: palette.primary,
+                            fontWeight: AppDesignTokens.weightSemibold,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        if (widget.sceneGoal.trim().isNotEmpty)
+                          SelectableText(
+                            widget.sceneGoal.trim(),
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: palette.foregroundPrimary,
+                              height: 1.5,
+                            ),
+                          ),
+                        for (final beat in widget.beatSummaries.where(
+                          (b) => b.trim().isNotEmpty,
+                        ))
+                          Padding(
+                            padding: const EdgeInsets.only(top: 3),
+                            child: Text(
+                              '· ${beat.trim()}',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: palette.secondaryText,
+                                height: 1.45,
+                              ),
+                            ),
+                          ),
+                      ],
+                      if (widget.previousSceneTail.trim().isNotEmpty) ...[
+                        if (widget.sceneGoal.trim().isNotEmpty ||
+                            widget.beatSummaries.any(
+                              (b) => b.trim().isNotEmpty,
+                            ))
+                          const SizedBox(height: 6),
+                        InkWell(
+                          onTap: () => setState(
+                            () => _showPreviousTail = !_showPreviousTail,
+                          ),
+                          child: Row(
+                            children: [
+                              Text(
+                                '接续上文',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: palette.secondaryText,
+                                ),
+                              ),
+                              Icon(
+                                _showPreviousTail
+                                    ? Icons.keyboard_arrow_up
+                                    : Icons.keyboard_arrow_down,
+                                size: 14,
+                                color: palette.tertiaryText,
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (_showPreviousTail) ...[
+                          const SizedBox(height: 4),
+                          SelectableText(
+                            widget.previousSceneTail.trim(),
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: palette.secondaryText,
+                              height: 1.5,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ],
+                  ),
+                ),
+              ],
               const SizedBox(height: AppDesignTokens.space8),
               SizedBox(
                 width: double.infinity,

@@ -39,7 +39,9 @@ class _FakePiSidecarClient implements PiSidecarClient {
     List<String>? learnedRules,
     PiProviderConfig providerConfig = const PiProviderConfig(),
     void Function(String delta)? onDelta,
+    void Function(String status)? onStatus,
   }) async {
+    onStatus?.call('正在思考…');
     onDelta?.call('收到');
     return '收到';
   }

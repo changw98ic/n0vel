@@ -206,8 +206,25 @@ class _WorkbenchRevisionStudioDrawerState
           ),
         ],
       ),
-      if (!widget.canGenerateAi)
-        Text('配置可用的 AI 连接后即可批量修订。', style: theme.textTheme.bodySmall),
+      if (widget.isGeneratingAi) ...[
+        const SizedBox(height: AppDesignTokens.space8),
+        Row(
+          children: [
+            const Icon(
+              Icons.auto_awesome,
+              size: 14,
+              color: appImpastoVermilion,
+            ),
+            const SizedBox(width: 6),
+            Text(
+              'AI 正在处理选中标注…',
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: palette.secondaryText,
+              ),
+            ),
+          ],
+        ),
+      ],
       if (widget.annotations.isEmpty) ...[
         const SizedBox(height: AppDesignTokens.space8),
         const Text('本章暂无标注'),
@@ -393,8 +410,6 @@ class _WorkbenchRevisionStudioDrawerState
           child: Text(report == null ? '立即评分' : '重新评分'),
         ),
         const SizedBox(height: AppDesignTokens.space8),
-        if (!widget.canGenerateAi)
-          Text('配置可用的 AI 连接后即可评分。', style: theme.textTheme.bodySmall),
       ],
     );
   }

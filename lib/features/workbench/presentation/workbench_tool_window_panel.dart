@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../../app/state/app_ai_history_store.dart';
@@ -35,6 +37,7 @@ class ToolWindowPanel extends StatelessWidget {
     this.aiPromptFocusNode,
     this.chatMessages = const [],
     this.chatStreamingReply = '',
+    this.chatActivityStatus = '',
     this.chatError,
     this.chatFailedPrompt,
     this.openMarkCount = 0,
@@ -73,6 +76,7 @@ class ToolWindowPanel extends StatelessWidget {
   final FocusNode? aiPromptFocusNode;
   final List<EditorialChatMessage> chatMessages;
   final String chatStreamingReply;
+  final String chatActivityStatus;
   final String? chatError;
   final String? chatFailedPrompt;
   final int openMarkCount;

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
@@ -23,12 +25,12 @@ class WorkbenchEditorPane extends StatefulWidget {
     required this.editorKey,
     required this.typography,
     required this.focusTier,
-    required this.contextPeek,
     required this.canvasOverlays,
     required this.isDirty,
     required this.readOnly,
     required this.isChapterDrawerOpen,
     required this.isAiOpen,
+    this.isRightPaneOpen = true,
     required this.onToggleChapterDrawer,
     required this.onCreateFirstChapter,
     required this.onChangeWritingStatus,
@@ -38,6 +40,7 @@ class WorkbenchEditorPane extends StatefulWidget {
     required this.onOpenCommandPalette,
     required this.onToggleDeepFocus,
     required this.onToggleAi,
+    this.onAutoFormat,
     this.projectTitle = '',
     this.onOpenShelf,
     this.onOpenReadingMode,
@@ -60,12 +63,12 @@ class WorkbenchEditorPane extends StatefulWidget {
   final GlobalKey<WorkbenchEditorState> editorKey;
   final EditorTypographyConfig typography;
   final FocusTier focusTier;
-  final Widget contextPeek;
   final List<Widget> canvasOverlays;
   final bool isDirty;
   final bool readOnly;
   final bool isChapterDrawerOpen;
   final bool isAiOpen;
+  final bool isRightPaneOpen;
   final VoidCallback onToggleChapterDrawer;
   final VoidCallback onCreateFirstChapter;
   final ValueChanged<SceneWritingStatus>? onChangeWritingStatus;
@@ -75,6 +78,7 @@ class WorkbenchEditorPane extends StatefulWidget {
   final VoidCallback onOpenCommandPalette;
   final VoidCallback onToggleDeepFocus;
   final VoidCallback onToggleAi;
+  final VoidCallback? onAutoFormat;
   final ValueChanged<EditorHoverHit?>? onHoverChanged;
   final ValueChanged<QuickMarkPointerTrigger>? onQuickMarkTrigger;
   final EditableTextContextMenuBuilder? contextMenuBuilder;
@@ -119,7 +123,6 @@ class _WorkbenchEditorPaneState extends State<WorkbenchEditorPane> {
                         children: [
                           _toolbar(context, scene),
                           Divider(color: palette.border, height: 1),
-                          _withinMeasure(widget.contextPeek),
                         ],
                       ),
               ),
@@ -186,19 +189,31 @@ class _WorkbenchEditorPaneState extends State<WorkbenchEditorPane> {
     undoController: widget.undoController,
     typography: widget.typography,
     readOnly: widget.readOnly,
+    expandToFullCanvas: !widget.isRightPaneOpen,
     backgroundColor: Colors.transparent,
-    hintText: '开始书写当前章节正文…',
+    hintText: '开始写作…',
     onHoverChanged: widget.onHoverChanged,
     onQuickMarkTrigger: widget.onQuickMarkTrigger,
     contextMenuBuilder: widget.contextMenuBuilder,
   );
 
-  Widget _withinMeasure(Widget child) => Align(
-    alignment: Alignment.topLeft,
+  Widget _withinMeasure(Widget child) => AnimatedAlign(
+    duration: const Duration(milliseconds: 220),
+    curve: Curves.easeOutCubic,
+    alignment: widget.isRightPaneOpen ? Alignment.topLeft : Alignment.topCenter,
     child: ConstrainedBox(
-      constraints: BoxConstraints(maxWidth: widget.typography.maxWidth),
+      constraints: BoxConstraints(
+        maxWidth: widget.isRightPaneOpen
+            ? widget.typography.maxWidth
+            : math.max(widget.typography.maxWidth, 920.0),
+      ),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(36, 0, AppDesignTokens.space24, 0),
+        padding: EdgeInsets.fromLTRB(
+          widget.isRightPaneOpen ? 36 : 48,
+          0,
+          widget.isRightPaneOpen ? AppDesignTokens.space24 : 48,
+          0,
+        ),
         child: SizedBox(width: double.infinity, child: child),
       ),
     ),
@@ -224,16 +239,21 @@ class _WorkbenchEditorPaneState extends State<WorkbenchEditorPane> {
     }) => IconButton(
       key: key,
       tooltip: tooltip,
-      iconSize: AppDesignTokens.iconMedium,
+      iconSize: 18,
       visualDensity: VisualDensity.compact,
+      constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+      padding: EdgeInsets.zero,
       isSelected: selected,
       onPressed: onPressed,
-      icon: Icon(icon, color: selected ? palette.primary : null),
+      icon: Icon(
+        icon,
+        color: selected ? palette.primary : palette.secondaryText,
+      ),
     );
 
     final chapters = button(
       Icons.view_sidebar_outlined,
-      '切换章节抽屉 ($modifier\\)',
+      '章节目录 ($modifier\\)',
       widget.onToggleChapterDrawer,
       key: WorkbenchShellPage.chapterListToggleKey,
       selected: widget.isChapterDrawerOpen,
@@ -243,24 +263,21 @@ class _WorkbenchEditorPaneState extends State<WorkbenchEditorPane> {
         : Tooltip(
             message: '返回书架',
             child: InkWell(
-              borderRadius: AppDesignTokens.borderRadiusMedium,
+              borderRadius: AppDesignTokens.borderRadiusSmall,
               onTap: widget.onOpenShelf,
               child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppDesignTokens.space8,
-                  vertical: AppDesignTokens.space4,
-                ),
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(
                       Icons.arrow_back_ios_new,
-                      size: 13,
+                      size: 12,
                       color: palette.tertiaryText,
                     ),
-                    const SizedBox(width: AppDesignTokens.space4),
+                    const SizedBox(width: 4),
                     ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 140),
+                      constraints: const BoxConstraints(maxWidth: 120),
                       child: Text(
                         widget.projectTitle.isEmpty
                             ? '书架'
@@ -279,7 +296,7 @@ class _WorkbenchEditorPaneState extends State<WorkbenchEditorPane> {
           );
     final ai = button(
       Icons.auto_awesome_outlined,
-      'AI 写作助手',
+      'AI 对话',
       widget.onToggleAi,
       selected: widget.isAiOpen,
     );
@@ -287,7 +304,10 @@ class _WorkbenchEditorPaneState extends State<WorkbenchEditorPane> {
       child: Text(
         scene?.title ?? '',
         key: WorkbenchShellPage.editorSurfaceHeaderKey,
-        style: theme.textTheme.titleMedium,
+        style: theme.textTheme.titleSmall?.copyWith(
+          color: palette.foregroundPrimary,
+          fontWeight: AppDesignTokens.weightSemibold,
+        ),
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
       ),
@@ -295,155 +315,135 @@ class _WorkbenchEditorPaneState extends State<WorkbenchEditorPane> {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final compact = constraints.maxWidth < 480;
-        return Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppDesignTokens.space12,
-            vertical: AppDesignTokens.space8,
-          ),
-          child: Row(
-            children: reveal
-                ? [
-                    TextButton(
-                      onPressed: widget.onToggleDeepFocus,
-                      child: const Text('退出极致专注 (Esc)'),
-                    ),
-                    const SizedBox(width: AppDesignTokens.space8),
-                    title,
-                    chapters,
-                    ai,
-                  ]
-                : [
-                    if (shelf != null && !compact) ...[
-                      shelf,
-                      Container(
-                        width: 1,
-                        height: 16,
-                        margin: const EdgeInsets.symmetric(
-                          horizontal: AppDesignTokens.space4,
+        final compact = constraints.maxWidth < 460;
+        return SizedBox(
+          height: 44,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(
+              children: reveal
+                  ? [
+                      TextButton(
+                        onPressed: widget.onToggleDeepFocus,
+                        child: const Text('退出专注 (Esc)'),
+                      ),
+                      const SizedBox(width: AppDesignTokens.space8),
+                      title,
+                      chapters,
+                      ai,
+                    ]
+                  : [
+                      if (shelf != null && !compact) ...[
+                        shelf,
+                        const SizedBox(width: 2),
+                      ] else if (widget.onOpenShelf != null && compact)
+                        button(
+                          Icons.arrow_back_ios_new,
+                          '返回书架',
+                          widget.onOpenShelf!,
                         ),
-                        color: palette.border,
-                      ),
-                    ] else if (widget.onOpenShelf != null && compact)
-                      button(
-                        Icons.arrow_back_ios_new,
-                        '返回书架',
-                        widget.onOpenShelf!,
-                      ),
-                    chapters,
-                    const SizedBox(width: AppDesignTokens.space8),
-                    title,
-                    if (scene != null && !compact)
-                      PopupMenuButton<SceneWritingStatus>(
-                        tooltip: '修改写作状态',
-                        initialValue: scene.writingStatus,
-                        onSelected: widget.onChangeWritingStatus,
-                        itemBuilder: (_) => [
-                          for (final status in SceneWritingStatus.values)
-                            PopupMenuItem(
-                              value: status,
-                              child: Text(status.workbenchLabel),
-                            ),
-                        ],
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: palette.subtle,
-                            border: Border.all(color: palette.border),
-                            borderRadius: BorderRadius.circular(
-                              AppDesignTokens.radiusFull,
-                            ),
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: AppDesignTokens.space8,
-                              vertical: AppDesignTokens.space4,
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  scene.writingStatus.workbenchLabel,
-                                  style: theme.textTheme.labelMedium,
-                                ),
-                                Icon(
-                                  Icons.keyboard_arrow_down,
-                                  size: AppDesignTokens.iconSmall,
-                                  color: palette.tertiaryText,
-                                ),
-                              ],
-                            ),
-                          ),
+                      chapters,
+                      const SizedBox(width: 8),
+                      title,
+                      if (widget.onAutoFormat != null && !compact)
+                        button(
+                          Icons.format_indent_increase_rounded,
+                          '自动排版',
+                          widget.onAutoFormat!,
                         ),
-                      ),
-                    if (widget.onOpenReadingMode != null && !compact)
-                      button(
-                        Icons.menu_book_outlined,
-                        '阅读模式',
-                        widget.onOpenReadingMode!,
-                        key: WorkbenchShellPage.readingToolButtonKey,
-                      ),
-                    if (!compact)
-                      button(
-                        Icons.terminal,
-                        '命令面板 (${modifier}K)',
-                        widget.onOpenCommandPalette,
-                      ),
-                    if (!compact)
-                      button(
-                        Icons.center_focus_strong_outlined,
-                        '极致专注 ($modifier${shift}F)',
-                        widget.onToggleDeepFocus,
-                      ),
-                    PopupMenuButton<VoidCallback>(
-                      tooltip: '更多写作操作',
-                      iconSize: AppDesignTokens.iconMedium,
-                      onSelected: (action) => action(),
-                      itemBuilder: (_) {
-                        final undo = widget.undoController;
-                        return [
-                          if (compact && widget.onOpenReadingMode != null)
+                      if (!compact)
+                        button(
+                          Icons.center_focus_strong_outlined,
+                          '专注模式 ($modifier${shift}F)',
+                          widget.onToggleDeepFocus,
+                        ),
+                      PopupMenuButton<VoidCallback>(
+                        tooltip: '更多',
+                        icon: Icon(
+                          Icons.more_horiz,
+                          size: 18,
+                          color: palette.secondaryText,
+                        ),
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(minWidth: 168),
+                        onSelected: (action) => action(),
+                        itemBuilder: (_) {
+                          final undo = widget.undoController;
+                          return [
+                            if (compact && widget.onAutoFormat != null)
+                              PopupMenuItem(
+                                value: widget.onAutoFormat!,
+                                child: const Text('自动排版'),
+                              ),
+                            if (widget.onOpenReadingMode != null)
+                              PopupMenuItem(
+                                value: widget.onOpenReadingMode!,
+                                child: const Text('阅读模式'),
+                              ),
+                            if (scene != null &&
+                                widget.onChangeWritingStatus != null) ...[
+                              const PopupMenuDivider(),
+                              for (final status in SceneWritingStatus.values)
+                                PopupMenuItem(
+                                  value: () =>
+                                      widget.onChangeWritingStatus!(status),
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                        scene.writingStatus == status
+                                            ? Icons.check
+                                            : Icons.circle_outlined,
+                                        size: 14,
+                                        color: scene.writingStatus == status
+                                            ? palette.primary
+                                            : palette.tertiaryText,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Text('状态：${status.workbenchLabel}'),
+                                    ],
+                                  ),
+                                ),
+                              const PopupMenuDivider(),
+                            ],
                             PopupMenuItem(
-                              value: widget.onOpenReadingMode!,
-                              child: const Text('阅读模式'),
+                              value: undo.undo,
+                              enabled: undo.value.canUndo && !widget.readOnly,
+                              child: Text('撤销 (${modifier}Z)'),
                             ),
-                          if (compact)
+                            PopupMenuItem(
+                              value: undo.redo,
+                              enabled: undo.value.canRedo && !widget.readOnly,
+                              child: Text('重做 ($modifier${shift}Z)'),
+                            ),
+                            PopupMenuItem(
+                              value: widget.onFind,
+                              child: Text('查找 (${modifier}F)'),
+                            ),
+                            PopupMenuItem(
+                              value: widget.onReplace,
+                              child: Text('替换 (${modifier}H)'),
+                            ),
                             PopupMenuItem(
                               value: widget.onOpenCommandPalette,
                               child: Text('命令面板 (${modifier}K)'),
                             ),
-                          PopupMenuItem(
-                            value: undo.undo,
-                            enabled: undo.value.canUndo && !widget.readOnly,
-                            child: Text('撤销 (${modifier}Z)'),
-                          ),
-                          PopupMenuItem(
-                            value: undo.redo,
-                            enabled: undo.value.canRedo && !widget.readOnly,
-                            child: Text('重做 ($modifier${shift}Z)'),
-                          ),
-                          PopupMenuItem(
-                            value: widget.onFind,
-                            child: Text('查找正文 (${modifier}F)'),
-                          ),
-                          PopupMenuItem(
-                            value: widget.onReplace,
-                            child: Text('查找并替换 (${modifier}H)'),
-                          ),
-                          PopupMenuItem(
-                            value: widget.onToggleDeepFocus,
-                            child: Text('进入极致专注 ($modifier${shift}F)'),
-                          ),
-                          if (widget.moreActions.isNotEmpty)
-                            const PopupMenuDivider(),
-                          for (final entry in widget.moreActions.entries)
-                            PopupMenuItem(
-                              value: entry.value,
-                              child: Text(entry.key),
-                            ),
-                        ];
-                      },
-                    ),
-                  ],
+                            if (compact)
+                              PopupMenuItem(
+                                value: widget.onToggleDeepFocus,
+                                child: Text('专注模式 ($modifier${shift}F)'),
+                              ),
+                            if (widget.moreActions.isNotEmpty)
+                              const PopupMenuDivider(),
+                            for (final entry in widget.moreActions.entries)
+                              PopupMenuItem(
+                                value: entry.value,
+                                child: Text(entry.key),
+                              ),
+                          ];
+                        },
+                      ),
+                    ],
+            ),
           ),
         );
       },

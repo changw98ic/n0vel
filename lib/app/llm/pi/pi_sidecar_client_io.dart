@@ -5,11 +5,12 @@ import 'dart:io';
 import 'pi_sidecar_client.dart';
 
 class _PendingRequest {
-  _PendingRequest(this.process, this.completer, this.onDelta);
+  _PendingRequest(this.process, this.completer, this.onDelta, this.onStatus);
 
   final Process process;
   final Completer<Map<String, Object?>> completer;
   final void Function(String delta)? onDelta;
+  final void Function(String status)? onStatus;
 }
 
 class IoPiSidecarClient implements PiSidecarClient {
@@ -133,6 +134,13 @@ class IoPiSidecarClient implements PiSidecarClient {
       }
       return;
     }
+    if (decoded['event'] == 'status') {
+      final label = decoded['label']?.toString() ?? '';
+      if (label.isNotEmpty) {
+        pending.onStatus?.call(label);
+      }
+      return;
+    }
 
     _pending.remove(id);
     if (decoded['ok'] == true) {
@@ -174,12 +182,13 @@ class IoPiSidecarClient implements PiSidecarClient {
     String method,
     Map<String, Object?> params, {
     void Function(String delta)? onDelta,
+    void Function(String status)? onStatus,
     Duration timeout = const Duration(seconds: 90),
   }) async {
     final process = await _ensureStarted();
     final id = 'pi-${++_nextId}';
     final completer = Completer<Map<String, Object?>>();
-    _pending[id] = _PendingRequest(process, completer, onDelta);
+    _pending[id] = _PendingRequest(process, completer, onDelta, onStatus);
     process.stdin.writeln(
       jsonEncode(<String, Object?>{
         'id': id,
@@ -272,17 +281,23 @@ class IoPiSidecarClient implements PiSidecarClient {
     List<String>? learnedRules,
     PiProviderConfig providerConfig = const PiProviderConfig(),
     void Function(String delta)? onDelta,
+    void Function(String status)? onStatus,
   }) async {
-    final res = await _call('chat', {
-      'sessionKey': sessionKey,
-      'message': message,
-      'storyContext': storyContext,
-      'draftExcerpt': draftExcerpt,
-      'openMarkCount': openMarkCount,
-      'projectId': ?projectId,
-      'learnedRules': ?learnedRules,
-      ...providerConfig.toJson(),
-    }, onDelta: onDelta);
+    final res = await _call(
+      'chat',
+      {
+        'sessionKey': sessionKey,
+        'message': message,
+        'storyContext': storyContext,
+        'draftExcerpt': draftExcerpt,
+        'openMarkCount': openMarkCount,
+        'projectId': ?projectId,
+        'learnedRules': ?learnedRules,
+        ...providerConfig.toJson(),
+      },
+      onDelta: onDelta,
+      onStatus: onStatus,
+    );
     return res['text']?.toString().trim() ?? '';
   }
 

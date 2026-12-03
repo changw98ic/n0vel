@@ -9,9 +9,25 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
   }
 
   void _toggleDeepFocus() {
-    _peekKey.currentState?.collapse();
     _orb.toggleDeepFocus();
     _draftFocusNode.requestFocus();
+  }
+
+  void _autoFormatManuscript() {
+    if (_draftOperationInProgress) return;
+    final original = _draftController.text;
+    if (original.trim().isEmpty) return;
+    final formatted = WorkbenchTextHelpers.formatChineseManuscript(original);
+    if (formatted == original) {
+      _showWorkbenchMessage('正文排版已是标准格式');
+      return;
+    }
+    _draftController.value = TextEditingValue(
+      text: formatted,
+      selection: TextSelection.collapsed(offset: formatted.length),
+    );
+    _draftFocusNode.requestFocus();
+    _showWorkbenchMessage('已完成自动排版');
   }
 
   void _toggleToolPanel(WorkbenchToolPanel panel) {
@@ -62,8 +78,6 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
       _closeFindBar();
     } else if (_orb.focusTier == FocusTier.deep) {
       _toggleDeepFocus();
-    } else if (_peekKey.currentState?.collapse() == true) {
-      _draftFocusNode.requestFocus();
     } else if (_closeRightDrawer()) {
       return;
     } else if (_orb.isChapterDrawerOpen) {
@@ -1051,6 +1065,13 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
           ),
         ),
     ]);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final dialogueBaseHighlight = isDark
+        ? palette.info.withValues(alpha: 0.28)
+        : const Color(0xFFDCE8F2);
+    final dialogueActiveHighlight = isDark
+        ? appImpastoVermilion.withValues(alpha: 0.36)
+        : const Color(0xFFF6C7B3);
     _draftController.setLayerDecorations(DecorationLayer.dialogue, [
       for (final segment in _dialogueSegments)
         TextDecorationSpan(
@@ -1059,11 +1080,9 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
           start: segment.startOffset,
           end: segment.endOffset,
           style: TextStyle(
-            backgroundColor: palette.primary.withValues(
-              alpha: segment.index == _activeDialogueIndex
-                  ? AppDesignTokens.shadowMdAlpha
-                  : AppDesignTokens.shadowSmAlpha,
-            ),
+            backgroundColor: segment.index == _activeDialogueIndex
+                ? dialogueActiveHighlight
+                : dialogueBaseHighlight,
           ),
         ),
     ]);

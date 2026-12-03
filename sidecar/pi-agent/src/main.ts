@@ -272,7 +272,36 @@ async function runPrompt(
 ): Promise<string> {
   let turnAssistant: AssistantMessage | null = null;
   const unsubscribe = session.subscribe((event) => {
-    if (
+    if (event.type === "agent_start" || event.type === "turn_start") {
+      emit({
+        event: "status",
+        id: requestId,
+        stage: "thinking",
+        label: "正在思考…",
+      });
+    } else if (event.type === "tool_execution_start") {
+      const toolName = String(event.toolName ?? "");
+      const label =
+        toolName === "web_search"
+          ? "正在联网搜索资料…"
+          : toolName === "fetch_webpage"
+            ? "正在读取网页内容…"
+            : `正在调用 ${toolName}…`;
+      emit({
+        event: "status",
+        id: requestId,
+        stage: "tool",
+        tool: toolName,
+        label,
+      });
+    } else if (event.type === "tool_execution_end") {
+      emit({
+        event: "status",
+        id: requestId,
+        stage: "thinking",
+        label: "正在整理资料…",
+      });
+    } else if (
       event.type === "message_update" &&
       event.assistantMessageEvent.type === "text_delta"
     ) {

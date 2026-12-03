@@ -146,6 +146,7 @@ class WorkbenchOrchestrator extends AppStoreListenable {
   final Map<String, String?> _chatFailedPromptByScope = {};
   final Map<String, String> _chatDraftInputByScope = {};
   final Map<String, String> _chatStreamingByScope = {};
+  final Map<String, String> _chatStatusByScope = {};
   final Set<String> _chatBusyScopes = {};
   List<String> _piAvailableModels = const [];
 
@@ -190,6 +191,8 @@ class WorkbenchOrchestrator extends AppStoreListenable {
       _chatFailedPromptByScope[draftStore.activeProjectId];
   String get chatStreamingReply =>
       _chatStreamingByScope[draftStore.activeProjectId] ?? '';
+  String get chatActivityStatus =>
+      _chatStatusByScope[draftStore.activeProjectId] ?? '';
   bool get isPiSidecarActive => aiController.isPiSidecarActive;
   bool get hasPiAuthModels => _piAvailableModels.isNotEmpty;
   bool get isPiAuthorizedForCurrentMode =>
@@ -262,6 +265,7 @@ class WorkbenchOrchestrator extends AppStoreListenable {
     _chatErrorByScope.remove(scope);
     _chatFailedPromptByScope.remove(scope);
     _chatStreamingByScope.remove(scope);
+    _chatStatusByScope.remove(scope);
     if (piSidecarClient != null && piSidecarClient!.isSupported) {
       unawaited(piSidecarClient!.resetSession(scope));
     }
@@ -289,6 +293,8 @@ class WorkbenchOrchestrator extends AppStoreListenable {
     notifyListeners();
     try {
       _chatStreamingByScope[scope] = '';
+      _chatStatusByScope[scope] = '正在连接模型…';
+      notifyListeners();
       final reply = await aiController.requestEditorialChatReply(
         history: requestHistory,
         metadata: snapshotMetadata,
@@ -296,7 +302,12 @@ class WorkbenchOrchestrator extends AppStoreListenable {
         openMarkCount: openMarkCount,
         hasPiAuthModels: hasPiAuthModels,
         sessionKey: scope,
+        onStatus: (status) {
+          _chatStatusByScope[scope] = status;
+          notifyListeners();
+        },
         onDelta: (delta) {
+          _chatStatusByScope[scope] = '正在生成回复…';
           _chatStreamingByScope[scope] =
               '${_chatStreamingByScope[scope] ?? ''}$delta';
           notifyListeners();
@@ -304,24 +315,28 @@ class WorkbenchOrchestrator extends AppStoreListenable {
         correlationId: eventLog.newCorrelationId('ai-chat'),
       );
       _chatStreamingByScope.remove(scope);
+      _chatStatusByScope.remove(scope);
       _chatMessagesByScope
           .putIfAbsent(scope, () => [])
           .add(EditorialChatMessage(isUser: false, text: reply));
       return true;
     } on AiRequestException catch (error) {
       _chatStreamingByScope.remove(scope);
+      _chatStatusByScope.remove(scope);
       _chatMessagesByScope[scope]?.remove(pendingMessage);
       _chatErrorByScope[scope] = error.message;
       _chatFailedPromptByScope[scope] = trimmed;
       return false;
     } catch (error) {
       _chatStreamingByScope.remove(scope);
+      _chatStatusByScope.remove(scope);
       _chatMessagesByScope[scope]?.remove(pendingMessage);
       _chatErrorByScope[scope] = error.toString();
       _chatFailedPromptByScope[scope] = trimmed;
       return false;
     } finally {
       _chatBusyScopes.remove(scope);
+      _chatStatusByScope.remove(scope);
       notifyListeners();
     }
   }

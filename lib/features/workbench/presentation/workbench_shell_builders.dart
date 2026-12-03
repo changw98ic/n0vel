@@ -57,9 +57,6 @@ Widget _buildShellBody(_WorkbenchShellPageState state, BuildContext context) {
     }
   });
   final palette = desktopPalette(context);
-  final contextPeek = isDeep || scene == null
-      ? const SizedBox.shrink()
-      : _buildContextPeek(state, workspace, scene);
   final toolDrawer = pluginPanel != null || orb.activeToolPanel != null
       ? _buildRightDrawer(state, context, pluginPanel, settingsStore)
       : null;
@@ -150,11 +147,11 @@ Widget _buildShellBody(_WorkbenchShellPageState state, BuildContext context) {
                       maxWidth: settings.editorMaxWidth,
                     ),
                     focusTier: orb.focusTier,
-                    contextPeek: contextPeek,
                     isDirty: state._isEditorDirty,
                     readOnly: state._draftOperationInProgress,
                     isChapterDrawerOpen: orb.isChapterDrawerOpen,
                     isAiOpen: orb.activeToolPanel == WorkbenchToolPanel.ai,
+                    isRightPaneOpen: isRightDrawerVisible,
                     onToggleChapterDrawer: state._toggleChapterDrawer,
                     onCreateFirstChapter: state._createScene,
                     onChangeWritingStatus: scene == null
@@ -167,6 +164,7 @@ Widget _buildShellBody(_WorkbenchShellPageState state, BuildContext context) {
                     onToggleDeepFocus: state._toggleDeepFocus,
                     onToggleAi: () =>
                         state._toggleToolPanel(WorkbenchToolPanel.ai),
+                    onAutoFormat: state._autoFormatManuscript,
                     moreActions: {
                       '大纲与分场管理': () => state._openRoute(AppRoutes.scenes),
                       '作品资料与设定': () =>
@@ -386,29 +384,34 @@ Widget _buildShellBody(_WorkbenchShellPageState state, BuildContext context) {
   );
 }
 
-Widget _buildContextPeek(
+Widget _buildStoryContextDrawer(
   _WorkbenchShellPageState state,
   AppWorkspaceStore workspace,
-  SceneRecord scene,
+  SceneRecord? scene,
 ) {
   final registry = state.ref.read(serviceRegistryProvider);
   final outline = registry.isRegistered<StoryOutlineStore>()
       ? state.ref.watch(storyOutlineStoreProvider).snapshot
       : null;
   final beats = [
-    if (outline?.projectId == workspace.currentProjectId)
+    if (scene != null && outline?.projectId == workspace.currentProjectId)
       for (final plan in outline!.scenePlans)
         if (plan.id == scene.id)
           for (final beat in plan.beats) beat.content,
   ];
-  Widget peek(String tail) => WorkbenchContextPeekBar(
-    key: state._peekKey,
-    previousSceneTail: tail,
-    sceneGoal: scene.summary,
+  Widget buildDrawer(String tail) => WorkbenchStoryContextDrawer(
+    contextData: state._storyContext,
+    sceneGoal: scene?.summary ?? '',
     beatSummaries: beats,
+    previousSceneTail: tail,
+    initialFocusedEntityId: state._focusedStoryEntityId,
+    focusRequest: state._storyFocusRequest,
+    onOpenCharacters: () => state._openRoute(AppRoutes.characters),
+    onClose: state._closeRightDrawer,
   );
+  if (scene == null) return buildDrawer('');
   final index = workspace.scenes.indexWhere((item) => item.id == scene.id);
-  if (index <= 0) return peek('');
+  if (index <= 0) return buildDrawer('');
   final previousId = workspace.scenes[index - 1].id;
   final scopeId = '${workspace.currentProjectId}::$previousId';
   final tail = state._previousSceneTails.putIfAbsent(scopeId, () {
@@ -431,7 +434,7 @@ Widget _buildContextPeek(
     key: ValueKey(scopeId),
     future: tail,
     builder: (_, snapshot) =>
-        peek(snapshot.hasError ? '上一场正文暂不可用' : snapshot.data ?? ''),
+        buildDrawer(snapshot.hasError ? '' : snapshot.data ?? ''),
   );
 }
 
@@ -445,15 +448,14 @@ Widget _buildRightDrawer(
   final orb = state._orb;
   final activePanel = orb.activeToolPanel;
   final draftScope = state._draftStore.activeProjectId;
+  final workspace = ref.watch(appWorkspaceStoreProvider);
   final Widget? drawer = switch (activePanel) {
     WorkbenchToolPanel.revision => _buildRevisionStudio(state),
     WorkbenchToolPanel.dialogue => _buildDialogueDrawer(state),
-    WorkbenchToolPanel.resources => WorkbenchStoryContextDrawer(
-      contextData: state._storyContext,
-      initialFocusedEntityId: state._focusedStoryEntityId,
-      focusRequest: state._storyFocusRequest,
-      onOpenCharacters: () => state._openRoute(AppRoutes.characters),
-      onClose: state._closeRightDrawer,
+    WorkbenchToolPanel.resources => _buildStoryContextDrawer(
+      state,
+      workspace,
+      workspace.currentSceneOrNull,
     ),
     _ => null,
   };
@@ -537,6 +539,7 @@ Widget _buildRightDrawer(
                       aiPromptFocusNode: state._aiPromptFocusNode,
                       chatMessages: orb.chatMessages,
                       chatStreamingReply: orb.chatStreamingReply,
+                      chatActivityStatus: orb.chatActivityStatus,
                       chatError: orb.chatError,
                       chatFailedPrompt: orb.chatFailedPrompt,
                       isPiSidecarActive: orb.isPiSidecarActive,

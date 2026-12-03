@@ -128,6 +128,7 @@ abstract interface class PiSidecarClient {
     List<String>? learnedRules,
     PiProviderConfig providerConfig = const PiProviderConfig(),
     void Function(String delta)? onDelta,
+    void Function(String status)? onStatus,
   });
 
   Future<PiCoCreateWorkPlan> coCreateWork({

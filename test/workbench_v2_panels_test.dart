@@ -216,15 +216,31 @@ void main() {
 
         await _tap(tester, find.text('选择标注'));
         for (final category in QuickMarkCategory.values) {
+          if (category == QuickMarkCategory.custom) continue;
           expect(find.text(category.label).hitTestable(), findsOneWidget);
         }
+        final confirm = find.widgetWithText(FilledButton, '确认');
+        expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
         await _tap(tester, find.text(QuickMarkCategory.typo.label));
-        expect(result, (category: QuickMarkCategory.typo, note: ''));
-        expect(find.byType(TextField), findsNothing);
+        expect(result, isNull);
+        expect(find.byType(TextField), findsOneWidget);
+        expect(
+          tester.widget<TextField>(find.byType(TextField)).controller!.text,
+          QuickMarkCategory.typo.label,
+        );
+        await _tap(tester, find.text(QuickMarkCategory.pacing.label));
+        expect(
+          tester.widget<TextField>(find.byType(TextField)).controller!.text,
+          '${QuickMarkCategory.typo.label}；${QuickMarkCategory.pacing.label}',
+        );
+        await _tap(tester, confirm);
+        expect(result, (
+          category: QuickMarkCategory.typo,
+          note:
+              '${QuickMarkCategory.typo.label}；${QuickMarkCategory.pacing.label}',
+        ));
 
         await _tap(tester, find.text('选择标注'));
-        await _tap(tester, find.text(QuickMarkCategory.custom.label));
-        final confirm = find.widgetWithText(FilledButton, '确认');
         expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
         await tester.enterText(find.byType(TextField), '    ');
         await tester.pump();
@@ -234,11 +250,10 @@ void main() {
         expect(confirm, findsOneWidget);
         await tester.enterText(find.byType(TextField), '  交代船票来源  ');
         await tester.pump();
-        await _tap(tester, find.text('确认'));
+        await _tap(tester, confirm);
         expect(result, (category: QuickMarkCategory.custom, note: '交代船票来源'));
 
         await _tap(tester, find.text('选择标注'));
-        await _tap(tester, find.text(QuickMarkCategory.custom.label));
         await _tap(tester, find.text('取消'));
         expect(result, isNull);
 
@@ -317,7 +332,13 @@ void main() {
           );
           await _tap(tester, find.text('快速标注'));
           await _tap(tester, find.text(QuickMarkCategory.pacing.label));
-          expect(selectedMark, (category: QuickMarkCategory.pacing, note: ''));
+          expect(selectedMark, isNull);
+          expect(find.text('添加标注'), findsOneWidget);
+          await _tap(tester, find.text('确认'));
+          expect(selectedMark, (
+            category: QuickMarkCategory.pacing,
+            note: QuickMarkCategory.pacing.label,
+          ));
 
           await showMenuForSelection(const TextSelection.collapsed(offset: 4));
           expect(find.text('全选'), findsOneWidget);
@@ -378,7 +399,7 @@ void main() {
           ),
         );
 
-        expect(find.text('共 2 条对白'), findsOneWidget);
+        expect(find.text('对白（2）'), findsOneWidget);
         expect(find.text('林舟'), findsNWidgets(2));
         expect(find.text('待确认'), findsNWidgets(2));
         expect(find.byTooltip('已手动指定'), findsOneWidget);
@@ -492,7 +513,7 @@ void main() {
         );
 
         await tester.pumpWidget(_host(theme, drawer()));
-        expect(find.text('第 3 场视角'), findsOneWidget);
+        expect(find.text('设定与目标'), findsOneWidget);
         expect(find.text(_continuity.title), findsOneWidget);
         await _tap(tester, find.text('伏笔追踪'));
         for (final group in ['疑似遗忘', '未回收', '已回收']) {

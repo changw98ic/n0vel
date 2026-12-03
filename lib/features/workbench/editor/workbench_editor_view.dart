@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -7,6 +8,7 @@ import 'package:flutter/services.dart';
 
 import '../../../app/theme/app_design_tokens.dart';
 import '../../../app/widgets/desktop_theme.dart';
+import '../presentation/workbench_text_helpers.dart';
 import 'workbench_editor_controller.dart';
 import 'workbench_editor_hit_test.dart';
 import 'workbench_editor_models.dart';
@@ -28,6 +30,8 @@ class WorkbenchEditor extends StatefulWidget {
     this.onQuickMarkTrigger,
     this.contextMenuBuilder,
     this.enableCtrlLeftClickQuickMark = true,
+    this.expandToFullCanvas = false,
+    this.enableAutoParagraphIndent = true,
     this.backgroundColor,
   });
 
@@ -44,6 +48,8 @@ class WorkbenchEditor extends StatefulWidget {
   final ValueChanged<QuickMarkPointerTrigger>? onQuickMarkTrigger;
   final EditableTextContextMenuBuilder? contextMenuBuilder;
   final bool enableCtrlLeftClickQuickMark;
+  final bool expandToFullCanvas;
+  final bool enableAutoParagraphIndent;
   final Color? backgroundColor;
 
   @override
@@ -288,10 +294,18 @@ class WorkbenchEditorState extends State<WorkbenchEditor>
         onPointerSignal: _handlePointerSignal,
         child: ColoredBox(
           color: widget.backgroundColor ?? palette.surface,
-          child: Align(
-            alignment: Alignment.topLeft,
+          child: AnimatedAlign(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            alignment: widget.expandToFullCanvas
+                ? Alignment.topCenter
+                : Alignment.topLeft,
             child: ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: typography.maxWidth),
+              constraints: BoxConstraints(
+                maxWidth: widget.expandToFullCanvas
+                    ? math.max(typography.maxWidth, 920.0)
+                    : typography.maxWidth,
+              ),
               child: Stack(
                 fit: StackFit.expand,
                 children: [
@@ -305,17 +319,26 @@ class WorkbenchEditorState extends State<WorkbenchEditor>
                     maxLines: null,
                     expands: true,
                     textAlignVertical: TextAlignVertical.top,
-                    style: style,
-                    cursorColor: palette.primary,
+                    inputFormatters: widget.enableAutoParagraphIndent
+                        ? const [ChineseParagraphIndentFormatter()]
+                        : null,
+                    style: style.copyWith(letterSpacing: 0.2),
+                    cursorColor: appImpastoVermilion,
+                    cursorWidth: 2,
                     decoration: InputDecoration(
                       hintText: widget.hintText,
                       hintStyle: style.copyWith(color: palette.tertiaryText),
                       border: InputBorder.none,
-                      contentPadding: const EdgeInsets.fromLTRB(
-                        36,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      filled: false,
+                      contentPadding: EdgeInsets.fromLTRB(
+                        widget.expandToFullCanvas ? 48 : 36,
                         AppDesignTokens.space24,
-                        AppDesignTokens.space24,
-                        AppDesignTokens.space24,
+                        widget.expandToFullCanvas
+                            ? 48
+                            : AppDesignTokens.space24,
+                        AppDesignTokens.space48,
                       ),
                     ),
                     contextMenuBuilder: (context, editable) {

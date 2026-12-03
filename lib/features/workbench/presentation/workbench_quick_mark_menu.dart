@@ -22,61 +22,125 @@ Future<({QuickMarkCategory category, String note})?> showQuickMarkPickerPopover(
   BuildContext context, {
   Offset? anchor,
 }) async {
-  final palette = desktopPalette(context);
-  final overlay =
-      Navigator.of(context).overlay!.context.findRenderObject()! as RenderBox;
-  final point = anchor == null
-      ? overlay.size.center(Offset.zero)
-      : overlay.globalToLocal(anchor);
-  final category = await showMenu<QuickMarkCategory>(
+  return showDialog<({QuickMarkCategory category, String note})>(
     context: context,
-    position: RelativeRect.fromSize(
-      Rect.fromPoints(point, point),
-      overlay.size,
-    ),
-    color: palette.elevated,
-    surfaceTintColor: palette.elevated,
-    elevation: AppDesignTokens.elevationMedium,
-    menuPadding: const EdgeInsets.symmetric(vertical: AppDesignTokens.space4),
-    shape: RoundedRectangleBorder(
-      borderRadius: AppDesignTokens.borderRadiusMedium,
-      side: BorderSide(color: palette.border),
-    ),
-    items: [
+    builder: (context) => const _QuickMarkComposerDialog(),
+  );
+}
+
+class _QuickMarkComposerDialog extends StatefulWidget {
+  const _QuickMarkComposerDialog();
+
+  @override
+  State<_QuickMarkComposerDialog> createState() =>
+      _QuickMarkComposerDialogState();
+}
+
+class _QuickMarkComposerDialogState extends State<_QuickMarkComposerDialog> {
+  final TextEditingController _noteController = TextEditingController();
+  final FocusNode _noteFocusNode = FocusNode();
+  QuickMarkCategory? _selectedCategory;
+
+  @override
+  void dispose() {
+    _noteController.dispose();
+    _noteFocusNode.dispose();
+    super.dispose();
+  }
+
+  void _insertQuickOption(QuickMarkCategory category) {
+    final current = _noteController.text;
+    final trimmed = current.trimRight();
+    final insertion = trimmed.isEmpty
+        ? category.label
+        : '$trimmed；${category.label}';
+    _noteController.value = TextEditingValue(
+      text: insertion,
+      selection: TextSelection.collapsed(offset: insertion.length),
+    );
+    setState(() {
+      _selectedCategory ??= category;
+    });
+    _noteFocusNode.requestFocus();
+  }
+
+  void _confirm() {
+    final text = _noteController.text.trim();
+    if (text.isEmpty) return;
+    Navigator.of(context).pop((
+      category: _selectedCategory ?? QuickMarkCategory.custom,
+      note: text,
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = desktopPalette(context);
+    final theme = Theme.of(context);
+    final presets = [
       for (final category in QuickMarkCategory.values)
-        PopupMenuItem(
-          value: category,
-          height: AppDesignTokens.space32,
-          child: Row(
+        if (category != QuickMarkCategory.custom) category,
+    ];
+    final canConfirm = _noteController.text.trim().isNotEmpty;
+
+    return DesktopModalDialog(
+      title: '添加标注',
+      width: 440,
+      body: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextField(
+            controller: _noteController,
+            focusNode: _noteFocusNode,
+            autofocus: true,
+            minLines: 3,
+            maxLines: 5,
+            textInputAction: TextInputAction.done,
+            onChanged: (_) => setState(() {}),
+            onSubmitted: (_) => _confirm(),
+            decoration: const InputDecoration(hintText: '写下你的修改意见…'),
+          ),
+          const SizedBox(height: AppDesignTokens.space12),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
             children: [
-              Icon(
-                Icons.circle,
-                size: AppDesignTokens.space8,
-                color: quickMarkCategoryAccent(category, palette),
-              ),
-              const SizedBox(width: AppDesignTokens.space12),
-              Flexible(
-                child: Text(
-                  category.label,
-                  style: TextStyle(color: palette.foregroundPrimary),
+              for (final category in presets)
+                ActionChip(
+                  visualDensity: VisualDensity.compact,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  backgroundColor: palette.surface,
+                  side: BorderSide(color: palette.border),
+                  avatar: Icon(
+                    Icons.circle,
+                    size: 7,
+                    color: quickMarkCategoryAccent(category, palette),
+                  ),
+                  label: Text(
+                    category.label,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: palette.foregroundPrimary,
+                    ),
+                  ),
+                  onPressed: () => _insertQuickOption(category),
                 ),
-              ),
             ],
           ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
         ),
-    ],
-  );
-  if (category == null) return null;
-  if (category != QuickMarkCategory.custom) {
-    return (category: category, note: '');
+        FilledButton(
+          onPressed: canConfirm ? _confirm : null,
+          child: const Text('确认'),
+        ),
+      ],
+    );
   }
-  if (!context.mounted) return null;
-  final note = await showQuickMarkNoteDialog(
-    context,
-    title: category.label,
-    requireNonEmpty: true,
-  );
-  return note == null ? null : (category: category, note: note);
 }
 
 Future<String?> showQuickMarkNoteDialog(
