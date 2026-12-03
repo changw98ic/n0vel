@@ -17,14 +17,20 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
     if (_draftOperationInProgress) return;
     final original = _draftController.text;
     if (original.trim().isEmpty) return;
-    final formatted = WorkbenchTextHelpers.formatChineseManuscript(original);
-    if (formatted == original) {
+    final currentOffset = _draftController.selection.isValid
+        ? _draftController.selection.extentOffset
+        : original.length;
+    final formatted = WorkbenchTextHelpers.formatChineseManuscriptWithSelection(
+      original,
+      currentOffset,
+    );
+    if (formatted.text == original) {
       _showWorkbenchMessage('正文排版已是标准格式');
       return;
     }
     _draftController.value = TextEditingValue(
-      text: formatted,
-      selection: TextSelection.collapsed(offset: formatted.length),
+      text: formatted.text,
+      selection: TextSelection.collapsed(offset: formatted.cursorOffset),
     );
     _draftFocusNode.requestFocus();
     _showWorkbenchMessage('已完成自动排版');
@@ -1082,9 +1088,7 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
           end: _draftController.text.length,
           priority: 0,
           style: TextStyle(
-            color: palette.foregroundPrimary.withValues(
-              alpha: isDark ? 0.36 : 0.38,
-            ),
+            color: isDark ? const Color(0xFFB5A99F) : const Color(0xFF6B625B),
           ),
         ),
       for (final segment in dialogueSegments)
@@ -1109,7 +1113,11 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
   }
 
   void _jumpDialogue(int step) {
-    final segments = _dialogueSegments;
+    final allSegments = _dialogueSegments;
+    final filter = _dialogueSpeakerFilter;
+    final segments = filter == null
+        ? allSegments
+        : const DialogueParser().filterBySpeaker(allSegments, filter.speaker);
     if (segments.isEmpty) return;
     final active = segments.indexWhere(
       (segment) => segment.index == _activeDialogueIndex,
@@ -1263,6 +1271,7 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
     final picked = await showQuickMarkPickerPopover(
       context,
       anchor: position ?? anchor?.bottomLeft,
+      quotedText: text.substring(range.start, range.end),
     );
     if (picked != null) {
       await _saveQuickMark(scope, text, range, picked.category, picked.note);
@@ -1339,7 +1348,10 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
     }
   }
 
-  Future<void> _sendEditorialChatMessage([String? presetPrompt]) async {
+  Future<void> _sendEditorialChatMessage([
+    String? presetPrompt,
+    bool enableWebSearch = false,
+  ]) async {
     final prompt = (presetPrompt ?? _aiPromptController.text).trim();
     if (prompt.isEmpty) return;
     final scope = _draftStore.activeProjectId;
@@ -1349,6 +1361,7 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
     final succeeded = await _orb.sendEditorialChatMessage(
       prompt,
       openMarkCount: openMarkCount,
+      enableWebSearch: enableWebSearch,
     );
     if (!mounted) return;
     if (succeeded &&
@@ -1460,7 +1473,13 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
     } catch (error) {
       if (mounted) _showWorkbenchMessage('$errorMessage：$error');
     } finally {
-      if (mounted) _updateView(() => _revisionAiBusy = false);
+      if (mounted) {
+        _updateView(() {
+          _revisionAiBusy = false;
+          _revisionCompletedCount = 0;
+          _revisionTotalCount = 0;
+        });
+      }
     }
   }
 
@@ -1501,8 +1520,9 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
         WorkbenchAiSelectionDraft(
           start: mark.anchor.effectiveStart!,
           end: mark.anchor.effectiveEnd!,
-          prompt:
-              '${mark.category.label}${mark.note.isEmpty ? '' : '：${mark.note}'}',
+          prompt: mark.note.trim().isNotEmpty
+              ? mark.note.trim()
+              : mark.category.label,
         ),
     ];
     if (WorkbenchAiRevisionHelpers.hasOverlappingSelections(selections)) {
@@ -1510,12 +1530,23 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
       return;
     }
     final metadata = _revisionAiMetadata;
+    _updateView(() {
+      _revisionCompletedCount = 0;
+      _revisionTotalCount = selections.length;
+    });
     final blocks = await _orb.aiController.requestSelectionReviewBlocks(
       original,
       selections,
       metadata,
       null,
       hasPiAuthModels: _orb.hasPiAuthModels,
+      onProgress: (completed, total) {
+        if (!mounted) return;
+        _updateView(() {
+          _revisionCompletedCount = completed;
+          _revisionTotalCount = total;
+        });
+      },
     );
     if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
     if (!_isActiveScope(scope) || _draftStore.snapshot.text != original) {

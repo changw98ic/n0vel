@@ -24,14 +24,20 @@ mixin _ProjectSceneOps on _WorkspaceFields {
   // Project CRUD
   // ---------------------------------------------------------------------------
 
-  ProjectRecord createProject({String? projectName}) {
+  ProjectRecord createProject({
+    String? projectName,
+    String? genre,
+    String? summary,
+  }) {
     final nextIndex = _nextNewProjectIndex();
+    final trimmedGenre = genre?.trim() ?? '';
+    final trimmedSummary = summary?.trim() ?? '';
     final project = ProjectRecord(
       id: generateProjectId(),
       sceneId: generateSceneId(),
       title: projectName ?? '新建项目 $nextIndex',
-      genre: '悬疑 / 草稿',
-      summary: '从空白书架里直接开始，先搭设定，还是先落正文都可以。',
+      genre: trimmedGenre.isEmpty ? '长篇' : trimmedGenre,
+      summary: trimmedSummary,
       recentLocation: '第 1 章 / 场景 01 · 等待命名',
       lastOpenedAtMs: DateTime.now().millisecondsSinceEpoch,
     );
@@ -337,7 +343,12 @@ mixin _ProjectSceneOps on _WorkspaceFields {
     );
   }
 
-  void createScene(String title) {
+  void createScene(
+    String title, {
+    String? chapterLabel,
+    String summary = '',
+    bool selectNewScene = true,
+  }) {
     if (_currentProjectId.isEmpty) {
       return;
     }
@@ -345,37 +356,50 @@ mixin _ProjectSceneOps on _WorkspaceFields {
     if (trimmedTitle.isEmpty) {
       return;
     }
+    final trimmedChapter = chapterLabel?.trim() ?? '';
+    final trimmedSummary = summary.trim();
     final currentScenes = _scenesForCurrentProject();
     if (currentScenes.length == 1 &&
         (currentScenes.single.id != currentProject.sceneId ||
             currentScenes.single.title.trim() == '等待命名')) {
       final currentScene = currentScenes.single;
       final renamedScene = currentScene.copyWith(
+        chapterLabel: trimmedChapter.isEmpty
+            ? currentScene.chapterLabel
+            : trimmedChapter,
         title: trimmedTitle,
-        summary: currentScene.summary.trim().isEmpty
-            ? '等待补充目标、冲突和收束条件。'
-            : currentScene.summary,
+        summary: trimmedSummary.isEmpty ? currentScene.summary : trimmedSummary,
       );
       _scenesByProjectId[_currentProjectId] = [renamedScene];
-      updateCurrentScene(
-        sceneId: renamedScene.id,
-        recentLocation: renamedScene.displayLocation,
-      );
+      if (selectNewScene) {
+        updateCurrentScene(
+          sceneId: renamedScene.id,
+          recentLocation: renamedScene.displayLocation,
+        );
+      } else {
+        _commitMutation();
+      }
       notifyListeners();
       return;
     }
     final sceneId = generateSceneId();
     final scene = SceneRecord(
       id: sceneId,
-      chapterLabel: nextSceneChapterLabel(currentScenes),
+      chapterLabel: trimmedChapter.isEmpty
+          ? nextSceneChapterLabel(currentScenes)
+          : trimmedChapter,
       title: trimmedTitle,
-      summary: '等待补充目标、冲突和收束条件。',
+      summary: trimmedSummary,
     );
     _scenesByProjectId[_currentProjectId] = [...currentScenes, scene];
-    updateCurrentScene(
-      sceneId: scene.id,
-      recentLocation: scene.displayLocation,
-    );
+    if (selectNewScene) {
+      updateCurrentScene(
+        sceneId: scene.id,
+        recentLocation: scene.displayLocation,
+      );
+    } else {
+      _commitMutation();
+    }
     notifyListeners();
   }
 

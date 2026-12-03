@@ -280,6 +280,7 @@ class WorkbenchOrchestrator extends AppStoreListenable {
   Future<bool> sendEditorialChatMessage(
     String input, {
     required int openMarkCount,
+    bool enableWebSearch = false,
   }) async {
     final trimmed = input.trim();
     final scope = draftStore.activeProjectId;
@@ -315,6 +316,7 @@ class WorkbenchOrchestrator extends AppStoreListenable {
         draftText: snapshotText,
         openMarkCount: openMarkCount,
         hasPiAuthModels: hasPiAuthModels,
+        enableWebSearch: enableWebSearch,
         sessionKey: scope,
         onStatus: recordStep,
         onDelta: (delta) {

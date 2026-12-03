@@ -180,6 +180,9 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
   late final QuickMarkStore _quickMarkStore;
   late final ChapterQualityEngine _chapterQualityEngine;
   bool _revisionAiBusy = false;
+  int _revisionCompletedCount = 0;
+  int _revisionTotalCount = 0;
+  ({String? speaker})? _dialogueSpeakerFilter;
   bool _decorationsScheduled = false;
   static const _draftReviewDelay = Duration(milliseconds: 300);
   StreamSubscription<DraftUpdatedEvent>? _draftUpdateSubscription;

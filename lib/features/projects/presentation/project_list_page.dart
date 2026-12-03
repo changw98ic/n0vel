@@ -169,6 +169,12 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
                       ],
                       const Spacer(),
                       if (compact) ...[
+                        TextButton(
+                          key: ProjectListPage.quickDraftButtonKey,
+                          onPressed: _createQuickDraft,
+                          child: const Text('草稿'),
+                        ),
+                        const SizedBox(width: 4),
                         FilledButton(
                           key: ProjectListPage.newProjectButtonKey,
                           onPressed: _createProject,
@@ -690,9 +696,25 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
     );
     if (result == null || !mounted) return;
     final store = ref.read(appWorkspaceStoreProvider);
-    final project = store.createProject(projectName: result.title);
+    final project = store.createProject(
+      projectName: result.title,
+      genre: result.genre,
+      summary: result.summary,
+    );
     for (final scene in result.scenes) {
-      store.createScene('${scene.chapterLabel} · ${scene.title}');
+      store.createScene(
+        scene.title,
+        chapterLabel: scene.chapterLabel,
+        summary: scene.summary,
+        selectNewScene: false,
+      );
+    }
+    if (store.scenes.isNotEmpty) {
+      final firstScene = store.scenes.first;
+      store.updateCurrentScene(
+        sceneId: firstScene.id,
+        recentLocation: firstScene.displayLocation,
+      );
     }
     for (final c in result.characters) {
       final created = store.createCharacter();
@@ -704,14 +726,15 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
       );
     }
     for (final w in result.worldNodes) {
-      store.createWorldNode();
-      final created = store.worldNodes.last;
-      store.updateWorldNode(
-        nodeId: created.id,
-        title: w.title,
-        type: w.type,
-        summary: w.summary,
-      );
+      final created = store.createWorldNode();
+      if (created != null) {
+        store.updateWorldNode(
+          nodeId: created.id,
+          title: w.title,
+          type: w.type,
+          summary: w.summary,
+        );
+      }
     }
     setState(() {
       _searchController.clear();

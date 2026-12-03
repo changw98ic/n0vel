@@ -388,7 +388,7 @@ class _WorkbenchStudioRail extends StatelessWidget {
               railButton(
                 icon: Icons.spellcheck,
                 label: '快检',
-                tooltip: '本地快检（0 Token）',
+                tooltip: '快速检查',
                 onPressed: onRunLocalCheck,
               ),
             ],

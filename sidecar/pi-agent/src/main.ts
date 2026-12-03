@@ -473,13 +473,14 @@ async function handleRequest(req: RpcRequest): Promise<void> {
         const genre = String(params.genre ?? "").trim();
         const premise = String(params.premise ?? "").trim();
         const feedback = String(params.feedback ?? "").trim();
+        const previousPlan = params.previousPlan;
         if (!title && !premise) {
           throw new Error("请先提供书名或一句核心灵感。");
         }
         const skills = loadActiveSkills();
         const systemPrompt = [
           composeEditorialSystemPrompt(skills, [], "chat"),
-          '你现在处于「新作品共创向导」阶段。请根据作者的书名、题材、灵感和补充意见，返回严格 JSON：{"summary":"作品一句话简介","scenes":[{"chapterLabel":"第 1 章","title":"章节名","summary":"本章推进要点"}],"characters":[{"name":"角色名","role":"身份定位","summary":"性格与动机"}],"worldNodes":[{"title":"设定名称","type":"规则/地点/组织","summary":"设定说明"}]}。返回 3 章初始大纲、2-3 个核心角色、2-3 条关键世界观设定，只输出 JSON。',
+          '你现在处于「新作品共创向导」阶段。请根据作者的书名、题材、灵感、上一版企划（如有）和补充意见，返回严格 JSON：{"summary":"作品一句话简介","scenes":[{"chapterLabel":"第 1 章","title":"章节名","summary":"本章推进要点"}],"characters":[{"name":"角色名","role":"身份定位","summary":"性格与动机"}],"worldNodes":[{"title":"设定名称","type":"规则/地点/组织","summary":"设定说明"}]}。返回 3 章初始大纲、2-3 个核心角色、2-3 条关键世界观设定，只输出 JSON。',
         ].join("\n\n");
         const sessionKey = `cocreate::${Date.now()}`;
         const session = await getOrCreateSession(
@@ -493,16 +494,34 @@ async function handleRequest(req: RpcRequest): Promise<void> {
             title ? `书名：${title}` : "",
             genre ? `题材：${genre}` : "",
             premise ? `核心灵感：${premise}` : "",
+            previousPlan && typeof previousPlan === "object"
+              ? `上一版企划（请在其基础上按要求调整）：\n${JSON.stringify(previousPlan)}`
+              : "",
             feedback ? `作者调整要求：${feedback}` : "",
           ]
             .filter(Boolean)
             .join("\n");
           const raw = await runPrompt(session, prompt, req.id);
-          const jsonMatch = raw.match(/\{[\s\S]*\}/);
-          if (!jsonMatch) {
+          const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
+          const candidate = fenced ? fenced[1].trim() : raw.trim();
+          const start = candidate.indexOf("{");
+          const end = candidate.lastIndexOf("}");
+          if (start === -1 || end <= start) {
             throw new Error("AI 共创返回格式无效：未找到 JSON 对象。");
           }
-          const parsed = JSON.parse(jsonMatch[0]) as Record<string, unknown>;
+          const parsed = JSON.parse(
+            candidate.slice(start, end + 1),
+          ) as Record<string, unknown>;
+          const hasContent =
+            (typeof parsed.summary === "string" &&
+              parsed.summary.trim().length > 0) ||
+            (Array.isArray(parsed.scenes) && parsed.scenes.length > 0) ||
+            (Array.isArray(parsed.characters) &&
+              parsed.characters.length > 0) ||
+            (Array.isArray(parsed.worldNodes) && parsed.worldNodes.length > 0);
+          if (!hasContent) {
+            throw new Error("AI 返回了空企划，请补充灵感后重试。");
+          }
           emit({ id: req.id, ok: true, result: parsed });
         } finally {
           session.dispose();

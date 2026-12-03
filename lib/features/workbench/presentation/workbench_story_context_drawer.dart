@@ -51,6 +51,7 @@ class _WorkbenchStoryContextDrawerState
   _ContextTab _tab = _ContextTab.continuity;
   bool _showPreviousTail = false;
   bool _editingGoal = false;
+  String? _goalSaveError;
   late final TextEditingController _goalController = TextEditingController(
     text: widget.sceneGoal,
   );
@@ -207,15 +208,32 @@ class _WorkbenchStoryContextDrawerState
                           const SizedBox(width: 4),
                           FilledButton(
                             onPressed: () {
-                              widget.onUpdateSceneGoal?.call(
-                                _goalController.text,
-                              );
-                              setState(() => _editingGoal = false);
+                              try {
+                                widget.onUpdateSceneGoal?.call(
+                                  _goalController.text,
+                                );
+                                setState(() {
+                                  _goalSaveError = null;
+                                  _editingGoal = false;
+                                });
+                              } catch (error) {
+                                setState(() => _goalSaveError = '保存失败：$error');
+                              }
                             },
                             child: const Text('保存'),
                           ),
                         ],
                       ),
+                      if (_goalSaveError != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Text(
+                            _goalSaveError!,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: palette.danger,
+                            ),
+                          ),
+                        ),
                     ] else if (widget.sceneGoal.trim().isNotEmpty)
                       SelectableText(
                         widget.sceneGoal.trim(),

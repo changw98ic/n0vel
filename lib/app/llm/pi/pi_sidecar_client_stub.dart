@@ -39,6 +39,7 @@ class _UnsupportedPiSidecarClient implements PiSidecarClient {
     String genre = '',
     String premise = '',
     String feedback = '',
+    PiCoCreateWorkPlan? previousPlan,
     PiProviderConfig providerConfig = const PiProviderConfig(),
   }) {
     throw UnsupportedError(

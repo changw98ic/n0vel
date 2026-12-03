@@ -307,6 +307,7 @@ class IoPiSidecarClient implements PiSidecarClient {
     String genre = '',
     String premise = '',
     String feedback = '',
+    PiCoCreateWorkPlan? previousPlan,
     PiProviderConfig providerConfig = const PiProviderConfig(),
   }) async {
     final res = await _call('co_create_work', {
@@ -314,6 +315,7 @@ class IoPiSidecarClient implements PiSidecarClient {
       'genre': genre,
       'premise': premise,
       'feedback': feedback,
+      if (previousPlan != null) 'previousPlan': previousPlan.toJson(),
       ...providerConfig.toJson(),
     });
     final scenes = <({String chapterLabel, String title, String summary})>[];

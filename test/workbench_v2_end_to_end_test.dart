@@ -513,7 +513,7 @@ void main() {
       await _tap(tester, find.byTooltip('更多'));
       await _tap(tester, find.text('状态：已完成'));
       await _shortcut(tester, LogicalKeyboardKey.keyJ, shift: true);
-      await _tap(tester, find.text('章节评分 (V2)'));
+      await _tap(tester, find.text('章节评分'));
       expect(find.text('后台评分中…'), findsOneWidget);
       expect(llm.requests, hasLength(1));
       expect(_controller(tester).text, original);
@@ -583,7 +583,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(reports.latestReport!.status, QualityReportStatus.ready);
-      await _tap(tester, find.text('章节评分 (V2)'));
+      await _tap(tester, find.text('章节评分'));
 
       await tester.enterText(_field, '$original 她关上了门。');
       await tester.pump(const Duration(milliseconds: 300));
@@ -802,7 +802,7 @@ void main() {
       expect(find.text('n0vel 免费账号'), findsOneWidget);
 
       await _shortcut(tester, LogicalKeyboardKey.keyJ, shift: true);
-      await _tap(tester, find.text('章节评分 (V2)'));
+      await _tap(tester, find.text('章节评分'));
       expect(
         tester
             .widget<FilledButton>(find.widgetWithText(FilledButton, '立即评分'))
@@ -857,7 +857,7 @@ void main() {
       expect(find.byTooltip('标注与批量修改'), findsOneWidget);
       expect(find.byTooltip('对白模式'), findsOneWidget);
       expect(find.byTooltip('故事上下文'), findsOneWidget);
-      expect(find.byTooltip('本地快检（0 Token）'), findsOneWidget);
+      expect(find.byTooltip('快速检查'), findsOneWidget);
       expect(find.text('对话'), findsOneWidget);
       expect(find.text('批改'), findsOneWidget);
       expect(find.text('作品资料'), findsNothing);

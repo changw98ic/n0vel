@@ -518,11 +518,17 @@ void main() {
     });
 
     test('formats Chinese manuscript paragraphs and auto-indents newlines', () {
-      const raw = '  第一段内容。  \r\n\r\n\r\n\u3000第二段内容。\n   \n第三段。';
-      expect(
-        WorkbenchTextHelpers.formatChineseManuscript(raw),
-        '\u3000\u3000第一段内容。\n\n\u3000\u3000第二段内容。\n\n\u3000\u3000第三段。',
+      const raw = '  第一段内容。  \r\n\r\n\r\n\u3000第二段内容。\n第三段。';
+      final result = WorkbenchTextHelpers.formatChineseManuscriptWithSelection(
+        raw,
+        raw.indexOf('第二段'),
       );
+      expect(
+        result.text,
+        '\u3000\u3000第一段内容。\n\n\n\u3000\u3000第二段内容。\n\u3000\u3000第三段。',
+      );
+      expect(result.text.substring(result.cursorOffset), startsWith('第二段内容。'));
+
       const formatter = ChineseParagraphIndentFormatter();
       const before = TextEditingValue(
         text: '第一段。',
@@ -535,6 +541,18 @@ void main() {
       final formatted = formatter.formatEditUpdate(before, afterNewline);
       expect(formatted.text, '第一段。\n\u3000\u3000');
       expect(formatted.selection, const TextSelection.collapsed(offset: 7));
+
+      final blankAfterIndent = formatter.formatEditUpdate(
+        const TextEditingValue(
+          text: '第一段。\n\u3000\u3000',
+          selection: TextSelection.collapsed(offset: 7),
+        ),
+        const TextEditingValue(
+          text: '第一段。\n\u3000\u3000\n',
+          selection: TextSelection.collapsed(offset: 8),
+        ),
+      );
+      expect(blankAfterIndent.text, '第一段。\n\n');
     });
 
     testWidgets(

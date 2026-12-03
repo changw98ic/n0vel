@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -244,13 +245,19 @@ class WorkbenchEditorState extends State<WorkbenchEditor>
     switch (action) {
       case _EditorPointerAction.quickMark:
         _editable?.hideToolbar();
+        final hitOffset = offsetAtGlobalPosition(event.position);
+        final clickedInsideSelection =
+            _hasSelection &&
+            hitOffset != null &&
+            hitOffset >= selection.start &&
+            hitOffset <= selection.end;
         widget.onQuickMarkTrigger!(
           QuickMarkPointerTrigger(
-            selection: selection,
+            selection: clickedInsideSelection
+                ? selection
+                : const TextSelection.collapsed(offset: -1),
             globalPosition: event.position,
-            hitOffset: _hasSelection
-                ? null
-                : offsetAtGlobalPosition(event.position),
+            hitOffset: clickedInsideSelection ? null : hitOffset,
             viaSecondaryClick: event.buttons == kSecondaryButton,
           ),
         );
@@ -328,52 +335,65 @@ class WorkbenchEditorState extends State<WorkbenchEditor>
                       child: Stack(
                         fit: StackFit.expand,
                         children: [
-                          TextField(
-                            key: widget.textFieldKey,
-                            controller: widget.controller,
-                            focusNode: widget.focusNode,
-                            scrollController: widget.scrollController,
-                            undoController: widget.undoController,
-                            readOnly: widget.readOnly,
-                            maxLines: null,
-                            expands: true,
-                            textAlignVertical: TextAlignVertical.top,
-                            inputFormatters: widget.enableAutoParagraphIndent
-                                ? const [ChineseParagraphIndentFormatter()]
-                                : null,
-                            style: style.copyWith(letterSpacing: 0.25),
-                            cursorColor: appImpastoVermilion,
-                            cursorWidth: 2,
-                            decoration: InputDecoration(
-                              hintText: widget.hintText,
-                              hintStyle: style.copyWith(
-                                color: palette.tertiaryText,
+                          Align(
+                            alignment: expanded
+                                ? Alignment.topCenter
+                                : Alignment.topLeft,
+                            child: ConstrainedBox(
+                              constraints: BoxConstraints(
+                                maxWidth: expanded
+                                    ? math.max(typography.maxWidth, 760.0)
+                                    : double.infinity,
                               ),
-                              border: InputBorder.none,
-                              enabledBorder: InputBorder.none,
-                              focusedBorder: InputBorder.none,
-                              filled: false,
-                              contentPadding: EdgeInsets.fromLTRB(
-                                innerHorizontal,
-                                28,
-                                innerHorizontal,
-                                56,
+                              child: TextField(
+                                key: widget.textFieldKey,
+                                controller: widget.controller,
+                                focusNode: widget.focusNode,
+                                scrollController: widget.scrollController,
+                                undoController: widget.undoController,
+                                readOnly: widget.readOnly,
+                                maxLines: null,
+                                expands: true,
+                                textAlignVertical: TextAlignVertical.top,
+                                inputFormatters:
+                                    widget.enableAutoParagraphIndent
+                                    ? const [ChineseParagraphIndentFormatter()]
+                                    : null,
+                                style: style.copyWith(letterSpacing: 0.25),
+                                cursorColor: appImpastoVermilion,
+                                cursorWidth: 2,
+                                decoration: InputDecoration(
+                                  hintText: widget.hintText,
+                                  hintStyle: style.copyWith(
+                                    color: palette.tertiaryText,
+                                  ),
+                                  border: InputBorder.none,
+                                  enabledBorder: InputBorder.none,
+                                  focusedBorder: InputBorder.none,
+                                  filled: false,
+                                  contentPadding: EdgeInsets.fromLTRB(
+                                    innerHorizontal,
+                                    28,
+                                    innerHorizontal,
+                                    56,
+                                  ),
+                                ),
+                                contextMenuBuilder: (context, editable) {
+                                  if (_isMac &&
+                                      widget.onQuickMarkTrigger != null &&
+                                      _isControlClick(kPrimaryButton)) {
+                                    return const SizedBox.shrink();
+                                  }
+                                  return widget.contextMenuBuilder?.call(
+                                        context,
+                                        editable,
+                                      ) ??
+                                      AdaptiveTextSelectionToolbar.editableText(
+                                        editableTextState: editable,
+                                      );
+                                },
                               ),
                             ),
-                            contextMenuBuilder: (context, editable) {
-                              if (_isMac &&
-                                  widget.onQuickMarkTrigger != null &&
-                                  _isControlClick(kPrimaryButton)) {
-                                return const SizedBox.shrink();
-                              }
-                              return widget.contextMenuBuilder?.call(
-                                    context,
-                                    editable,
-                                  ) ??
-                                  AdaptiveTextSelectionToolbar.editableText(
-                                    editableTextState: editable,
-                                  );
-                            },
                           ),
                           // Claim these mouse gestures before the field's own tap
                           // recognizers can move the caret or replace the selection.

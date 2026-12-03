@@ -258,18 +258,18 @@ class StoryContextIndexService {
 
     final worldCards = <ContextEntityCard>[];
     for (final node in worldNodes) {
-      final kind = switch (node.type.trim().toLowerCase()) {
+      final normalizedType = node.type.trim().toLowerCase();
+      final kind = switch (normalizedType) {
         '地点' || 'location' => ContextEntityKind.location,
-        '规则' || 'rule' => ContextEntityKind.worldRule,
-        _ => null,
+        '道具' || '器物' || 'prop' => ContextEntityKind.prop,
+        _ => ContextEntityKind.worldRule,
       };
-      if (kind == null) continue;
       worldCards.add(
         ContextEntityCard(
           id: node.id,
           kind: kind,
           title: node.title,
-          subtitle: node.location,
+          subtitle: node.location.isNotEmpty ? node.location : node.type,
           summary: node.summary,
           details: [
             if (node.detail.isNotEmpty) node.detail,

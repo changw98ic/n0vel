@@ -108,30 +108,29 @@ mixin _ResourceStyleOps on _WorkspaceFields {
   // World Node Management
   // ---------------------------------------------------------------------------
 
-  void createWorldNode() {
+  WorldNodeRecord? createWorldNode() {
     final projectId = _currentProjectId;
     if (projectId.isEmpty) {
-      return;
+      return null;
     }
     final existing = _worldNodesForProject(projectId);
     final nextIndex = _nextNumberedIndex(
       existing.map((node) => node.title),
       prefix: '新节点',
     );
-    _worldNodesByProjectId[projectId] = [
-      WorldNodeRecord(
-        id: generateScopedRecordId('world'),
-        title: '新节点 $nextIndex',
-        location: '待定义区域',
-        type: '待定义',
-        detail: '等待补充规则、位置和依赖关系。',
-        summary: '新节点已创建，可继续补充引用和约束。',
-        ruleSummary: '创建后可补充规则摘要。',
-        referenceSummary: '创建后可补充此节点影响的章节与引用。',
-      ),
-      ...existing,
-    ];
+    final created = WorldNodeRecord(
+      id: generateScopedRecordId('world'),
+      title: '新节点 $nextIndex',
+      location: '',
+      type: '设定',
+      detail: '',
+      summary: '',
+      ruleSummary: '',
+      referenceSummary: '',
+    );
+    _worldNodesByProjectId[projectId] = [created, ...existing];
     _commitMutation();
+    return created;
   }
 
   void updateWorldNode({

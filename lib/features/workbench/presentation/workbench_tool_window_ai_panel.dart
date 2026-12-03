@@ -16,6 +16,7 @@ class _EditorialAiChatPanelState extends State<_EditorialAiChatPanel> {
   final ScrollController _scrollController = ScrollController();
   bool _showJumpToLatest = false;
   bool _showSkillsDrawer = false;
+  bool _webSearchEnabled = false;
 
   @override
   void initState() {
@@ -90,7 +91,10 @@ class _EditorialAiChatPanelState extends State<_EditorialAiChatPanel> {
         : null;
     final send = panel.isGeneratingAi
         ? null
-        : () => panel.onSendChatMessage?.call(null);
+        : () => panel.onSendChatMessage?.call(
+            null,
+            enableWebSearch: _webSearchEnabled,
+          );
     final cardDecoration = BoxDecoration(
       color: palette.elevated,
       border: Border.all(color: palette.border),
@@ -327,7 +331,21 @@ class _EditorialAiChatPanelState extends State<_EditorialAiChatPanel> {
                             side: BorderSide(color: palette.border),
                             onPressed: panel.isGeneratingAi
                                 ? null
-                                : () => panel.onSendChatMessage?.call(prompt),
+                                : () {
+                                    if (prompt == '联网查证背景资料') {
+                                      setState(() => _webSearchEnabled = true);
+                                      panel.aiPromptController.value =
+                                          const TextEditingValue(
+                                            text: '联网查证：',
+                                            selection: TextSelection.collapsed(
+                                              offset: 5,
+                                            ),
+                                          );
+                                      panel.aiPromptFocusNode?.requestFocus();
+                                    } else {
+                                      panel.onSendChatMessage?.call(prompt);
+                                    }
+                                  },
                           ),
                       ],
                     ),
@@ -490,16 +508,51 @@ class _EditorialAiChatPanelState extends State<_EditorialAiChatPanel> {
             ),
           ),
           const SizedBox(height: AppDesignTokens.space8),
-          FilledButton(
-            key: WorkbenchShellPage.aiGenerateButtonKey,
-            onPressed: send,
-            child: Text(
-              panel.isGeneratingAi
-                  ? (panel.chatActivityStatus.isEmpty
-                        ? '处理中…'
-                        : panel.chatActivityStatus)
-                  : '发送',
-            ),
+          Row(
+            children: [
+              FilterChip(
+                selected: _webSearchEnabled,
+                showCheckmark: false,
+                visualDensity: VisualDensity.compact,
+                avatar: Icon(
+                  Icons.public,
+                  size: 14,
+                  color: _webSearchEnabled
+                      ? palette.primary
+                      : palette.secondaryText,
+                ),
+                label: Text(
+                  '联网',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: _webSearchEnabled
+                        ? palette.primary
+                        : palette.secondaryText,
+                  ),
+                ),
+                backgroundColor: palette.elevated,
+                selectedColor: palette.subtle,
+                side: BorderSide(
+                  color: _webSearchEnabled ? palette.primary : palette.border,
+                ),
+                onSelected: panel.isGeneratingAi
+                    ? null
+                    : (value) => setState(() => _webSearchEnabled = value),
+              ),
+              const SizedBox(width: AppDesignTokens.space8),
+              Expanded(
+                child: FilledButton(
+                  key: WorkbenchShellPage.aiGenerateButtonKey,
+                  onPressed: send,
+                  child: Text(
+                    panel.isGeneratingAi
+                        ? (panel.chatActivityStatus.isEmpty
+                              ? '处理中…'
+                              : panel.chatActivityStatus)
+                        : '发送',
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
       ],
@@ -537,11 +590,9 @@ class _AiWorkingStatusCardState extends State<_AiWorkingStatusCard> {
     super.dispose();
   }
 
-  String _resolvedStatus(int elapsedSeconds) {
-    if (widget.status != '连接模型') return widget.status;
-    if (elapsedSeconds >= 6) return '正在组织回复…';
-    if (elapsedSeconds >= 2) return '正在阅读当前章节与设定…';
-    return '正在连接模型…';
+  String _resolvedStatus() {
+    if (widget.status == '连接模型') return '等待模型响应…';
+    return widget.status;
   }
 
   @override
@@ -603,7 +654,7 @@ class _AiWorkingStatusCardState extends State<_AiWorkingStatusCard> {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  _resolvedStatus(elapsedSeconds),
+                  _resolvedStatus(),
                   style: theme.textTheme.labelMedium?.copyWith(
                     color: palette.foregroundPrimary,
                     fontWeight: AppDesignTokens.weightMedium,

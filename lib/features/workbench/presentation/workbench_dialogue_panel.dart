@@ -19,6 +19,7 @@ class WorkbenchDialoguePanel extends StatefulWidget {
     required this.onClearManualSpeaker,
     required this.onSelectDiagnostic,
     required this.onClose,
+    this.onSpeakerFilterChanged,
   });
 
   final List<DialogueSegment> segments;
@@ -31,6 +32,7 @@ class WorkbenchDialoguePanel extends StatefulWidget {
   final Future<void> Function(DialogueSegment segment) onClearManualSpeaker;
   final ValueChanged<DialogueDiagnostic> onSelectDiagnostic;
   final VoidCallback onClose;
+  final ValueChanged<({String? speaker})?>? onSpeakerFilterChanged;
 
   @override
   State<WorkbenchDialoguePanel> createState() => _WorkbenchDialoguePanelState();
@@ -55,6 +57,7 @@ class _WorkbenchDialoguePanelState extends State<WorkbenchDialoguePanel> {
                     segment.speaker != speaker,
               ))) {
         _filter = null;
+        widget.onSpeakerFilterChanged?.call(null);
       }
     }
     if (!activeChanged) return;
@@ -160,7 +163,10 @@ class _WorkbenchDialoguePanelState extends State<WorkbenchDialoguePanel> {
       side: BorderSide(
         color: _filter == filter ? palette.accentPrimary : palette.border,
       ),
-      onSelected: (_) => setState(() => _filter = filter),
+      onSelected: (_) {
+        setState(() => _filter = filter);
+        widget.onSpeakerFilterChanged?.call(filter);
+      },
     );
 
     return Column(
@@ -284,6 +290,12 @@ class _WorkbenchDialoguePanelState extends State<WorkbenchDialoguePanel> {
                                 ),
                               ),
                             ],
+                            const SizedBox(width: 2),
+                            Icon(
+                              Icons.keyboard_arrow_down,
+                              size: 13,
+                              color: palette.tertiaryText,
+                            ),
                           ],
                         ),
                       ),

@@ -83,6 +83,32 @@ class PiCoCreateWorkPlan {
   final List<({String chapterLabel, String title, String summary})> scenes;
   final List<({String name, String role, String summary})> characters;
   final List<({String title, String type, String summary})> worldNodes;
+
+  bool get isValid =>
+      summary.trim().isNotEmpty ||
+      scenes.isNotEmpty ||
+      characters.isNotEmpty ||
+      worldNodes.isNotEmpty;
+
+  Map<String, Object?> toJson() => {
+    'summary': summary,
+    'scenes': [
+      for (final s in scenes)
+        {
+          'chapterLabel': s.chapterLabel,
+          'title': s.title,
+          'summary': s.summary,
+        },
+    ],
+    'characters': [
+      for (final c in characters)
+        {'name': c.name, 'role': c.role, 'summary': c.summary},
+    ],
+    'worldNodes': [
+      for (final w in worldNodes)
+        {'title': w.title, 'type': w.type, 'summary': w.summary},
+    ],
+  };
 }
 
 class PiWebSearchResult {
@@ -148,6 +174,7 @@ abstract interface class PiSidecarClient {
     String genre = '',
     String premise = '',
     String feedback = '',
+    PiCoCreateWorkPlan? previousPlan,
     PiProviderConfig providerConfig = const PiProviderConfig(),
   });
 

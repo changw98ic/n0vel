@@ -25,6 +25,8 @@ class WorkbenchRevisionStudioDrawer extends StatefulWidget {
     required this.comparison,
     required this.canGenerateAi,
     required this.isGeneratingAi,
+    this.completedCount = 0,
+    this.totalCount = 0,
     required this.onSelectionChanged,
     required this.onBatchRevise,
     required this.onJumpToAnchor,
@@ -48,6 +50,8 @@ class WorkbenchRevisionStudioDrawer extends StatefulWidget {
   final ChapterQualityComparison? comparison;
   final bool canGenerateAi;
   final bool isGeneratingAi;
+  final int completedCount;
+  final int totalCount;
   final ValueChanged<Set<String>> onSelectionChanged;
   final ValueChanged<List<QuickMarkAnnotation>> onBatchRevise;
   final ValueChanged<ReviewAnchor> onJumpToAnchor;
@@ -136,7 +140,7 @@ class _WorkbenchRevisionStudioDrawerState
                   ButtonSegment(value: _RevisionTab.review, label: Text('标注')),
                   ButtonSegment(
                     value: _RevisionTab.rating,
-                    label: Text('章节评分 (V2)'),
+                    label: Text('章节评分'),
                   ),
                 ],
                 selected: {_tab},
@@ -207,7 +211,10 @@ class _WorkbenchRevisionStudioDrawerState
       ),
       if (widget.isGeneratingAi) ...[
         const SizedBox(height: AppDesignTokens.space8),
-        _BatchRevisionWorkingBanner(count: selected.length),
+        _BatchRevisionWorkingBanner(
+          completed: widget.completedCount,
+          total: widget.totalCount > 0 ? widget.totalCount : selected.length,
+        ),
       ],
       if (widget.annotations.isEmpty) ...[
         const SizedBox(height: AppDesignTokens.space8),
@@ -224,7 +231,7 @@ class _WorkbenchRevisionStudioDrawerState
         child: OutlinedButton.icon(
           onPressed: widget.onRunLocalCheck,
           icon: const Icon(Icons.fact_check_outlined),
-          label: const Text('本地快检（0 Token）'),
+          label: const Text('快速检查'),
         ),
       ),
       if (local != null) ...[
@@ -344,7 +351,7 @@ class _WorkbenchRevisionStudioDrawerState
             if (!anchor.isResolved)
               PopupMenuItem(
                 value: () => widget.onRepairAnchor(item),
-                child: const Text('修复锚点'),
+                child: const Text('重新定位标注'),
               ),
             PopupMenuItem(
               value: () => widget.onEditNote(item),
@@ -551,9 +558,13 @@ class _WorkbenchRevisionStudioDrawerState
 }
 
 class _BatchRevisionWorkingBanner extends StatefulWidget {
-  const _BatchRevisionWorkingBanner({required this.count});
+  const _BatchRevisionWorkingBanner({
+    required this.completed,
+    required this.total,
+  });
 
-  final int count;
+  final int completed;
+  final int total;
 
   @override
   State<_BatchRevisionWorkingBanner> createState() =>
@@ -583,8 +594,8 @@ class _BatchRevisionWorkingBannerState
   Widget build(BuildContext context) {
     final palette = desktopPalette(context);
     final theme = Theme.of(context);
-    final label = widget.count > 0
-        ? 'AI 正在修订 ${widget.count} 条标注…'
+    final label = widget.total > 0
+        ? 'AI 正在修订标注（${widget.completed}/${widget.total}）…'
         : 'AI 正在生成修订方案…';
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),

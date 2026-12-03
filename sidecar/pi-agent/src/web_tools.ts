@@ -31,22 +31,39 @@ export async function runWebSearch(
   const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
   const response = await fetch(url, {
     headers: {
-      "User-Agent": "n0vel-research/1.0",
+      "User-Agent":
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
       "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
     },
   });
+  if (response.status === 202) {
+    throw new Error("搜索引擎触发了反爬验证（HTTP 202），请稍后重试或换个关键词。");
+  }
   if (!response.ok) {
     throw new Error(`联网搜索失败（HTTP ${response.status}）`);
   }
   const html = await response.text();
+  if (
+    /anomaly\.js|challenge-form|Unfortunately, bots use DuckDuckGo|Please complete the following challenge/i.test(
+      html,
+    )
+  ) {
+    throw new Error("搜索引擎返回了人机验证页，当前无法自动抓取结果，请稍后重试。");
+  }
   const results: Array<{ title: string; url: string; snippet: string }> = [];
-  const blockPattern =
-    /<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?(?:<a[^>]*class="result__snippet"[^>]*>([\s\S]*?)<\/a>|<div[^>]*class="result__snippet"[^>]*>([\s\S]*?)<\/div>)?/gi;
-  let match: RegExpExecArray | null;
-  while ((match = blockPattern.exec(html)) !== null && results.length < bounded) {
-    const targetUrl = decodeDdgUrl(match[1]);
-    const title = stripHtml(match[2]);
-    const snippet = stripHtml(match[3] || match[4] || "");
+  const parts = html.split(/<div[^>]*class="[^"]*result__body[^"]*"[^>]*>/i);
+  for (let i = 1; i < parts.length && results.length < bounded; i++) {
+    const chunk = parts[i];
+    const linkMatch = chunk.match(
+      /<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i,
+    );
+    if (!linkMatch) continue;
+    const targetUrl = decodeDdgUrl(linkMatch[1]);
+    const title = stripHtml(linkMatch[2]);
+    const snippetMatch = chunk.match(
+      /<(?:a|div|span)[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/(?:a|div|span)>/i,
+    );
+    const snippet = snippetMatch ? stripHtml(snippetMatch[1]) : "";
     if (title && targetUrl.startsWith("http")) {
       results.push({ title, url: targetUrl, snippet });
     }

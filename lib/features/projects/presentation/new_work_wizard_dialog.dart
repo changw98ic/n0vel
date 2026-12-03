@@ -105,19 +105,27 @@ class _NewWorkWizardDialogState extends State<_NewWorkWizardDialog> {
     final settings = widget.settingsStore;
     final snap = settings.snapshot;
     final client = widget.piSidecarClient;
+    final hasReadySettings =
+        settings.hasAnyReadyConfiguration && !settings.hasPersistenceIssue;
     final usePiForByok =
         snap.aiConnectionMode == AiConnectionMode.byok &&
-        settings.hasAnyReadyConfiguration &&
-        !settings.hasPersistenceIssue &&
+        hasReadySettings &&
         client != null &&
         client.isSupported;
-    final useSettingsCompletion =
-        settings.hasAnyReadyConfiguration && !settings.hasPersistenceIssue;
-    if (!usePiForByok &&
-        !useSettingsCompletion &&
-        (client == null || !client.isSupported)) {
-      setState(() => _error = '请先在设置中配置 AI 连接，或直接创建作品。');
-      return;
+    final useSettingsCompletion = hasReadySettings;
+    if (!usePiForByok && !useSettingsCompletion) {
+      if (snap.aiConnectionMode != AiConnectionMode.byok ||
+          client == null ||
+          !client.isSupported) {
+        setState(() => _error = '请先在设置中完成当前 AI 连接配置，或直接创建作品。');
+        return;
+      }
+      final health = await client.health();
+      if (!mounted) return;
+      if (!health.available || health.availableModels.isEmpty) {
+        setState(() => _error = '请先在设置中配置 AI 连接，或直接创建作品。');
+        return;
+      }
     }
     _progressTimer?.cancel();
     _progressTicks = 0;
@@ -136,6 +144,7 @@ class _NewWorkWizardDialogState extends State<_NewWorkWizardDialog> {
           genre: _genreController.text.trim(),
           premise: premise,
           feedback: _feedbackController.text.trim(),
+          previousPlan: _plan,
           providerConfig: _providerConfig(),
         );
       } else if (useSettingsCompletion) {
@@ -145,6 +154,7 @@ class _NewWorkWizardDialogState extends State<_NewWorkWizardDialog> {
           genre: _genreController.text.trim(),
           premise: premise,
           feedback: _feedbackController.text.trim(),
+          previousPlan: _plan,
         );
       } else {
         plan = await client!.coCreateWork(
@@ -152,10 +162,15 @@ class _NewWorkWizardDialogState extends State<_NewWorkWizardDialog> {
           genre: _genreController.text.trim(),
           premise: premise,
           feedback: _feedbackController.text.trim(),
+          previousPlan: _plan,
           providerConfig: _providerConfig(),
         );
       }
       if (!mounted) return;
+      if (!plan.isValid) {
+        setState(() => _error = 'AI 返回的企划为空，请补充灵感后重试。');
+        return;
+      }
       _feedbackController.clear();
       setState(() => _plan = plan);
     } catch (error) {
@@ -330,11 +345,7 @@ class _NewWorkWizardDialogState extends State<_NewWorkWizardDialog> {
                               const SizedBox(width: 8),
                               Expanded(
                                 child: Text(
-                                  _progressTicks >= 12
-                                      ? '正在整理角色与世界观设定…'
-                                      : _progressTicks >= 5
-                                      ? '正在拆解初始章节大纲…'
-                                      : '正在构思故事梗概…',
+                                  '正在等待 AI 生成企划…',
                                   style: theme.textTheme.labelMedium,
                                 ),
                               ),

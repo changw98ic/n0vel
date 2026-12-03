@@ -156,11 +156,17 @@ class WorkbenchAiController {
       AppSimulationSnapshot(:final headline, :final summary) =>
         '$headline · $summary',
     };
+    final currentGoal = workspaceStore.currentSceneOrNull?.summary.trim() ?? '';
+    final effectiveSceneSummary = currentGoal.isEmpty
+        ? sceneContext.sceneSummary
+        : sceneContext.sceneSummary.isEmpty
+        ? '本场目标：$currentGoal'
+        : '${sceneContext.sceneSummary}\n本场目标：$currentGoal';
     return AiRequestMetadata(
       providerSummary: providerSummary,
       endpointLabel: endpoint,
       styleSummary: activeStyleSummary(),
-      sceneSummary: sceneContext.sceneSummary,
+      sceneSummary: effectiveSceneSummary,
       characterSummary: sceneContext.characterSummary,
       worldSummary: sceneContext.worldSummary,
       simulationSummary: simulationSummary,
@@ -216,6 +222,7 @@ class WorkbenchAiController {
     required String draftText,
     required int openMarkCount,
     bool hasPiAuthModels = false,
+    bool enableWebSearch = false,
     String? sessionKey,
     void Function(String delta)? onDelta,
     void Function(String status)? onStatus,
@@ -264,37 +271,34 @@ class WorkbenchAiController {
 
     var effectiveStoryContext = storyContext;
     final sidecar = piSidecarClient;
-    if (sidecar != null &&
-        sidecar.isSupported &&
-        _shouldRunWebSearch(latestUserMessage)) {
-      final searchQuery = _extractWebSearchQuery(
-        latestUserMessage,
-        metadata.sceneSummary,
-        excerpt,
-      );
-      if (searchQuery.isNotEmpty) {
-        onStatus?.call('正在联网搜索资料…');
-        try {
-          final results = await sidecar.webSearch(query: searchQuery, limit: 5);
-          final formatted = results.isNotEmpty
-              ? [
-                  '【实时联网检索结果（系统已通过联网工具实时抓取，请直接基于以下资料回答并附上来源链接，不要声称无法联网）】',
-                  '检索词：$searchQuery',
-                  for (var i = 0; i < results.length; i++)
-                    '${i + 1}. ${results[i].title}\n   链接：${results[i].url}\n   摘要：${results[i].snippet}',
-                ].join('\n')
-              : '【实时联网检索结果】检索词「$searchQuery」未返回公开网页结果。';
-          effectiveStoryContext = effectiveStoryContext.isEmpty
-              ? formatted
-              : '$effectiveStoryContext\n\n$formatted';
-        } catch (error) {
-          final failureNote = '【实时联网检索异常】$error';
-          effectiveStoryContext = effectiveStoryContext.isEmpty
-              ? failureNote
-              : '$effectiveStoryContext\n\n$failureNote';
-        }
-        onStatus?.call('正在整理检索结果并生成回复…');
+    final explicitSearch =
+        enableWebSearch || _hasExplicitWebSearchPrefix(latestUserMessage);
+    if (sidecar != null && sidecar.isSupported && explicitSearch) {
+      final searchQuery = _extractExplicitWebSearchQuery(latestUserMessage);
+      if (searchQuery.isEmpty) {
+        return '请写明想联网查证的具体主题或关键词（例如：「联网查证：唐代长安宵禁制度」）。';
       }
+      onStatus?.call('正在联网搜索：$searchQuery');
+      try {
+        final results = await sidecar.webSearch(query: searchQuery, limit: 5);
+        final formatted = results.isNotEmpty
+            ? [
+                '【实时联网检索结果（系统已通过联网工具实时抓取，请直接基于以下资料回答并附上来源链接，不要声称无法联网）】',
+                '检索词：$searchQuery',
+                for (var i = 0; i < results.length; i++)
+                  '${i + 1}. ${results[i].title}\n   链接：${results[i].url}${results[i].snippet.isNotEmpty ? '\n   摘要：${results[i].snippet}' : ''}',
+              ].join('\n')
+            : '【实时联网检索结果】检索词「$searchQuery」未返回公开网页结果。';
+        effectiveStoryContext = effectiveStoryContext.isEmpty
+            ? formatted
+            : '$effectiveStoryContext\n\n$formatted';
+      } catch (error) {
+        final failureNote = '【实时联网检索失败】$error';
+        effectiveStoryContext = effectiveStoryContext.isEmpty
+            ? failureNote
+            : '$effectiveStoryContext\n\n$failureNote';
+      }
+      onStatus?.call('正在整理检索结果并生成回复…');
     }
 
     final priorTurns = history.length > 1
@@ -337,34 +341,23 @@ class WorkbenchAiController {
     return text;
   }
 
-  static bool _shouldRunWebSearch(String message) {
+  static bool _hasExplicitWebSearchPrefix(String message) {
     final trimmed = message.trim();
     if (trimmed.isEmpty) return false;
-    return RegExp(
-      r'联网|搜索|查证|查一下|查资料|背景资料|实时|最新|百科|历史|朝代|地理|资料|出处|真假|考据',
-    ).hasMatch(trimmed);
+    return RegExp(r'^(联网查证|联网搜索|联网查询|联网)[：:\s]').hasMatch(trimmed);
   }
 
-  static String _extractWebSearchQuery(
-    String message,
-    String sceneSummary,
-    String excerpt,
-  ) {
-    final cleaned = message
-        .replaceAll(
-          RegExp(r'帮我|请你|请|联网查证|联网搜索|联网查询|联网|搜索|查证|查一下|查资料|背景资料|资料|一下'),
-          ' ',
-        )
-        .replaceAll(RegExp(r'[，。！？、：:；;\s]+'), ' ')
+  static String _extractExplicitWebSearchQuery(String message) {
+    final withoutQuotedProse = message.replaceAll(
+      RegExp(r'关于这段：「[\s\S]*?」\s*'),
+      ' ',
+    );
+    final cleaned = withoutQuotedProse
+        .replaceFirst(RegExp(r'^\s*(联网查证|联网搜索|联网查询|联网)[：:\s]*'), '')
+        .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
-    if (cleaned.length >= 2) {
-      return cleaned.length > 80 ? cleaned.substring(0, 80) : cleaned;
-    }
-    final fallback = sceneSummary.trim().isNotEmpty
-        ? sceneSummary.trim()
-        : excerpt.trim();
-    if (fallback.isEmpty) return '';
-    return fallback.length > 48 ? fallback.substring(0, 48) : fallback;
+    if (cleaned.length < 2) return '';
+    return cleaned.length > 80 ? cleaned.substring(0, 80) : cleaned;
   }
 
   static Future<PiCoCreateWorkPlan> coCreateWorkViaSettings({
@@ -373,6 +366,7 @@ class WorkbenchAiController {
     String genre = '',
     String premise = '',
     String feedback = '',
+    PiCoCreateWorkPlan? previousPlan,
   }) async {
     final promptInvocation = AppProductPromptRegistry.current.invocation(
       stageId: 'workbench',
@@ -384,6 +378,8 @@ class WorkbenchAiController {
       '作品名：${title.isEmpty ? '未定' : title}',
       if (genre.isNotEmpty) '题材：$genre',
       if (premise.isNotEmpty) '核心灵感：$premise',
+      if (previousPlan != null)
+        '上一版企划（请在其基础上按要求调整）：\n${jsonEncode(previousPlan.toJson())}',
       if (feedback.isNotEmpty) '作者补充要求：$feedback',
     ].join('\n');
     final resolvedVariables = <String, Object?>{
@@ -406,11 +402,17 @@ class WorkbenchAiController {
       );
     }
     final raw = (result.text ?? '').trim();
-    final jsonMatch = RegExp(r'\{[\s\S]*\}').firstMatch(raw);
-    if (jsonMatch == null) {
+    final fenced = RegExp(
+      r'```(?:json)?\s*([\s\S]*?)```',
+      caseSensitive: false,
+    ).firstMatch(raw);
+    final candidate = fenced != null ? fenced.group(1)!.trim() : raw;
+    final start = candidate.indexOf('{');
+    final end = candidate.lastIndexOf('}');
+    if (start == -1 || end <= start) {
       throw StateError('AI 未返回有效企划结构，请重试。');
     }
-    final decoded = jsonDecode(jsonMatch.group(0)!);
+    final decoded = jsonDecode(candidate.substring(start, end + 1));
     if (decoded is! Map) {
       throw StateError('AI 企划格式无效，请重试。');
     }
@@ -450,12 +452,16 @@ class WorkbenchAiController {
         }
       }
     }
-    return PiCoCreateWorkPlan(
+    final plan = PiCoCreateWorkPlan(
       summary: decoded['summary']?.toString().trim() ?? '',
       scenes: scenes,
       characters: characters.where((c) => c.name.trim().isNotEmpty).toList(),
       worldNodes: worldNodes.where((w) => w.title.trim().isNotEmpty).toList(),
     );
+    if (!plan.isValid) {
+      throw StateError('AI 返回的企划为空，请补充灵感后重试。');
+    }
+    return plan;
   }
 
   Future<String> _requestAiOutput({
@@ -548,6 +554,7 @@ class WorkbenchAiController {
     AiRequestMetadata metadata,
     String? correlationId, {
     bool hasPiAuthModels = false,
+    void Function(int completed, int total)? onProgress,
   }) async {
     final sorted = List<WorkbenchAiSelectionDraft>.from(selections)
       ..sort((left, right) => left.start.compareTo(right.start));
@@ -610,6 +617,7 @@ class WorkbenchAiController {
     }
 
     final blocks = <WorkbenchAiReviewBlock>[];
+    onProgress?.call(0, sorted.length);
     for (var index = 0; index < sorted.length; index += 1) {
       final previousText = WorkbenchAiRevisionHelpers.contextWindow(
         original,
@@ -649,6 +657,7 @@ class WorkbenchAiController {
           selection: sorted[index],
         ),
       );
+      onProgress?.call(index + 1, sorted.length);
     }
     return blocks;
   }

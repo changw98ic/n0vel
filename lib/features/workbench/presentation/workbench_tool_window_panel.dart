@@ -88,7 +88,8 @@ class ToolWindowPanel extends StatelessWidget {
   final bool isLearningDistilling;
   final VoidCallback? onTriggerLearningDistillation;
   final ValueChanged<String>? onRemoveLearnedRule;
-  final ValueChanged<String?>? onSendChatMessage;
+  final void Function(String? prompt, {bool enableWebSearch})?
+  onSendChatMessage;
   final VoidCallback? onClearChat;
   final VoidCallback? onOpenRevisionStudio;
 

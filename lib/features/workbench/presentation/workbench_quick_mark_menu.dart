@@ -21,15 +21,18 @@ Color quickMarkCategoryAccent(
 Future<({QuickMarkCategory category, String note})?> showQuickMarkPickerPopover(
   BuildContext context, {
   Offset? anchor,
+  String? quotedText,
 }) async {
   return showDialog<({QuickMarkCategory category, String note})>(
     context: context,
-    builder: (context) => const _QuickMarkComposerDialog(),
+    builder: (context) => _QuickMarkComposerDialog(quotedText: quotedText),
   );
 }
 
 class _QuickMarkComposerDialog extends StatefulWidget {
-  const _QuickMarkComposerDialog();
+  const _QuickMarkComposerDialog({this.quotedText});
+
+  final String? quotedText;
 
   @override
   State<_QuickMarkComposerDialog> createState() =>
@@ -83,6 +86,7 @@ class _QuickMarkComposerDialogState extends State<_QuickMarkComposerDialog> {
     ];
     final canConfirm = _noteController.text.trim().isNotEmpty;
 
+    final quote = widget.quotedText?.trim() ?? '';
     return DesktopModalDialog(
       title: '添加标注',
       width: 440,
@@ -90,6 +94,28 @@ class _QuickMarkComposerDialogState extends State<_QuickMarkComposerDialog> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (quote.isNotEmpty) ...[
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: palette.canvas,
+                borderRadius: AppDesignTokens.borderRadiusSmall,
+                border: const Border(
+                  left: BorderSide(color: appImpastoVermilion, width: 2.5),
+                ),
+              ),
+              child: Text(
+                quote,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: palette.secondaryText,
+                  height: 1.45,
+                ),
+              ),
+            ),
+            const SizedBox(height: AppDesignTokens.space12),
+          ],
           TextField(
             controller: _noteController,
             focusNode: _noteFocusNode,
@@ -230,10 +256,16 @@ Widget buildWorkbenchSelectionContextMenu(
             Divider(color: palette.border, height: AppDesignTokens.space8),
           action('快速标注', () async {
             final editorContext = editableTextState.context;
+            final value = editableTextState.textEditingValue;
+            final selectedQuote =
+                value.selection.isValid && !value.selection.isCollapsed
+                ? value.selection.textInside(value.text)
+                : null;
             editableTextState.hideToolbar();
             final result = await showQuickMarkPickerPopover(
               editorContext,
               anchor: anchor,
+              quotedText: selectedQuote,
             );
             if (editorContext.mounted && result != null) {
               onQuickMark(result.category, result.note);

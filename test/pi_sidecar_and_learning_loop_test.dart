@@ -52,6 +52,7 @@ class _FakePiSidecarClient implements PiSidecarClient {
     String genre = '',
     String premise = '',
     String feedback = '',
+    PiCoCreateWorkPlan? previousPlan,
     PiProviderConfig providerConfig = const PiProviderConfig(),
   }) async => const PiCoCreateWorkPlan(
     summary: '测试梗概',

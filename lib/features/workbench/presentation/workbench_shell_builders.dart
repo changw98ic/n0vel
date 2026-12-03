@@ -564,7 +564,11 @@ Widget _buildRightDrawer(
                                 .openAnnotations
                                 .length
                           : 0,
-                      onSendChatMessage: state._sendEditorialChatMessage,
+                      onSendChatMessage: (prompt, {enableWebSearch = false}) =>
+                          state._sendEditorialChatMessage(
+                            prompt,
+                            enableWebSearch,
+                          ),
                       onClearChat: orb.clearChatMessages,
                       onOpenRevisionStudio: state._revisionToolsAvailable
                           ? () => state._toggleToolPanel(
@@ -594,6 +598,7 @@ Widget _buildDialogueDrawer(_WorkbenchShellPageState state) {
     onSelectDiagnostic: (diagnostic) =>
         state._selectDialogue(segments[diagnostic.segmentIndex - 1]),
     onClose: state._closeRightDrawer,
+    onSpeakerFilterChanged: (filter) => state._dialogueSpeakerFilter = filter,
   );
 }
 
@@ -609,7 +614,9 @@ Widget _buildRevisionStudio(_WorkbenchShellPageState state) {
     isProseEmpty: state._draftController.text.trim().isEmpty,
     comparison: rating.comparison,
     canGenerateAi: state._orb.canGenerateAi,
-    isGeneratingAi: state._orb.isGeneratingAi || state._revisionAiBusy,
+    isGeneratingAi: state._revisionAiBusy,
+    completedCount: state._revisionCompletedCount,
+    totalCount: state._revisionTotalCount,
     onSelectionChanged: (selection) =>
         state._updateView(() => state._selectedAnnotationIds = selection),
     onBatchRevise: state._batchReviseQuickMarks,
