@@ -97,10 +97,47 @@ jobs:
             dist/*.deb.sha256
           if-no-files-found: error
 
+  build-windows-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: "3.41.9"
+          cache: true
+
+      - name: Precache Windows artifacts
+        run: flutter precache --windows
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build Windows Setup EXE and Portable ZIP
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
+        run: pwsh -File scripts/package_windows_release.ps1
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: n0vel-windows-x64
+          path: |
+            dist/*.exe
+            dist/*.exe.sha256
+            dist/*.zip
+            dist/*.zip.sha256
+          if-no-files-found: error
+
   publish-release:
     needs:
       - build-macos-arm64-dmg
       - build-linux-deb
+      - build-windows-release
     if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true
     runs-on: ubuntu-latest
     steps:
@@ -114,6 +151,12 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: n0vel-linux-amd64-deb
+          path: release-assets
+
+      - name: Download Windows artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: n0vel-windows-x64
           path: release-assets
 
       - name: Publish GitHub Release
@@ -134,6 +177,8 @@ jobs:
             echo "### 安装包"
             echo "- **macOS (Apple Silicon / M 系列)**: \`*.dmg\`（未公证预览版，首次打开如遇 Gatekeeper 提示，可在终端执行 \`xattr -dr com.apple.quarantine /Applications/n0vel.app\` 或在系统设置 → 隐私与安全性中允许打开）"
             echo "- **Linux (amd64 / Debian & Ubuntu)**: \`*.deb\`（安装命令：\`sudo apt install ./n0vel_*_amd64.deb\`）"
+            echo "- **Windows (x64 安装版)**: \`*-windows-x64-setup.exe\`（双击按向导安装，支持桌面与开始菜单快捷方式）"
+            echo "- **Windows (x64 绿色免安装版)**: \`*-windows-x64-portable.zip\`（解压后运行 \`novel_writer.exe\`）"
             echo ""
             echo "### SHA-256 校验"
             echo '```text'
