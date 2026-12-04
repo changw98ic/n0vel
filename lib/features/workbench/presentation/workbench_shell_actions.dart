@@ -231,6 +231,7 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
       barrierLabel: '关闭',
       builder: (dialogContext) => DesktopModalDialog(
         title: '新建章节',
+        width: 520,
         body: AppDialogField(
           label: '章节标题',
           child: TextField(

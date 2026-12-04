@@ -179,14 +179,25 @@ class _WorkbenchEditorPaneState extends State<WorkbenchEditorPane> {
                         alignment: Alignment.topRight,
                         child: Padding(
                           padding: const EdgeInsets.only(top: 10, right: 20),
-                          child: Text(
-                            'Esc 退出专注',
-                            style: Theme.of(context).textTheme.labelSmall
-                                ?.copyWith(
-                                  color: palette.tertiaryText.withValues(
-                                    alpha: 0.55,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: palette.subtle.withValues(alpha: 0.9),
+                              borderRadius: AppDesignTokens.borderRadiusSmall,
+                              border: Border.all(color: palette.border),
+                            ),
+                            child: Text(
+                              'Esc 退出专注',
+                              style: Theme.of(context).textTheme.labelMedium
+                                  ?.copyWith(
+                                    color: palette.secondaryText.withValues(
+                                      alpha: 0.9,
+                                    ),
                                   ),
-                                ),
+                            ),
                           ),
                         ),
                       ),

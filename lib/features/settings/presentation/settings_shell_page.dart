@@ -12,6 +12,7 @@ import '../../../app/widgets/app_loading_state.dart';
 import '../../../app/widgets/desktop_shell.dart';
 import 'settings_dialogs.dart';
 import 'settings_shell_components.dart';
+import '../../workbench/presentation/workbench_onboarding_tour.dart';
 
 enum _SettingsTab {
   ai('AI 连接', Icons.auto_awesome_outlined),
@@ -762,20 +763,12 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
             const SizedBox(width: AppDesignTokens.space12),
             Expanded(
               child: SettingsGroup(
-                title: '新手教程',
+                title: '使用指南',
                 children: [
                   OutlinedButton.icon(
-                    onPressed: () async {
-                      await ref
-                          .read(appSettingsStoreProvider)
-                          .setOnboardingCompleted(false);
-                      if (!context.mounted) return;
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('已重置新手教程，返回首页即可查看')),
-                      );
-                    },
+                    onPressed: () => showOnboardingCarouselDialog(context),
                     icon: const Icon(Icons.school_outlined, size: 16),
-                    label: const Text('重新显示新手教程'),
+                    label: const Text('查看使用指南'),
                   ),
                 ],
               ),

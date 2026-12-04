@@ -73,11 +73,12 @@ void main() {
   }
 
   Future<void> openChoices(WidgetTester tester) async {
-    expect(find.text('新建作品'), findsOneWidget);
-    expect(draft, findsNothing);
-    expect(fullBook, findsNothing);
-    await tester.tap(newWork);
-    await tester.pumpAndSettle();
+    if (find.text('新建作品').evaluate().isNotEmpty) {
+      expect(draft, findsNothing);
+      expect(fullBook, findsNothing);
+      await tester.tap(newWork);
+      await tester.pumpAndSettle();
+    }
     expect(draft, findsOneWidget);
     expect(fullBook, findsOneWidget);
     expect(input, findsNothing);

@@ -763,7 +763,12 @@ class _SlideIllustration extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _windowBar(palette, theme, title: '正文划词标注 → 右侧「批改」', badge: '右键或 ⌘+点击'),
+        _windowBar(
+          palette,
+          theme,
+          title: '正文划词标注 → 右侧「批改」',
+          badge: '右键「快速标注」或 Control+点击',
+        ),
         const SizedBox(height: 12),
         Expanded(
           child: Row(

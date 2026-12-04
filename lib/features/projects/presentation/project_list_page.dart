@@ -715,12 +715,57 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final horizontal = constraints.maxWidth < 600 ? 20.0 : 56.0;
+        final twoCol = constraints.maxWidth >= 780;
+        final fullBookCard = _buildShelfActionCard(
+          key: ProjectListPage.newProjectButtonKey,
+          palette: palette,
+          theme: theme,
+          icon: Icons.auto_stories_outlined,
+          title: '完整开书',
+          subtitle: '和 AI 一起梳理梗概、人物、世界观与章节大纲，建好整本书框架后直接开写 →',
+          primary: true,
+          minHeight: 176,
+          onTap: _createProject,
+        );
+        final draftCard = _buildShelfActionCard(
+          key: ProjectListPage.quickDraftButtonKey,
+          palette: palette,
+          theme: theme,
+          icon: Icons.edit_note_outlined,
+          title: '写草稿',
+          subtitle: '跳过前期规划，立刻进入空白稿纸写下第一句，后续随时补充设定与大纲 →',
+          primary: false,
+          minHeight: 176,
+          onTap: _createDraft,
+        );
+        final importCard = _buildShelfActionCard(
+          palette: palette,
+          theme: theme,
+          icon: Icons.file_upload_outlined,
+          title: '导入作品',
+          subtitle: '导入本地文稿或备份包，继续已有长篇创作',
+          primary: false,
+          minHeight: 108,
+          compact: true,
+          onTap: () => AppNavigator.push(context, AppRoutes.importExport),
+        );
+        final settingsCard = _buildShelfActionCard(
+          palette: palette,
+          theme: theme,
+          icon: Icons.tune_outlined,
+          title: 'AI 设置',
+          subtitle: '连接本地 AI 工具或填入自有密钥，开启续写与改稿',
+          primary: false,
+          minHeight: 108,
+          compact: true,
+          onTap: () => AppNavigator.push(context, AppRoutes.settings),
+        );
         return Align(
           alignment: Alignment.topLeft,
           child: SingleChildScrollView(
-            padding: EdgeInsets.fromLTRB(horizontal, 36, horizontal, 40),
+            padding: EdgeInsets.fromLTRB(horizontal, 40, horizontal, 48),
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 520),
+              constraints: const BoxConstraints(maxWidth: 920),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -730,7 +775,7 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
                     children: [
                       Container(
                         width: 4,
-                        height: 18,
+                        height: 20,
                         decoration: BoxDecoration(
                           color: appImpastoVermilion,
                           borderRadius: BorderRadius.circular(2),
@@ -739,41 +784,130 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
                       const SizedBox(width: 10),
                       Text(
                         '开始写作',
-                        style: theme.textTheme.titleMedium?.copyWith(
+                        style: theme.textTheme.titleLarge?.copyWith(
                           color: palette.foregroundPrimary,
                           fontWeight: AppDesignTokens.weightBold,
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 16),
-                  _buildNewProjectButton(),
-                  const SizedBox(height: 16),
-                  Wrap(
-                    alignment: WrapAlignment.start,
-                    spacing: 10,
-                    runSpacing: 8,
-                    children: [
-                      OutlinedButton.icon(
-                        onPressed: () =>
-                            AppNavigator.push(context, AppRoutes.importExport),
-                        icon: const Icon(Icons.file_upload_outlined, size: 16),
-                        label: const Text('导入作品'),
-                      ),
-                      TextButton.icon(
-                        onPressed: () =>
-                            AppNavigator.push(context, AppRoutes.settings),
-                        icon: const Icon(Icons.tune_outlined, size: 16),
-                        label: const Text('AI 设置'),
-                      ),
-                    ],
+                  const SizedBox(height: 6),
+                  Text(
+                    '选择开书方式，立即进入创作工作台',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: palette.secondaryText,
+                    ),
                   ),
+                  const SizedBox(height: 24),
+                  if (twoCol)
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(child: fullBookCard),
+                        const SizedBox(width: 16),
+                        Expanded(child: draftCard),
+                      ],
+                    )
+                  else ...[
+                    fullBookCard,
+                    const SizedBox(height: 14),
+                    draftCard,
+                  ],
+                  const SizedBox(height: 16),
+                  if (twoCol)
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(child: importCard),
+                        const SizedBox(width: 16),
+                        Expanded(child: settingsCard),
+                      ],
+                    )
+                  else ...[
+                    importCard,
+                    const SizedBox(height: 12),
+                    settingsCard,
+                  ],
                 ],
               ),
             ),
           ),
         );
       },
+    );
+  }
+
+  Widget _buildShelfActionCard({
+    Key? key,
+    required DesktopPalette palette,
+    required ThemeData theme,
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required bool primary,
+    required double minHeight,
+    required VoidCallback onTap,
+    bool compact = false,
+  }) {
+    final bg = primary ? palette.surfaceInverse : palette.elevated;
+    final fg = primary ? palette.foregroundInverse : palette.foregroundPrimary;
+    final subFg = primary
+        ? palette.foregroundInverse.withValues(alpha: 0.78)
+        : palette.secondaryText;
+    return Material(
+      color: bg,
+      borderRadius: AppDesignTokens.borderRadiusLarge,
+      child: InkWell(
+        key: key,
+        borderRadius: AppDesignTokens.borderRadiusLarge,
+        onTap: onTap,
+        child: Container(
+          constraints: BoxConstraints(minHeight: minHeight),
+          padding: EdgeInsets.all(compact ? 20 : 28),
+          decoration: BoxDecoration(
+            borderRadius: AppDesignTokens.borderRadiusLarge,
+            border: Border.all(
+              color: primary ? palette.borderStrong : palette.border,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Icon(
+                icon,
+                size: compact ? 22 : 28,
+                color: primary ? appImpastoVermilion : palette.primary,
+              ),
+              SizedBox(height: compact ? 12 : 20),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style:
+                        (compact
+                                ? theme.textTheme.titleMedium
+                                : theme.textTheme.headlineSmall)
+                            ?.copyWith(
+                              color: fg,
+                              fontWeight: AppDesignTokens.weightBold,
+                            ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    subtitle,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: subFg,
+                      height: 1.5,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 

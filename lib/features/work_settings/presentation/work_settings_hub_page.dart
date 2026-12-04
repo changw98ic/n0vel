@@ -220,7 +220,7 @@ class _WorkSettingsHubPageState extends ConsumerState<WorkSettingsHubPage> {
                                       route: AppRoutes.worldbuilding,
                                     ),
                                     (
-                                      label: '4. 文风与参考资料',
+                                      label: '4. 文风设置',
                                       done: workspaceStore.styleIntensity > 0,
                                       route: AppRoutes.style,
                                     ),
@@ -378,7 +378,7 @@ class _WorkSettingsHubPageState extends ConsumerState<WorkSettingsHubPage> {
                                               size: 16,
                                             ),
                                             label: const Text(
-                                              '文风与参考',
+                                              '文风设置',
                                               style: TextStyle(fontSize: 12),
                                             ),
                                             onPressed: () => AppNavigator.push(

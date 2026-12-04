@@ -76,7 +76,7 @@ class _ReferenceMaterialsPageState
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('动态风格启用', style: theme.textTheme.titleLarge),
+                          Text('文风设置', style: theme.textTheme.titleLarge),
                           const SizedBox(height: 16),
                           if (profiles.isEmpty)
                             Text(
