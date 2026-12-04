@@ -46,12 +46,10 @@ class _ReferenceMaterialsPageState
       final excludedAiCount = workspace.scenes
           .where((scene) => scene.writingStatus == SceneWritingStatus.aiDraft)
           .length;
-      final excludedOtherCount =
-          workspace.scenes.length - eligibleScenes.length - excludedAiCount;
       if (eligibleScenes.isEmpty) {
         setState(
           () => _statusMessage =
-              '暂无「已精校定稿」的章节。为避免将 AI 初稿或未定稿草稿混入文风，请先在工作台完成精校并将章节状态改为「已精校定稿」后再校准。',
+              '暂无可用于校准的作者正文。系统会自动排除纯 AI 初稿与空大纲，请先手写或修改精校任意一章正文后再校准。',
         );
         return;
       }
@@ -73,18 +71,14 @@ class _ReferenceMaterialsPageState
       if (metrics.charCount < 80) {
         setState(
           () => _statusMessage =
-              '已精校定稿的正文仅 ${metrics.charCount} 字，建议至少精校定稿 80 字以上后再校准文风。',
+              '当前作者正文仅 ${metrics.charCount} 字，建议至少写完或精校 80 字以上后再校准文风。',
         );
         return;
       }
       final name = '精校校准文风（$usedSceneCount 章 · ${metrics.charCount} 字）';
-      final excludedNotes = <String>[
-        if (excludedAiCount > 0) '$excludedAiCount 章 AI 初稿',
-        if (excludedOtherCount > 0) '$excludedOtherCount 章未定稿',
-      ];
-      final excludeText = excludedNotes.isEmpty
-          ? ''
-          : '，已自动排除 ${excludedNotes.join('、')}';
+      final excludeText = excludedAiCount > 0
+          ? '，已自动排除 $excludedAiCount 章纯 AI 初稿'
+          : '';
       final profile = StyleProfileRecord(
         id: 'style-calibrated-${DateTime.now().microsecondsSinceEpoch}',
         name: name,
@@ -92,16 +86,16 @@ class _ReferenceMaterialsPageState
         jsonData: metrics.toProfileJson(
           name: name,
           notes:
-              '仅基于 $usedSceneCount 章「已精校定稿」正文校准（平均句长 ${metrics.avgSentenceLength.toStringAsFixed(1)} 字、对白占比 ${(metrics.dialogueRatio * 100).round()}%$excludeText）。',
+              '自动基于 $usedSceneCount 章作者正文/精修稿校准（平均句长 ${metrics.avgSentenceLength.toStringAsFixed(1)} 字、对白占比 ${(metrics.dialogueRatio * 100).round()}%$excludeText）。',
         ),
       );
       workspace.saveCustomStyleProfile(
         profile,
-        workflowMessage: '已根据精校定稿正文校准文风。',
+        workflowMessage: '已根据作者正文自动校准文风。',
       );
       setState(
         () => _statusMessage =
-            '已基于 $usedSceneCount 章「已精校定稿」正文（${metrics.charCount} 字）完成校准：${metrics.pov} · ${metrics.sentenceLengthLabel} · 对白${metrics.dialogueRatioLabel} · 节奏${metrics.pacingLabel}$excludeText。',
+            '已基于 $usedSceneCount 章作者正文/精修稿（${metrics.charCount} 字）完成校准：${metrics.pov} · ${metrics.sentenceLengthLabel} · 对白${metrics.dialogueRatioLabel} · 节奏${metrics.pacingLabel}$excludeText。',
       );
     } finally {
       if (mounted) setState(() => _calibrating = false);
@@ -250,8 +244,6 @@ class _ReferenceMaterialsPageState
     final aiDraftCount = workspace.scenes
         .where((s) => s.writingStatus == SceneWritingStatus.aiDraft)
         .length;
-    final otherDraftCount =
-        workspace.scenes.length - eligibleCount - aiDraftCount;
     final selectedProfile = store.selectedStyleProfile;
     final selectedProfileId =
         selectedProfile?.id ?? (profiles.isEmpty ? '' : profiles.first.id);
@@ -295,7 +287,7 @@ class _ReferenceMaterialsPageState
                     Text('文风设置', style: theme.textTheme.titleLarge),
                     const SizedBox(height: 6),
                     Text(
-                      '创建作品时会自动生成初始文风；后续校准仅采集状态为「已精校定稿」的章节，自动排除「AI 初稿」与未定稿草稿。',
+                      '系统会自动识别作者手写与精修过的章节参与文风校准，自动排除纯 AI 初稿与空大纲，无需手动维护章节状态。',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: palette.secondaryText,
                         height: 1.5,
@@ -303,7 +295,7 @@ class _ReferenceMaterialsPageState
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      '当前样本统计：$eligibleCount 章已精校定稿（参与校准） · $aiDraftCount 章 AI 初稿（自动排除） · $otherDraftCount 章未定稿（自动排除）',
+                      '当前样本：$eligibleCount 章作者正文/精修稿（参与校准） · $aiDraftCount 章纯 AI 初稿（自动排除）',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: palette.tertiaryText,
                       ),

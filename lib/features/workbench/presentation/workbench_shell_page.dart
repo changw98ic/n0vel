@@ -330,7 +330,27 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
     _lastDraftText = _draftController.text;
     _orb.clearSelections();
     _draftStore.updateText(_lastDraftText);
+    _inferSceneStatusAfterAuthorEdit(_lastDraftText);
     if (_revisionToolsAvailable) _refreshReviewForDraft(defer: true);
+  }
+
+  void _inferSceneStatusAfterAuthorEdit(String text) {
+    final workspace = ref.read(appWorkspaceStoreProvider);
+    final scene = workspace.currentSceneOrNull;
+    if (scene == null) return;
+    final hasProse = text.trim().isNotEmpty;
+    final nextStatus = !hasProse
+        ? SceneWritingStatus.outline
+        : switch (scene.writingStatus) {
+            SceneWritingStatus.outline => SceneWritingStatus.drafting,
+            SceneWritingStatus.aiDraft => SceneWritingStatus.revising,
+            SceneWritingStatus.drafting ||
+            SceneWritingStatus.revising ||
+            SceneWritingStatus.completed => scene.writingStatus,
+          };
+    if (nextStatus != scene.writingStatus) {
+      workspace.updateSceneWritingStatus(sceneId: scene.id, status: nextStatus);
+    }
   }
 
   void _syncDraftFromStore() {

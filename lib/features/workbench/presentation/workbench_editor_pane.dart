@@ -518,30 +518,6 @@ class _WorkbenchEditorPaneState extends State<WorkbenchEditorPane> {
                                 value: widget.onToggleDeepFocus,
                                 child: Text('专注模式 ($modifier${shift}F)'),
                               ),
-                            if (scene != null &&
-                                widget.onChangeWritingStatus != null) ...[
-                              const PopupMenuDivider(),
-                              for (final status in SceneWritingStatus.values)
-                                PopupMenuItem(
-                                  value: () =>
-                                      widget.onChangeWritingStatus!(status),
-                                  child: Row(
-                                    children: [
-                                      Icon(
-                                        scene.writingStatus == status
-                                            ? Icons.check
-                                            : Icons.circle_outlined,
-                                        size: 14,
-                                        color: scene.writingStatus == status
-                                            ? palette.primary
-                                            : palette.tertiaryText,
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Text('状态：${status.workbenchLabel}'),
-                                    ],
-                                  ),
-                                ),
-                            ],
                             if (widget.moreActions.isNotEmpty)
                               const PopupMenuDivider(),
                             for (final entry in widget.moreActions.entries)

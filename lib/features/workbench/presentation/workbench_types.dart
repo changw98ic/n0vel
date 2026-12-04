@@ -11,7 +11,10 @@ extension WorkbenchSceneWritingStatus on SceneWritingStatus {
     SceneWritingStatus.completed => '已精校定稿',
   };
 
-  bool get isStyleCalibrationEligible => this == SceneWritingStatus.completed;
+  bool get isStyleCalibrationEligible =>
+      this == SceneWritingStatus.drafting ||
+      this == SceneWritingStatus.revising ||
+      this == SceneWritingStatus.completed;
 }
 
 enum WorkbenchUiState {

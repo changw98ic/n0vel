@@ -59,12 +59,7 @@ void main() {
       );
       await draft.flushPersistence();
 
-      workspace.createScene('第二章 作者精校', chapterLabel: '第 2 章');
-      final polishedScene = workspace.currentScene;
-      workspace.updateSceneWritingStatus(
-        sceneId: polishedScene.id,
-        status: SceneWritingStatus.completed,
-      );
+      workspace.createScene('第二章 作者手写', chapterLabel: '第 2 章');
       draft.updateText('''
 　　潮水退去之后，码头石阶发冷。我提着灯走近第三根系缆桩，鞋底踩在湿滑的青苔上发出轻响。
 　　“你晚了二十分钟。”阴影里有人开口，声音压得很低。
@@ -92,7 +87,7 @@ void main() {
       expect(workspace.styleFacade.styleProfiles, hasLength(initialCount + 1));
       expect(workspace.styleFacade.selectedStyleProfile?.source, 'calibrated');
       expect(find.textContaining('视角：第一人称受限'), findsOneWidget);
-      expect(find.textContaining('已自动排除 1 章 AI 初稿'), findsWidgets);
+      expect(find.textContaining('已自动排除 1 章纯 AI 初稿'), findsWidgets);
 
       await tester.tap(
         find.byKey(ReferenceMaterialsPage.createManualButtonKey),
