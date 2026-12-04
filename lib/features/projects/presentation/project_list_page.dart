@@ -226,7 +226,24 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
                       if (!compact || !showShelfActions) return toolbar;
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [toolbar, _buildNewProjectButton()],
+                        children: [
+                          toolbar,
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              _buildNewProjectButton(),
+                              OutlinedButton(
+                                onPressed: () => AppNavigator.push(
+                                  context,
+                                  AppRoutes.importExport,
+                                ),
+                                child: const Text('导入'),
+                              ),
+                            ],
+                          ),
+                        ],
                       );
                     },
                   ),
@@ -593,7 +610,7 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
         ),
         PopupMenuItem(
           onTap: () => _openWorkSettings(context, project),
-          child: const Text('作品设定'),
+          child: const Text('作品资料'),
         ),
         const PopupMenuDivider(),
         PopupMenuItem(
@@ -759,7 +776,7 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
           theme: theme,
           icon: Icons.file_upload_outlined,
           title: '导入作品',
-          subtitle: '导入本地文稿或备份包，继续已有长篇创作',
+          subtitle: '导入 .zip 压缩包、文件夹或 .md / .txt 文稿，继续已有创作',
           primary: false,
           minHeight: 108,
           compact: true,
@@ -942,7 +959,7 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
               ProjectDialogField(
                 label: '删除说明',
                 child: Text(
-                  '删除后将移除本地数据库中的作品记录和相关索引，但不会删除你手动导出的工程包。',
+                  '删除后将移除本地数据库中的作品记录和相关索引，但不会删除你手动导出的本地文稿文件。',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               ),

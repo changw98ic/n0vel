@@ -531,7 +531,7 @@ void main() {
         expect(find.text('封存的账簿'), findsOneWidget);
         expect(find.text('怕黑'), findsOneWidget);
         expect(find.text('来源：世界设定 · 作者设定'), findsNWidgets(3));
-        await _tap(tester, find.text('打开人物与设定'));
+        await _tap(tester, find.text('打开人物库'));
         expect(opened, isTrue);
 
         await _tap(tester, find.text('前情记忆'));

@@ -69,9 +69,18 @@ class _ProjectImportExportPageState
         _lastStatusMessage = message;
         _lastStatusIsError = false;
       });
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(message)));
+    } on FileSystemException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _lastStatusMessage = '导出压缩包失败：${error.message}';
+        _lastStatusIsError = true;
+      });
+    } on StateError catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _lastStatusMessage = '导出压缩包失败：${error.message}';
+        _lastStatusIsError = true;
+      });
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -96,9 +105,18 @@ class _ProjectImportExportPageState
         _lastStatusMessage = message;
         _lastStatusIsError = false;
       });
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(message)));
+    } on FileSystemException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _lastStatusMessage = '导出单文件失败：${error.message}';
+        _lastStatusIsError = true;
+      });
+    } on StateError catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _lastStatusMessage = '导出单文件失败：${error.message}';
+        _lastStatusIsError = true;
+      });
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -134,9 +152,6 @@ class _ProjectImportExportPageState
           _lastStatusMessage = message;
           _lastStatusIsError = true;
         });
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text(message)));
         return;
       }
       final confirmed = await showExternalImportPreviewDialog(
@@ -160,6 +175,12 @@ class _ProjectImportExportPageState
         context,
       ).showSnackBar(SnackBar(content: Text(message)));
       await AppNavigator.push(context, AppRoutes.workbench);
+    } on FileSystemException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _lastStatusMessage = '读取导入文件失败：${error.message}';
+        _lastStatusIsError = true;
+      });
     } finally {
       if (mounted) setState(() => _busy = false);
     }

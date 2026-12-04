@@ -348,7 +348,7 @@ class _WorkbenchStoryContextDrawerState
                   Divider(color: palette.border),
                   TextButton(
                     onPressed: widget.onOpenCharacters,
-                    child: const Text('打开人物与设定'),
+                    child: const Text('打开人物库'),
                   ),
                 ],
               ],

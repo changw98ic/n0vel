@@ -173,7 +173,7 @@ String _activeConnectionSummary(AppSettingsSnapshot settings) {
           ? '尚未配置模型'
           : '${settings.providerName} · ${settings.model}',
     AiConnectionMode.acp =>
-      '${settings.acpAgent.label} ACP · ${acpModel.isEmpty ? '默认模型' : acpModel}',
+      '${settings.acpAgent.label} · ${acpModel.isEmpty ? '默认模型' : acpModel}',
     AiConnectionMode.n0velAccountFree => 'n0vel 免费账号',
   };
 }

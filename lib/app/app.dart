@@ -473,7 +473,7 @@ class _CorruptionRecoveryScreenState extends State<_CorruptionRecoveryScreen> {
                   const SizedBox(height: 12),
                   Text(
                     '应用检测到数据库文件已损坏，无法正常启动。\n'
-                    '请从备份恢复；完成后应用会重新初始化数据服务。',
+                    '请从备份恢复；恢复完成后请重新打开应用以加载数据。',
                     style: theme.textTheme.bodyMedium,
                   ),
                   if (_error != null) ...[

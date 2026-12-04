@@ -795,7 +795,7 @@ void main() {
       await settings.setAiConnectionMode(AiConnectionMode.acp);
       await settings.updateAcpSettings(model: 'fixture-agy');
       await tester.pumpAndSettle();
-      expect(find.text('AGY ACP · fixture-agy'), findsOneWidget);
+      expect(find.text('AGY · fixture-agy'), findsOneWidget);
 
       await settings.setAiConnectionMode(AiConnectionMode.n0velAccountFree);
       await tester.pumpAndSettle();

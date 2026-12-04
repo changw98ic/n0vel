@@ -137,10 +137,23 @@ class _WorkbenchEditorPaneState extends State<WorkbenchEditorPane> {
                   children: [
                     if (scene == null)
                       Center(
-                        child: FilledButton.icon(
-                          onPressed: widget.onCreateFirstChapter,
-                          icon: const Icon(Icons.add),
-                          label: const Text('创建第一章'),
+                        child: Wrap(
+                          spacing: 12,
+                          runSpacing: 12,
+                          alignment: WrapAlignment.center,
+                          children: [
+                            FilledButton.icon(
+                              onPressed: widget.onCreateFirstChapter,
+                              icon: const Icon(Icons.add),
+                              label: const Text('创建第一章'),
+                            ),
+                            if (widget.onOpenShelf != null)
+                              OutlinedButton.icon(
+                                onPressed: widget.onOpenShelf,
+                                icon: const Icon(Icons.arrow_back_outlined),
+                                label: const Text('返回书架'),
+                              ),
+                          ],
                         ),
                       )
                     else

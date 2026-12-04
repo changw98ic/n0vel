@@ -251,6 +251,15 @@ class _ReadingModePageState extends ConsumerState<ReadingModePage> {
           pages: _paginate(document.text),
         ),
     ];
+    if (_documents.isEmpty) {
+      _documents = const [
+        ReadingDocumentPages(
+          sceneId: '',
+          locationLabel: '暂无章节',
+          pages: ['当前作品暂无章节。'],
+        ),
+      ];
+    }
     final initialIndex = _documents.indexWhere(
       (document) => document.sceneId == session.initialSceneId,
     );

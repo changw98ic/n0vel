@@ -41,7 +41,7 @@ const _onboardingSlides = <_OnboardingSlide>[
         num: '①',
         action: '免配置自动连接',
         detail:
-            '每次启动无配置时，自动按 AGY → WorkBuddy → Codex → Claude Code → Cursor 等顺序探测，已登录直接配好。',
+            '每次启动无配置时，按 AGY → WorkBuddy → DeepSeek Harness → Qoder → Codex → Claude Code → OpenCode → Cursor 顺序探测，已登录直接配好。',
       ),
       _TutorialStepItem(
         num: '②',
@@ -52,7 +52,7 @@ const _onboardingSlides = <_OnboardingSlide>[
       _TutorialStepItem(
         num: '③',
         action: '原稿隐私保护',
-        detail: 'AI 对话默认不联网，不会把未公开正文发给搜索引擎；需要查史实/资料时再手动勾选「联网查证」。',
+        detail: 'AI 对话默认不联网，不会把未公开正文发给搜索引擎；需要查史实/资料时再手动开启输入框底部的「联网」开关。',
       ),
     ],
   ),
@@ -96,7 +96,7 @@ const _onboardingSlides = <_OnboardingSlide>[
       _TutorialStepItem(
         num: '③',
         action: '逐条对比采纳',
-        detail: '红删绿增对照原文，满意点「采纳」精准写回对应位置，不满意点「跳过」，绝不擅自覆盖原稿。',
+        detail: '红删绿增对照原文，勾选满意的改动后点「接受变更」精准写回，或点「拒绝变更」保留原稿，绝不擅自覆盖。',
       ),
     ],
   ),
@@ -113,7 +113,7 @@ const _onboardingSlides = <_OnboardingSlide>[
       _TutorialStepItem(
         num: '②',
         action: '本场目标与设定',
-        detail: '点右侧「设定」随时编辑本场目标、人物卡与世界观，AI 续写和改稿时会自动带入这些设定。',
+        detail: '点右侧「设定」随时编辑本场目标并查看人物卡与世界观设定，AI 续写和改稿时会自动带入这些设定。',
       ),
       _TutorialStepItem(
         num: '③',

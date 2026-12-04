@@ -235,6 +235,16 @@ class _WorkbenchReferenceChapterPaneState
                           ),
                         );
                       }
+                      if (snapshot.hasError) {
+                        return Center(
+                          child: Text(
+                            '读取章节失败：${snapshot.error}',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.error,
+                            ),
+                          ),
+                        );
+                      }
                       final content = (snapshot.data ?? '').trim();
                       if (content.isEmpty) {
                         return Center(

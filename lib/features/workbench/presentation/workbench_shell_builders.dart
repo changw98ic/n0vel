@@ -172,8 +172,8 @@ Widget _buildShellBody(_WorkbenchShellPageState state, BuildContext context) {
                         onAutoFormat: state._autoFormatManuscript,
                         onOpenTutorial: state._openOnboardingTutorial,
                         moreActions: {
-                          '大纲与分场管理': () => state._openRoute(AppRoutes.scenes),
-                          '作品资料与设定': () =>
+                          '大纲规划': () => state._openRoute(AppRoutes.scenes),
+                          '作品资料': () =>
                               state._openRoute(AppRoutes.workSettingsHub),
                           if (hasAccount) '免费 AI 账号': state._openFreeAiAccount,
                           '设置': () => state._openSettingsAndRestoreAnchor(
