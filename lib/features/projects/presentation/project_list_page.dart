@@ -5,7 +5,6 @@ import '../../../app/di/app_providers.dart';
 import '../../../app/llm/pi/pi_sidecar_client.dart';
 import '../../../app/navigation/app_navigator.dart';
 import '../../../app/state/app_workspace_store.dart';
-import '../../../app/state/workspace_codec_utils.dart';
 import '../../../app/widgets/app_empty_state.dart';
 import '../../../app/widgets/app_list_filter.dart';
 import '../../../app/widgets/app_scrollbar.dart';
@@ -34,9 +33,6 @@ class ProjectListPage extends ConsumerStatefulWidget {
     'project-list-quick-draft-button',
   );
   static const searchFieldKey = ValueKey<String>('project-list-search-field');
-  static const loadSampleButtonKey = ValueKey<String>(
-    'project-list-load-sample-button',
-  );
   static const projectNameFieldKey = ValueKey<String>(
     'project-list-name-field',
   );
@@ -558,17 +554,11 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
                     runSpacing: 8,
                     children: [
                       OutlinedButton.icon(
-                        key: ProjectListPage.loadSampleButtonKey,
-                        onPressed: _loadSampleAndOpen,
-                        icon: const Icon(Icons.menu_book_outlined, size: 16),
-                        label: const Text('打开示例《月潮回声》'),
-                      ),
-                      OutlinedButton.icon(
                         onPressed: _openOnboardingGuide,
                         icon: const Icon(Icons.school_outlined, size: 16),
                         label: const Text('新手教程'),
                       ),
-                      TextButton.icon(
+                      OutlinedButton.icon(
                         onPressed: () =>
                             AppNavigator.push(context, AppRoutes.importExport),
                         icon: const Icon(Icons.file_upload_outlined, size: 16),
@@ -592,24 +582,7 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
   }
 
   void _openOnboardingGuide() {
-    showBookshelfOnboardingDialog(
-      context,
-      onTrySampleWithTour: () {
-        ref.read(appSettingsStoreProvider).setOnboardingCompleted(false);
-        _loadSampleAndOpen();
-      },
-      onCreateWork: _createProject,
-    );
-  }
-
-  void _loadSampleAndOpen() {
-    final workspace = ref.read(appWorkspaceStoreProvider);
-    final sample = workspace.loadSampleProject();
-    final draftStore = ref.read(appDraftStoreProvider);
-    if (draftStore.snapshot.text.trim().isEmpty) {
-      draftStore.updateText(sampleYuechaoWitnessRoomDraft);
-    }
-    _openEditor(context, sample);
+    showBookshelfOnboardingDialog(context, onCreateWork: _createProject);
   }
 
   Future<void> _confirmDeleteProject(

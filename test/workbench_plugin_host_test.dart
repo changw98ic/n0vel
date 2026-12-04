@@ -360,6 +360,9 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    await tester.tap(find.byKey(SettingsShellPage.tabAppearanceKey));
+    await tester.pumpAndSettle();
+
     final fontSizeSlider = find.byType(Slider).first;
     await tester.ensureVisible(fontSizeSlider);
     await tester.pumpAndSettle();
@@ -373,6 +376,9 @@ void main() {
     await tester.tap(deepFocus);
     await tester.pumpAndSettle();
     expect(settings.snapshot.defaultFocusTier, 'deep');
+
+    await tester.tap(find.byKey(SettingsShellPage.tabPluginsKey));
+    await tester.pumpAndSettle();
 
     final pluginToggle = find.byKey(
       const ValueKey('settings-plugin-$_pluginId'),

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:novel_writer/app/llm/acp/acp_probe_manager.dart';
+import 'package:novel_writer/app/llm/app_llm_model_discovery.dart';
 import 'package:novel_writer/app/state/app_settings_storage.dart';
 import 'package:novel_writer/app/state/app_settings_store.dart';
 import 'package:novel_writer/app/widgets/desktop_shell.dart';
@@ -74,6 +75,11 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  Future<void> openRoutingTab(WidgetTester tester) async {
+    await tester.tap(find.byKey(SettingsShellPage.tabRoutingKey));
+    await tester.pumpAndSettle();
+  }
+
   /// Open the add-provider dialog, fill fields, and save.
   Future<void> addProviderProfile(
     WidgetTester tester, {
@@ -83,6 +89,7 @@ void main() {
     required String model,
     required String key,
   }) async {
+    await openRoutingTab(tester);
     await tapVisibleKey(tester, SettingsShellPage.addProfileButtonKey);
 
     await tester.enterText(find.widgetWithText(TextField, '标识（英文，唯一）'), id);
@@ -307,13 +314,67 @@ void main() {
     );
   });
 
+  group('model discovery and tabs', () {
+    tearDown(() {
+      debugAppLlmModelDiscovererOverride = null;
+    });
+
+    testWidgets('auto-discovers models and fills selected model on tap', (
+      tester,
+    ) async {
+      debugAppLlmModelDiscovererOverride =
+          ({
+            required String baseUrl,
+            String apiKey = '',
+            Duration timeout = const Duration(seconds: 10),
+          }) async => const AppLlmModelDiscoveryResult(
+            models: ['deepseek-chat', 'deepseek-reasoner'],
+          );
+
+      await pumpSettingsPage(tester);
+      await tester.tap(find.byKey(SettingsShellPage.discoverModelsButtonKey));
+      await tester.pumpAndSettle();
+
+      expect(find.text('已发现 2 个可用模型，点选即可填入'), findsOneWidget);
+      expect(find.text('deepseek-reasoner'), findsOneWidget);
+      await tester.tap(find.text('deepseek-reasoner'));
+      await tester.pumpAndSettle();
+
+      final modelField = tester.widget<TextField>(
+        find.byKey(SettingsShellPage.modelFieldKey),
+      );
+      expect(modelField.controller?.text, 'deepseek-reasoner');
+    });
+
+    testWidgets('switches cleanly between all four settings tabs', (
+      tester,
+    ) async {
+      await pumpSettingsPage(tester);
+      expect(find.text('AI 连接方式'), findsOneWidget);
+
+      await tester.tap(find.byKey(SettingsShellPage.tabAppearanceKey));
+      await tester.pumpAndSettle();
+      expect(find.text('外观（即时生效）'), findsOneWidget);
+      expect(find.text('写作画布排版'), findsOneWidget);
+
+      await tester.tap(find.byKey(SettingsShellPage.tabRoutingKey));
+      await tester.pumpAndSettle();
+      expect(find.text('多模型服务配置'), findsOneWidget);
+      expect(find.text('路由规则'), findsOneWidget);
+
+      await tester.tap(find.byKey(SettingsShellPage.tabPluginsKey));
+      await tester.pumpAndSettle();
+      expect(find.text('插件管理'), findsOneWidget);
+    });
+  });
+
   group('multi-provider section', () {
     testWidgets('shows empty state when no profiles exist', (tester) async {
       await pumpSettingsPage(tester);
+      await openRoutingTab(tester);
       final panel = find.byKey(SettingsShellPage.providerConfigKey);
-      expect(tester.getSize(panel).width, 1200);
+      expect(tester.getSize(panel).width, 920);
       expect(tester.getTopLeft(panel).dx, 44);
-      await scrollProviderPanel(tester, 400);
 
       expect(find.text('多模型服务配置'), findsOneWidget);
       expect(find.text('暂无额外模型服务。'), findsOneWidget);
@@ -322,7 +383,6 @@ void main() {
 
     testWidgets('add provider dialog creates a profile card', (tester) async {
       await pumpSettingsPage(tester);
-      await scrollProviderPanel(tester, 600);
 
       await addProviderProfile(
         tester,
@@ -341,6 +401,7 @@ void main() {
       tester,
     ) async {
       await pumpSettingsPage(tester);
+      await openRoutingTab(tester);
       await tester.ensureVisible(
         find.byKey(SettingsShellPage.providerCatalogButtonKey),
       );
@@ -361,6 +422,7 @@ void main() {
       tester,
     ) async {
       await pumpSettingsPage(tester);
+      await openRoutingTab(tester);
       await tester.ensureVisible(
         find.byKey(SettingsShellPage.providerCatalogButtonKey),
       );
@@ -413,7 +475,7 @@ void main() {
 
     testWidgets('add provider dialog dismisses on cancel', (tester) async {
       await pumpSettingsPage(tester);
-      await scrollProviderPanel(tester, 600);
+      await openRoutingTab(tester);
 
       await tapVisibleKey(tester, SettingsShellPage.addProfileButtonKey);
 
@@ -430,7 +492,7 @@ void main() {
   group('route rules section', () {
     testWidgets('shows empty state when no routes exist', (tester) async {
       await pumpSettingsPage(tester);
-      await scrollProviderPanel(tester, 800);
+      await openRoutingTab(tester);
 
       expect(find.text('路由规则'), findsOneWidget);
       expect(find.text('暂无路由规则。'), findsOneWidget);
@@ -441,7 +503,7 @@ void main() {
       tester,
     ) async {
       await pumpSettingsPage(tester);
-      await scrollProviderPanel(tester, 800);
+      await openRoutingTab(tester);
 
       await tapVisibleKey(tester, SettingsShellPage.addRouteButtonKey);
 
@@ -516,6 +578,8 @@ void main() {
       );
 
       await tester.tap(find.byTooltip('设为默认').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(SettingsShellPage.tabAiKey));
       await tester.pumpAndSettle();
 
       expect(find.text('DeepSeek'), findsWidgets);

@@ -204,7 +204,6 @@ class _WorkbenchOnboardingTourState extends State<WorkbenchOnboardingTour> {
 
 Future<void> showBookshelfOnboardingDialog(
   BuildContext context, {
-  required VoidCallback onTrySampleWithTour,
   required VoidCallback onCreateWork,
 }) {
   final palette = desktopPalette(context);
@@ -214,7 +213,7 @@ Future<void> showBookshelfOnboardingDialog(
     barrierLabel: '关闭新手教程',
     builder: (dialogContext) => DesktopModalDialog(
       title: 'n0vel 快速上手教程',
-      description: '4 步掌握长篇创作工作流，也可以直接载入示例书在工作台里边看边试。',
+      description: '4 步掌握长篇创作工作流，进入任意作品工作台后还会提供可交互的分步引导。',
       body: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -277,23 +276,16 @@ Future<void> showBookshelfOnboardingDialog(
         ],
       ),
       actions: [
-        TextButton(
-          onPressed: () => Navigator.of(dialogContext).pop(),
-          child: const Text('稍后再看'),
-        ),
         OutlinedButton(
-          onPressed: () {
-            Navigator.of(dialogContext).pop();
-            onCreateWork();
-          },
-          child: const Text('直接新建作品'),
+          onPressed: () => Navigator.of(dialogContext).pop(),
+          child: const Text('我知道了'),
         ),
         FilledButton(
           onPressed: () {
             Navigator.of(dialogContext).pop();
-            onTrySampleWithTour();
+            onCreateWork();
           },
-          child: const Text('用示例书开始互动教程'),
+          child: const Text('新建作品'),
         ),
       ],
     ),
