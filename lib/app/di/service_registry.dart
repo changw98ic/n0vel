@@ -5,7 +5,7 @@ import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
 import '../../features/workbench/data/chapter_quality_engine.dart';
 import '../events/app_event_bus.dart';
-import '../llm/acp/agy_acp_process_manager.dart';
+import '../llm/acp/acp_process_manager.dart';
 import '../llm/app_llm_client_contract.dart';
 import '../llm/pi/learning_loop_store.dart';
 import '../llm/pi/pi_sidecar_client.dart';
@@ -208,7 +208,7 @@ class ServiceRegistry {
           for (final instance in owned)
             if (instance is AppLlmPhysicalDispatchLifecycle)
               Future.sync(instance.shutdownPhysicalDispatches)
-            else if (instance is AgyAcpProcessManager)
+            else if (instance is AcpProcessManager)
               Future.sync(instance.shutdown),
         ]);
       } finally {

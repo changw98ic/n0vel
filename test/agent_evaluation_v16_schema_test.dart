@@ -52,8 +52,15 @@ void main() {
       }),
     );
     expect(
-      db.select('SELECT * FROM schema_compatibility_contracts'),
-      hasLength(16),
+      db
+          .select(
+            'SELECT schema_version FROM schema_compatibility_contracts ORDER BY schema_version',
+          )
+          .map((row) => row['schema_version']),
+      [
+        for (var version = 16; version <= authoringDatabaseVersion; version++)
+          version,
+      ],
     );
     final latestContract = db
         .select(

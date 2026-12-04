@@ -25,6 +25,7 @@ mixin _ProjectSceneOps on _WorkspaceFields {
   // ---------------------------------------------------------------------------
 
   ProjectRecord createProject({
+    String? projectId,
     String? projectName,
     String? genre,
     String? summary,
@@ -33,7 +34,7 @@ mixin _ProjectSceneOps on _WorkspaceFields {
     final trimmedGenre = genre?.trim() ?? '';
     final trimmedSummary = summary?.trim() ?? '';
     final project = ProjectRecord(
-      id: generateProjectId(),
+      id: projectId ?? generateProjectId(),
       sceneId: generateSceneId(),
       title: projectName ?? '新建项目 $nextIndex',
       genre: trimmedGenre.isEmpty ? '长篇' : trimmedGenre,

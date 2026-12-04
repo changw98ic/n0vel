@@ -244,7 +244,7 @@ class _AccountAuthSheetState extends State<_AccountAuthSheet> {
             ),
             const SizedBox(height: AppDesignTokens.space12),
             Text(
-              '项目正文仅存本地，账号仅用于免费 AI 额度鉴权',
+              '项目正文仅存本地，账号仅用于领取免费 AI 额度',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: palette.foregroundMuted,
               ),

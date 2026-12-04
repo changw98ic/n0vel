@@ -6,7 +6,7 @@ import 'authoring_legacy_migrations.dart';
 import 'authoring_table_definitions.dart';
 import 'fulltext_search_storage.dart';
 
-const authoringDatabaseVersion = 31;
+const authoringDatabaseVersion = 32;
 
 const List<SchemaMigration> authoringSchemaMigrations = [
   SchemaMigration(
@@ -218,6 +218,12 @@ const List<SchemaMigration> authoringSchemaMigrations = [
     description:
         'Add workbench annotations, dialogue speakers, and quality reports.',
     migrate: _migrateAuthoringV31,
+  ),
+  SchemaMigration(
+    version: 32,
+    description:
+        'Save unfinished book planning conversations before project creation.',
+    migrate: _migrateAuthoringV32,
   ),
 ];
 
@@ -527,6 +533,30 @@ void _migrateAuthoringV31(Database db) {
       31, 31, 31,
       '{"policy":"forward-only-v31","requiresBackup":true}',
       '{"policy":"restore-v30-backup","inPlaceDowngrade":false}',
+      0
+    )
+  ''');
+}
+
+void _migrateAuthoringV32(Database db) {
+  db.execute('''
+    CREATE TABLE book_discussions (
+      id TEXT NOT NULL PRIMARY KEY,
+      history_json TEXT NOT NULL,
+      input TEXT NOT NULL,
+      proposal_json TEXT,
+      proposal_title TEXT,
+      updated_at_ms INTEGER NOT NULL
+    )
+  ''');
+  db.execute('''
+    INSERT INTO schema_compatibility_contracts (
+      schema_version, min_reader_version, min_writer_version,
+      upgrade_policy_json, rollback_policy_json, created_at_ms
+    ) VALUES (
+      32, 32, 32,
+      '{"policy":"forward-only-v32","requiresBackup":true}',
+      '{"policy":"restore-v31-backup","inPlaceDowngrade":false}',
       0
     )
   ''');

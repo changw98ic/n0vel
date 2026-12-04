@@ -17,7 +17,10 @@ Future<void> showSceneDialog(
     builder: (dialogContext) {
       return DesktopModalDialog(
         title: title,
-        description: '创建后会出现在当前项目的章节列表中，并立即可在工作台中继续写作。',
+        width: 520,
+        description: initialValue.trim().isEmpty
+            ? '创建后会出现在当前项目的章节列表中，并立即可在工作台中继续写作。'
+            : '修改章节标题，不会影响已写正文内容。',
         body: SceneDialogField(
           label: '章节标题',
           child: TextField(
@@ -59,6 +62,7 @@ Future<void> showChapterDialog(
     builder: (dialogContext) {
       return DesktopModalDialog(
         title: '编辑章节标签',
+        width: 520,
         description: '章节标签会影响章节列表分组、工作台路径提示以及阅读模式的章节边界文案。',
         body: SceneDialogField(
           label: '章节标签',

@@ -374,11 +374,11 @@ mixin AppSettingsStoreAiRouting on AppStoreListenable {
   ResolvedRequestSettings _resolveRequestSettings(String traceName) {
     final snapshot = storeSnapshot;
     switch (snapshot.aiConnectionMode) {
-      case AiConnectionMode.agyAcp:
+      case AiConnectionMode.acp:
         return ResolvedRequestSettings(
-          providerName: 'AGY ACP',
+          providerName: '${snapshot.acpAgent.label} ACP',
           baseUrl: '',
-          model: snapshot.agyAcpModel,
+          model: snapshot.acpModel,
           apiKey: '',
         );
       case AiConnectionMode.n0velAccountFree:

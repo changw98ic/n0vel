@@ -166,14 +166,14 @@ class ToolWindowPanel extends StatelessWidget {
 }
 
 String _activeConnectionSummary(AppSettingsSnapshot settings) {
-  final agyModel = settings.agyAcpModel.trim();
+  final acpModel = settings.acpModel.trim();
   return switch (settings.aiConnectionMode) {
     AiConnectionMode.byok =>
       settings.model.isEmpty
           ? '尚未配置模型'
           : '${settings.providerName} · ${settings.model}',
-    AiConnectionMode.agyAcp =>
-      'AGY ACP · ${agyModel.isEmpty ? '默认模型' : agyModel}',
+    AiConnectionMode.acp =>
+      '${settings.acpAgent.label} ACP · ${acpModel.isEmpty ? '默认模型' : acpModel}',
     AiConnectionMode.n0velAccountFree => 'n0vel 免费账号',
   };
 }

@@ -123,7 +123,7 @@ void registerWorkbenchReviewServices(ServiceRegistry registry) {
         final snapshot = settings.snapshot;
         return switch (snapshot.aiConnectionMode) {
           AiConnectionMode.byok => snapshot.model,
-          AiConnectionMode.agyAcp => snapshot.agyAcpModel,
+          AiConnectionMode.acp => snapshot.acpModel,
           AiConnectionMode.n0velAccountFree =>
             settings.storeManagedAccountModel,
         };

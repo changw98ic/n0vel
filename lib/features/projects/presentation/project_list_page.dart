@@ -12,6 +12,7 @@ import '../../../app/widgets/app_list_filter.dart';
 import '../../../app/widgets/app_scrollbar.dart';
 import '../../../app/widgets/desktop_shell.dart';
 import '../../../app/theme/app_design_tokens.dart';
+import '../data/book_discussion_store.dart';
 import 'new_work_wizard_dialog.dart';
 import 'project_list_components.dart';
 import '../../workbench/presentation/workbench_onboarding_tour.dart';
@@ -372,7 +373,7 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
                 children: [
                   Expanded(
                     child: Text(
-                      '未找到已登录的本地模型，请手动配置。',
+                      '未找到本地 AI 工具，请手动配置',
                       style: theme.textTheme.labelSmall?.copyWith(
                         color: palette.secondaryText,
                       ),
@@ -693,7 +694,7 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
           ListTile(
             leading: const Icon(Icons.auto_stories_outlined),
             title: const Text('完整开书'),
-            subtitle: const Text('与 AI 聊聊灵感，一步步完善作品。'),
+            subtitle: const Text('与 AI 规划新书，或继续上次未完成的讨论。'),
             onTap: () => Navigator.pop(dialogContext, _BookStart.conversation),
           ),
         ],
@@ -865,14 +866,72 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
     AppNavigator.push(context, AppRoutes.workbench);
   }
 
+  static const _discussionProjectPrefix = 'project-discussion-';
+
   Future<void> _createProject() async {
-    final result = await showNewWorkWizardDialog(
+    final discussions = ref
+        .read(serviceRegistryProvider)
+        .resolve<BookDiscussionStore>();
+    final store = ref.read(appWorkspaceStoreProvider);
+    final createdDiscussionIds = {
+      for (final project in store.projects)
+        if (project.id.startsWith(_discussionProjectPrefix))
+          project.id.substring(_discussionProjectPrefix.length),
+    };
+    // The app may have stopped between saving a book and deleting its discussion.
+    if (createdDiscussionIds.isNotEmpty) {
+      try {
+        final completed = discussions
+            .ids()
+            .where(createdDiscussionIds.contains)
+            .toList();
+        if (completed.isNotEmpty) {
+          await store.saveCurrentWorkspace();
+          for (final id in completed) {
+            await discussions.remove(id);
+          }
+        }
+      } catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text('已建作品的讨论记录清理失败：$error')));
+        }
+      }
+      if (!mounted) return;
+    }
+    final confirmed = await showNewWorkWizardDialog(
       context: context,
       settingsStore: ref.read(appSettingsStoreProvider),
+      discussions: discussions,
+      createdDiscussionIds: createdDiscussionIds,
     );
-    if (result == null || !mounted) return;
-    final store = ref.read(appWorkspaceStoreProvider);
-    final project = store.createProject(
+    if (confirmed == null || !mounted) return;
+    final projectId = '$_discussionProjectPrefix${confirmed.discussionId}';
+    _createPlannedBook(store, projectId, confirmed.proposal);
+    try {
+      await store.flushPersistence();
+      await discussions.remove(confirmed.discussionId);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('开书保存未完成，可从讨论列表继续：$error')));
+      }
+      return;
+    }
+    if (!mounted) return;
+    _searchController.clear();
+    await AppNavigator.push(context, AppRoutes.workbench);
+  }
+
+  void _createPlannedBook(
+    AppWorkspaceStore store,
+    String projectId,
+    NewWorkCreationResult result,
+  ) {
+    store.createProject(
+      projectId: projectId,
       projectName: result.title,
       genre: result.genre,
       summary: result.summary,
@@ -912,11 +971,6 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
         );
       }
     }
-    setState(() {
-      _searchController.clear();
-    });
-    if (!mounted) return;
-    _openEditor(context, project);
   }
 
   List<ProjectRecord> _visibleProjects(List<ProjectRecord> projects) {

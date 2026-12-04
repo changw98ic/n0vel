@@ -63,8 +63,8 @@ const _onboardingSlides = <_OnboardingSlide>[
     steps: [
       _TutorialStepItem(
         num: '①',
-        action: '选开书模式',
-        detail: '点「新建作品」：想立刻开写选「仅创建草稿」；写长篇选「完整开书」，一次建好梗概、人物、世界观与章节。',
+        action: '两种开书方式',
+        detail: '点「写草稿」直接进入稿纸开写；想系统规划长篇点「完整开书」，先和 AI 聊出梗概、人物、世界观与章节。',
       ),
       _TutorialStepItem(
         num: '②',
@@ -86,7 +86,7 @@ const _onboardingSlides = <_OnboardingSlide>[
       _TutorialStepItem(
         num: '①',
         action: '拖选句子写批注',
-        detail: '在正文里选中想改的句子 → 右键（或 ⌘+点击）→ 输入要求，如「节奏太慢，加强压迫感」。',
+        detail: '在正文里拖选想改的句子 → 右键选「快速标注」（macOS 也可 Control+点击）→ 写下修改要求。',
       ),
       _TutorialStepItem(
         num: '②',
@@ -103,7 +103,7 @@ const _onboardingSlides = <_OnboardingSlide>[
   _OnboardingSlide(
     tabLabel: '4. 对照与精修',
     title: '多章对照、设定随查与对白精修',
-    summary: '写长篇最怕忘前文、吃设定、对白同质化，右侧功能栏把这三个工具都放在一键可达的位置。',
+    summary: '写长篇最怕忘前文、前后设定矛盾、对白千篇一律，右侧功能栏把这三个工具都放在一键可达的位置。',
     steps: [
       _TutorialStepItem(
         num: '①',
@@ -118,7 +118,7 @@ const _onboardingSlides = <_OnboardingSlide>[
       _TutorialStepItem(
         num: '③',
         action: '对白筛选与快照回退',
-        detail: '点「对白」按说话人筛选全章台词单独打磨；大改前点「快照」（或按 ⌘S）存一版，随时对比回退。',
+        detail: '点「对白」按角色筛选台词单独打磨；大改前按 ⌘S 存快照，随时查看历史对比并恢复。',
       ),
     ],
   ),
@@ -743,8 +743,8 @@ class _SlideIllustration extends StatelessWidget {
                       _modeCard(
                         palette,
                         theme,
-                        '仅创建草稿',
-                        '输入书名立刻进入稿纸开写',
+                        '写草稿',
+                        '跳过规划，一键直接进入稿纸开写',
                         active: false,
                       ),
                     ],

@@ -1,5 +1,5 @@
-final class AgyAcpProbeResult {
-  const AgyAcpProbeResult({
+final class AcpProbeResult {
+  const AcpProbeResult({
     required this.available,
     this.executablePath,
     this.authenticated,

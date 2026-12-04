@@ -23,7 +23,7 @@ class MultiAgentStoryStudioPlugin extends N0velPlugin {
   String get id => pluginId;
 
   @override
-  String get displayName => '多 Agent 角色扮演与试写工作室';
+  String get displayName => '多角色扮演与试写工作室';
 
   @override
   String get description => '模拟角色对话，生成场景试写稿并审阅候选稿。';

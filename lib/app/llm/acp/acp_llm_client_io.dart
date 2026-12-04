@@ -1,27 +1,30 @@
+import 'acp_agent.dart';
 import 'dart:async';
 import 'dart:io';
 
 import '../app_llm_client_contract.dart';
 import '../app_llm_client_types.dart';
 import 'acp_json_rpc_codec.dart';
-import 'agy_acp_probe_manager_io.dart';
-import 'agy_acp_protocol_client.dart';
+import 'acp_probe_manager_io.dart';
+import 'acp_protocol_client.dart';
 
 typedef _AcpTurn = ({AcpJsonObject reply, String? providerModel});
 
-final class AgyAcpLlmClient
+final class AcpLlmClient
     implements AppLlmClient, AppLlmPhysicalDispatchLifecycle {
-  AgyAcpLlmClient({String? customPath})
-    : this.withProcessManager(AgyAcpProcessManager(customPath: customPath));
+  AcpLlmClient({AcpAgent agent = AcpAgent.agy, String? customPath})
+    : this.withProcessManager(
+        AcpProcessManager(agent: agent, customPath: customPath),
+      );
 
-  AgyAcpLlmClient.withProcessManager(this._processManager, {String? customPath})
+  AcpLlmClient.withProcessManager(this._processManager, {String? customPath})
     : _customPath = customPath;
 
-  final AgyAcpProcessManager _processManager;
+  final AcpProcessManager _processManager;
   final String? _customPath;
 
-  AgyAcpLlmClient forPath(String path) =>
-      AgyAcpLlmClient.withProcessManager(_processManager, customPath: path);
+  AcpLlmClient forPath(String path) =>
+      AcpLlmClient.withProcessManager(_processManager, customPath: path);
 
   Future<void> shutdownPath(String path) => _processManager.shutdownPath(path);
 
@@ -80,7 +83,7 @@ final class AgyAcpLlmClient
     if (!Platform.isMacOS && !Platform.isLinux && !Platform.isWindows) {
       return const AppLlmChatResult.failure(
         failureKind: AppLlmFailureKind.unsupportedPlatform,
-        detail: 'AGY ACP 本地连接仅支持桌面系统。',
+        detail: 'ACP 本地连接仅支持桌面系统。',
       );
     }
     validateAppLlmSinglePhysicalDispatchCapability(
@@ -122,7 +125,7 @@ final class AgyAcpLlmClient
       if (turn == null) {
         return AppLlmChatResult.failure(
           failureKind: AppLlmFailureKind.timeout,
-          detail: 'AGY ACP 请求在 ${request.timeoutMs} 毫秒内未完成。',
+          detail: 'ACP 请求在 ${request.timeoutMs} 毫秒内未完成。',
         );
       }
       return _result(turn, text.toString(), stopwatch.elapsedMilliseconds);
@@ -132,7 +135,7 @@ final class AgyAcpLlmClient
             ? AppLlmFailureKind.unauthorized
             : AppLlmFailureKind.server,
         detail: error.requiresLogin
-            ? '$agyAcpLoginGuidance。$error'
+            ? '${_processManager.agent.loginGuidance}。$error'
             : error.toString(),
       );
     } on AcpInvalidResponse catch (error) {
@@ -148,7 +151,7 @@ final class AgyAcpLlmClient
     } on IOException catch (error) {
       return AppLlmChatResult.failure(
         failureKind: AppLlmFailureKind.network,
-        detail: '无法使用 AGY ACP：$error',
+        detail: '无法使用 ACP：$error',
       );
     } finally {
       timer.cancel();
@@ -156,7 +159,7 @@ final class AgyAcpLlmClient
   }
 
   Future<_AcpTurn?> _turn(
-    AgyAcpConnection connection,
+    AcpConnection connection,
     String? model,
     String prompt,
     Completer<void> interrupted,
@@ -174,17 +177,25 @@ final class AgyAcpLlmClient
         throw const AcpRpcError(-32000, 'Authentication required');
       }
 
-      final session = await protocol.newSession(connection.cwd, model: model);
+      final session = await protocol.newSession(
+        connection.cwd,
+        model: _processManager.agent == AcpAgent.agy ? model : null,
+      );
       final id = session['sessionId'] as String;
       if (interrupted.isCompleted) return null;
-      final currentModel = switch (session['models']) {
-        {'currentModelId': final String currentModel} => currentModel,
-        _ => null,
-      };
+      final config = acpModelConfig(session);
+      final currentModel =
+          config?.current ??
+          switch (session['models']) {
+            {'currentModelId': final String currentModel} => currentModel,
+            _ => null,
+          };
       final changeModel =
-          model != null && currentModel != null && model != currentModel;
+          model != null &&
+          model != currentModel &&
+          (currentModel != null || _processManager.agent != AcpAgent.agy);
       if (changeModel) {
-        await protocol.setModel(id, model);
+        await protocol.setModel(id, model, configId: config?.id);
         if (interrupted.isCompleted) return null;
       }
       activeSession = id;
@@ -206,7 +217,7 @@ final class AgyAcpLlmClient
       try {
         if (activeSession case final id?) protocol.cancelSession(id);
         await work.timeout(
-          agyAcpShutdownGrace,
+          acpShutdownGrace,
           onTimeout: () async {
             await connection.close();
             return null;
@@ -220,29 +231,47 @@ final class AgyAcpLlmClient
   }
 
   AppLlmChatResult _result(_AcpTurn turn, String text, int latencyMs) {
+    if (_processManager.agent == AcpAgent.codex) {
+      if (turn.reply['_meta'] case {
+        'jetbrains': {
+          'air': {
+            'version': 1,
+            'sessionFailure': {
+              'severity': 'error',
+              'title': final String title,
+            },
+          },
+        },
+      }) {
+        return AppLlmChatResult.failure(
+          failureKind: AppLlmFailureKind.server,
+          detail: title,
+        );
+      }
+    }
     switch (turn.reply['stopReason']) {
       case 'end_turn':
         if (text.trim().isEmpty) {
-          throw const AcpInvalidResponse('AGY ACP 结束了请求但未返回正文');
+          throw const AcpInvalidResponse('ACP 结束了请求但未返回正文');
         }
       case 'max_tokens' || 'max_turn_requests':
         break;
       case 'cancelled':
         return const AppLlmChatResult.failure(
           failureKind: AppLlmFailureKind.server,
-          detail: 'AGY ACP 取消了这次写作请求。',
+          detail: 'ACP 取消了这次写作请求。',
         );
       case 'refusal':
         return const AppLlmChatResult.failure(
           failureKind: AppLlmFailureKind.server,
-          detail: 'AGY ACP 拒绝了这次写作请求。',
+          detail: 'ACP 拒绝了这次写作请求。',
         );
       default:
-        throw const AcpInvalidResponse('AGY ACP 返回了无效的结束原因');
+        throw const AcpInvalidResponse('ACP 返回了无效的结束原因');
     }
     final usage = turn.reply['usage'];
     if (usage != null && usage is! AcpJsonObject) {
-      throw const AcpInvalidResponse('AGY ACP 返回了无效的用量数据');
+      throw const AcpInvalidResponse('ACP 返回了无效的用量数据');
     }
     final counts = usage as AcpJsonObject?;
     return AppLlmChatResult.success(
@@ -259,7 +288,7 @@ final class AgyAcpLlmClient
   int? _tokenCount(AcpJsonObject? counts, String key) {
     final value = counts?[key];
     if (value == null || value is int) return value as int?;
-    throw AcpInvalidResponse('AGY ACP 返回了无效的 $key');
+    throw AcpInvalidResponse('ACP 返回了无效的 $key');
   }
 
   @override

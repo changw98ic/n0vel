@@ -191,6 +191,11 @@ Future<void> showRouteDialog({
 }) async {
   final profiles = settingsStore.snapshot.providerProfiles;
   if (profiles.isEmpty) {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    messenger?.hideCurrentSnackBar();
+    messenger?.showSnackBar(
+      const SnackBar(content: Text('请先添加至少一个模型服务，再按场景分配模型')),
+    );
     return;
   }
   final presetPatterns = kRoutePatternOptions.map((e) => e.$1).toSet();
@@ -206,7 +211,7 @@ Future<void> showRouteDialog({
       return StatefulBuilder(
         builder: (context, setDialogState) {
           return DesktopModalDialog(
-            title: existing != null ? '编辑路由' : '添加路由',
+            title: existing != null ? '编辑分配' : '添加分配',
             width: 520,
             body: SingleChildScrollView(
               child: Column(
@@ -215,7 +220,7 @@ Future<void> showRouteDialog({
                   Align(
                     alignment: Alignment.centerLeft,
                     child: Text(
-                      '请求类型',
+                      '写作场景',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ),
@@ -229,7 +234,7 @@ Future<void> showRouteDialog({
                           .map(
                             (opt) => DropdownMenuItem(
                               value: opt.$1,
-                              child: Text('${opt.$2} (${opt.$1})'),
+                              child: Text(opt.$2),
                             ),
                           )
                           .toList(),
@@ -273,7 +278,7 @@ Future<void> showRouteDialog({
                               const SizedBox(width: 10),
                               Expanded(
                                 child: Text(
-                                  '${profile.id} (${profile.model})',
+                                  '${profile.providerName} · ${profile.model}',
                                   overflow: TextOverflow.ellipsis,
                                   textAlign: TextAlign.left,
                                 ),

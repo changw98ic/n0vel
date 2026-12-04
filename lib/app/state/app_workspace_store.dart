@@ -330,6 +330,11 @@ mixin _WorkspaceFields on AppStoreListenable {
 
   void _commitMutation() {
     _hasLocalMutations = true;
+    unawaited(saveCurrentWorkspace());
+    notifyListeners();
+  }
+
+  Future<void> saveCurrentWorkspace() {
     // A failed write must not poison the serial queue permanently. The next
     // user mutation is an explicit retry and should be allowed to persist the
     // newest full snapshot after the failure notification has been emitted.
@@ -342,9 +347,7 @@ mixin _WorkspaceFields on AppStoreListenable {
             rethrowOnFailure: true,
           ),
         );
-    _persistenceTail = next;
-    unawaited(next);
-    notifyListeners();
+    return _persistenceTail = next;
   }
 
   @override

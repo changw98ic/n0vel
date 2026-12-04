@@ -55,8 +55,13 @@ class _QuickMarkComposerDialogState extends State<_QuickMarkComposerDialog> {
   void _insertQuickOption(QuickMarkCategory category) {
     final current = _noteController.text;
     final trimmed = current.trimRight();
+    final endsWithPunctuation =
+        trimmed.isNotEmpty &&
+        '。！？；，、.,;!?'.contains(trimmed[trimmed.length - 1]);
     final insertion = trimmed.isEmpty
         ? category.label
+        : endsWithPunctuation
+        ? '$trimmed${category.label}'
         : '$trimmed；${category.label}';
     _noteController.value = TextEditingValue(
       text: insertion,

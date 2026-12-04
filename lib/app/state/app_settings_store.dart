@@ -342,11 +342,13 @@ class AppSettingsStore extends AppStoreListenable
     AppThemePreference themePreference,
   ) => _updateWorkspacePreferences(
     (snapshot) => snapshot.copyWith(themePreference: themePreference),
+    affectsAiConnection: false,
   );
 
   Future<AppSettingsSaveResult> setPromptLanguage(PromptLanguage language) =>
       _updateWorkspacePreferences(
         (snapshot) => snapshot.copyWith(promptLanguage: language),
+        affectsAiConnection: false,
       );
 
   Future<AppSettingsSaveResult> updateEditorTypography({
@@ -359,11 +361,13 @@ class AppSettingsStore extends AppStoreListenable
       editorLineHeight: lineHeight,
       editorMaxWidth: maxWidth,
     ),
+    affectsAiConnection: false,
   );
 
   Future<AppSettingsSaveResult> setDefaultFocusTier(String tier) =>
       _updateWorkspacePreferences(
         (snapshot) => snapshot.copyWith(defaultFocusTier: tier),
+        affectsAiConnection: false,
       );
 
   Future<AppSettingsSaveResult> setAiConnectionMode(AiConnectionMode mode) =>
@@ -398,16 +402,19 @@ class AppSettingsStore extends AppStoreListenable
   Future<AppSettingsSaveResult> setAutoChapterRatingEnabled(bool enabled) =>
       _updateWorkspacePreferences(
         (snapshot) => snapshot.copyWith(autoChapterRatingEnabled: enabled),
+        affectsAiConnection: false,
       );
 
   Future<AppSettingsSaveResult> setHoverCardRequiresAlt(bool value) =>
       _updateWorkspacePreferences(
         (snapshot) => snapshot.copyWith(hoverCardRequiresAlt: value),
+        affectsAiConnection: false,
       );
 
   Future<AppSettingsSaveResult> setOnboardingCompleted(bool value) =>
       _updateWorkspacePreferences(
         (snapshot) => snapshot.copyWith(onboardingCompleted: value),
+        affectsAiConnection: false,
       );
 
   void _notifyAccountSessionChanged() {
@@ -426,19 +433,24 @@ class AppSettingsStore extends AppStoreListenable
   Future<AppSettingsSaveResult> setPluginEnabled(
     String pluginId,
     bool enabled,
-  ) => _updateWorkspacePreferences((snapshot) {
-    final enabledIds = {...snapshot.enabledPluginIds}..remove(pluginId);
-    final disabledIds = {...snapshot.disabledPluginIds}..remove(pluginId);
-    (enabled ? enabledIds : disabledIds).add(pluginId);
-    return snapshot.copyWith(
-      enabledPluginIds: enabledIds,
-      disabledPluginIds: disabledIds,
-    );
-  }, publishBeforeSave: !enabled);
+  ) => _updateWorkspacePreferences(
+    (snapshot) {
+      final enabledIds = {...snapshot.enabledPluginIds}..remove(pluginId);
+      final disabledIds = {...snapshot.disabledPluginIds}..remove(pluginId);
+      (enabled ? enabledIds : disabledIds).add(pluginId);
+      return snapshot.copyWith(
+        enabledPluginIds: enabledIds,
+        disabledPluginIds: disabledIds,
+      );
+    },
+    publishBeforeSave: !enabled,
+    affectsAiConnection: false,
+  );
 
   Future<AppSettingsSaveResult> _updateWorkspacePreferences(
     AppSettingsSnapshot Function(AppSettingsSnapshot) update, {
     bool publishBeforeSave = true,
+    bool affectsAiConnection = true,
   }) => _serializeSettingsSave(() async {
     if (!_restoreFinished) await _restoreFuture;
     final previous = _snapshot;
@@ -482,7 +494,7 @@ class AppSettingsStore extends AppStoreListenable
       }
       if (!saved || !publishBeforeSave) notifyListeners();
     }
-  });
+  }, manual: affectsAiConnection);
 
   @override
   Future<AppSettingsSaveResult> save({

@@ -720,60 +720,70 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SettingsGroup(
-          title: '外观（即时生效）',
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Wrap(
-              spacing: AppDesignTokens.space8,
-              runSpacing: AppDesignTokens.space8,
-              children: [
-                SettingsChoiceButton(
-                  buttonKey: SettingsShellPage.themeLightButtonKey,
-                  label: '浅色',
-                  selected:
-                      settings.themePreference == AppThemePreference.light,
-                  onTap: () {
-                    ref
-                        .read(appSettingsStoreProvider)
-                        .setThemePreference(AppThemePreference.light);
-                  },
-                ),
-                SettingsChoiceButton(
-                  buttonKey: SettingsShellPage.themeDarkButtonKey,
-                  label: '深色',
-                  selected: settings.themePreference == AppThemePreference.dark,
-                  onTap: () {
-                    ref
-                        .read(appSettingsStoreProvider)
-                        .setThemePreference(AppThemePreference.dark);
-                  },
-                ),
-              ],
+            Expanded(
+              child: SettingsGroup(
+                title: '外观（即时生效）',
+                children: [
+                  Wrap(
+                    spacing: AppDesignTokens.space8,
+                    runSpacing: AppDesignTokens.space8,
+                    children: [
+                      SettingsChoiceButton(
+                        buttonKey: SettingsShellPage.themeLightButtonKey,
+                        label: '浅色',
+                        selected:
+                            settings.themePreference ==
+                            AppThemePreference.light,
+                        onTap: () {
+                          ref
+                              .read(appSettingsStoreProvider)
+                              .setThemePreference(AppThemePreference.light);
+                        },
+                      ),
+                      SettingsChoiceButton(
+                        buttonKey: SettingsShellPage.themeDarkButtonKey,
+                        label: '深色',
+                        selected:
+                            settings.themePreference == AppThemePreference.dark,
+                        onTap: () {
+                          ref
+                              .read(appSettingsStoreProvider)
+                              .setThemePreference(AppThemePreference.dark);
+                        },
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: AppDesignTokens.space12),
+            Expanded(
+              child: SettingsGroup(
+                title: '新手教程',
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      await ref
+                          .read(appSettingsStoreProvider)
+                          .setOnboardingCompleted(false);
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('已重置新手教程，返回首页即可查看')),
+                      );
+                    },
+                    icon: const Icon(Icons.school_outlined, size: 16),
+                    label: const Text('重新显示新手教程'),
+                  ),
+                ],
+              ),
             ),
           ],
         ),
         const SizedBox(height: AppDesignTokens.space12),
         SettingsWorkbenchPreferences(store: settingsStore),
-        const SizedBox(height: AppDesignTokens.space12),
-        SettingsGroup(
-          title: '新手教程',
-          subtitle: '下次进入工作台时重新显示 4 步互动教程卡片。',
-          children: [
-            OutlinedButton.icon(
-              onPressed: () async {
-                await ref
-                    .read(appSettingsStoreProvider)
-                    .setOnboardingCompleted(false);
-                if (!context.mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('已重置新手教程，返回工作台即可查看')),
-                );
-              },
-              icon: const Icon(Icons.school_outlined, size: 16),
-              label: const Text('重新显示新手教程'),
-            ),
-          ],
-        ),
       ],
     );
   }

@@ -81,18 +81,20 @@ class DesktopShellFrame extends ConsumerWidget {
       child: Scaffold(
         backgroundColor: Colors.transparent,
         body: DecoratedBox(
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [
-                AppDesignTokens.gradientStart,
-                AppDesignTokens.gradientMid,
-                AppDesignTokens.gradientEnd,
-              ],
-              stops: AppDesignTokens.gradientStops,
-            ),
-          ),
+          decoration: Theme.of(context).brightness == Brightness.dark
+              ? BoxDecoration(color: desktopPalette(context).canvas)
+              : const BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      AppDesignTokens.gradientStart,
+                      AppDesignTokens.gradientMid,
+                      AppDesignTokens.gradientEnd,
+                    ],
+                    stops: AppDesignTokens.gradientStops,
+                  ),
+                ),
           child: SafeArea(
             child: Builder(
               builder: (context) {

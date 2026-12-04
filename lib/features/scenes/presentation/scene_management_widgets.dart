@@ -130,6 +130,7 @@ class SceneDialogField extends StatelessWidget {
         color: desktopPalette(context).elevated,
       ),
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(label, style: Theme.of(context).textTheme.bodySmall),

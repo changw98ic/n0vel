@@ -156,7 +156,9 @@ class _ProjectShelfCardState extends State<ProjectShelfCard> {
                           const SizedBox(height: 6),
                           Text(
                             widget.project.genre.isNotEmpty
-                                ? '长篇 / ${widget.project.genre}'
+                                ? (widget.project.genre.contains('篇')
+                                      ? widget.project.genre
+                                      : '长篇 / ${widget.project.genre}')
                                 : '长篇',
                             style: const TextStyle(
                               fontFamily: AppDesignTokens.fontCaption,

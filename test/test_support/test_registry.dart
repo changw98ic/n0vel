@@ -1,4 +1,8 @@
+import 'package:sqlite3/sqlite3.dart' as sqlite3;
+
 import 'package:novel_writer/app/di/feature_registrations.dart';
+import 'package:novel_writer/app/state/app_authoring_storage_io_support.dart';
+import 'package:novel_writer/features/projects/data/book_discussion_store.dart';
 import 'package:novel_writer/app/state/story_arc_storage.dart';
 import 'package:novel_writer/app/state/story_arc_store.dart';
 import 'package:novel_writer/features/workbench/data/chapter_quality_report_storage_stub.dart';
@@ -9,7 +13,7 @@ import 'package:novel_writer/features/workbench/data/quick_mark_storage.dart';
 import 'package:novel_writer/features/workbench/data/quick_mark_store.dart';
 import 'package:novel_writer/app/di/service_registry.dart';
 import 'package:novel_writer/app/events/app_event_bus.dart';
-import 'package:novel_writer/app/llm/acp/agy_acp_process_manager.dart';
+import 'package:novel_writer/app/di/acp_process_managers.dart';
 import 'package:novel_writer/app/llm/app_llm_client.dart';
 import 'package:novel_writer/app/llm/app_llm_request_pool.dart';
 import 'package:novel_writer/app/logging/app_event_log.dart';
@@ -60,6 +64,12 @@ ServiceRegistry createTestRegistry({AppLlmClient? llmClient}) {
   final registry = ServiceRegistry();
 
   // Infrastructure
+  registry.registerFactory<sqlite3.Database>(
+    (_) => openAuthoringDatabase(':memory:'),
+  );
+  registry.registerFactory<BookDiscussionStore>(
+    (r) => BookDiscussionStore(r.resolve<sqlite3.Database>()),
+  );
   registry.registerFactory<AppEventBus>((_) => AppEventBus());
   registry.registerFactory<AppEventLog>(
     (_) => AppEventLog(storage: _MemoryTestEventLogStorage()),
@@ -67,7 +77,7 @@ ServiceRegistry createTestRegistry({AppLlmClient? llmClient}) {
   registry.registerFactory<AccountSessionStore>(
     (_) => AccountSessionStore(storage: InMemoryAccountTokenStorage()),
   );
-  registry.registerFactory<AgyAcpProcessManager>((_) => AgyAcpProcessManager());
+  registry.registerFactory<AcpProcessManagers>((_) => AcpProcessManagers());
   registry.registerFactory<AppLlmClient>(
     (_) => llmClient ?? FakeAppLlmClient(),
   );

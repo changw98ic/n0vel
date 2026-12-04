@@ -24,6 +24,7 @@ void main() {
     final storage = InMemoryAppSettingsStorage();
     await storage.save({
       'accountGatewayUrl': 'http://insecure.example.test',
+      'aiConnectionMode': 'agyAcp',
       'agyAcpExecutablePath': '  /opt/bin/agy  ',
       'agyAcpModel': '  agy-model  ',
     });
@@ -38,14 +39,20 @@ void main() {
     await store.setHoverCardRequiresAlt(true);
     expect(store.isReady, isTrue);
     expect(store.snapshot.accountGatewayUrl, defaultAccountGatewayBaseUrl);
-    expect(store.snapshot.agyAcpExecutablePath, '/opt/bin/agy');
-    expect(store.snapshot.agyAcpModel, 'agy-model');
-    await store.updateAgyAcpSettings(
+    expect(store.snapshot.aiConnectionMode, AiConnectionMode.acp);
+    expect(store.snapshot.acpAgent, AcpAgent.agy);
+    expect((await storage.load())!.containsKey('agyAcpModel'), isFalse);
+    expect(store.snapshot.acpExecutablePath, '/opt/bin/agy');
+    expect(store.snapshot.acpModel, 'agy-model');
+    await store.updateAcpSettings(
       executablePath: '  /bin/agy  ',
       model: '  new-model  ',
     );
-    expect(store.snapshot.agyAcpExecutablePath, '/bin/agy');
-    expect(store.snapshot.agyAcpModel, 'new-model');
+    expect(store.snapshot.acpExecutablePath, '/bin/agy');
+    expect(store.snapshot.acpModel, 'new-model');
+    await store.updateAcpSettings(agent: AcpAgent.codex);
+    expect(store.snapshot.acpModel, isEmpty);
+    expect(store.snapshot.acpExecutablePath, isEmpty);
   });
 
   test(
@@ -55,7 +62,7 @@ void main() {
       final store = AppSettingsStore(storage: storage);
       addTearDown(store.dispose);
 
-      final connectionMode = store.setAiConnectionMode(AiConnectionMode.agyAcp);
+      final connectionMode = store.setAiConnectionMode(AiConnectionMode.acp);
       await storage.saveStarted.future;
       final provider = store.save(
         providerName: 'BYOK',
@@ -66,7 +73,7 @@ void main() {
       storage.completeSave(const AppSettingsSaveResult());
       expect((await connectionMode).succeededWithoutWarnings, isTrue);
       expect((await provider).succeededWithoutWarnings, isTrue);
-      expect(store.snapshot.aiConnectionMode, AiConnectionMode.agyAcp);
+      expect(store.snapshot.aiConnectionMode, AiConnectionMode.acp);
       expect(store.snapshot.model, 'test-model');
       expect(storage.savedData, store.snapshot.toJson());
     },

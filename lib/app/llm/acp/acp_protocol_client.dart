@@ -3,9 +3,43 @@ import 'dart:convert';
 import 'dart:developer' as developer;
 import 'dart:io';
 
+import 'acp_agent.dart';
 import 'acp_json_rpc_codec.dart';
 
-const agyAcpLoginGuidance = '请先在终端运行 agy acp --login 完成登录';
+typedef AcpModelConfig = ({String id, String current, List<String> models});
+
+AcpModelConfig? acpModelConfig(AcpJsonObject reply) {
+  final configs = reply['configOptions'];
+  if (configs == null) return null;
+  if (configs is! List) throw const AcpInvalidResponse('ACP 配置选项格式无效');
+  for (final option in configs) {
+    if (option case {'type': 'select', 'category': 'model'}) {
+      if (option case {
+        'id': final String id,
+        'currentValue': final String current,
+        'options': final List options,
+      }) {
+        final models = <String>[];
+        for (final entry in options) {
+          final values = switch (entry) {
+            {'options': final List grouped} => grouped,
+            _ => [entry],
+          };
+          for (final item in values) {
+            if (item case {'value': final String value}) {
+              models.add(value);
+            } else {
+              throw const AcpInvalidResponse('ACP 模型选项缺少标识');
+            }
+          }
+        }
+        return (id: id, current: current, models: models);
+      }
+      throw const AcpInvalidResponse('ACP 模型配置无效');
+    }
+  }
+  return null;
+}
 
 bool? acpAuthenticationStatus(AcpJsonObject reply) => switch (reply) {
   {'authStatus': final bool authenticated} => authenticated,
@@ -48,8 +82,8 @@ final class AcpTransportFailure implements Exception {
 
 typedef AcpPrompt = ({Stream<String> chunks, Future<AcpJsonObject> result});
 
-final class AgyAcpProtocolClient {
-  AgyAcpProtocolClient(Process process) : _input = process.stdin {
+final class AcpProtocolClient {
+  AcpProtocolClient(Process process, this.agent) : _input = process.stdin {
     _stdout = process.stdout
         .transform(utf8.decoder)
         .transform(const LineSplitter())
@@ -58,12 +92,13 @@ final class AgyAcpProtocolClient {
         .listen(
           _receive,
           onError: _receiveError,
-          onDone: () => _disconnect(const AcpTransportFailure('AGY ACP 已关闭输出')),
+          onDone: () => _disconnect(const AcpTransportFailure('ACP 已关闭输出')),
         );
     _stderr = process.stderr.listen((_) {}, onError: _receiveError);
     unawaited(_input.done.then<void>((_) {}, onError: _receiveError));
   }
 
+  final AcpAgent agent;
   final IOSink _input;
   late final StreamSubscription<AcpJsonObject> _stdout;
   late final StreamSubscription<List<int>> _stderr;
@@ -83,10 +118,20 @@ final class AgyAcpProtocolClient {
       final reply = await _requestObject('initialize', {
         'protocolVersion': 1,
         'clientInfo': {'name': 'n0vel', 'version': '1.0.0'},
-        'clientCapabilities': <String, Object?>{},
+        'clientCapabilities': {
+          if (agent == AcpAgent.codex)
+            '_meta': {
+              'jetbrains': {
+                'air': {
+                  'version': 1,
+                  'capabilities': ['sessionFailure'],
+                },
+              },
+            },
+        },
       });
       if (reply['protocolVersion'] != 1) {
-        throw const AcpInvalidResponse('AGY ACP 服务未确认协议版本 1');
+        throw const AcpInvalidResponse('ACP 服务未确认协议版本 1');
       }
       return reply;
     } on Exception catch (error) {
@@ -102,12 +147,24 @@ final class AgyAcpProtocolClient {
       'model': ?model,
     });
     if (reply['sessionId'] is! String) {
-      throw const AcpInvalidResponse('AGY ACP 会话响应缺少 sessionId');
+      throw const AcpInvalidResponse('ACP 会话响应缺少 sessionId');
     }
     return reply;
   }
 
-  Future<void> setModel(String sessionId, String model) async {
+  Future<void> setModel(
+    String sessionId,
+    String model, {
+    String? configId,
+  }) async {
+    if (configId != null) {
+      await _requestObject('session/set_config_option', {
+        'sessionId': sessionId,
+        'configId': configId,
+        'value': model,
+      });
+      return;
+    }
     await _requestObject('session/set_model', {
       'sessionId': sessionId,
       'modelId': model,
@@ -140,7 +197,7 @@ final class AgyAcpProtocolClient {
   }
 
   Future<void> close() async {
-    _disconnect(const AcpTransportFailure('AGY ACP 连接已关闭'));
+    _disconnect(const AcpTransportFailure('ACP 连接已关闭'));
     await Future.wait([_stdout.cancel(), _stderr.cancel(), _closeInput()]);
   }
 
@@ -148,7 +205,7 @@ final class AgyAcpProtocolClient {
     try {
       await _input.close();
     } catch (error, stackTrace) {
-      developer.log('关闭 AGY ACP 输入失败', error: error, stackTrace: stackTrace);
+      developer.log('关闭 ACP 输入失败', error: error, stackTrace: stackTrace);
     }
   }
 
@@ -165,7 +222,7 @@ final class AgyAcpProtocolClient {
     _send({'id': id, 'method': method, 'params': params});
     final result = await pending.future;
     if (result is! AcpJsonObject) {
-      throw AcpInvalidResponse('AGY ACP 的 $method 响应缺少结果对象');
+      throw AcpInvalidResponse('ACP 的 $method 响应缺少结果对象');
     }
     return result;
   }
@@ -230,9 +287,9 @@ final class AgyAcpProtocolClient {
   void _receiveError(Object error) {
     _disconnect(switch (error) {
       FormatException(:final message) => AcpInvalidResponse(
-        'AGY ACP 返回了无效的 JSON-RPC 消息：$message',
+        'ACP 返回了无效的 JSON-RPC 消息：$message',
       ),
-      _ => AcpTransportFailure('AGY ACP 通信失败：$error'),
+      _ => AcpTransportFailure('ACP 通信失败：$error'),
     });
   }
 

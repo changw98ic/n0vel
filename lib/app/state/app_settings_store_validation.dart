@@ -5,7 +5,7 @@ import 'settings/settings_models.dart';
 
 const int _maxLlmTimeoutMs = 10 * 60 * 1000;
 
-bool get supportsAgyAcpConnection =>
+bool get supportsAcpConnection =>
     !kIsWeb &&
     switch (defaultTargetPlatform) {
       TargetPlatform.linux ||

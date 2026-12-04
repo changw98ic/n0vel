@@ -396,7 +396,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('登录账号'), findsOneWidget);
       expect(find.text('发送验证码'), findsOneWidget);
-      expect(find.text('项目正文仅存本地，账号仅用于免费 AI 额度鉴权'), findsOneWidget);
+      expect(find.text('项目正文仅存本地，账号仅用于领取免费 AI 额度'), findsOneWidget);
       await tester.tap(find.text('注册'));
       await tester.pumpAndSettle();
       expect(find.text('注册账号'), findsOneWidget);

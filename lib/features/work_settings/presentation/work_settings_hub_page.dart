@@ -378,7 +378,7 @@ class _WorkSettingsHubPageState extends ConsumerState<WorkSettingsHubPage> {
                                               size: 16,
                                             ),
                                             label: const Text(
-                                              '参考资料',
+                                              '文风与参考',
                                               style: TextStyle(fontSize: 12),
                                             ),
                                             onPressed: () => AppNavigator.push(

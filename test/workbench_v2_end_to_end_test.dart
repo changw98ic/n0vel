@@ -792,8 +792,8 @@ void main() {
         findsOneWidget,
       );
 
-      await settings.setAiConnectionMode(AiConnectionMode.agyAcp);
-      await settings.updateAgyAcpSettings(model: 'fixture-agy');
+      await settings.setAiConnectionMode(AiConnectionMode.acp);
+      await settings.updateAcpSettings(model: 'fixture-agy');
       await tester.pumpAndSettle();
       expect(find.text('AGY ACP · fixture-agy'), findsOneWidget);
 
@@ -862,6 +862,9 @@ void main() {
       expect(find.text('批改'), findsOneWidget);
       expect(find.text('作品资料'), findsNothing);
       expect(find.text('大纲'), findsNothing);
+
+      await tester.tap(find.byKey(WorkbenchShellPage.aiToolButtonKey));
+      await tester.pumpAndSettle();
 
       final editorRect = tester.getRect(
         find.byKey(WorkbenchShellPage.editorPaneKey),

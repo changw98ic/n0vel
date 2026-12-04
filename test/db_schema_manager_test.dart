@@ -275,7 +275,9 @@ void main() {
       db.execute('PRAGMA user_version = 26');
 
       final manager = DatabaseSchemaManager(
-        migrations: authoringSchemaMigrations,
+        migrations: authoringSchemaMigrations
+            .where((m) => m.version == 27)
+            .toList(),
       );
       manager.ensureSchema(db);
       final firstSchema = db

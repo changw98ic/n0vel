@@ -3,32 +3,35 @@ import 'dart:developer' as developer;
 import 'dart:io';
 
 import '../app_llm_client_types.dart';
+import 'acp_agent.dart';
 import 'acp_json_rpc_codec.dart';
-import 'agy_acp_probe_manager.dart';
-import 'agy_acp_protocol_client.dart';
+import 'acp_probe_manager.dart';
+import 'acp_protocol_client.dart';
 
-typedef AgyAcpProcessStarter =
+typedef AcpProcessStarter =
     Future<Process> Function(
       String executable,
       List<String> arguments, {
       String? workingDirectory,
+      Map<String, String>? environment,
     });
 
-const agyAcpShutdownGrace = Duration(seconds: 3);
+const acpShutdownGrace = Duration(seconds: 3);
 const _idleTimeout = Duration(minutes: 10);
-const _installGuidance = '找不到 AGY CLI。请安装 agy，并将其加入 PATH 或选择可执行文件。';
 
-final class AgyAcpProcessManager {
-  AgyAcpProcessManager({
+final class AcpProcessManager {
+  AcpProcessManager({
+    this.agent = AcpAgent.agy,
     String? customPath,
-    AgyAcpProcessStarter processStarter = Process.start,
+    AcpProcessStarter processStarter = Process.start,
   }) : _customPath = customPath,
        _processStarter = processStarter;
 
+  final AcpAgent agent;
   final String? _customPath;
-  final AgyAcpProcessStarter _processStarter;
-  final _connections = <String, Future<AgyAcpConnection>>{};
-  final _closingConnections = <AgyAcpConnection, String>{};
+  final AcpProcessStarter _processStarter;
+  final _connections = <String, Future<AcpConnection>>{};
+  final _closingConnections = <AcpConnection, String>{};
   Future<void>? _shutdown;
   int _shutdownRevision = 0;
 
@@ -37,17 +40,57 @@ final class AgyAcpProcessManager {
     return path == null || path.isEmpty ? _customPath?.trim() ?? '' : path;
   }
 
-  Future<String?> resolveAgyExecutable({String? customPath}) async {
+  Future<List<String>> _searchDirectories() async {
+    final env = Platform.environment;
+    final separator = Platform.isWindows ? ';' : ':';
+    final inherited = env['PATH']?.split(separator) ?? const <String>[];
+    if (Platform.isWindows) {
+      return [...inherited, if (env['APPDATA'] case final data?) '$data\\npm'];
+    }
+    final home = env['HOME'];
+    final directories = <String>[
+      ...inherited,
+      if (home != null) ...['$home/.local/bin', '$home/.opencode/bin'],
+      if (Platform.isMacOS) '/opt/homebrew/bin',
+      '/usr/local/bin',
+    ];
+    if (home != null) {
+      final root = env['NVM_DIR'] ?? '$home/.nvm';
+      final versions = Directory('$root/versions/node');
+      if (await versions.exists()) {
+        final alias = File('$root/alias/default');
+        if (await alias.exists()) {
+          final version = (await alias.readAsString()).trim();
+          if (RegExp(r'^v?\d+\.\d+\.\d+$').hasMatch(version)) {
+            directories.add(
+              '${versions.path}/v${version.replaceFirst('v', '')}/bin',
+            );
+          }
+        }
+        await for (final dir in versions.list()) {
+          if (dir is Directory) directories.add('${dir.path}/bin');
+        }
+      }
+    }
+    return directories.toSet().toList();
+  }
+
+  Future<String?> resolveExecutable({String? customPath}) async {
     final path = _pathFor(customPath);
     if (path.isNotEmpty) {
       final file = File(path).absolute;
       return await _isExecutable(file.path) ? file.path : null;
     }
 
-    final searchPath = Platform.environment['PATH'];
-    if (searchPath == null) return null;
-    final names = Platform.isWindows ? ['agy.exe', 'agy'] : ['agy'];
-    for (final entry in searchPath.split(Platform.isWindows ? ';' : ':')) {
+    final names = Platform.isWindows
+        ? [
+            '${agent.executable}.exe',
+            '${agent.executable}.cmd',
+            '${agent.executable}.bat',
+            agent.executable,
+          ]
+        : [agent.executable];
+    for (final entry in await _searchDirectories()) {
       final directory = entry.isEmpty ? Directory.current : Directory(entry);
       for (final name in names) {
         final candidate =
@@ -65,17 +108,17 @@ final class AgyAcpProcessManager {
   }
 
   Future<T> withConnection<T>(
-    Future<T> Function(AgyAcpConnection connection) action, {
+    Future<T> Function(AcpConnection connection) action, {
     String? customPath,
   }) async {
     if (_shutdown != null) {
-      throw const AcpTransportFailure('AGY ACP 正在关闭');
+      throw const AcpTransportFailure('ACP 正在关闭');
     }
     final revision = _shutdownRevision;
 
     final path = _pathFor(customPath);
     final opening = _connections.putIfAbsent(path, () {
-      late final Future<AgyAcpConnection> opening;
+      late final Future<AcpConnection> opening;
       opening = _open(path, () {
         if (identical(_connections[path], opening)) _connections.remove(path);
       });
@@ -89,12 +132,12 @@ final class AgyAcpProcessManager {
     try {
       await previous;
       if (revision != _shutdownRevision) {
-        throw const AcpTransportFailure('AGY ACP 正在关闭');
+        throw const AcpTransportFailure('ACP 正在关闭');
       }
       if (connection._closing != null ||
           !identical(_connections[path], opening)) {
         if (previous == null) {
-          throw const AcpTransportFailure('AGY ACP 连接正在关闭');
+          throw const AcpTransportFailure('ACP 连接正在关闭');
         }
         return withConnection(action, customPath: path);
       }
@@ -112,22 +155,29 @@ final class AgyAcpProcessManager {
     }
   }
 
-  Future<AgyAcpConnection> _open(String path, void Function() detach) async {
+  Future<AcpConnection> _open(String path, void Function() detach) async {
     Directory? directory;
-    AgyAcpConnection? connection;
+    AcpConnection? connection;
     try {
-      final executable = await resolveAgyExecutable(customPath: path);
-      if (executable == null) throw const AcpTransportFailure(_installGuidance);
+      final executable = await resolveExecutable(customPath: path);
+      if (executable == null) throw AcpTransportFailure(agent.installGuidance);
 
-      directory = await Directory.systemTemp.createTemp('n0vel-agy-acp-');
-      final process = await _processStarter(executable, const [
-        'acp',
-        '--stdio',
-        '--sandbox',
-        '--disable-telemetry',
-      ], workingDirectory: directory.path);
-      late final AgyAcpConnection started;
-      started = AgyAcpConnection._(process, directory, () {
+      directory = await Directory.systemTemp.createTemp(
+        'n0vel-${agent.name}-acp-',
+      );
+      final process = await _processStarter(
+        executable,
+        agent.arguments,
+        workingDirectory: directory.path,
+        environment: {
+          'PATH': {
+            File(executable).parent.path,
+            ...await _searchDirectories(),
+          }.join(Platform.isWindows ? ';' : ':'),
+        },
+      );
+      late final AcpConnection started;
+      started = AcpConnection._(process, directory, agent, () {
         detach();
         _closingConnections[started] = path;
       }, () => _closingConnections.remove(started));
@@ -142,33 +192,30 @@ final class AgyAcpProcessManager {
     }
   }
 
-  Future<AgyAcpProbeResult> probeConnection({String? customPath}) async {
+  Future<AcpProbeResult> probeConnection({String? customPath}) async {
     String? executable;
     try {
-      final found = await resolveAgyExecutable(customPath: customPath);
+      final found = await resolveExecutable(customPath: customPath);
       executable = found;
       if (found == null) {
-        return const AgyAcpProbeResult(
-          available: false,
-          detail: _installGuidance,
-        );
+        return AcpProbeResult(available: false, detail: agent.installGuidance);
       }
       return await withConnection((connection) {
         return _probe(connection, found).timeout(
           Duration(milliseconds: AppLlmTimeoutConfig.defaults.connectTimeoutMs),
           onTimeout: () async {
             await connection.close();
-            throw TimeoutException('AGY ACP 连接检测超时');
+            throw TimeoutException('ACP 连接检测超时');
           },
         );
       }, customPath: customPath);
     } on AcpRpcError catch (error) {
       if (error.requiresLogin) {
-        return AgyAcpProbeResult(
+        return AcpProbeResult(
           available: true,
           executablePath: executable,
           authenticated: false,
-          detail: agyAcpLoginGuidance,
+          detail: agent.loginGuidance,
         );
       }
       return _probeFailure(executable, error.toString());
@@ -183,8 +230,8 @@ final class AgyAcpProcessManager {
     }
   }
 
-  Future<AgyAcpProbeResult> _probe(
-    AgyAcpConnection connection,
+  Future<AcpProbeResult> _probe(
+    AcpConnection connection,
     String executable,
   ) async {
     final initialized = await connection.protocol.initialize();
@@ -192,19 +239,19 @@ final class AgyAcpProcessManager {
     final advertisedModels = _modelIds(initialized);
     if (authenticated == false) {
       await connection.close();
-      return AgyAcpProbeResult(
+      return AcpProbeResult(
         available: true,
         executablePath: executable,
         authenticated: false,
         models: advertisedModels ?? const [],
-        detail: agyAcpLoginGuidance,
+        detail: agent.loginGuidance,
       );
     }
     final models = authenticated == true && advertisedModels != null
         ? advertisedModels
         : _modelIds(await connection.protocol.newSession(connection.cwd)) ??
               advertisedModels;
-    return AgyAcpProbeResult(
+    return AcpProbeResult(
       available: true,
       executablePath: executable,
       authenticated: true,
@@ -213,26 +260,28 @@ final class AgyAcpProcessManager {
   }
 
   static List<String>? _modelIds(AcpJsonObject reply) {
+    final config = acpModelConfig(reply);
+    if (config != null) return config.models;
     final models = reply['models'];
     if (models == null) return null;
     final available = switch (models) {
       {'availableModels': final List<Object?> entries} => entries,
       final List<Object?> entries => entries,
-      _ => throw const AcpInvalidResponse('AGY ACP 返回了无效的模型列表'),
+      _ => throw const AcpInvalidResponse('ACP 返回了无效的模型列表'),
     };
     return List.unmodifiable(
       available.map(
         (entry) => switch (entry) {
           {'modelId': final String id} => id,
           final String id => id,
-          _ => throw const AcpInvalidResponse('AGY ACP 模型缺少标识'),
+          _ => throw const AcpInvalidResponse('ACP 模型缺少标识'),
         },
       ),
     );
   }
 
-  AgyAcpProbeResult _probeFailure(String? executable, String? detail) =>
-      AgyAcpProbeResult(
+  AcpProbeResult _probeFailure(String? executable, String? detail) =>
+      AcpProbeResult(
         available: executable != null,
         executablePath: executable,
         detail: detail,
@@ -261,14 +310,14 @@ final class AgyAcpProcessManager {
   }
 
   Future<void> _closeConnections(
-    Iterable<Future<AgyAcpConnection>> openings,
-    Iterable<AgyAcpConnection> closing,
+    Iterable<Future<AcpConnection>> openings,
+    Iterable<AcpConnection> closing,
   ) async {
     await Future.wait([
       for (final connection in closing) connection.close(),
       for (final opening in openings)
         () async {
-          final AgyAcpConnection connection;
+          final AcpConnection connection;
           try {
             connection = await opening;
           } catch (_) {
@@ -280,19 +329,20 @@ final class AgyAcpProcessManager {
   }
 }
 
-final class AgyAcpConnection {
-  AgyAcpConnection._(
+final class AcpConnection {
+  AcpConnection._(
     this._process,
     this._directory,
+    AcpAgent agent,
     this._onClosing,
     this._onClosed,
-  ) : protocol = AgyAcpProtocolClient(_process);
+  ) : protocol = AcpProtocolClient(_process, agent);
 
   final Process _process;
   final Directory _directory;
   final void Function() _onClosing;
   final void Function() _onClosed;
-  final AgyAcpProtocolClient protocol;
+  final AcpProtocolClient protocol;
   Timer? _idleTimer;
   Future<void>? _closing;
   Future<void>? _pendingTurn;
@@ -307,28 +357,24 @@ final class AgyAcpConnection {
     try {
       _process.kill(ProcessSignal.sigterm);
       await _process.exitCode.timeout(
-        agyAcpShutdownGrace,
+        acpShutdownGrace,
         onTimeout: () {
           _process.kill(ProcessSignal.sigkill);
           return _process.exitCode;
         },
       );
     } catch (error, stackTrace) {
-      developer.log('关闭 AGY ACP 进程失败', error: error, stackTrace: stackTrace);
+      developer.log('关闭 ACP 进程失败', error: error, stackTrace: stackTrace);
     } finally {
       try {
         await protocol.close();
       } catch (error, stackTrace) {
-        developer.log('关闭 AGY ACP 连接失败', error: error, stackTrace: stackTrace);
+        developer.log('关闭 ACP 连接失败', error: error, stackTrace: stackTrace);
       } finally {
         try {
           await _directory.delete(recursive: true);
         } on FileSystemException catch (error, stackTrace) {
-          developer.log(
-            '清理 AGY ACP 临时目录失败',
-            error: error,
-            stackTrace: stackTrace,
-          );
+          developer.log('清理 ACP 临时目录失败', error: error, stackTrace: stackTrace);
         } finally {
           _onClosed();
         }

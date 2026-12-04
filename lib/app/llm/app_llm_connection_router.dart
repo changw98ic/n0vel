@@ -1,6 +1,5 @@
 import '../state/settings/settings_models.dart';
-import 'acp/agy_acp_llm_client.dart';
-import 'acp/agy_acp_process_manager.dart';
+import 'acp/acp_llm_client.dart';
 import 'app_llm_client_contract.dart';
 import 'app_llm_client_types.dart';
 
@@ -11,21 +10,21 @@ final class AppLlmConnectionRouter
         AppLlmPhysicalDispatchLifecycle {
   AppLlmConnectionRouter({
     required this.byokClient,
-    required this.agyAcpClient,
+    required this.acpClients,
+    required this.acpAgent,
     required this.managedAccountClient,
     required this.connectionMode,
-    required this.agyAcpModel,
-    this.agyAcpExecutablePath,
-    this.agyAcpProbeManager,
+    required this.acpModel,
+    this.acpExecutablePath,
   });
 
   final AppLlmClient byokClient;
-  final AppLlmClient agyAcpClient;
+  final Map<AcpAgent, AppLlmClient> acpClients;
+  final AcpAgent Function() acpAgent;
   final AppLlmClient managedAccountClient;
   final AiConnectionMode Function() connectionMode;
-  final String Function() agyAcpModel;
-  final String Function()? agyAcpExecutablePath;
-  final AgyAcpProcessManager? agyAcpProbeManager;
+  final String Function() acpModel;
+  final String Function()? acpExecutablePath;
   Future<void>? _shutdown;
 
   @override
@@ -60,22 +59,22 @@ final class AppLlmConnectionRouter
     );
     return switch (connectionMode()) {
       AiConnectionMode.byok => (byokClient, request),
-      AiConnectionMode.agyAcp => (_currentAgyClient, _withAgyModel(request)),
+      AiConnectionMode.acp => (_currentAcpClient, _withAcpModel(request)),
       AiConnectionMode.n0velAccountFree => (managedAccountClient, request),
     };
   }
 
-  AppLlmClient get _currentAgyClient {
-    final path = agyAcpExecutablePath?.call().trim();
-    final client = agyAcpClient;
-    return client is AgyAcpLlmClient && path != null && path.isNotEmpty
+  AppLlmClient get _currentAcpClient {
+    final path = acpExecutablePath?.call().trim();
+    final client = acpClients[acpAgent()]!;
+    return client is AcpLlmClient && path != null && path.isNotEmpty
         ? client.forPath(path)
         : client;
   }
 
-  AppLlmChatRequest _withAgyModel(AppLlmChatRequest request) {
+  AppLlmChatRequest _withAcpModel(AppLlmChatRequest request) {
     if (request.model.isNotEmpty) return request;
-    final model = agyAcpModel();
+    final model = acpModel();
     if (model.isEmpty) return request;
     return AppLlmChatRequest(
       baseUrl: request.baseUrl,
@@ -98,19 +97,17 @@ final class AppLlmConnectionRouter
   @override
   Future<void> shutdownPhysicalDispatches() => _shutdown ??= Future.wait<void>([
     shutdownAppLlmClientPhysicalDispatches(byokClient),
-    shutdownAppLlmClientPhysicalDispatches(agyAcpClient),
-    if (agyAcpProbeManager case final manager?) manager.shutdown(),
+    for (final client in acpClients.values)
+      shutdownAppLlmClientPhysicalDispatches(client),
     shutdownAppLlmClientPhysicalDispatches(managedAccountClient),
   ]).whenComplete(() => _shutdown = null);
 
-  Future<void> shutdownAgyAcpPath(String path) async {
-    final client = agyAcpClient;
-    await Future.wait<void>([
-      if (client is AgyAcpLlmClient)
-        client.shutdownPath(path)
-      else if (path.trim().isEmpty)
-        shutdownAppLlmClientPhysicalDispatches(client),
-      if (agyAcpProbeManager case final manager?) manager.shutdownPath(path),
-    ]);
+  Future<void> shutdownAcpPath(AcpAgent agent, String path) async {
+    final client = acpClients[agent]!;
+    if (client is AcpLlmClient) {
+      await client.shutdownPath(path);
+    } else if (path.trim().isEmpty) {
+      await shutdownAppLlmClientPhysicalDispatches(client);
+    }
   }
 }
