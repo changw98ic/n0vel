@@ -182,7 +182,6 @@ void main() {
         find.byKey(ProjectListPage.startupDiscoveryCardKey),
         findsOneWidget,
       );
-      expect(find.text('正在自动探测本地 AI Agent'), findsOneWidget);
       expect(find.textContaining('正在探测 AGY'), findsOneWidget);
 
       probeGate.complete(null);

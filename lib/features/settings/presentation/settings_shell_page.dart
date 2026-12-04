@@ -16,7 +16,7 @@ import 'settings_shell_components.dart';
 enum _SettingsTab {
   ai('AI 连接', Icons.auto_awesome_outlined),
   appearance('外观与排版', Icons.palette_outlined),
-  routing('多模型与路由', Icons.alt_route_outlined),
+  routing('高级设置', Icons.tune_outlined),
   plugins('插件', Icons.extension_outlined);
 
   const _SettingsTab(this.label, this.icon);

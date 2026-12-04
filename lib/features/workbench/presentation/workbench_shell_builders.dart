@@ -170,11 +170,11 @@ Widget _buildShellBody(_WorkbenchShellPageState state, BuildContext context) {
                         onToggleAi: () =>
                             state._toggleToolPanel(WorkbenchToolPanel.ai),
                         onAutoFormat: state._autoFormatManuscript,
+                        onOpenTutorial: state._openOnboardingTutorial,
                         moreActions: {
                           '大纲与分场管理': () => state._openRoute(AppRoutes.scenes),
                           '作品资料与设定': () =>
                               state._openRoute(AppRoutes.workSettingsHub),
-                          '新手教程': state._reopenOnboardingTour,
                           if (hasAccount) '免费 AI 账号': state._openFreeAiAccount,
                           '设置': () => state._openSettingsAndRestoreAnchor(
                             closeToolPanel: false,
@@ -321,18 +321,6 @@ Widget _buildShellBody(_WorkbenchShellPageState state, BuildContext context) {
                                   onBeforeReplaceAll:
                                       state._captureBeforeReplaceAll,
                                 ),
-                              ),
-                            ),
-                          if (!isDeep &&
-                              !state._tourDismissedForSession &&
-                              !settings.onboardingCompleted)
-                            Positioned(
-                              right: 16,
-                              bottom: 16,
-                              child: WorkbenchOnboardingTour(
-                                onDismiss: state._completeOnboardingTour,
-                                onComplete: state._completeOnboardingTour,
-                                onStepAction: state._handleOnboardingStepAction,
                               ),
                             ),
                         ],

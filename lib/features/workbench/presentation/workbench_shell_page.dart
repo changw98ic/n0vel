@@ -186,7 +186,6 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
   int _revisionTotalCount = 0;
   ({String? speaker})? _dialogueSpeakerFilter;
   String? _referenceSceneId;
-  bool _tourDismissedForSession = false;
   bool _decorationsScheduled = false;
   static const _draftReviewDelay = Duration(milliseconds: 300);
   StreamSubscription<DraftUpdatedEvent>? _draftUpdateSubscription;
@@ -234,33 +233,13 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
       _draftStore.persistenceStatus != DraftPersistenceStatus.saved ||
       _draftController.text != _draftStore.snapshot.text;
 
-  void _completeOnboardingTour() {
-    setState(() => _tourDismissedForSession = true);
-    unawaited(ref.read(appSettingsStoreProvider).setOnboardingCompleted(true));
-  }
-
-  void _reopenOnboardingTour() {
-    setState(() => _tourDismissedForSession = false);
-    unawaited(ref.read(appSettingsStoreProvider).setOnboardingCompleted(false));
-  }
-
-  void _handleOnboardingStepAction(int stepIndex) {
-    switch (stepIndex) {
-      case 0:
-        _autoFormatManuscript();
-      case 1:
-        if (_orb.activeToolPanel != WorkbenchToolPanel.revision) {
-          _toggleToolPanel(WorkbenchToolPanel.revision);
-        }
-      case 2:
-        if (_orb.activeToolPanel != WorkbenchToolPanel.reference) {
-          _toggleToolPanel(WorkbenchToolPanel.reference);
-        }
-      case 3:
-        if (_orb.activeToolPanel != WorkbenchToolPanel.ai) {
-          _toggleToolPanel(WorkbenchToolPanel.ai);
-        }
-    }
+  void _openOnboardingTutorial() {
+    showOnboardingCarouselDialog(
+      context,
+      onFinished: () => unawaited(
+        ref.read(appSettingsStoreProvider).setOnboardingCompleted(true),
+      ),
+    );
   }
 
   @override

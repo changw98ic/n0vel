@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -54,6 +56,8 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
   int _filterIndex = 0;
   int _headerTabIndex = 0;
   bool _deletingProject = false;
+  bool _autoOnboardingTriggered = false;
+  Timer? _discoveryAutoDismissTimer;
 
   static const _headerTabs = ['书架', '最近编辑'];
 
@@ -92,9 +96,41 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
 
   @override
   void dispose() {
+    _discoveryAutoDismissTimer?.cancel();
     _searchController.dispose();
     _gridScrollController.dispose();
     super.dispose();
+  }
+
+  void _maybeShowFirstLaunchOnboarding(AppSettingsStore settingsStore) {
+    if (_autoOnboardingTriggered ||
+        !settingsStore.isReady ||
+        settingsStore.snapshot.onboardingCompleted) {
+      return;
+    }
+    _autoOnboardingTriggered = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _openOnboardingGuide();
+    });
+  }
+
+  void _scheduleAutoDismissIfConfigured(
+    AppSettingsStore settingsStore,
+    AcpStartupDiscoveryState discoveryState,
+  ) {
+    if (discoveryState.phase == AcpStartupDiscoveryPhase.configured &&
+        !discoveryState.dismissed) {
+      _discoveryAutoDismissTimer ??= Timer(const Duration(seconds: 4), () {
+        _discoveryAutoDismissTimer = null;
+        if (mounted) {
+          settingsStore.dismissStartupDiscoveryBanner();
+        }
+      });
+    } else {
+      _discoveryAutoDismissTimer?.cancel();
+      _discoveryAutoDismissTimer = null;
+    }
   }
 
   @override
@@ -106,6 +142,8 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
     final projects = _visibleProjects(allProjects);
     final settingsStore = ref.watch(appSettingsStoreProvider);
     final discoveryState = settingsStore.startupDiscoveryState;
+    _maybeShowFirstLaunchOnboarding(settingsStore);
+    _scheduleAutoDismissIfConfigured(settingsStore, discoveryState);
     final palette = desktopPalette(context);
     final theme = Theme.of(context);
     return Scaffold(
@@ -231,38 +269,30 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
     final isProbing = state.phase == AcpStartupDiscoveryPhase.probing;
     final isConfigured = state.phase == AcpStartupDiscoveryPhase.configured;
     final title = switch (state.phase) {
-      AcpStartupDiscoveryPhase.probing => '正在自动探测本地 AI Agent',
+      AcpStartupDiscoveryPhase.probing =>
+        state.currentAgent == null
+            ? '正在自动探测本地 AI Agent…'
+            : '正在探测 ${state.currentAgent!.label}（${state.checkedAgents.length}/${AcpAgent.values.length}）',
       AcpStartupDiscoveryPhase.configured =>
         '已自动配置 ${state.selectedAgent?.label ?? '本地 Agent'}',
       AcpStartupDiscoveryPhase.notFound => '未发现可用的本地 AI Agent',
-      AcpStartupDiscoveryPhase.idle => '',
-    };
-    final subtitle = switch (state.phase) {
-      AcpStartupDiscoveryPhase.probing =>
-        state.currentAgent == null
-            ? '正在按顺序探测已登录的本地 Agent…'
-            : '正在探测 ${state.currentAgent!.label}（${state.checkedAgents.length}/${AcpAgent.values.length}）…',
-      AcpStartupDiscoveryPhase.configured =>
-        '已检测到登录状态并验证通过，已直接为你配置完成，无需手动填写密钥。',
-      AcpStartupDiscoveryPhase.notFound =>
-        '已按顺序探测 ${AcpAgent.values.length} 个本地 Agent，未找到已登录的可用模型，请手动配置 AI 连接。',
       AcpStartupDiscoveryPhase.idle => '',
     };
     return Material(
       key: ProjectListPage.startupDiscoveryCardKey,
       color: Colors.transparent,
       child: Container(
-        width: 360,
-        padding: const EdgeInsets.all(AppDesignTokens.space16),
+        width: 340,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         decoration: BoxDecoration(
           color: palette.elevated,
-          borderRadius: AppDesignTokens.borderRadiusLarge,
+          borderRadius: AppDesignTokens.borderRadiusMedium,
           border: Border.all(color: palette.borderStrong),
           boxShadow: [
             BoxShadow(
-              color: palette.shadowBase.withValues(alpha: 0.14),
-              blurRadius: 18,
-              offset: const Offset(0, 6),
+              color: palette.shadowBase.withValues(alpha: 0.12),
+              blurRadius: 14,
+              offset: const Offset(0, 4),
             ),
           ],
         ),
@@ -274,8 +304,8 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
               children: [
                 if (isProbing)
                   const SizedBox(
-                    width: 16,
-                    height: 16,
+                    width: 15,
+                    height: 15,
                     child: CircularProgressIndicator(
                       strokeWidth: 2,
                       color: appImpastoVermilion,
@@ -286,135 +316,95 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
                     isConfigured
                         ? Icons.check_circle_outline
                         : Icons.info_outline,
-                    size: 18,
+                    size: 16,
                     color: isConfigured ? palette.success : appImpastoVermilion,
                   ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     title,
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: AppDesignTokens.weightBold,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: palette.foregroundPrimary,
+                      fontWeight: AppDesignTokens.weightSemibold,
                     ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
+                if (isConfigured)
+                  TextButton(
+                    onPressed: () {
+                      onDismiss();
+                      AppNavigator.push(context, AppRoutes.settings);
+                    },
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
+                    child: const Text('查看'),
+                  ),
                 if (!isProbing)
                   IconButton(
                     tooltip: '关闭提示',
                     visualDensity: VisualDensity.compact,
                     constraints: const BoxConstraints.tightFor(
-                      width: 28,
-                      height: 28,
+                      width: 24,
+                      height: 24,
                     ),
                     padding: EdgeInsets.zero,
                     onPressed: onDismiss,
                     icon: Icon(
                       Icons.close,
-                      size: 16,
+                      size: 15,
                       color: palette.secondaryText,
                     ),
                   ),
               ],
             ),
-            const SizedBox(height: 8),
-            Text(
-              subtitle,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: palette.secondaryText,
-                height: 1.45,
-              ),
-            ),
             if (isProbing) ...[
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (final agent in AcpAgent.values)
-                    _buildProbeAgentChip(
-                      theme: theme,
-                      palette: palette,
-                      agent: agent,
-                      isCurrent: state.currentAgent == agent,
-                      isChecked:
-                          state.checkedAgents.contains(agent) &&
-                          state.currentAgent != agent,
-                    ),
-                ],
+              const SizedBox(height: 8),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(2),
+                child: LinearProgressIndicator(
+                  value: state.checkedAgents.isEmpty
+                      ? null
+                      : state.checkedAgents.length / AcpAgent.values.length,
+                  minHeight: 2.5,
+                  color: appImpastoVermilion,
+                  backgroundColor: palette.border,
+                ),
               ),
-            ] else ...[
-              const SizedBox(height: 12),
+            ] else if (!isConfigured) ...[
+              const SizedBox(height: 6),
               Row(
-                mainAxisAlignment: MainAxisAlignment.end,
                 children: [
-                  if (isConfigured) ...[
-                    TextButton(
-                      onPressed: () {
-                        onDismiss();
-                        AppNavigator.push(context, AppRoutes.settings);
-                      },
-                      child: const Text('查看设置'),
-                    ),
-                    const SizedBox(width: 6),
-                    FilledButton(
-                      onPressed: onDismiss,
-                      style: FilledButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
+                  Expanded(
+                    child: Text(
+                      '未找到已登录的本地模型，请手动配置。',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: palette.secondaryText,
                       ),
-                      child: const Text('知道了'),
                     ),
-                  ] else ...[
-                    TextButton(onPressed: onDismiss, child: const Text('稍后')),
-                    const SizedBox(width: 6),
-                    FilledButton(
-                      onPressed: () {
-                        onDismiss();
-                        AppNavigator.push(context, AppRoutes.settings);
-                      },
-                      style: FilledButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: () {
+                      onDismiss();
+                      AppNavigator.push(context, AppRoutes.settings);
+                    },
+                    style: FilledButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
                       ),
-                      child: const Text('去手动配置'),
                     ),
-                  ],
+                    child: const Text('去手动配置'),
+                  ),
                 ],
               ),
             ],
           ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildProbeAgentChip({
-    required ThemeData theme,
-    required DesktopPalette palette,
-    required AcpAgent agent,
-    required bool isCurrent,
-    required bool isChecked,
-  }) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: isCurrent
-            ? appImpastoVermilion.withValues(alpha: 0.14)
-            : palette.subtle,
-        borderRadius: AppDesignTokens.borderRadiusSmall,
-        border: Border.all(
-          color: isCurrent ? appImpastoVermilion : palette.border,
-        ),
-      ),
-      child: Text(
-        agent.label,
-        style: theme.textTheme.labelSmall?.copyWith(
-          color: isCurrent
-              ? appImpastoVermilion
-              : isChecked
-              ? palette.tertiaryText
-              : palette.secondaryText,
-          fontWeight: isCurrent
-              ? AppDesignTokens.weightSemibold
-              : AppDesignTokens.weightRegular,
         ),
       ),
     );
@@ -775,11 +765,6 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
                     runSpacing: 8,
                     children: [
                       OutlinedButton.icon(
-                        onPressed: _openOnboardingGuide,
-                        icon: const Icon(Icons.school_outlined, size: 16),
-                        label: const Text('新手教程'),
-                      ),
-                      OutlinedButton.icon(
                         onPressed: () =>
                             AppNavigator.push(context, AppRoutes.importExport),
                         icon: const Icon(Icons.file_upload_outlined, size: 16),
@@ -803,7 +788,12 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
   }
 
   void _openOnboardingGuide() {
-    showBookshelfOnboardingDialog(context, onCreateWork: _createProject);
+    showOnboardingCarouselDialog(
+      context,
+      onFinished: () => unawaited(
+        ref.read(appSettingsStoreProvider).setOnboardingCompleted(true),
+      ),
+    );
   }
 
   Future<void> _confirmDeleteProject(

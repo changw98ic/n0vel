@@ -46,6 +46,7 @@ class WorkbenchEditorPane extends StatefulWidget {
     this.onQuickMarkTrigger,
     this.contextMenuBuilder,
     this.topEdgeBanner,
+    this.onOpenTutorial,
     this.moreActions = const {},
   });
 
@@ -81,6 +82,7 @@ class WorkbenchEditorPane extends StatefulWidget {
   final ValueChanged<QuickMarkPointerTrigger>? onQuickMarkTrigger;
   final EditableTextContextMenuBuilder? contextMenuBuilder;
   final Widget? topEdgeBanner;
+  final VoidCallback? onOpenTutorial;
   final Map<String, VoidCallback> moreActions;
 
   @override
@@ -435,6 +437,12 @@ class _WorkbenchEditorPaneState extends State<WorkbenchEditorPane> {
                           label: '专注',
                           tooltip: '专注模式 ($modifier${shift}F)',
                           onPressed: widget.onToggleDeepFocus,
+                        ),
+                      if (widget.onOpenTutorial != null)
+                        button(
+                          Icons.help_outline,
+                          '新手教程',
+                          widget.onOpenTutorial!,
                         ),
                       PopupMenuButton<VoidCallback>(
                         tooltip: '更多',
