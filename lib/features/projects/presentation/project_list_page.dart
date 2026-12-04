@@ -679,23 +679,50 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
   );
 
   Future<void> _chooseBookStart() async {
+    final palette = desktopPalette(context);
+    final theme = Theme.of(context);
     final choice = await showDialog<_BookStart>(
       context: context,
-      builder: (dialogContext) => SimpleDialog(
-        title: const Text('新建作品'),
-        children: [
-          ListTile(
-            key: ProjectListPage.quickDraftButtonKey,
-            leading: const Icon(Icons.edit_outlined),
-            title: const Text('写草稿'),
-            subtitle: const Text('直接进入编辑器，写下第一句。'),
-            onTap: () => Navigator.pop(dialogContext, _BookStart.draft),
-          ),
-          ListTile(
-            leading: const Icon(Icons.auto_stories_outlined),
-            title: const Text('完整开书'),
-            subtitle: const Text('与 AI 规划新书，或继续上次未完成的讨论。'),
-            onTap: () => Navigator.pop(dialogContext, _BookStart.conversation),
+      barrierLabel: '关闭',
+      builder: (dialogContext) => DesktopModalDialog(
+        title: '新建作品',
+        width: 520,
+        description: '选择你想要的开书方式：',
+        body: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _buildShelfActionCard(
+              palette: palette,
+              theme: theme,
+              icon: Icons.auto_stories_outlined,
+              title: '构建完整作品',
+              subtitle: '和 AI 一起规划梗概、人物、世界观与章节大纲，或继续上次讨论',
+              primary: true,
+              minHeight: 96,
+              compact: true,
+              onTap: () =>
+                  Navigator.pop(dialogContext, _BookStart.conversation),
+            ),
+            const SizedBox(height: 12),
+            _buildShelfActionCard(
+              key: ProjectListPage.quickDraftButtonKey,
+              palette: palette,
+              theme: theme,
+              icon: Icons.edit_note_outlined,
+              title: '先写草稿',
+              subtitle: '跳过前期规划，直接进入稿纸写下第一句，后续随时补全设定',
+              primary: false,
+              minHeight: 96,
+              compact: true,
+              onTap: () => Navigator.pop(dialogContext, _BookStart.draft),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('取消'),
           ),
         ],
       ),
@@ -715,28 +742,17 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final horizontal = constraints.maxWidth < 600 ? 20.0 : 56.0;
-        final twoCol = constraints.maxWidth >= 780;
-        final fullBookCard = _buildShelfActionCard(
+        final twoCol = constraints.maxWidth >= 720;
+        final newWorkCard = _buildShelfActionCard(
           key: ProjectListPage.newProjectButtonKey,
           palette: palette,
           theme: theme,
           icon: Icons.auto_stories_outlined,
-          title: '完整开书',
-          subtitle: '和 AI 一起梳理梗概、人物、世界观与章节大纲，建好整本书框架后直接开写 →',
+          title: '新建作品',
+          subtitle: '构建完整作品大纲与设定，或先写一份草稿直接开写 →',
           primary: true,
-          minHeight: 176,
-          onTap: _createProject,
-        );
-        final draftCard = _buildShelfActionCard(
-          key: ProjectListPage.quickDraftButtonKey,
-          palette: palette,
-          theme: theme,
-          icon: Icons.edit_note_outlined,
-          title: '写草稿',
-          subtitle: '跳过前期规划，立刻进入空白稿纸写下第一句，后续随时补充设定与大纲 →',
-          primary: false,
-          minHeight: 176,
-          onTap: _createDraft,
+          minHeight: 184,
+          onTap: _chooseBookStart,
         );
         final importCard = _buildShelfActionCard(
           palette: palette,
@@ -765,7 +781,7 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
           child: SingleChildScrollView(
             padding: EdgeInsets.fromLTRB(horizontal, 40, horizontal, 48),
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 920),
+              constraints: const BoxConstraints(maxWidth: 880),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -791,28 +807,8 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 6),
-                  Text(
-                    '选择开书方式，立即进入创作工作台',
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: palette.secondaryText,
-                    ),
-                  ),
-                  const SizedBox(height: 24),
-                  if (twoCol)
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(child: fullBookCard),
-                        const SizedBox(width: 16),
-                        Expanded(child: draftCard),
-                      ],
-                    )
-                  else ...[
-                    fullBookCard,
-                    const SizedBox(height: 14),
-                    draftCard,
-                  ],
+                  const SizedBox(height: 20),
+                  SizedBox(width: double.infinity, child: newWorkCard),
                   const SizedBox(height: 16),
                   if (twoCol)
                     Row(

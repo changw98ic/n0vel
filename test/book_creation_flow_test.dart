@@ -21,8 +21,8 @@ import 'test_support/test_registry.dart';
 
 void main() {
   final newWork = find.byKey(ProjectListPage.newProjectButtonKey);
-  final draft = find.text('写草稿');
-  final fullBook = find.text('完整开书');
+  final draft = find.text('先写草稿');
+  final fullBook = find.text('构建完整作品');
   final input = find.byKey(const ValueKey('book-chat-input'));
 
   Future<AppWorkspaceStore> openShelf(
@@ -73,12 +73,11 @@ void main() {
   }
 
   Future<void> openChoices(WidgetTester tester) async {
-    if (find.text('新建作品').evaluate().isNotEmpty) {
-      expect(draft, findsNothing);
-      expect(fullBook, findsNothing);
-      await tester.tap(newWork);
-      await tester.pumpAndSettle();
-    }
+    expect(find.text('新建作品'), findsOneWidget);
+    expect(draft, findsNothing);
+    expect(fullBook, findsNothing);
+    await tester.tap(newWork);
+    await tester.pumpAndSettle();
     expect(draft, findsOneWidget);
     expect(fullBook, findsOneWidget);
     expect(input, findsNothing);

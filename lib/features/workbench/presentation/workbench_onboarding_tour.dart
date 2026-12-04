@@ -63,8 +63,8 @@ const _onboardingSlides = <_OnboardingSlide>[
     steps: [
       _TutorialStepItem(
         num: '①',
-        action: '两种开书方式',
-        detail: '点「写草稿」直接进入稿纸开写；想系统规划长篇点「完整开书」，先和 AI 聊出梗概、人物、世界观与章节。',
+        action: '新建作品入口',
+        detail: '点首页「新建作品」大卡片，在弹窗里选「构建完整作品」（AI 协助规划大纲与设定）或「先写草稿」（直接开写）。',
       ),
       _TutorialStepItem(
         num: '②',
@@ -735,7 +735,7 @@ class _SlideIllustration extends StatelessWidget {
                       _modeCard(
                         palette,
                         theme,
-                        '完整开书',
+                        '构建完整作品',
                         '自动生成梗概、人物、世界观与章节大纲',
                         active: true,
                       ),
@@ -743,7 +743,7 @@ class _SlideIllustration extends StatelessWidget {
                       _modeCard(
                         palette,
                         theme,
-                        '写草稿',
+                        '先写草稿',
                         '跳过规划，一键直接进入稿纸开写',
                         active: false,
                       ),
