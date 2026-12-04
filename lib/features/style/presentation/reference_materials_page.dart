@@ -6,6 +6,7 @@ import '../../../app/navigation/app_navigator.dart';
 import '../../../app/state/app_workspace_store.dart';
 import '../../../app/theme/app_design_tokens.dart';
 import '../../../app/widgets/desktop_shell.dart';
+import '../../workbench/presentation/workbench_types.dart';
 import '../data/style_calibrator.dart';
 
 class ReferenceMaterialsPage extends ConsumerStatefulWidget {
@@ -39,14 +40,31 @@ class _ReferenceMaterialsPageState
         setState(() => _statusMessage = '请先打开一部作品后再校准文风。');
         return;
       }
+      final eligibleScenes = workspace.scenes
+          .where((scene) => scene.writingStatus.isStyleCalibrationEligible)
+          .toList();
+      final excludedAiCount = workspace.scenes
+          .where((scene) => scene.writingStatus == SceneWritingStatus.aiDraft)
+          .length;
+      final excludedOtherCount =
+          workspace.scenes.length - eligibleScenes.length - excludedAiCount;
+      if (eligibleScenes.isEmpty) {
+        setState(
+          () => _statusMessage =
+              '暂无「已精校定稿」的章节。为避免将 AI 初稿或未定稿草稿混入文风，请先在工作台完成精校并将章节状态改为「已精校定稿」后再校准。',
+        );
+        return;
+      }
       final buffer = StringBuffer();
-      for (final scene in workspace.scenes) {
+      var usedSceneCount = 0;
+      for (final scene in eligibleScenes) {
         final text = await draftStore.readTextForScope(
           '${project.id}::${scene.id}',
         );
         if (text.trim().isNotEmpty) {
           buffer.writeln(text.trim());
           buffer.writeln();
+          usedSceneCount++;
         }
       }
       if (!mounted) return;
@@ -55,11 +73,18 @@ class _ReferenceMaterialsPageState
       if (metrics.charCount < 80) {
         setState(
           () => _statusMessage =
-              '当前正文仅 ${metrics.charCount} 字，建议至少写完并精校一段（80 字以上）后再校准文风。',
+              '已精校定稿的正文仅 ${metrics.charCount} 字，建议至少精校定稿 80 字以上后再校准文风。',
         );
         return;
       }
-      final name = '精校校准文风（${metrics.charCount} 字）';
+      final name = '精校校准文风（$usedSceneCount 章 · ${metrics.charCount} 字）';
+      final excludedNotes = <String>[
+        if (excludedAiCount > 0) '$excludedAiCount 章 AI 初稿',
+        if (excludedOtherCount > 0) '$excludedOtherCount 章未定稿',
+      ];
+      final excludeText = excludedNotes.isEmpty
+          ? ''
+          : '，已自动排除 ${excludedNotes.join('、')}';
       final profile = StyleProfileRecord(
         id: 'style-calibrated-${DateTime.now().microsecondsSinceEpoch}',
         name: name,
@@ -67,16 +92,16 @@ class _ReferenceMaterialsPageState
         jsonData: metrics.toProfileJson(
           name: name,
           notes:
-              '基于已精校正文校准：平均句长 ${metrics.avgSentenceLength.toStringAsFixed(1)} 字、对白占比 ${(metrics.dialogueRatio * 100).round()}%。',
+              '仅基于 $usedSceneCount 章「已精校定稿」正文校准（平均句长 ${metrics.avgSentenceLength.toStringAsFixed(1)} 字、对白占比 ${(metrics.dialogueRatio * 100).round()}%$excludeText）。',
         ),
       );
       workspace.saveCustomStyleProfile(
         profile,
-        workflowMessage: '已根据当前精校正文校准文风。',
+        workflowMessage: '已根据精校定稿正文校准文风。',
       );
       setState(
         () => _statusMessage =
-            '已根据 ${metrics.charCount} 字正文完成校准：${metrics.pov} · ${metrics.sentenceLengthLabel} · 对白${metrics.dialogueRatioLabel} · 节奏${metrics.pacingLabel}。',
+            '已基于 $usedSceneCount 章「已精校定稿」正文（${metrics.charCount} 字）完成校准：${metrics.pov} · ${metrics.sentenceLengthLabel} · 对白${metrics.dialogueRatioLabel} · 节奏${metrics.pacingLabel}$excludeText。',
       );
     } finally {
       if (mounted) setState(() => _calibrating = false);
@@ -216,8 +241,17 @@ class _ReferenceMaterialsPageState
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final palette = desktopPalette(context);
-    final store = ref.watch(appWorkspaceStoreProvider).styleFacade;
+    final workspace = ref.watch(appWorkspaceStoreProvider);
+    final store = workspace.styleFacade;
     final profiles = store.styleProfiles;
+    final eligibleCount = workspace.scenes
+        .where((s) => s.writingStatus.isStyleCalibrationEligible)
+        .length;
+    final aiDraftCount = workspace.scenes
+        .where((s) => s.writingStatus == SceneWritingStatus.aiDraft)
+        .length;
+    final otherDraftCount =
+        workspace.scenes.length - eligibleCount - aiDraftCount;
     final selectedProfile = store.selectedStyleProfile;
     final selectedProfileId =
         selectedProfile?.id ?? (profiles.isEmpty ? '' : profiles.first.id);
@@ -261,10 +295,17 @@ class _ReferenceMaterialsPageState
                     Text('文风设置', style: theme.textTheme.titleLarge),
                     const SizedBox(height: 6),
                     Text(
-                      '创建作品时会自动生成初始文风，你也可以在精校精修正文后一键从正文校准，或手动创建文风档案。',
+                      '创建作品时会自动生成初始文风；后续校准仅采集状态为「已精校定稿」的章节，自动排除「AI 初稿」与未定稿草稿。',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: palette.secondaryText,
                         height: 1.5,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      '当前样本统计：$eligibleCount 章已精校定稿（参与校准） · $aiDraftCount 章 AI 初稿（自动排除） · $otherDraftCount 章未定稿（自动排除）',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: palette.tertiaryText,
                       ),
                     ),
                     const SizedBox(height: 16),

@@ -97,6 +97,7 @@ class ProjectRecord {
 
 enum SceneWritingStatus {
   outline,
+  aiDraft,
   drafting,
   revising,
   completed;

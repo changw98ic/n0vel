@@ -511,7 +511,7 @@ void main() {
       expect(settings.snapshot.autoChapterRatingEnabled, isTrue);
 
       await _tap(tester, find.byTooltip('更多'));
-      await _tap(tester, find.text('状态：已完成'));
+      await _tap(tester, find.text('状态：已精校定稿'));
       await _shortcut(tester, LogicalKeyboardKey.keyJ, shift: true);
       await _tap(tester, find.text('章节评分'));
       expect(find.text('后台评分中…'), findsOneWidget);

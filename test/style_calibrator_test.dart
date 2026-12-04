@@ -48,7 +48,23 @@ void main() {
       final workspace = registry.resolve<AppWorkspaceStore>();
       final draft = registry.resolve<AppDraftStore>();
       workspace.createProject(projectName: '暗港账本', genre: '悬疑');
-      workspace.createScene('第一章 暗潮', chapterLabel: '第 1 章');
+      workspace.createScene('第一章 AI初稿', chapterLabel: '第 1 章');
+      final aiScene = workspace.currentScene;
+      workspace.updateSceneWritingStatus(
+        sceneId: aiScene.id,
+        status: SceneWritingStatus.aiDraft,
+      );
+      draft.updateText(
+        '他缓缓走过漫长而辉煌的廊桥，心中涌起一阵难以言喻的复杂情绪，仿佛整个世界都在这一刻静止了下来，令人感慨万千，久久不能平静。他再次停下脚步，望着远方微微泛白的晨雾。',
+      );
+      await draft.flushPersistence();
+
+      workspace.createScene('第二章 作者精校', chapterLabel: '第 2 章');
+      final polishedScene = workspace.currentScene;
+      workspace.updateSceneWritingStatus(
+        sceneId: polishedScene.id,
+        status: SceneWritingStatus.completed,
+      );
       draft.updateText('''
 　　潮水退去之后，码头石阶发冷。我提着灯走近第三根系缆桩，鞋底踩在湿滑的青苔上发出轻响。
 　　“你晚了二十分钟。”阴影里有人开口，声音压得很低。
@@ -76,6 +92,7 @@ void main() {
       expect(workspace.styleFacade.styleProfiles, hasLength(initialCount + 1));
       expect(workspace.styleFacade.selectedStyleProfile?.source, 'calibrated');
       expect(find.textContaining('视角：第一人称受限'), findsOneWidget);
+      expect(find.textContaining('已自动排除 1 章 AI 初稿'), findsWidgets);
 
       await tester.tap(
         find.byKey(ReferenceMaterialsPage.createManualButtonKey),

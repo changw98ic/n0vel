@@ -92,6 +92,9 @@ class _ChapterListPanel extends StatelessWidget {
                             color: switch (scene.writingStatus) {
                               SceneWritingStatus.outline =>
                                 palette.tertiaryText,
+                              SceneWritingStatus.aiDraft => const Color(
+                                0xFFB6813B,
+                              ),
                               SceneWritingStatus.drafting => palette.info,
                               SceneWritingStatus.revising => palette.primary,
                               SceneWritingStatus.completed => palette.success,
