@@ -46,6 +46,41 @@ return out
         .where((line) => line.isNotEmpty)
         .toList();
   }
+  if (Platform.isWindows) {
+    final script = pickFolder
+        ? r'''
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Windows.Forms
+$dialog = New-Object System.Windows.Forms.FolderBrowserDialog
+$dialog.Description = "选择包含小说正文、大纲或设定的文件夹"
+if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+  Write-Output $dialog.SelectedPath
+}
+'''
+        : r'''
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Windows.Forms
+$dialog = New-Object System.Windows.Forms.OpenFileDialog
+$dialog.Title = "选择要导入的 .zip 压缩包或 .md / .txt 文件（可多选）"
+$dialog.Multiselect = $true
+$dialog.Filter = "小说文稿与压缩包 (*.zip;*.md;*.markdown;*.txt)|*.zip;*.md;*.markdown;*.txt|所有文件 (*.*)|*.*"
+if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+  foreach ($f in $dialog.FileNames) { Write-Output $f }
+}
+''';
+    final result = await Process.run('powershell', [
+      '-NoProfile',
+      '-STA',
+      '-Command',
+      script,
+    ]);
+    if (result.exitCode != 0) return const <String>[];
+    return (result.stdout as String)
+        .split(RegExp(r'\r?\n'))
+        .map((line) => line.trim())
+        .where((line) => line.isNotEmpty)
+        .toList();
+  }
   return const <String>[];
 }
 
@@ -65,6 +100,26 @@ Future<String?> pickLocalExportDirectory() async {
     final result = await Process.run('zenity', [
       '--file-selection',
       '--directory',
+    ]);
+    if (result.exitCode != 0) return null;
+    final path = (result.stdout as String).trim();
+    return path.isEmpty ? null : path;
+  }
+  if (Platform.isWindows) {
+    const script = r'''
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Windows.Forms
+$dialog = New-Object System.Windows.Forms.FolderBrowserDialog
+$dialog.Description = "选择导出文件保存位置"
+if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+  Write-Output $dialog.SelectedPath
+}
+''';
+    final result = await Process.run('powershell', [
+      '-NoProfile',
+      '-STA',
+      '-Command',
+      script,
     ]);
     if (result.exitCode != 0) return null;
     final path = (result.stdout as String).trim();
@@ -117,12 +172,7 @@ CollectedImportFiles collectImportFilesSync(List<String> rawPaths) {
         final extracted = Directory.systemTemp.createTempSync(
           'n0vel_zip_import_',
         );
-        final unzipResult = Process.runSync('/usr/bin/unzip', [
-          '-oq',
-          file.path,
-          '-d',
-          extracted.path,
-        ]);
+        final unzipResult = _extractZipArchiveSync(file.path, extracted.path);
         if (unzipResult.exitCode == 0) {
           tempDirs.add(extracted);
           addDirectory(extracted);
@@ -143,6 +193,27 @@ CollectedImportFiles collectImportFilesSync(List<String> rawPaths) {
 
 Future<List<File>> collectSupportedTextFiles(List<String> rawPaths) async {
   return collectImportFilesSync(rawPaths).files;
+}
+
+ProcessResult _extractZipArchiveSync(String zipPath, String destinationDir) {
+  if (Platform.isWindows) {
+    const command =
+        r'Add-Type -AssemblyName System.IO.Compression.FileSystem; '
+        r'[System.IO.Compression.ZipFile]::ExtractToDirectory('
+        r'$env:N0VEL_ZIP_SRC, $env:N0VEL_ZIP_DST, '
+        r'[System.Text.Encoding]::UTF8)';
+    return Process.runSync(
+      'powershell',
+      ['-NoProfile', '-Command', command],
+      environment: {'N0VEL_ZIP_SRC': zipPath, 'N0VEL_ZIP_DST': destinationDir},
+    );
+  }
+  return Process.runSync('/usr/bin/unzip', [
+    '-oq',
+    zipPath,
+    '-d',
+    destinationDir,
+  ]);
 }
 
 bool _isIgnoredArchiveEntry(String path) {

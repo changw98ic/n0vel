@@ -12,6 +12,7 @@ import '../../../app/widgets/app_list_filter.dart';
 import '../../../app/widgets/app_scrollbar.dart';
 import '../../../app/widgets/desktop_shell.dart';
 import '../../../app/theme/app_design_tokens.dart';
+import '../../style/data/style_calibrator.dart';
 import '../data/book_discussion_store.dart';
 import 'new_work_wizard_dialog.dart';
 import 'project_list_components.dart';
@@ -1118,6 +1119,14 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
         );
       }
     }
+    store.saveCustomStyleProfile(
+      buildInitialStyleProfile(
+        title: result.title,
+        genre: result.genre,
+        summary: result.summary,
+      ),
+      workflowMessage: '已根据开书方案创建初始文风档案。',
+    );
   }
 
   List<ProjectRecord> _visibleProjects(List<ProjectRecord> projects) {

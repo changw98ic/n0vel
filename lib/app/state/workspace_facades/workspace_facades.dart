@@ -95,6 +95,10 @@ abstract interface class WorkspaceStyleFacade {
   void toggleStyleQuestionnaireTag(String fieldId, String value);
   void setStyleJsonDraft(String value);
   void selectStyleProfile(String profileId);
+  void saveCustomStyleProfile(
+    StyleProfileRecord profile, {
+    String? workflowMessage,
+  });
   void generateStyleProfileFromQuestionnaire();
   void importStyleFromJsonDraft();
   void increaseStyleIntensity();
@@ -367,6 +371,13 @@ final class _AppWorkspaceStyleFacade implements WorkspaceStyleFacade {
   @override
   void selectStyleProfile(String profileId) =>
       _store.selectStyleProfile(profileId);
+
+  @override
+  void saveCustomStyleProfile(
+    StyleProfileRecord profile, {
+    String? workflowMessage,
+  }) =>
+      _store.saveCustomStyleProfile(profile, workflowMessage: workflowMessage);
 
   @override
   void generateStyleProfileFromQuestionnaire() =>

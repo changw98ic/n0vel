@@ -307,6 +307,19 @@ mixin _ResourceStyleOps on _WorkspaceFields {
     _commitMutation();
   }
 
+  void saveCustomStyleProfile(
+    StyleProfileRecord profile, {
+    String? workflowMessage,
+  }) {
+    saveStyleProfile(
+      styleByProjectId: _styleByProjectId,
+      projectId: _currentProjectId,
+      profile: profile,
+      workflowState: StyleWorkflowState.ready,
+      workflowMessage: workflowMessage ?? '已保存文风档案「${profile.name}」。',
+    );
+  }
+
   void generateStyleProfileFromQuestionnaire() {
     final currentStyle = _styleStateForCurrentProject();
     final normalizedDraft = normalizeStyleDraft(

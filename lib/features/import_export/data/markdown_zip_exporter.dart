@@ -190,11 +190,12 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
     if (outputZip.existsSync()) {
       outputZip.deleteSync();
     }
-    final zipResult = Process.runSync('/usr/bin/zip', [
-      '-qr',
-      outputZip.path,
-      safeTitle,
-    ], workingDirectory: stagingDir.path);
+    final zipResult = _createZipArchiveSync(
+      stagingDir: stagingDir.path,
+      sourceFolderName: safeTitle,
+      sourceFolderPath: rootDir.path,
+      outputZipPath: outputZip.path,
+    );
     if (zipResult.exitCode != 0 || !outputZip.existsSync()) {
       throw StateError('生成压缩包失败：${zipResult.stderr}');
     }
@@ -279,4 +280,33 @@ String _sanitizeFileName(String raw, {required String fallback}) {
       .replaceAll(RegExp(r'[\\/:*?"<>|]+'), '_')
       .replaceAll(RegExp(r'\s+'), ' ');
   return cleaned.isEmpty ? fallback : cleaned;
+}
+
+ProcessResult _createZipArchiveSync({
+  required String stagingDir,
+  required String sourceFolderName,
+  required String sourceFolderPath,
+  required String outputZipPath,
+}) {
+  if (Platform.isWindows) {
+    const command =
+        r'Add-Type -AssemblyName System.IO.Compression.FileSystem; '
+        r'[System.IO.Compression.ZipFile]::CreateFromDirectory('
+        r'$env:N0VEL_ZIP_SRC, $env:N0VEL_ZIP_DST, '
+        r'[System.IO.Compression.CompressionLevel]::Optimal, '
+        r'$true, [System.Text.Encoding]::UTF8)';
+    return Process.runSync(
+      'powershell',
+      ['-NoProfile', '-Command', command],
+      environment: {
+        'N0VEL_ZIP_SRC': sourceFolderPath,
+        'N0VEL_ZIP_DST': outputZipPath,
+      },
+    );
+  }
+  return Process.runSync('/usr/bin/zip', [
+    '-qr',
+    outputZipPath,
+    sourceFolderName,
+  ], workingDirectory: stagingDir);
 }
