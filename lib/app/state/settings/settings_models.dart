@@ -12,6 +12,48 @@ enum AppThemePreference { light, dark, system }
 
 enum AiConnectionMode { byok, acp, n0velAccountFree }
 
+enum AcpStartupDiscoveryPhase { idle, probing, configured, notFound }
+
+class AcpStartupDiscoveryState {
+  const AcpStartupDiscoveryState({
+    this.phase = AcpStartupDiscoveryPhase.idle,
+    this.currentAgent,
+    this.checkedAgents = const <AcpAgent>[],
+    this.selectedAgent,
+    this.dismissed = false,
+  });
+
+  final AcpStartupDiscoveryPhase phase;
+  final AcpAgent? currentAgent;
+  final List<AcpAgent> checkedAgents;
+  final AcpAgent? selectedAgent;
+  final bool dismissed;
+
+  bool get isVisible => phase != AcpStartupDiscoveryPhase.idle && !dismissed;
+
+  AcpStartupDiscoveryState copyWith({
+    AcpStartupDiscoveryPhase? phase,
+    AcpAgent? currentAgent,
+    bool clearCurrentAgent = false,
+    List<AcpAgent>? checkedAgents,
+    AcpAgent? selectedAgent,
+    bool clearSelectedAgent = false,
+    bool? dismissed,
+  }) {
+    return AcpStartupDiscoveryState(
+      phase: phase ?? this.phase,
+      currentAgent: clearCurrentAgent
+          ? null
+          : (currentAgent ?? this.currentAgent),
+      checkedAgents: checkedAgents ?? this.checkedAgents,
+      selectedAgent: clearSelectedAgent
+          ? null
+          : (selectedAgent ?? this.selectedAgent),
+      dismissed: dismissed ?? this.dismissed,
+    );
+  }
+}
+
 enum AppSettingsFeedbackTone { info, success, error }
 
 enum AppSettingsConnectionTestStatus { idle, running, success, error }

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../app/di/app_providers.dart';
 import '../../../app/llm/pi/pi_sidecar_client.dart';
 import '../../../app/navigation/app_navigator.dart';
+import '../../../app/state/app_settings_store.dart';
 import '../../../app/state/app_workspace_store.dart';
 import '../../../app/widgets/app_empty_state.dart';
 import '../../../app/widgets/app_list_filter.dart';
@@ -35,6 +36,9 @@ class ProjectListPage extends ConsumerStatefulWidget {
   static const searchFieldKey = ValueKey<String>('project-list-search-field');
   static const projectNameFieldKey = ValueKey<String>(
     'project-list-name-field',
+  );
+  static const startupDiscoveryCardKey = ValueKey<String>(
+    'project-list-startup-discovery-card',
   );
 
   final ProjectListUiState uiState;
@@ -100,100 +104,317 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
     }
     final allProjects = _projects(context);
     final projects = _visibleProjects(allProjects);
+    final settingsStore = ref.watch(appSettingsStoreProvider);
+    final discoveryState = settingsStore.startupDiscoveryState;
     final palette = desktopPalette(context);
     final theme = Theme.of(context);
     return Scaffold(
       backgroundColor: palette.canvas,
       body: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+        child: Stack(
           children: [
-            Container(
-              width: double.infinity,
-              constraints: const BoxConstraints(minHeight: 56),
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppDesignTokens.space24,
-                vertical: AppDesignTokens.space8,
-              ),
-              decoration: BoxDecoration(
-                color: palette.canvas,
-                border: Border(bottom: BorderSide(color: palette.border)),
-              ),
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final compact = constraints.maxWidth < 560;
-                  return Row(
-                    children: [
-                      Container(
-                        width: 4,
-                        height: 18,
-                        decoration: BoxDecoration(
-                          color: appImpastoVermilion,
-                          borderRadius: BorderRadius.circular(2),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Text(
-                        'n0vel',
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          fontWeight: AppDesignTokens.weightBold,
-                          letterSpacing: 0.4,
-                        ),
-                      ),
-                      if (!compact && allProjects.isNotEmpty) ...[
-                        const SizedBox(width: 16),
-                        FilledButton.icon(
-                          key: ProjectListPage.newProjectButtonKey,
-                          onPressed: _createProject,
-                          icon: const Icon(Icons.add, size: 16),
-                          label: const Text('新建作品'),
-                        ),
-                        const SizedBox(width: 6),
-                        OutlinedButton(
-                          onPressed: () => AppNavigator.push(
-                            context,
-                            AppRoutes.importExport,
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(
+                  width: double.infinity,
+                  constraints: const BoxConstraints(minHeight: 56),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppDesignTokens.space24,
+                    vertical: AppDesignTokens.space8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: palette.canvas,
+                    border: Border(bottom: BorderSide(color: palette.border)),
+                  ),
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final compact = constraints.maxWidth < 560;
+                      return Row(
+                        children: [
+                          Container(
+                            width: 4,
+                            height: 18,
+                            decoration: BoxDecoration(
+                              color: appImpastoVermilion,
+                              borderRadius: BorderRadius.circular(2),
+                            ),
                           ),
-                          child: const Text('导入'),
-                        ),
-                      ],
-                      const Spacer(),
-                      if (compact && allProjects.isNotEmpty) ...[
-                        FilledButton(
-                          key: ProjectListPage.newProjectButtonKey,
-                          onPressed: _createProject,
-                          child: const Text('新建'),
-                        ),
-                        const SizedBox(width: 4),
-                      ],
-                      if (allProjects.isNotEmpty) ...[
-                        AppListSortDropdown<ProjectRecord>(
-                          options: _sortOptions,
-                          selectedIndex: _sortIndex,
-                          onChanged: (i) => setState(() => _sortIndex = i),
-                        ),
-                        const SizedBox(width: 4),
-                      ],
-                      IconButton(
-                        tooltip: '新手教程',
-                        visualDensity: VisualDensity.compact,
-                        onPressed: _openOnboardingGuide,
-                        icon: const Icon(Icons.help_outline, size: 18),
-                      ),
-                      IconButton(
-                        tooltip: '设置与 AI 连接',
-                        visualDensity: VisualDensity.compact,
-                        onPressed: () =>
-                            AppNavigator.push(context, AppRoutes.settings),
-                        icon: const Icon(Icons.tune_outlined, size: 18),
-                      ),
-                    ],
-                  );
-                },
+                          const SizedBox(width: 10),
+                          Text(
+                            'n0vel',
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontWeight: AppDesignTokens.weightBold,
+                              letterSpacing: 0.4,
+                            ),
+                          ),
+                          if (!compact && allProjects.isNotEmpty) ...[
+                            const SizedBox(width: 16),
+                            FilledButton.icon(
+                              key: ProjectListPage.newProjectButtonKey,
+                              onPressed: _createProject,
+                              icon: const Icon(Icons.add, size: 16),
+                              label: const Text('新建作品'),
+                            ),
+                            const SizedBox(width: 6),
+                            OutlinedButton(
+                              onPressed: () => AppNavigator.push(
+                                context,
+                                AppRoutes.importExport,
+                              ),
+                              child: const Text('导入'),
+                            ),
+                          ],
+                          const Spacer(),
+                          if (compact && allProjects.isNotEmpty) ...[
+                            FilledButton(
+                              key: ProjectListPage.newProjectButtonKey,
+                              onPressed: _createProject,
+                              child: const Text('新建'),
+                            ),
+                            const SizedBox(width: 4),
+                          ],
+                          if (allProjects.isNotEmpty) ...[
+                            AppListSortDropdown<ProjectRecord>(
+                              options: _sortOptions,
+                              selectedIndex: _sortIndex,
+                              onChanged: (i) => setState(() => _sortIndex = i),
+                            ),
+                            const SizedBox(width: 4),
+                          ],
+                          IconButton(
+                            tooltip: '新手教程',
+                            visualDensity: VisualDensity.compact,
+                            onPressed: _openOnboardingGuide,
+                            icon: const Icon(Icons.help_outline, size: 18),
+                          ),
+                          IconButton(
+                            tooltip: '设置与 AI 连接',
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () =>
+                                AppNavigator.push(context, AppRoutes.settings),
+                            icon: const Icon(Icons.tune_outlined, size: 18),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+                Expanded(child: _buildBody(context, allProjects, projects)),
+              ],
+            ),
+            if (discoveryState.isVisible)
+              Positioned(
+                right: 24,
+                bottom: 24,
+                child: _buildStartupDiscoveryCard(
+                  context: context,
+                  palette: palette,
+                  theme: theme,
+                  state: discoveryState,
+                  onDismiss: settingsStore.dismissStartupDiscoveryBanner,
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStartupDiscoveryCard({
+    required BuildContext context,
+    required DesktopPalette palette,
+    required ThemeData theme,
+    required AcpStartupDiscoveryState state,
+    required VoidCallback onDismiss,
+  }) {
+    final isProbing = state.phase == AcpStartupDiscoveryPhase.probing;
+    final isConfigured = state.phase == AcpStartupDiscoveryPhase.configured;
+    final title = switch (state.phase) {
+      AcpStartupDiscoveryPhase.probing => '正在自动探测本地 AI Agent',
+      AcpStartupDiscoveryPhase.configured =>
+        '已自动配置 ${state.selectedAgent?.label ?? '本地 Agent'}',
+      AcpStartupDiscoveryPhase.notFound => '未发现可用的本地 AI Agent',
+      AcpStartupDiscoveryPhase.idle => '',
+    };
+    final subtitle = switch (state.phase) {
+      AcpStartupDiscoveryPhase.probing =>
+        state.currentAgent == null
+            ? '正在按顺序探测已登录的本地 Agent…'
+            : '正在探测 ${state.currentAgent!.label}（${state.checkedAgents.length}/${AcpAgent.values.length}）…',
+      AcpStartupDiscoveryPhase.configured =>
+        '已检测到登录状态并验证通过，已直接为你配置完成，无需手动填写密钥。',
+      AcpStartupDiscoveryPhase.notFound =>
+        '已按顺序探测 ${AcpAgent.values.length} 个本地 Agent，未找到已登录的可用模型，请手动配置 AI 连接。',
+      AcpStartupDiscoveryPhase.idle => '',
+    };
+    return Material(
+      key: ProjectListPage.startupDiscoveryCardKey,
+      color: Colors.transparent,
+      child: Container(
+        width: 360,
+        padding: const EdgeInsets.all(AppDesignTokens.space16),
+        decoration: BoxDecoration(
+          color: palette.elevated,
+          borderRadius: AppDesignTokens.borderRadiusLarge,
+          border: Border.all(color: palette.borderStrong),
+          boxShadow: [
+            BoxShadow(
+              color: palette.shadowBase.withValues(alpha: 0.14),
+              blurRadius: 18,
+              offset: const Offset(0, 6),
+            ),
+          ],
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                if (isProbing)
+                  const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: appImpastoVermilion,
+                    ),
+                  )
+                else
+                  Icon(
+                    isConfigured
+                        ? Icons.check_circle_outline
+                        : Icons.info_outline,
+                    size: 18,
+                    color: isConfigured ? palette.success : appImpastoVermilion,
+                  ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    title,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: AppDesignTokens.weightBold,
+                    ),
+                  ),
+                ),
+                if (!isProbing)
+                  IconButton(
+                    tooltip: '关闭提示',
+                    visualDensity: VisualDensity.compact,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 28,
+                      height: 28,
+                    ),
+                    padding: EdgeInsets.zero,
+                    onPressed: onDismiss,
+                    icon: Icon(
+                      Icons.close,
+                      size: 16,
+                      color: palette.secondaryText,
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              subtitle,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: palette.secondaryText,
+                height: 1.45,
               ),
             ),
-            Expanded(child: _buildBody(context, allProjects, projects)),
+            if (isProbing) ...[
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final agent in AcpAgent.values)
+                    _buildProbeAgentChip(
+                      theme: theme,
+                      palette: palette,
+                      agent: agent,
+                      isCurrent: state.currentAgent == agent,
+                      isChecked:
+                          state.checkedAgents.contains(agent) &&
+                          state.currentAgent != agent,
+                    ),
+                ],
+              ),
+            ] else ...[
+              const SizedBox(height: 12),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  if (isConfigured) ...[
+                    TextButton(
+                      onPressed: () {
+                        onDismiss();
+                        AppNavigator.push(context, AppRoutes.settings);
+                      },
+                      child: const Text('查看设置'),
+                    ),
+                    const SizedBox(width: 6),
+                    FilledButton(
+                      onPressed: onDismiss,
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      child: const Text('知道了'),
+                    ),
+                  ] else ...[
+                    TextButton(onPressed: onDismiss, child: const Text('稍后')),
+                    const SizedBox(width: 6),
+                    FilledButton(
+                      onPressed: () {
+                        onDismiss();
+                        AppNavigator.push(context, AppRoutes.settings);
+                      },
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      child: const Text('去手动配置'),
+                    ),
+                  ],
+                ],
+              ),
+            ],
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildProbeAgentChip({
+    required ThemeData theme,
+    required DesktopPalette palette,
+    required AcpAgent agent,
+    required bool isCurrent,
+    required bool isChecked,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: isCurrent
+            ? appImpastoVermilion.withValues(alpha: 0.14)
+            : palette.subtle,
+        borderRadius: AppDesignTokens.borderRadiusSmall,
+        border: Border.all(
+          color: isCurrent ? appImpastoVermilion : palette.border,
+        ),
+      ),
+      child: Text(
+        agent.label,
+        style: theme.textTheme.labelSmall?.copyWith(
+          color: isCurrent
+              ? appImpastoVermilion
+              : isChecked
+              ? palette.tertiaryText
+              : palette.secondaryText,
+          fontWeight: isCurrent
+              ? AppDesignTokens.weightSemibold
+              : AppDesignTokens.weightRegular,
         ),
       ),
     );

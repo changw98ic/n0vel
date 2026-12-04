@@ -5,6 +5,7 @@ import '../../features/workbench/data/quick_mark_store.dart';
 import '../logging/app_event_log.dart';
 import '../events/app_event_bus.dart';
 import '../llm/app_llm_client.dart';
+import '../llm/acp/acp_process_manager.dart';
 import '../llm/app_llm_request_pool.dart';
 import '../llm/pi/learning_loop_store.dart';
 import '../llm/pi/pi_sidecar_client.dart';
@@ -28,6 +29,7 @@ import '../../features/story_generation/data/story_memory_storage.dart';
 import '../../features/story_generation/data/story_context_cache.dart';
 import '../rag/hybrid_retriever.dart';
 import 'service_registry.dart';
+import 'acp_process_managers.dart';
 
 void registerCoreServices(ServiceRegistry registry) {
   registry.registerFactory<AppWorkspaceStore>(
@@ -157,6 +159,15 @@ void registerCoreServices(ServiceRegistry registry) {
 
   registry.registerFactory<AppSettingsStore>(
     (r) => AppSettingsStore(
+      discoverAcpAgent: () {
+        final settings = r.resolve<AppSettingsStore>();
+        final managers = r.resolve<AcpProcessManagers>();
+        return discoverFirstReadyAcpAgent(
+          (agent) => managers[agent].probeConnection(),
+          shouldContinue: () => settings.canAutoDiscoverAcp,
+          onProbing: settings.reportStartupDiscoveryProbing,
+        );
+      },
       accountSessionStore: r.resolve<AccountSessionStore>(),
       llmClient: r.resolve<AppLlmClient>(),
       requestPool: r.resolve<AppLlmRequestPool>(),
@@ -171,4 +182,18 @@ void registerCoreServices(ServiceRegistry registry) {
       eventBus: r.resolve<AppEventBus>(),
     ),
   );
+}
+
+Future<AcpAgent?> discoverFirstReadyAcpAgent(
+  Future<AcpProbeResult> Function(AcpAgent agent) probe, {
+  required bool Function() shouldContinue,
+  void Function(AcpAgent agent)? onProbing,
+}) async {
+  for (final agent in AcpAgent.values) {
+    if (!shouldContinue()) return null;
+    onProbing?.call(agent);
+    final result = await probe(agent);
+    if (result.authenticated == true) return agent;
+  }
+  return null;
 }

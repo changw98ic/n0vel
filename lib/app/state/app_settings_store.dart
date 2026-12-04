@@ -107,15 +107,50 @@ class AppSettingsStore extends AppStoreListenable
   Future<void>? _pendingWorkspacePreferences;
 
   bool get isReady => _restoreFinished;
-  bool _freshInstall = false;
   bool _manualSettingsChanged = false;
+  AcpStartupDiscoveryState _startupDiscoveryState =
+      const AcpStartupDiscoveryState();
+
+  AcpStartupDiscoveryState get startupDiscoveryState => _startupDiscoveryState;
+
+  bool get hasConfiguredAi => switch (_snapshot.aiConnectionMode) {
+    AiConnectionMode.acp => true,
+    AiConnectionMode.n0velAccountFree => true,
+    AiConnectionMode.byok =>
+      _snapshot.apiKey.trim().isNotEmpty ||
+          _aiRequestService.isLocalCompatibleEndpoint(_snapshot.baseUrl),
+  };
+
   bool get canAutoDiscoverAcp =>
       isReady &&
       supportsAcpConnection &&
-      _freshInstall &&
+      !hasConfiguredAi &&
       !_manualSettingsChanged &&
       !_discoveryStopped;
   bool _discoveryStopped = false;
+
+  void reportStartupDiscoveryProbing(AcpAgent agent) {
+    if (!canAutoDiscoverAcp) return;
+    final checked = _startupDiscoveryState.checkedAgents.contains(agent)
+        ? _startupDiscoveryState.checkedAgents
+        : List<AcpAgent>.unmodifiable([
+            ..._startupDiscoveryState.checkedAgents,
+            agent,
+          ]);
+    _startupDiscoveryState = _startupDiscoveryState.copyWith(
+      phase: AcpStartupDiscoveryPhase.probing,
+      currentAgent: agent,
+      checkedAgents: checked,
+      dismissed: false,
+    );
+    notifyListeners();
+  }
+
+  void dismissStartupDiscoveryBanner() {
+    if (_startupDiscoveryState.dismissed) return;
+    _startupDiscoveryState = _startupDiscoveryState.copyWith(dismissed: true);
+    notifyListeners();
+  }
 
   Future<void> quiesceLlmDispatches() =>
       _aiRequestService.quiescePhysicalDispatches();
@@ -481,9 +516,27 @@ class AppSettingsStore extends AppStoreListenable
   Future<void> _configureDiscoveredAcpAgent(
     Future<AcpAgent?> Function() discover,
   ) async {
+    _startupDiscoveryState = const AcpStartupDiscoveryState(
+      phase: AcpStartupDiscoveryPhase.probing,
+    );
+    notifyListeners();
     final agent = await discover();
-    if (agent != null && canAutoDiscoverAcp) {
+    if (!canAutoDiscoverAcp) {
+      if (_startupDiscoveryState.phase == AcpStartupDiscoveryPhase.probing) {
+        _startupDiscoveryState = const AcpStartupDiscoveryState();
+        notifyListeners();
+      }
+      return;
+    }
+    if (agent != null) {
       await selectDiscoveredAcpAgent(agent);
+    } else {
+      _startupDiscoveryState = _startupDiscoveryState.copyWith(
+        phase: AcpStartupDiscoveryPhase.notFound,
+        clearCurrentAgent: true,
+        dismissed: false,
+      );
+      notifyListeners();
     }
   }
 
@@ -496,14 +549,23 @@ class AppSettingsStore extends AppStoreListenable
         );
         final result = await _persist(next);
         if (result.succeededWithoutWarnings) {
-          _freshInstall = false;
           _snapshot = next;
+          _startupDiscoveryState = _startupDiscoveryState.copyWith(
+            phase: AcpStartupDiscoveryPhase.configured,
+            selectedAgent: agent,
+            clearCurrentAgent: true,
+            dismissed: false,
+          );
         } else {
           final failure = feedbackForSaveResult(result);
           _feedback = failure.feedback;
           _activePersistenceIssue = failure.issue;
           _activePersistenceSummary = failure.summary;
           _activePersistenceDetail = failure.detail;
+          _startupDiscoveryState = _startupDiscoveryState.copyWith(
+            phase: AcpStartupDiscoveryPhase.notFound,
+            clearCurrentAgent: true,
+          );
         }
         notifyListeners();
         return result;
@@ -513,13 +575,26 @@ class AppSettingsStore extends AppStoreListenable
     Future<AppSettingsSaveResult> Function() action, {
     bool manual = true,
   }) async {
-    if (manual) _manualSettingsChanged = true;
+    if (manual) {
+      _manualSettingsChanged = true;
+      if (_startupDiscoveryState.phase != AcpStartupDiscoveryPhase.idle &&
+          hasConfiguredAi) {
+        _startupDiscoveryState = const AcpStartupDiscoveryState();
+      }
+    }
     final pending = _pendingWorkspacePreferences;
     final completion = Completer<void>();
     _pendingWorkspacePreferences = completion.future;
     try {
       if (pending != null) await pending;
-      return await action();
+      final result = await action();
+      if (manual &&
+          hasConfiguredAi &&
+          _startupDiscoveryState.phase != AcpStartupDiscoveryPhase.idle) {
+        _startupDiscoveryState = const AcpStartupDiscoveryState();
+        notifyListeners();
+      }
+      return result;
     } finally {
       if (identical(_pendingWorkspacePreferences, completion.future)) {
         _pendingWorkspacePreferences = null;
@@ -531,8 +606,6 @@ class AppSettingsStore extends AppStoreListenable
   Future<void> _restore() async {
     final restored = await _storage.load();
     if (restored == null) {
-      _freshInstall =
-          _storage.lastLoadIssue == AppSettingsPersistenceIssue.none;
       return;
     }
 
