@@ -48,6 +48,7 @@ class AppSettingsStore extends AppStoreListenable
     AppLlmCallTraceSink? llmTraceSink,
     FailoverEndpointGatewayProvider? failoverGatewayProvider,
     AccountSessionStore? accountSessionStore,
+    Future<AcpAgent?> Function()? discoverAcpAgent,
   }) : _storage = storage ?? createDefaultAppSettingsStorage(),
        _llmClient = llmClient ?? createDefaultAppLlmClient(),
        _accountSessionStore = accountSessionStore,
@@ -77,6 +78,9 @@ class AppSettingsStore extends AppStoreListenable
     _restoreFuture = _restore().then((_) {
       _restoreFinished = true;
       notifyListeners();
+      if (discoverAcpAgent != null && canAutoDiscoverAcp) {
+        unawaited(_configureDiscoveredAcpAgent(discoverAcpAgent));
+      }
     });
   }
 
@@ -103,12 +107,23 @@ class AppSettingsStore extends AppStoreListenable
   Future<void>? _pendingWorkspacePreferences;
 
   bool get isReady => _restoreFinished;
+  bool _freshInstall = false;
+  bool _manualSettingsChanged = false;
+  bool get canAutoDiscoverAcp =>
+      isReady &&
+      supportsAcpConnection &&
+      _freshInstall &&
+      !_manualSettingsChanged &&
+      !_discoveryStopped;
+  bool _discoveryStopped = false;
 
   Future<void> quiesceLlmDispatches() =>
       _aiRequestService.quiescePhysicalDispatches();
 
   @override
   Future<void> quiescePersistence() async {
+    _discoveryStopped = true;
+    await _pendingWorkspacePreferences;
     await quiesceLlmDispatches();
     await super.quiescePersistence();
   }
@@ -239,7 +254,7 @@ class AppSettingsStore extends AppStoreListenable
 
   bool get hasReadyConfiguration => switch (_snapshot.aiConnectionMode) {
     AiConnectionMode.byok => _hasReadyByokConfiguration,
-    AiConnectionMode.agyAcp => supportsAgyAcpConnection,
+    AiConnectionMode.acp => supportsAcpConnection,
     AiConnectionMode.n0velAccountFree =>
       _accountSessionStore?.snapshot.status == AccountAuthStatus.signedIn,
   };
@@ -322,16 +337,20 @@ class AppSettingsStore extends AppStoreListenable
         publishBeforeSave: false,
       );
 
-  Future<AppSettingsSaveResult> updateAgyAcpSettings({
+  Future<AppSettingsSaveResult> updateAcpSettings({
+    AcpAgent? agent,
     String? executablePath,
     String? model,
-  }) => _updateWorkspacePreferences(
-    (snapshot) => snapshot.copyWith(
-      agyAcpExecutablePath: executablePath?.trim(),
-      agyAcpModel: model?.trim(),
-    ),
-    publishBeforeSave: false,
-  );
+  }) => _updateWorkspacePreferences((snapshot) {
+    final changingAgent = agent != null && agent != snapshot.acpAgent;
+    return snapshot.copyWith(
+      acpAgent: agent,
+      acpExecutablePath:
+          executablePath?.trim() ??
+          (changingAgent ? '' : snapshot.acpExecutablePath),
+      acpModel: model?.trim() ?? (changingAgent ? '' : snapshot.acpModel),
+    );
+  }, publishBeforeSave: false);
 
   Future<AppSettingsSaveResult> setAccountGatewayUrl(String url) async {
     final gateway = normalizeAccountGatewayBaseUrl(url);
@@ -351,6 +370,11 @@ class AppSettingsStore extends AppStoreListenable
         (snapshot) => snapshot.copyWith(hoverCardRequiresAlt: value),
       );
 
+  Future<AppSettingsSaveResult> setOnboardingCompleted(bool value) =>
+      _updateWorkspacePreferences(
+        (snapshot) => snapshot.copyWith(onboardingCompleted: value),
+      );
+
   void _notifyAccountSessionChanged() {
     if (_snapshot.aiConnectionMode == AiConnectionMode.n0velAccountFree) {
       notifyListeners();
@@ -359,6 +383,7 @@ class AppSettingsStore extends AppStoreListenable
 
   @override
   void dispose() {
+    _discoveryStopped = true;
     _accountSessionStore?.removeListener(_notifyAccountSessionChanged);
     super.dispose();
   }
@@ -404,11 +429,14 @@ class AppSettingsStore extends AppStoreListenable
           await storeAiRequestService.quiesceFailoverGateways();
         }
         if (_llmClient case final AppLlmConnectionRouter router
-            when previous.aiConnectionMode == AiConnectionMode.agyAcp &&
-                (next.aiConnectionMode != AiConnectionMode.agyAcp ||
-                    previous.agyAcpExecutablePath !=
-                        next.agyAcpExecutablePath)) {
-          await router.shutdownAgyAcpPath(previous.agyAcpExecutablePath);
+            when previous.aiConnectionMode == AiConnectionMode.acp &&
+                (next.aiConnectionMode != AiConnectionMode.acp ||
+                    previous.acpAgent != next.acpAgent ||
+                    previous.acpExecutablePath != next.acpExecutablePath)) {
+          await router.shutdownAcpPath(
+            previous.acpAgent,
+            previous.acpExecutablePath,
+          );
         }
       }
       return result;
@@ -450,9 +478,42 @@ class AppSettingsStore extends AppStoreListenable
     ),
   );
 
-  Future<AppSettingsSaveResult> _serializeSettingsSave(
-    Future<AppSettingsSaveResult> Function() action,
+  Future<void> _configureDiscoveredAcpAgent(
+    Future<AcpAgent?> Function() discover,
   ) async {
+    final agent = await discover();
+    if (agent != null && canAutoDiscoverAcp) {
+      await selectDiscoveredAcpAgent(agent);
+    }
+  }
+
+  Future<AppSettingsSaveResult> selectDiscoveredAcpAgent(AcpAgent agent) =>
+      _serializeSettingsSave(() async {
+        if (!canAutoDiscoverAcp) return const AppSettingsSaveResult();
+        final next = _snapshot.copyWith(
+          aiConnectionMode: AiConnectionMode.acp,
+          acpAgent: agent,
+        );
+        final result = await _persist(next);
+        if (result.succeededWithoutWarnings) {
+          _freshInstall = false;
+          _snapshot = next;
+        } else {
+          final failure = feedbackForSaveResult(result);
+          _feedback = failure.feedback;
+          _activePersistenceIssue = failure.issue;
+          _activePersistenceSummary = failure.summary;
+          _activePersistenceDetail = failure.detail;
+        }
+        notifyListeners();
+        return result;
+      }, manual: false);
+
+  Future<AppSettingsSaveResult> _serializeSettingsSave(
+    Future<AppSettingsSaveResult> Function() action, {
+    bool manual = true,
+  }) async {
+    if (manual) _manualSettingsChanged = true;
     final pending = _pendingWorkspacePreferences;
     final completion = Completer<void>();
     _pendingWorkspacePreferences = completion.future;
@@ -470,6 +531,8 @@ class AppSettingsStore extends AppStoreListenable
   Future<void> _restore() async {
     final restored = await _storage.load();
     if (restored == null) {
+      _freshInstall =
+          _storage.lastLoadIssue == AppSettingsPersistenceIssue.none;
       return;
     }
 

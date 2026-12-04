@@ -5,8 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:novel_writer/app/llm/acp/agy_acp_probe_manager.dart';
-import 'package:novel_writer/app/llm/acp/agy_acp_probe_manager_io.dart';
+import 'package:novel_writer/app/llm/acp/acp_probe_manager.dart';
 import 'package:novel_writer/app/state/app_settings_storage.dart';
 import 'package:novel_writer/app/state/app_settings_store.dart';
 import 'package:novel_writer/app/widgets/desktop_shell.dart';
@@ -101,7 +100,7 @@ void main() {
     const desktop = TargetPlatformVariant({TargetPlatform.macOS});
 
     for (final mode in [
-      AiConnectionMode.agyAcp,
+      AiConnectionMode.acp,
       AiConnectionMode.n0velAccountFree,
     ]) {
       testWidgets('${mode.name} shows and retries a persistence error', (
@@ -139,7 +138,7 @@ void main() {
       final retry = Completer<void>();
       final store = AppSettingsStore(
         storage: _RecoveringConnectionStorage(
-          AiConnectionMode.agyAcp,
+          AiConnectionMode.acp,
           retryGate: retry.future,
         ),
       );
@@ -165,10 +164,10 @@ void main() {
           find.byKey(SettingsShellPage.modelFieldKey),
           'gpt-5.4',
         );
-        await tester.tap(find.text('AGY ACP 本地'));
+        await tester.tap(find.text('本地 Agent (ACP)'));
         await tester.pumpAndSettle();
 
-        final path = find.widgetWithText(TextField, '留空时从 PATH 自动查找');
+        final path = find.widgetWithText(TextField, '留空时自动查找 agy');
         final model = find.widgetWithText(TextField, '留空时使用 AGY 默认模型');
         for (final (field, value) in [
           (path, '/usr/local/bin/agy'),
@@ -196,6 +195,36 @@ void main() {
       variant: desktop,
     );
 
+    testWidgets('selecting OpenCode saves its own command and model', (
+      tester,
+    ) async {
+      final store = AppSettingsStore(storage: InMemoryAppSettingsStorage());
+      NovelWriterApp.debugRegistryOverride!.registerSingleton(store);
+      await store.updateAcpSettings(
+        executablePath: '/opt/agy',
+        model: 'agy-model',
+      );
+      await pumpSettingsPage(tester);
+      await tester.tap(find.text('本地 Agent (ACP)'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(DropdownButton<AcpAgent>));
+      await tester.pumpAndSettle();
+      for (final agent in AcpAgent.values) {
+        expect(find.text(agent.label), findsWidgets);
+      }
+      await tester.tap(find.text('OpenCode').last);
+      await tester.pumpAndSettle();
+      final model = find.widgetWithText(TextField, '留空时使用 OpenCode 默认模型');
+      expect(tester.widget<TextField>(model).controller!.text, isEmpty);
+      await tester.enterText(model, 'provider/model');
+      await tester.ensureVisible(find.text('保存 ACP 设置'));
+      await tester.tap(find.text('保存 ACP 设置'));
+      await tester.pumpAndSettle();
+      expect(store.snapshot.acpAgent, AcpAgent.openCode);
+      expect(store.snapshot.acpExecutablePath, isEmpty);
+      expect(store.snapshot.acpModel, 'provider/model');
+    }, variant: desktop);
+
     testWidgets(
       'AGY offers detected models and confirms copying the login command',
       (tester) async {
@@ -212,15 +241,16 @@ void main() {
             : File.fromUri(
                 executable.uri.resolve('../../../dart-sdk/bin/$dartName'),
               ).path;
-        NovelWriterApp.debugRegistryOverride!.registerSingleton(
-          AgyAcpProcessManager(
-            customPath: dart,
-            processStarter: (executable, _, {workingDirectory}) =>
-                Process.start(executable, [
-                  script.path,
-                ], workingDirectory: workingDirectory),
-          ),
-        );
+        final launcher =
+            File('${fixture.path}/fake-agy${Platform.isWindows ? '.cmd' : ''}')
+              ..writeAsStringSync(
+                Platform.isWindows
+                    ? '@echo off\r\n"$dart" "${script.path}"\r\n'
+                    : '#!/bin/sh\nexec "$dart" "${script.path}"\n',
+              );
+        if (!Platform.isWindows) {
+          expect(Process.runSync('chmod', ['+x', launcher.path]).exitCode, 0);
+        }
         String? clipboard;
         tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
           SystemChannels.platform,
@@ -239,19 +269,23 @@ void main() {
         );
 
         await pumpSettingsPage(tester);
-        await tester.tap(find.text('AGY ACP 本地'));
+        await tester.tap(find.text('本地 Agent (ACP)'));
         await tester.pumpAndSettle();
+        await tester.enterText(
+          find.widgetWithText(TextField, '留空时自动查找 agy'),
+          launcher.path,
+        );
         await tester.runAsync(() async {
           await tester.tap(find.text('检测连接与模型'));
           await tester.pump();
-          final probe = tester.widget<FutureBuilder<AgyAcpProbeResult>>(
-            find.byType(FutureBuilder<AgyAcpProbeResult>),
+          final probe = tester.widget<FutureBuilder<AcpProbeResult>>(
+            find.byType(FutureBuilder<AcpProbeResult>),
           );
           await probe.future;
         });
         await tester.pumpAndSettle();
 
-        await tester.tap(find.byIcon(Icons.keyboard_arrow_down));
+        await tester.tap(find.byTooltip('选择已检测到的模型'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('agy-model'));
         await tester.pumpAndSettle();
@@ -277,9 +311,9 @@ void main() {
     testWidgets('shows empty state when no profiles exist', (tester) async {
       await pumpSettingsPage(tester);
       final panel = find.byKey(SettingsShellPage.providerConfigKey);
-      expect(tester.getSize(panel).width, 720);
-      expect(tester.getCenter(panel).dx, 720);
-      await scrollProviderPanel(tester, 600);
+      expect(tester.getSize(panel).width, 1200);
+      expect(tester.getTopLeft(panel).dx, 44);
+      await scrollProviderPanel(tester, 400);
 
       expect(find.text('多模型服务配置'), findsOneWidget);
       expect(find.text('暂无额外模型服务。'), findsOneWidget);

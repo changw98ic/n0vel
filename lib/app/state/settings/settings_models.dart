@@ -4,10 +4,13 @@ import 'package:flutter/material.dart';
 import '../../../domain/prompt_language.dart';
 import '../../../features/account/domain/account_models.dart';
 import '../../llm/app_llm_client.dart';
+import '../../llm/acp/acp_agent.dart';
+
+export '../../llm/acp/acp_agent.dart';
 
 enum AppThemePreference { light, dark, system }
 
-enum AiConnectionMode { byok, agyAcp, n0velAccountFree }
+enum AiConnectionMode { byok, acp, n0velAccountFree }
 
 enum AppSettingsFeedbackTone { info, success, error }
 
@@ -249,11 +252,13 @@ class AppSettingsSnapshot {
     this.enabledPluginIds = const <String>{},
     this.disabledPluginIds = const <String>{},
     this.aiConnectionMode = AiConnectionMode.byok,
-    this.agyAcpExecutablePath = '',
-    this.agyAcpModel = '',
+    this.acpAgent = AcpAgent.agy,
+    this.acpExecutablePath = '',
+    this.acpModel = '',
     this.accountGatewayUrl = defaultAccountGatewayBaseUrl,
     this.autoChapterRatingEnabled = true,
     this.hoverCardRequiresAlt = false,
+    this.onboardingCompleted = false,
   }) : _timeout = timeout,
        _timeoutMs = timeoutMs;
 
@@ -277,11 +282,13 @@ class AppSettingsSnapshot {
   final Set<String> enabledPluginIds;
   final Set<String> disabledPluginIds;
   final AiConnectionMode aiConnectionMode;
-  final String agyAcpExecutablePath;
-  final String agyAcpModel;
+  final AcpAgent acpAgent;
+  final String acpExecutablePath;
+  final String acpModel;
   final String accountGatewayUrl;
   final bool autoChapterRatingEnabled;
   final bool hoverCardRequiresAlt;
+  final bool onboardingCompleted;
 
   AppLlmTimeoutConfig get timeout =>
       _timeout ?? AppLlmTimeoutConfig.uniform(_timeoutMs);
@@ -307,11 +314,13 @@ class AppSettingsSnapshot {
     editorMaxWidth,
     defaultFocusTier,
     aiConnectionMode,
-    agyAcpExecutablePath,
-    agyAcpModel,
+    acpAgent,
+    acpExecutablePath,
+    acpModel,
     accountGatewayUrl,
     autoChapterRatingEnabled,
     hoverCardRequiresAlt,
+    onboardingCompleted,
   );
 
   @override
@@ -353,11 +362,13 @@ class AppSettingsSnapshot {
     Set<String>? enabledPluginIds,
     Set<String>? disabledPluginIds,
     AiConnectionMode? aiConnectionMode,
-    String? agyAcpExecutablePath,
-    String? agyAcpModel,
+    AcpAgent? acpAgent,
+    String? acpExecutablePath,
+    String? acpModel,
     String? accountGatewayUrl,
     bool? autoChapterRatingEnabled,
     bool? hoverCardRequiresAlt,
+    bool? onboardingCompleted,
   }) {
     return AppSettingsSnapshot(
       providerName: providerName ?? this.providerName,
@@ -391,12 +402,14 @@ class AppSettingsSnapshot {
           ? this.disabledPluginIds
           : Set.unmodifiable(disabledPluginIds),
       aiConnectionMode: aiConnectionMode ?? this.aiConnectionMode,
-      agyAcpExecutablePath: agyAcpExecutablePath ?? this.agyAcpExecutablePath,
-      agyAcpModel: agyAcpModel ?? this.agyAcpModel,
+      acpAgent: acpAgent ?? this.acpAgent,
+      acpExecutablePath: acpExecutablePath ?? this.acpExecutablePath,
+      acpModel: acpModel ?? this.acpModel,
       accountGatewayUrl: accountGatewayUrl ?? this.accountGatewayUrl,
       autoChapterRatingEnabled:
           autoChapterRatingEnabled ?? this.autoChapterRatingEnabled,
       hoverCardRequiresAlt: hoverCardRequiresAlt ?? this.hoverCardRequiresAlt,
+      onboardingCompleted: onboardingCompleted ?? this.onboardingCompleted,
     );
   }
 
@@ -439,11 +452,13 @@ class AppSettingsSnapshot {
       if (disabledPluginIds.isNotEmpty)
         'disabledPluginIds': disabledPluginIds.toList()..sort(),
       'aiConnectionMode': aiConnectionMode.name,
-      'agyAcpExecutablePath': agyAcpExecutablePath,
-      'agyAcpModel': agyAcpModel,
+      'acpAgent': acpAgent.name,
+      'acpExecutablePath': acpExecutablePath,
+      'acpModel': acpModel,
       'accountGatewayUrl': accountGatewayUrl,
       'autoChapterRatingEnabled': autoChapterRatingEnabled,
       'hoverCardRequiresAlt': hoverCardRequiresAlt,
+      'onboardingCompleted': onboardingCompleted,
     };
   }
 
@@ -513,13 +528,20 @@ class AppSettingsSnapshot {
       enabledPluginIds: _pluginIdsFromJson(json['enabledPluginIds']),
       disabledPluginIds: _pluginIdsFromJson(json['disabledPluginIds']),
       aiConnectionMode: switch (json['aiConnectionMode']) {
-        'agyAcp' => AiConnectionMode.agyAcp,
+        'agyAcp' || 'acp' => AiConnectionMode.acp,
         'n0velAccountFree' => AiConnectionMode.n0velAccountFree,
         _ => AiConnectionMode.byok,
       },
-      agyAcpExecutablePath:
-          (json['agyAcpExecutablePath'] as String?)?.trim() ?? '',
-      agyAcpModel: (json['agyAcpModel'] as String?)?.trim() ?? '',
+      acpAgent: json['acpAgent'] == null
+          ? AcpAgent.agy
+          : AcpAgent.values.byName(json['acpAgent'] as String),
+      acpExecutablePath:
+          ((json['acpExecutablePath'] ?? json['agyAcpExecutablePath'])
+                  as String?)
+              ?.trim() ??
+          '',
+      acpModel:
+          ((json['acpModel'] ?? json['agyAcpModel']) as String?)?.trim() ?? '',
       accountGatewayUrl: switch (json['accountGatewayUrl']) {
         final String url =>
           tryNormalizeAccountGatewayBaseUrl(url) ??
@@ -529,6 +551,7 @@ class AppSettingsSnapshot {
       autoChapterRatingEnabled:
           (json['autoChapterRatingEnabled'] as bool?) ?? true,
       hoverCardRequiresAlt: (json['hoverCardRequiresAlt'] as bool?) ?? false,
+      onboardingCompleted: (json['onboardingCompleted'] as bool?) ?? false,
     );
   }
 }

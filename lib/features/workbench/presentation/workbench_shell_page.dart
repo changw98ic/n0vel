@@ -50,6 +50,7 @@ import 'workbench_command_palette.dart';
 import 'workbench_find_replace_bar.dart';
 import 'workbench_dialogue_panel.dart';
 import 'workbench_entity_hover_card.dart';
+import 'workbench_onboarding_tour.dart';
 import 'workbench_quick_mark_menu.dart';
 import 'workbench_reference_chapter_pane.dart';
 import 'workbench_revision_studio_drawer.dart';
@@ -185,6 +186,7 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
   int _revisionTotalCount = 0;
   ({String? speaker})? _dialogueSpeakerFilter;
   String? _referenceSceneId;
+  bool _tourDismissedForSession = false;
   bool _decorationsScheduled = false;
   static const _draftReviewDelay = Duration(milliseconds: 300);
   StreamSubscription<DraftUpdatedEvent>? _draftUpdateSubscription;
@@ -231,6 +233,35 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
   bool get _isEditorDirty =>
       _draftStore.persistenceStatus != DraftPersistenceStatus.saved ||
       _draftController.text != _draftStore.snapshot.text;
+
+  void _completeOnboardingTour() {
+    setState(() => _tourDismissedForSession = true);
+    unawaited(ref.read(appSettingsStoreProvider).setOnboardingCompleted(true));
+  }
+
+  void _reopenOnboardingTour() {
+    setState(() => _tourDismissedForSession = false);
+    unawaited(ref.read(appSettingsStoreProvider).setOnboardingCompleted(false));
+  }
+
+  void _handleOnboardingStepAction(int stepIndex) {
+    switch (stepIndex) {
+      case 0:
+        _autoFormatManuscript();
+      case 1:
+        if (_orb.activeToolPanel != WorkbenchToolPanel.revision) {
+          _toggleToolPanel(WorkbenchToolPanel.revision);
+        }
+      case 2:
+        if (_orb.activeToolPanel != WorkbenchToolPanel.reference) {
+          _toggleToolPanel(WorkbenchToolPanel.reference);
+        }
+      case 3:
+        if (_orb.activeToolPanel != WorkbenchToolPanel.ai) {
+          _toggleToolPanel(WorkbenchToolPanel.ai);
+        }
+    }
+  }
 
   @override
   void initState() {

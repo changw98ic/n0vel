@@ -13,6 +13,7 @@ import '../../../app/widgets/desktop_shell.dart';
 import '../../../app/theme/app_design_tokens.dart';
 import 'new_work_wizard_dialog.dart';
 import 'project_list_components.dart';
+import '../../workbench/presentation/workbench_onboarding_tour.dart';
 
 enum ProjectListUiState {
   ready,
@@ -177,6 +178,12 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
                         ),
                         const SizedBox(width: 4),
                       ],
+                      IconButton(
+                        tooltip: '新手教程',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: _openOnboardingGuide,
+                        icon: const Icon(Icons.help_outline, size: 18),
+                      ),
                       IconButton(
                         tooltip: '设置与 AI 连接',
                         visualDensity: VisualDensity.compact,
@@ -468,85 +475,130 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
   Widget _buildEmptyShelfState(BuildContext context) {
     final palette = desktopPalette(context);
     final theme = Theme.of(context);
-    return Center(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 40),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 460),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              InkWell(
-                key: ProjectListPage.newProjectButtonKey,
-                borderRadius: AppDesignTokens.borderRadiusLarge,
-                onTap: _createProject,
-                child: Container(
-                  padding: const EdgeInsets.all(28),
-                  decoration: BoxDecoration(
-                    color: palette.surfaceInverse,
-                    borderRadius: AppDesignTokens.borderRadiusLarge,
-                    border: Border.all(color: palette.borderStrong),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final horizontal = constraints.maxWidth < 600 ? 20.0 : 56.0;
+        return Align(
+          alignment: Alignment.topLeft,
+          child: SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(horizontal, 36, horizontal, 40),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 520),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(
-                        Icons.auto_stories_outlined,
-                        size: 24,
-                        color: appImpastoVermilion,
-                      ),
-                      const SizedBox(height: 16),
-                      Text(
-                        '新建作品',
-                        style: theme.textTheme.headlineSmall?.copyWith(
-                          color: palette.foregroundInverse,
-                          fontWeight: AppDesignTokens.weightBold,
+                      Container(
+                        width: 4,
+                        height: 18,
+                        decoration: BoxDecoration(
+                          color: appImpastoVermilion,
+                          borderRadius: BorderRadius.circular(2),
                         ),
                       ),
-                      const SizedBox(height: 8),
+                      const SizedBox(width: 10),
                       Text(
-                        '完整规划大纲与设定，或只建一份草稿直接开写 →',
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: palette.foregroundInverse.withValues(
-                            alpha: 0.82,
-                          ),
+                        '开始写作',
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          color: palette.foregroundPrimary,
+                          fontWeight: AppDesignTokens.weightBold,
                         ),
                       ),
                     ],
                   ),
-                ),
-              ),
-              const SizedBox(height: 20),
-              Wrap(
-                alignment: WrapAlignment.center,
-                spacing: 10,
-                runSpacing: 8,
-                children: [
-                  OutlinedButton.icon(
-                    key: ProjectListPage.loadSampleButtonKey,
-                    onPressed: _loadSampleAndOpen,
-                    icon: const Icon(Icons.menu_book_outlined, size: 16),
-                    label: const Text('打开示例《月潮回声》'),
+                  const SizedBox(height: 16),
+                  InkWell(
+                    key: ProjectListPage.newProjectButtonKey,
+                    borderRadius: AppDesignTokens.borderRadiusLarge,
+                    onTap: _createProject,
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(24),
+                      decoration: BoxDecoration(
+                        color: palette.surfaceInverse,
+                        borderRadius: AppDesignTokens.borderRadiusLarge,
+                        border: Border.all(color: palette.borderStrong),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Icon(
+                            Icons.auto_stories_outlined,
+                            size: 22,
+                            color: appImpastoVermilion,
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            '新建作品',
+                            style: theme.textTheme.titleLarge?.copyWith(
+                              color: palette.foregroundInverse,
+                              fontWeight: AppDesignTokens.weightBold,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            '完整规划大纲与设定，或只建一份草稿直接开写 →',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: palette.foregroundInverse.withValues(
+                                alpha: 0.82,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
-                  TextButton.icon(
-                    onPressed: () =>
-                        AppNavigator.push(context, AppRoutes.importExport),
-                    icon: const Icon(Icons.file_upload_outlined, size: 16),
-                    label: const Text('导入作品'),
-                  ),
-                  TextButton.icon(
-                    onPressed: () =>
-                        AppNavigator.push(context, AppRoutes.settings),
-                    icon: const Icon(Icons.tune_outlined, size: 16),
-                    label: const Text('AI 设置'),
+                  const SizedBox(height: 16),
+                  Wrap(
+                    alignment: WrapAlignment.start,
+                    spacing: 10,
+                    runSpacing: 8,
+                    children: [
+                      OutlinedButton.icon(
+                        key: ProjectListPage.loadSampleButtonKey,
+                        onPressed: _loadSampleAndOpen,
+                        icon: const Icon(Icons.menu_book_outlined, size: 16),
+                        label: const Text('打开示例《月潮回声》'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: _openOnboardingGuide,
+                        icon: const Icon(Icons.school_outlined, size: 16),
+                        label: const Text('新手教程'),
+                      ),
+                      TextButton.icon(
+                        onPressed: () =>
+                            AppNavigator.push(context, AppRoutes.importExport),
+                        icon: const Icon(Icons.file_upload_outlined, size: 16),
+                        label: const Text('导入作品'),
+                      ),
+                      TextButton.icon(
+                        onPressed: () =>
+                            AppNavigator.push(context, AppRoutes.settings),
+                        icon: const Icon(Icons.tune_outlined, size: 16),
+                        label: const Text('AI 设置'),
+                      ),
+                    ],
                   ),
                 ],
               ),
-            ],
+            ),
           ),
-        ),
-      ),
+        );
+      },
+    );
+  }
+
+  void _openOnboardingGuide() {
+    showBookshelfOnboardingDialog(
+      context,
+      onTrySampleWithTour: () {
+        ref.read(appSettingsStoreProvider).setOnboardingCompleted(false);
+        _loadSampleAndOpen();
+      },
+      onCreateWork: _createProject,
     );
   }
 

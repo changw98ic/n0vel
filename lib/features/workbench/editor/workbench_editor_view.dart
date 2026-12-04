@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -310,30 +311,26 @@ class WorkbenchEditorState extends State<WorkbenchEditor>
               final outerHorizontal = isDeep
                   ? 0.0
                   : expanded
-                  ? 24.0
-                  : 16.0;
+                  ? 20.0
+                  : 12.0;
               final innerHorizontal = isDeep
-                  ? 32.0
+                  ? 28.0
                   : expanded
-                  ? 44.0
-                  : 32.0;
+                  ? 28.0
+                  : 24.0;
               return Padding(
                 padding: EdgeInsets.fromLTRB(
                   outerHorizontal,
-                  isDeep ? 16 : 12,
+                  isDeep ? 16 : 10,
                   outerHorizontal,
                   isDeep ? 16 : 8,
                 ),
                 child: Align(
-                  alignment: expanded || isDeep
-                      ? Alignment.topCenter
-                      : Alignment.topLeft,
+                  alignment: isDeep ? Alignment.topCenter : Alignment.topLeft,
                   child: ConstrainedBox(
                     constraints: BoxConstraints(
                       maxWidth: isDeep
-                          ? typography.maxWidth + 64
-                          : expanded
-                          ? typography.maxWidth + 88
+                          ? math.max(typography.maxWidth + 160, 960.0)
                           : double.infinity,
                     ),
                     child: DecoratedBox(
@@ -349,61 +346,52 @@ class WorkbenchEditorState extends State<WorkbenchEditor>
                       child: Stack(
                         fit: StackFit.expand,
                         children: [
-                          Align(
-                            alignment: Alignment.topCenter,
-                            child: ConstrainedBox(
-                              constraints: BoxConstraints(
-                                maxWidth: typography.maxWidth,
+                          TextField(
+                            key: widget.textFieldKey,
+                            controller: widget.controller,
+                            focusNode: widget.focusNode,
+                            scrollController: widget.scrollController,
+                            undoController: widget.undoController,
+                            readOnly: widget.readOnly,
+                            maxLines: null,
+                            expands: true,
+                            textAlignVertical: TextAlignVertical.top,
+                            inputFormatters: widget.enableAutoParagraphIndent
+                                ? const [ChineseParagraphIndentFormatter()]
+                                : null,
+                            style: style.copyWith(letterSpacing: 0.25),
+                            cursorColor: appImpastoVermilion,
+                            cursorWidth: 2,
+                            decoration: InputDecoration(
+                              hintText: widget.hintText,
+                              hintStyle: style.copyWith(
+                                color: palette.tertiaryText,
                               ),
-                              child: TextField(
-                                key: widget.textFieldKey,
-                                controller: widget.controller,
-                                focusNode: widget.focusNode,
-                                scrollController: widget.scrollController,
-                                undoController: widget.undoController,
-                                readOnly: widget.readOnly,
-                                maxLines: null,
-                                expands: true,
-                                textAlignVertical: TextAlignVertical.top,
-                                inputFormatters:
-                                    widget.enableAutoParagraphIndent
-                                    ? const [ChineseParagraphIndentFormatter()]
-                                    : null,
-                                style: style.copyWith(letterSpacing: 0.25),
-                                cursorColor: appImpastoVermilion,
-                                cursorWidth: 2,
-                                decoration: InputDecoration(
-                                  hintText: widget.hintText,
-                                  hintStyle: style.copyWith(
-                                    color: palette.tertiaryText,
-                                  ),
-                                  border: InputBorder.none,
-                                  enabledBorder: InputBorder.none,
-                                  focusedBorder: InputBorder.none,
-                                  filled: false,
-                                  contentPadding: EdgeInsets.fromLTRB(
-                                    innerHorizontal,
-                                    28,
-                                    innerHorizontal,
-                                    56,
-                                  ),
-                                ),
-                                contextMenuBuilder: (context, editable) {
-                                  if (_isMac &&
-                                      widget.onQuickMarkTrigger != null &&
-                                      _isControlClick(kPrimaryButton)) {
-                                    return const SizedBox.shrink();
-                                  }
-                                  return widget.contextMenuBuilder?.call(
-                                        context,
-                                        editable,
-                                      ) ??
-                                      AdaptiveTextSelectionToolbar.editableText(
-                                        editableTextState: editable,
-                                      );
-                                },
+                              border: InputBorder.none,
+                              enabledBorder: InputBorder.none,
+                              focusedBorder: InputBorder.none,
+                              filled: false,
+                              contentPadding: EdgeInsets.fromLTRB(
+                                innerHorizontal,
+                                20,
+                                innerHorizontal,
+                                48,
                               ),
                             ),
+                            contextMenuBuilder: (context, editable) {
+                              if (_isMac &&
+                                  widget.onQuickMarkTrigger != null &&
+                                  _isControlClick(kPrimaryButton)) {
+                                return const SizedBox.shrink();
+                              }
+                              return widget.contextMenuBuilder?.call(
+                                    context,
+                                    editable,
+                                  ) ??
+                                  AdaptiveTextSelectionToolbar.editableText(
+                                    editableTextState: editable,
+                                  );
+                            },
                           ),
                           // Claim these mouse gestures before the field's own tap
                           // recognizers can move the caret or replace the selection.

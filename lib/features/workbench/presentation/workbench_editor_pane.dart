@@ -217,17 +217,10 @@ class _WorkbenchEditorPaneState extends State<WorkbenchEditorPane> {
     builder: (context, constraints) {
       final expanded = !widget.isRightPaneOpen;
       return Align(
-        alignment: expanded ? Alignment.topCenter : Alignment.topLeft,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth: expanded
-                ? widget.typography.maxWidth + 88
-                : double.infinity,
-          ),
-          child: Padding(
-            padding: EdgeInsets.symmetric(horizontal: expanded ? 24.0 : 16.0),
-            child: SizedBox(width: double.infinity, child: child),
-          ),
+        alignment: Alignment.topLeft,
+        child: Padding(
+          padding: EdgeInsets.symmetric(horizontal: expanded ? 20.0 : 12.0),
+          child: SizedBox(width: double.infinity, child: child),
         ),
       );
     },
