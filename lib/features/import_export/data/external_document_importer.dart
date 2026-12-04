@@ -2,6 +2,7 @@ import 'dart:io';
 
 import '../../../app/state/app_draft_store.dart';
 import '../../../app/state/app_workspace_store.dart';
+import 'local_file_picker.dart';
 
 enum ImportedDocumentRole {
   manuscript('正文'),
@@ -110,7 +111,16 @@ final _outlineNamePattern = RegExp(
   caseSensitive: false,
 );
 
-ImportedDocumentRole inferDocumentRole(String fileName, String content) {
+ImportedDocumentRole inferDocumentRole(
+  String fileName,
+  String content, {
+  String? fullPath,
+}) {
+  final normalizedPath = (fullPath ?? '').replaceAll('\\', '/');
+  if (normalizedPath.contains('/正文/') ||
+      normalizedPath.contains('/chapters/')) {
+    return ImportedDocumentRole.manuscript;
+  }
   final stem = _stripExtension(fileName);
   if (_characterNamePattern.hasMatch(stem)) {
     return ImportedDocumentRole.characterSetting;
@@ -163,6 +173,44 @@ List<ImportedDocumentItem>? _trySplitStandardSections(
   return items.isEmpty ? null : items;
 }
 
+Future<ExternalImportPlan> prepareExternalImportFromPaths(
+  List<String> rawPaths, {
+  String? suggestedTitle,
+}) async {
+  final collected = collectImportFilesSync(rawPaths);
+  try {
+    final resolvedSuggested = suggestedTitle ?? _inferSuggestedTitle(rawPaths);
+    return await prepareExternalImportFromFiles(
+      collected.files,
+      suggestedTitle: resolvedSuggested,
+    );
+  } finally {
+    collected.cleanup();
+  }
+}
+
+String? _inferSuggestedTitle(List<String> rawPaths) {
+  if (rawPaths.length != 1) return null;
+  final single = rawPaths.first.trim();
+  if (single.isEmpty) return null;
+  final type = FileSystemEntity.typeSync(single);
+  if (type == FileSystemEntityType.directory) {
+    final segments = Directory(
+      single,
+    ).uri.pathSegments.where((s) => s.isNotEmpty).toList();
+    return segments.isEmpty ? null : segments.last;
+  }
+  if (type == FileSystemEntityType.file) {
+    final segments = File(
+      single,
+    ).uri.pathSegments.where((s) => s.isNotEmpty).toList();
+    if (segments.isEmpty) return null;
+    final stem = _stripExtension(segments.last);
+    return stem.endsWith('-导出') ? stem.substring(0, stem.length - 3) : stem;
+  }
+  return null;
+}
+
 Future<ExternalImportPlan> prepareExternalImportFromFiles(
   List<File> files, {
   String? suggestedTitle,
@@ -182,7 +230,7 @@ Future<ExternalImportPlan> prepareExternalImportFromFiles(
         ImportedDocumentItem(
           sourceName: name,
           content: content,
-          role: inferDocumentRole(name, content),
+          role: inferDocumentRole(name, content, fullPath: file.path),
         ),
       );
     }
@@ -213,6 +261,17 @@ List<ParsedChapter> splitManuscriptChapters(
   if (normalized.isEmpty) return const <ParsedChapter>[];
   final matches = _chapterHeadingLine.allMatches(normalized).toList();
   if (matches.isEmpty) {
+    final h1Match = RegExp(
+      r'^#\s+([^\n]+)\s*(?:\n([\s\S]*))?$',
+    ).firstMatch(normalized);
+    if (h1Match != null) {
+      return [
+        ParsedChapter(
+          title: h1Match.group(1)!.trim(),
+          body: (h1Match.group(2) ?? '').trim(),
+        ),
+      ];
+    }
     return [ParsedChapter(title: fallbackTitle, body: normalized)];
   }
   final chapters = <ParsedChapter>[];

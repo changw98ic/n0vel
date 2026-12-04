@@ -3,7 +3,10 @@ import 'dart:io';
 typedef LocalFilePickerOverride =
     Future<List<String>> Function({required bool pickFolder});
 
+typedef ExportDirectoryPickerOverride = Future<String?> Function();
+
 LocalFilePickerOverride? debugLocalFilePickerOverride;
+ExportDirectoryPickerOverride? debugExportDirectoryPickerOverride;
 
 const _supportedTextExtensions = <String>{'.txt', '.md', '.markdown'};
 
@@ -14,9 +17,9 @@ Future<List<String>> pickLocalImportPaths({required bool pickFolder}) async {
   }
   if (Platform.isMacOS) {
     final script = pickFolder
-        ? 'POSIX path of (choose folder with prompt "选择包含小说文稿、大纲或设定的文件夹")'
+        ? 'POSIX path of (choose folder with prompt "选择包含小说正文、大纲或设定的文件夹")'
         : '''
-set chosen to choose file of type {"public.plain-text", "net.daringfireball.markdown", "txt", "md"} with prompt "选择要导入的 .txt 或 .md 文件（可多选）" with multiple selections allowed
+set chosen to choose file of type {"public.zip-archive", "zip", "public.plain-text", "net.daringfireball.markdown", "txt", "md"} with prompt "选择要导入的 .zip 压缩包或 .md / .txt 文件（可多选）" with multiple selections allowed
 set out to ""
 repeat with f in chosen
   set out to out & (POSIX path of f) & linefeed
@@ -46,31 +49,107 @@ return out
   return const <String>[];
 }
 
-Future<List<File>> collectSupportedTextFiles(List<String> rawPaths) async {
+Future<String?> pickLocalExportDirectory() async {
+  final override = debugExportDirectoryPickerOverride;
+  if (override != null) {
+    return override();
+  }
+  if (Platform.isMacOS) {
+    const script = 'POSIX path of (choose folder with prompt "选择导出文件保存位置")';
+    final result = await Process.run('osascript', ['-e', script]);
+    if (result.exitCode != 0) return null;
+    final path = (result.stdout as String).trim();
+    return path.isEmpty ? null : path;
+  }
+  if (Platform.isLinux) {
+    final result = await Process.run('zenity', [
+      '--file-selection',
+      '--directory',
+    ]);
+    if (result.exitCode != 0) return null;
+    final path = (result.stdout as String).trim();
+    return path.isEmpty ? null : path;
+  }
+  return null;
+}
+
+class CollectedImportFiles {
+  const CollectedImportFiles({
+    required this.files,
+    required this.tempDirectories,
+  });
+
+  final List<File> files;
+  final List<Directory> tempDirectories;
+
+  void cleanup() {
+    for (final dir in tempDirectories) {
+      if (dir.existsSync()) {
+        dir.deleteSync(recursive: true);
+      }
+    }
+  }
+}
+
+CollectedImportFiles collectImportFilesSync(List<String> rawPaths) {
   final files = <File>[];
   final seen = <String>{};
+  final tempDirs = <Directory>[];
+
+  void addDirectory(Directory dir) {
+    for (final entity in dir.listSync(recursive: true, followLinks: false)) {
+      if (entity is File &&
+          !_isIgnoredArchiveEntry(entity.path) &&
+          _isSupportedTextFile(entity.path) &&
+          seen.add(entity.absolute.path)) {
+        files.add(entity);
+      }
+    }
+  }
+
   for (final raw in rawPaths) {
     final trimmed = raw.trim();
     if (trimmed.isEmpty) continue;
     final type = FileSystemEntity.typeSync(trimmed);
     if (type == FileSystemEntityType.file) {
       final file = File(trimmed);
-      if (_isSupportedTextFile(file.path) && seen.add(file.absolute.path)) {
+      if (file.path.toLowerCase().endsWith('.zip')) {
+        final extracted = Directory.systemTemp.createTempSync(
+          'n0vel_zip_import_',
+        );
+        final unzipResult = Process.runSync('/usr/bin/unzip', [
+          '-oq',
+          file.path,
+          '-d',
+          extracted.path,
+        ]);
+        if (unzipResult.exitCode == 0) {
+          tempDirs.add(extracted);
+          addDirectory(extracted);
+        } else if (extracted.existsSync()) {
+          extracted.deleteSync(recursive: true);
+        }
+      } else if (_isSupportedTextFile(file.path) &&
+          seen.add(file.absolute.path)) {
         files.add(file);
       }
     } else if (type == FileSystemEntityType.directory) {
-      final dir = Directory(trimmed);
-      for (final entity in dir.listSync(recursive: true, followLinks: false)) {
-        if (entity is File &&
-            _isSupportedTextFile(entity.path) &&
-            seen.add(entity.absolute.path)) {
-          files.add(entity);
-        }
-      }
+      addDirectory(Directory(trimmed));
     }
   }
   files.sort((a, b) => _naturalCompare(a.path, b.path));
-  return files;
+  return CollectedImportFiles(files: files, tempDirectories: tempDirs);
+}
+
+Future<List<File>> collectSupportedTextFiles(List<String> rawPaths) async {
+  return collectImportFilesSync(rawPaths).files;
+}
+
+bool _isIgnoredArchiveEntry(String path) {
+  final normalized = path.replaceAll('\\', '/');
+  if (normalized.contains('/__MACOSX/')) return true;
+  final name = normalized.split('/').last;
+  return name.startsWith('._') || name.startsWith('.');
 }
 
 bool _isSupportedTextFile(String path) {

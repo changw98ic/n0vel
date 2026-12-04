@@ -10,6 +10,7 @@ import 'package:novel_writer/app/state/app_workspace_store.dart';
 import 'package:novel_writer/app/theme/app_theme.dart';
 import 'package:novel_writer/features/import_export/data/external_document_importer.dart';
 import 'package:novel_writer/features/import_export/data/local_file_picker.dart';
+import 'package:novel_writer/features/import_export/data/markdown_zip_exporter.dart';
 import 'package:novel_writer/features/import_export/presentation/project_import_export_page.dart';
 
 import 'test_support/test_registry.dart';
@@ -17,65 +18,108 @@ import 'test_support/test_registry.dart';
 void main() {
   tearDown(() {
     debugLocalFilePickerOverride = null;
+    debugExportDirectoryPickerOverride = null;
   });
 
   test(
-    'classifies multi-file folder into manuscript, outline, detailed outline, characters, and world settings',
+    'exports formatted Markdown zip and round-trips cleanly on re-import',
     () async {
-      final dir = await Directory.systemTemp.createTemp('n0vel_ext_import_');
-      addTearDown(() => dir.delete(recursive: true));
+      final exportDir = Directory.systemTemp.createTempSync('n0vel_zip_rt_');
+      addTearDown(() => exportDir.deleteSync(recursive: true));
 
-      await File('${dir.path}/总纲.md').writeAsString('一场跨海追查账本的悬疑长篇。');
-      await File('${dir.path}/分场细纲.md').writeAsString('### 第一幕\n码头接头与船票线索。');
-      await File(
-        '${dir.path}/人物设定.md',
-      ).writeAsString('### 林澄\n海关巡查员，行事冷静。\n\n### 陈督察\n港务局老刑警。');
-      await File('${dir.path}/世界观设定.md').writeAsString('### 北栈房\n旧港区的货物中转仓库。');
-      await File(
-        '${dir.path}/正文.txt',
-      ).writeAsString('第一章 暗潮\n码头石阶发冷。\n\n第二章 船票\n印泥还未干透。');
+      final sourceRegistry = createTestRegistry();
+      addTearDown(sourceRegistry.disposeAll);
+      final sourceWorkspace = sourceRegistry.resolve<AppWorkspaceStore>();
+      final sourceDraft = sourceRegistry.resolve<AppDraftStore>();
 
-      final files = await collectSupportedTextFiles([dir.path]);
-      final plan = await prepareExternalImportFromFiles(
-        files,
-        suggestedTitle: '暗港账本',
+      sourceWorkspace.createProject(
+        projectName: '暗港账本',
+        genre: '悬疑',
+        summary: '一场跨海追查账本的悬疑长篇。',
+      );
+      sourceWorkspace.createScene('第一章 暗潮', chapterLabel: '第 1 章');
+      sourceDraft.updateText('码头石阶发冷。\n\n海风卷起旧账页。');
+      await sourceDraft.flushPersistence();
+
+      sourceWorkspace.createScene('第二章 船票', chapterLabel: '第 2 章');
+      sourceDraft.updateText('印泥还未干透。');
+      await sourceDraft.flushPersistence();
+
+      final char1 = sourceWorkspace.createCharacter();
+      sourceWorkspace.updateCharacter(
+        characterId: char1.id,
+        name: '林澄',
+        role: '主角',
+        summary: '海关巡查员，行事冷静。',
+      );
+      final world1 = sourceWorkspace.createWorldNode();
+      sourceWorkspace.updateWorldNode(
+        nodeId: world1!.id,
+        title: '北栈房',
+        type: '设定',
+        summary: '旧港区的货物中转仓库。',
+      );
+      final beat1 = sourceWorkspace.createWorldNode();
+      sourceWorkspace.updateWorldNode(
+        nodeId: beat1!.id,
+        title: '第一幕',
+        type: '细纲',
+        summary: '码头接头与船票线索。',
       );
 
+      final exported = await exportProjectAsMarkdownZip(
+        workspaceStore: sourceWorkspace,
+        draftStore: sourceDraft,
+        outputDirectory: exportDir,
+      );
+
+      expect(File(exported.zipPath).existsSync(), isTrue);
+      expect(exported.chapterCount, 2);
+      expect(exported.characterCount, 1);
+      expect(exported.worldNodeCount, 2);
+
+      final plan = await prepareExternalImportFromPaths([exported.zipPath]);
       expect(plan.bookTitle, '暗港账本');
       expect(plan.chapterCount, 2);
-      expect(plan.outlineCount, 2);
       expect(plan.characterCount, 1);
       expect(plan.worldSettingCount, 1);
+      expect(plan.outlineCount, 2);
 
-      final registry = createTestRegistry();
-      addTearDown(registry.disposeAll);
-      final workspace = registry.resolve<AppWorkspaceStore>();
-      final draft = registry.resolve<AppDraftStore>();
+      final targetRegistry = createTestRegistry();
+      addTearDown(targetRegistry.disposeAll);
+      final targetWorkspace = targetRegistry.resolve<AppWorkspaceStore>();
+      final targetDraft = targetRegistry.resolve<AppDraftStore>();
 
-      final result = await applyExternalImportPlan(
+      final imported = await applyExternalImportPlan(
         plan: plan,
-        workspaceStore: workspace,
-        draftStore: draft,
+        workspaceStore: targetWorkspace,
+        draftStore: targetDraft,
       );
 
-      expect(result.project.title, '暗港账本');
-      expect(result.project.summary, contains('悬疑长篇'));
-      expect(result.chapterCount, 2);
-      expect(result.characterCount, 2);
-      expect(result.worldNodeCount, 2);
-      expect(workspace.scenes.map((s) => s.title).toList(), [
+      expect(imported.project.title, '暗港账本');
+      expect(imported.chapterCount, 2);
+      expect(imported.characterCount, 1);
+      expect(imported.worldNodeCount, 2);
+      expect(targetWorkspace.scenes.map((s) => s.title).toList(), [
         '第一章 暗潮',
         '第二章 船票',
       ]);
-      expect(draft.snapshot.text, contains('码头石阶发冷'));
+      final ch1Text = await targetDraft.readTextForScope(
+        '${imported.project.id}::${targetWorkspace.scenes[0].id}',
+      );
+      final ch2Text = await targetDraft.readTextForScope(
+        '${imported.project.id}::${targetWorkspace.scenes[1].id}',
+      );
+      expect(ch1Text, contains('码头石阶发冷'));
+      expect(ch2Text, contains('印泥还未干透'));
     },
   );
 
   test('splits standard exported markdown sections automatically', () async {
-    final dir = await Directory.systemTemp.createTemp('n0vel_md_split_');
-    addTearDown(() => dir.delete(recursive: true));
+    final dir = Directory.systemTemp.createTempSync('n0vel_md_split_');
+    addTearDown(() => dir.deleteSync(recursive: true));
     final file = File('${dir.path}/月潮.md');
-    await file.writeAsString('''
+    file.writeAsStringSync('''
 ## 大纲
 港口失踪案。
 
@@ -100,59 +144,62 @@ void main() {
     expect(plan.outlineCount, 1);
   });
 
-  testWidgets('import preview dialog lets user reclassify and import', (
-    tester,
-  ) async {
-    registerAppRoutes();
-    await tester.binding.setSurfaceSize(const Size(1440, 900));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
+  testWidgets(
+    'simplified import/export page hides internal package UI and exports/imports zip',
+    (tester) async {
+      registerAppRoutes();
+      await tester.binding.setSurfaceSize(const Size(1440, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
 
-    final dir = Directory.systemTemp.createTempSync('n0vel_ui_import_');
-    addTearDown(() => dir.deleteSync(recursive: true));
-    File('${dir.path}/notes.txt').writeAsStringSync('### 盐霜规则\n退潮后盐霜会留下足迹。');
-    File('${dir.path}/第1章.txt').writeAsStringSync('第一章 码头\n潮水退去。');
+      final exportDir = Directory.systemTemp.createTempSync('n0vel_ui_exp_');
+      addTearDown(() => exportDir.deleteSync(recursive: true));
+      debugExportDirectoryPickerOverride = () async => exportDir.path;
 
-    debugLocalFilePickerOverride = ({required bool pickFolder}) async => [
-      dir.path,
-    ];
+      final registry = createTestRegistry();
+      addTearDown(registry.disposeAll);
+      final workspace = registry.resolve<AppWorkspaceStore>();
+      final draft = registry.resolve<AppDraftStore>();
+      workspace.createProject(projectName: '雾港笔记', summary: '港口探案。');
+      workspace.createScene('第一章 雾起', chapterLabel: '第 1 章');
+      draft.updateText('码头钟声响起。');
+      await draft.flushPersistence();
 
-    final registry = createTestRegistry();
-    addTearDown(registry.disposeAll);
-
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [serviceRegistryProvider.overrideWithValue(registry)],
-        child: MaterialApp(
-          theme: AppTheme.light(),
-          home: const ProjectImportExportPage(),
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [serviceRegistryProvider.overrideWithValue(registry)],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: const ProjectImportExportPage(),
+          ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
+      );
+      await tester.pumpAndSettle();
 
-    expect(find.textContaining('开发中'), findsNothing);
-    await tester.tap(
-      find.byKey(const ValueKey<String>('external-import-pick-folder')),
-    );
-    await tester.pumpAndSettle();
+      expect(find.textContaining('工程包'), findsNothing);
+      expect(find.textContaining('开发中'), findsNothing);
+      expect(find.textContaining('manifest'), findsNothing);
 
-    expect(find.text('导入预览与分类确认'), findsOneWidget);
-    // Reclassify notes.txt (index 0) from manuscript to worldSetting
-    await tester.tap(
-      find.byKey(const ValueKey<String>('external-import-role-0')),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('设定资料').last);
-    await tester.pumpAndSettle();
+      await tester.tap(find.byKey(ProjectImportExportPage.exportZipButtonKey));
+      await tester.pumpAndSettle();
 
-    await tester.tap(
-      find.byKey(const ValueKey<String>('external-import-confirm-button')),
-    );
-    await tester.pumpAndSettle();
+      final exportedZip = File('${exportDir.path}/雾港笔记-导出.zip');
+      expect(exportedZip.existsSync(), isTrue);
 
-    final workspace = registry.resolve<AppWorkspaceStore>();
-    expect(workspace.projects, hasLength(1));
-    expect(workspace.scenes, hasLength(1));
-    expect(workspace.worldNodes, hasLength(1));
-  });
+      debugLocalFilePickerOverride = ({required bool pickFolder}) async => [
+        exportedZip.path,
+      ];
+      await tester.tap(
+        find.byKey(const ValueKey<String>('external-import-pick-files')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('导入预览与分类确认'), findsOneWidget);
+      await tester.tap(
+        find.byKey(const ValueKey<String>('external-import-confirm-button')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(workspace.projects, hasLength(2));
+    },
+  );
 }
