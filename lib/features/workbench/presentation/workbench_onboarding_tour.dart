@@ -81,7 +81,7 @@ const _onboardingSlides = <_OnboardingSlide>[
   _OnboardingSlide(
     tabLabel: '3. 划词改稿',
     title: '划词批注 + AI 批量修订（最常用功能）',
-    summary: '像编辑用红笔改稿一样标出问题，再让 AI 一次性给出逐条 Diff 修改建议，满意再采纳。',
+    summary: '像编辑用红笔改稿一样标出问题，再让 AI 一次性给出逐条修改建议，看清前后改动后再决定采纳。',
     steps: [
       _TutorialStepItem(
         num: '①',
@@ -846,7 +846,7 @@ class _SlideIllustration extends StatelessWidget {
                           _calloutPin('②'),
                           const SizedBox(width: 6),
                           Text(
-                            'AI 批量修订 · Diff 对比',
+                            'AI 批量修订 · 修改前后对比',
                             style: theme.textTheme.labelMedium?.copyWith(
                               fontWeight: AppDesignTokens.weightSemibold,
                             ),
@@ -1032,7 +1032,7 @@ class _SlideIllustration extends StatelessWidget {
                       ),
                       const Spacer(),
                       Text(
-                        '大改前按 ⌘S 存快照，随时查看历史 Diff 并恢复',
+                        '大改前按 ⌘S 存快照，随时查看历史版本对比并恢复',
                         style: theme.textTheme.labelSmall?.copyWith(
                           color: palette.tertiaryText,
                         ),
