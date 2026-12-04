@@ -128,7 +128,7 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
   static const _maxContentWidth = 920.0;
   static const _header = DesktopHeaderBar(
     title: '设置',
-    subtitle: '按分类管理模型连接、外观排版、多模型路由与插件',
+    subtitle: '管理 AI 连接、外观排版、高级选项与插件',
     showBackButton: true,
   );
 
@@ -795,8 +795,8 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
     final showByok = settings.aiConnectionMode == AiConnectionMode.byok;
     if (!showByok) {
       return SettingsGroup(
-        title: '多模型与路由',
-        subtitle: '当前使用非 BYOK 连接模式。切换到「自有密钥 (BYOK)」后可配置多模型服务与阶段路由。',
+        title: '多模型与场景分配',
+        subtitle: '当前未使用自有密钥模式。切换到「自有密钥」后，可为不同写作场景分别指定模型。',
         children: [
           OutlinedButton(
             onPressed: () => setState(() => _activeTab = _SettingsTab.ai),
@@ -887,7 +887,7 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
                     Icons.route_outlined,
                     size: AppDesignTokens.iconMedium,
                   ),
-                  label: const Text('单章路由预设'),
+                  label: const Text('一键分配预设'),
                 ),
               ],
             ),
@@ -895,11 +895,11 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
         ),
         const SizedBox(height: AppDesignTokens.space12),
         SettingsGroup(
-          title: '路由规则',
-          subtitle: '按请求类型匹配到指定模型服务，留空使用默认模型。',
+          title: '按场景分配模型',
+          subtitle: '按写作任务分配不同模型服务，留空则统一使用默认模型。',
           children: [
             if (settings.requestProviderRoutes.isEmpty)
-              Text('暂无路由规则。', style: theme.textTheme.bodySmall)
+              Text('暂未单独分配，全部使用默认模型。', style: theme.textTheme.bodySmall)
             else ...[
               for (final route in settings.requestProviderRoutes) ...[
                 SettingsRouteCard(
@@ -926,7 +926,7 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
                 context: context,
                 settingsStore: ref.read(appSettingsStoreProvider),
               ),
-              child: const Text('添加路由'),
+              child: const Text('添加分配'),
             ),
           ],
         ),

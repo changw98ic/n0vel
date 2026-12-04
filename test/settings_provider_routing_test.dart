@@ -171,7 +171,7 @@ void main() {
           find.byKey(SettingsShellPage.modelFieldKey),
           'gpt-5.4',
         );
-        await tester.tap(find.text('本地 Agent (ACP)'));
+        await tester.tap(find.text('本地 AI 工具'));
         await tester.pumpAndSettle();
 
         final path = find.widgetWithText(TextField, '留空时自动查找 agy');
@@ -212,7 +212,7 @@ void main() {
         model: 'agy-model',
       );
       await pumpSettingsPage(tester);
-      await tester.tap(find.text('本地 Agent (ACP)'));
+      await tester.tap(find.text('本地 AI 工具'));
       await tester.pumpAndSettle();
       await tester.tap(find.byType(DropdownButton<AcpAgent>));
       await tester.pumpAndSettle();
@@ -224,8 +224,8 @@ void main() {
       final model = find.widgetWithText(TextField, '留空时使用 OpenCode 默认模型');
       expect(tester.widget<TextField>(model).controller!.text, isEmpty);
       await tester.enterText(model, 'provider/model');
-      await tester.ensureVisible(find.text('保存 ACP 设置'));
-      await tester.tap(find.text('保存 ACP 设置'));
+      await tester.ensureVisible(find.text('保存本地工具设置'));
+      await tester.tap(find.text('保存本地工具设置'));
       await tester.pumpAndSettle();
       expect(store.snapshot.acpAgent, AcpAgent.openCode);
       expect(store.snapshot.acpExecutablePath, isEmpty);
@@ -276,7 +276,7 @@ void main() {
         );
 
         await pumpSettingsPage(tester);
-        await tester.tap(find.text('本地 Agent (ACP)'));
+        await tester.tap(find.text('本地 AI 工具'));
         await tester.pumpAndSettle();
         await tester.enterText(
           find.widgetWithText(TextField, '留空时自动查找 agy'),
@@ -360,7 +360,7 @@ void main() {
       await tester.tap(find.byKey(SettingsShellPage.tabRoutingKey));
       await tester.pumpAndSettle();
       expect(find.text('多模型服务配置'), findsOneWidget);
-      expect(find.text('路由规则'), findsOneWidget);
+      expect(find.text('按场景分配模型'), findsOneWidget);
 
       await tester.tap(find.byKey(SettingsShellPage.tabPluginsKey));
       await tester.pumpAndSettle();
@@ -494,8 +494,8 @@ void main() {
       await pumpSettingsPage(tester);
       await openRoutingTab(tester);
 
-      expect(find.text('路由规则'), findsOneWidget);
-      expect(find.text('暂无路由规则。'), findsOneWidget);
+      expect(find.text('按场景分配模型'), findsOneWidget);
+      expect(find.text('暂未单独分配，全部使用默认模型。'), findsOneWidget);
       expect(find.byKey(SettingsShellPage.addRouteButtonKey), findsOneWidget);
     });
 
@@ -539,7 +539,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(DesktopModalDialog), findsNothing);
-      expect(find.text('暂无路由规则。'), findsNothing);
+      expect(find.text('暂未单独分配，全部使用默认模型。'), findsNothing);
       expect(find.text('散文生成'), findsOneWidget);
       expect(find.byTooltip('scene_prose_generation'), findsOneWidget);
       expect(find.textContaining('智谱 GLM'), findsWidgets);

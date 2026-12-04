@@ -60,10 +60,11 @@ void main() {
       final account = FakeAppLlmClient();
       final router = AppLlmConnectionRouter(
         byokClient: byok,
-        agyAcpClient: agy,
+        acpClients: {AcpAgent.agy: agy},
+        acpAgent: () => AcpAgent.agy,
         managedAccountClient: account,
         connectionMode: () => mode,
-        agyAcpModel: () => 'agy-model',
+        acpModel: () => 'agy-model',
       );
       final store = AppSettingsStore(
         storage: InMemoryAppSettingsStorage(),
@@ -100,7 +101,7 @@ void main() {
       expect(ping.apiKey, 'byok-key');
       for (final nextMode in [
         AiConnectionMode.n0velAccountFree,
-        AiConnectionMode.agyAcp,
+        AiConnectionMode.acp,
       ]) {
         mode = nextMode;
         await store.testConnection(
@@ -118,6 +119,28 @@ void main() {
     },
   );
 
+  test('routes each selected ACP agent for both writing paths', () async {
+    final clients = {
+      for (final agent in AcpAgent.values) agent: _RoutedClient(agent.name),
+    };
+    var selected = AcpAgent.agy;
+    final router = AppLlmConnectionRouter(
+      byokClient: FakeAppLlmClient(),
+      acpClients: clients,
+      acpAgent: () => selected,
+      managedAccountClient: FakeAppLlmClient(),
+      connectionMode: () => AiConnectionMode.acp,
+      acpModel: () => '',
+    );
+    for (final agent in AcpAgent.values) {
+      selected = agent;
+      expect((await router.chat(_emptyModelRequest)).text, agent.name);
+      expect(await router.chatStream(_emptyModelRequest).toList(), [
+        agent.name,
+      ]);
+    }
+  });
+
   test('routes chat and stream as the current mode changes', () async {
     var mode = AiConnectionMode.byok;
     final clients = {
@@ -126,10 +149,11 @@ void main() {
     };
     final router = AppLlmConnectionRouter(
       byokClient: clients[AiConnectionMode.byok]!,
-      agyAcpClient: clients[AiConnectionMode.agyAcp]!,
+      acpClients: {AcpAgent.agy: clients[AiConnectionMode.acp]!},
+      acpAgent: () => AcpAgent.agy,
       managedAccountClient: clients[AiConnectionMode.n0velAccountFree]!,
       connectionMode: () => mode,
-      agyAcpModel: () => 'agy-selected',
+      acpModel: () => 'agy-selected',
     );
 
     for (final entry in clients.entries) {
@@ -140,12 +164,12 @@ void main() {
       );
       expect((await router.chat(_emptyModelRequest)).text, mode.name);
       expect(await router.chatStream(_emptyModelRequest).toList(), [mode.name]);
-      final model = mode == AiConnectionMode.agyAcp ? 'agy-selected' : '';
+      final model = mode == AiConnectionMode.acp ? 'agy-selected' : '';
       expect(entry.value.requests.single.model, model);
       expect(entry.value.streamRequests.single.model, model);
     }
 
-    mode = AiConnectionMode.agyAcp;
+    mode = AiConnectionMode.acp;
     final agy = clients[mode]!;
     const explicitModel = AppLlmChatRequest(
       baseUrl: '',
@@ -167,10 +191,11 @@ void main() {
       final account = _RoutedClient('account');
       final router = AppLlmConnectionRouter(
         byokClient: byok,
-        agyAcpClient: agy,
+        acpClients: {AcpAgent.agy: agy},
+        acpAgent: () => AcpAgent.agy,
         managedAccountClient: account,
         connectionMode: () => AiConnectionMode.byok,
-        agyAcpModel: () => '',
+        acpModel: () => '',
       );
       final registry = ServiceRegistry()
         ..registerSingleton<AppLlmClient>(router);
@@ -203,16 +228,16 @@ void main() {
       'apiKey': 'test-key',
     });
     expect(legacy.aiConnectionMode, AiConnectionMode.byok);
-    expect(legacy.agyAcpExecutablePath, isEmpty);
-    expect(legacy.agyAcpModel, isEmpty);
+    expect(legacy.acpExecutablePath, isEmpty);
+    expect(legacy.acpModel, isEmpty);
     expect(legacy.accountGatewayUrl, defaultAccountGatewayBaseUrl);
     expect(legacy.autoChapterRatingEnabled, isTrue);
     expect(legacy.hoverCardRequiresAlt, isFalse);
 
     final updated = legacy.copyWith(
-      aiConnectionMode: AiConnectionMode.agyAcp,
-      agyAcpExecutablePath: '/opt/bin/agy',
-      agyAcpModel: 'acp-model',
+      aiConnectionMode: AiConnectionMode.acp,
+      acpExecutablePath: '/opt/bin/agy',
+      acpModel: 'acp-model',
       accountGatewayUrl: 'https://gateway.example.test',
       autoChapterRatingEnabled: false,
       hoverCardRequiresAlt: true,
@@ -221,8 +246,8 @@ void main() {
     expect(restored, updated);
     expect(restored.hashCode, updated.hashCode);
     expect(restored.apiKey, legacy.apiKey);
-    expect(restored.agyAcpExecutablePath, '/opt/bin/agy');
-    expect(restored.agyAcpModel, 'acp-model');
+    expect(restored.acpExecutablePath, '/opt/bin/agy');
+    expect(restored.acpModel, 'acp-model');
     expect(restored.accountGatewayUrl, 'https://gateway.example.test');
     expect(restored.autoChapterRatingEnabled, isFalse);
     expect(restored.hoverCardRequiresAlt, isTrue);
@@ -288,18 +313,19 @@ void main() {
       late final AppSettingsStore settings;
       final router = AppLlmConnectionRouter(
         byokClient: byok,
-        agyAcpClient: agy,
+        acpClients: {AcpAgent.agy: agy},
+        acpAgent: () => AcpAgent.agy,
         managedAccountClient: _RoutedClient('n0vel'),
         connectionMode: () => settings.snapshot.aiConnectionMode,
-        agyAcpModel: () => settings.snapshot.agyAcpModel,
+        acpModel: () => settings.snapshot.acpModel,
       );
       final logStorage = _MemoryEventLogStorage();
       final registry = createTestRegistry(llmClient: router)
         ..registerFactory<AppEventLog>((_) => AppEventLog(storage: logStorage));
       addTearDown(registry.disposeAll);
       settings = registry.resolve<AppSettingsStore>();
-      await settings.setAiConnectionMode(AiConnectionMode.agyAcp);
-      await settings.updateAgyAcpSettings(model: 'agy-selected');
+      await settings.setAiConnectionMode(AiConnectionMode.acp);
+      await settings.updateAcpSettings(model: 'agy-selected');
       await settings.save(
         providerName: 'BYOK',
         baseUrl: 'https://byok.example.test/v1',
@@ -424,8 +450,8 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        final byok = find.text('自有密钥 (BYOK)');
-        final agy = find.text('AGY ACP 本地');
+        final byok = find.text('自有密钥');
+        final agy = find.text('本地 AI 工具');
         final account = find.text('n0vel 免费账号');
         expect(byok, findsOneWidget);
         expect(agy, findsOneWidget);

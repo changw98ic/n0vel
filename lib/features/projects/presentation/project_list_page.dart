@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/di/app_providers.dart';
-import '../../../app/llm/pi/pi_sidecar_client.dart';
 import '../../../app/navigation/app_navigator.dart';
 import '../../../app/state/app_settings_store.dart';
 import '../../../app/state/app_workspace_store.dart';
@@ -16,6 +15,8 @@ import '../../../app/theme/app_design_tokens.dart';
 import 'new_work_wizard_dialog.dart';
 import 'project_list_components.dart';
 import '../../workbench/presentation/workbench_onboarding_tour.dart';
+
+enum _BookStart { draft, conversation }
 
 enum ProjectListUiState {
   ready,
@@ -36,9 +37,6 @@ class ProjectListPage extends ConsumerStatefulWidget {
     'project-list-quick-draft-button',
   );
   static const searchFieldKey = ValueKey<String>('project-list-search-field');
-  static const projectNameFieldKey = ValueKey<String>(
-    'project-list-name-field',
-  );
   static const startupDiscoveryCardKey = ValueKey<String>(
     'project-list-startup-discovery-card',
   );
@@ -140,6 +138,8 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
     }
     final allProjects = _projects(context);
     final projects = _visibleProjects(allProjects);
+    final showShelfActions =
+        allProjects.isNotEmpty && widget.uiState != ProjectListUiState.empty;
     final settingsStore = ref.watch(appSettingsStoreProvider);
     final discoveryState = settingsStore.startupDiscoveryState;
     _maybeShowFirstLaunchOnboarding(settingsStore);
@@ -168,7 +168,7 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
                   child: LayoutBuilder(
                     builder: (context, constraints) {
                       final compact = constraints.maxWidth < 560;
-                      return Row(
+                      final toolbar = Row(
                         children: [
                           Container(
                             width: 4,
@@ -186,14 +186,9 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
                               letterSpacing: 0.4,
                             ),
                           ),
-                          if (!compact && allProjects.isNotEmpty) ...[
+                          if (!compact && showShelfActions) ...[
                             const SizedBox(width: 16),
-                            FilledButton.icon(
-                              key: ProjectListPage.newProjectButtonKey,
-                              onPressed: _createProject,
-                              icon: const Icon(Icons.add, size: 16),
-                              label: const Text('新建作品'),
-                            ),
+                            _buildNewProjectButton(),
                             const SizedBox(width: 6),
                             OutlinedButton(
                               onPressed: () => AppNavigator.push(
@@ -204,15 +199,7 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
                             ),
                           ],
                           const Spacer(),
-                          if (compact && allProjects.isNotEmpty) ...[
-                            FilledButton(
-                              key: ProjectListPage.newProjectButtonKey,
-                              onPressed: _createProject,
-                              child: const Text('新建'),
-                            ),
-                            const SizedBox(width: 4),
-                          ],
-                          if (allProjects.isNotEmpty) ...[
+                          if (showShelfActions) ...[
                             AppListSortDropdown<ProjectRecord>(
                               options: _sortOptions,
                               selectedIndex: _sortIndex,
@@ -234,6 +221,11 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
                             icon: const Icon(Icons.tune_outlined, size: 18),
                           ),
                         ],
+                      );
+                      if (!compact || !showShelfActions) return toolbar;
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [toolbar, _buildNewProjectButton()],
                       );
                     },
                   ),
@@ -271,11 +263,11 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
     final title = switch (state.phase) {
       AcpStartupDiscoveryPhase.probing =>
         state.currentAgent == null
-            ? '正在自动探测本地 AI Agent…'
+            ? '正在自动探测本地 AI 工具…'
             : '正在探测 ${state.currentAgent!.label}（${state.checkedAgents.length}/${AcpAgent.values.length}）',
       AcpStartupDiscoveryPhase.configured =>
-        '已自动配置 ${state.selectedAgent?.label ?? '本地 Agent'}',
-      AcpStartupDiscoveryPhase.notFound => '未发现可用的本地 AI Agent',
+        '已自动配置 ${state.selectedAgent?.label ?? '本地 AI 工具'}',
+      AcpStartupDiscoveryPhase.notFound => '未发现可用的本地 AI 工具',
       AcpStartupDiscoveryPhase.idle => '',
     };
     return Material(
@@ -668,15 +660,52 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
     return AppEmptyState(
       style: AppEmptyStateStyle.prominent,
       title: '没有匹配的作品',
-      message: '换个关键词试试，或直接新建一个作品。',
+      message: '换个关键词试试。',
       actions: [
         FilledButton(
           onPressed: () => setState(() => _searchController.clear()),
           child: const Text('清空搜索'),
         ),
-        OutlinedButton(onPressed: _createProject, child: const Text('新建作品')),
       ],
     );
+  }
+
+  Widget _buildNewProjectButton() => FilledButton.icon(
+    key: ProjectListPage.newProjectButtonKey,
+    onPressed: _chooseBookStart,
+    icon: const Icon(Icons.add, size: 16),
+    label: const Text('新建作品'),
+  );
+
+  Future<void> _chooseBookStart() async {
+    final choice = await showDialog<_BookStart>(
+      context: context,
+      builder: (dialogContext) => SimpleDialog(
+        title: const Text('新建作品'),
+        children: [
+          ListTile(
+            key: ProjectListPage.quickDraftButtonKey,
+            leading: const Icon(Icons.edit_outlined),
+            title: const Text('写草稿'),
+            subtitle: const Text('直接进入编辑器，写下第一句。'),
+            onTap: () => Navigator.pop(dialogContext, _BookStart.draft),
+          ),
+          ListTile(
+            leading: const Icon(Icons.auto_stories_outlined),
+            title: const Text('完整开书'),
+            subtitle: const Text('与 AI 聊聊灵感，一步步完善作品。'),
+            onTap: () => Navigator.pop(dialogContext, _BookStart.conversation),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || choice == null) return;
+    switch (choice) {
+      case _BookStart.draft:
+        _createDraft();
+      case _BookStart.conversation:
+        await _createProject();
+    }
   }
 
   Widget _buildEmptyShelfState(BuildContext context) {
@@ -717,47 +746,7 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
                     ],
                   ),
                   const SizedBox(height: 16),
-                  InkWell(
-                    key: ProjectListPage.newProjectButtonKey,
-                    borderRadius: AppDesignTokens.borderRadiusLarge,
-                    onTap: _createProject,
-                    child: Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(24),
-                      decoration: BoxDecoration(
-                        color: palette.surfaceInverse,
-                        borderRadius: AppDesignTokens.borderRadiusLarge,
-                        border: Border.all(color: palette.borderStrong),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Icon(
-                            Icons.auto_stories_outlined,
-                            size: 22,
-                            color: appImpastoVermilion,
-                          ),
-                          const SizedBox(height: 12),
-                          Text(
-                            '新建作品',
-                            style: theme.textTheme.titleLarge?.copyWith(
-                              color: palette.foregroundInverse,
-                              fontWeight: AppDesignTokens.weightBold,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            '完整规划大纲与设定，或只建一份草稿直接开写 →',
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: palette.foregroundInverse.withValues(
-                                alpha: 0.82,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
+                  _buildNewProjectButton(),
                   const SizedBox(height: 16),
                   Wrap(
                     alignment: WrapAlignment.start,
@@ -866,16 +855,20 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
     AppNavigator.push(context, AppRoutes.workSettingsHub);
   }
 
+  void _createDraft() {
+    final now = DateTime.now();
+    final month = now.month.toString().padLeft(2, '0');
+    final day = now.day.toString().padLeft(2, '0');
+    final store = ref.read(appWorkspaceStoreProvider);
+    store.createProject(projectName: '草稿 $month-$day', genre: '草稿');
+    _searchController.clear();
+    AppNavigator.push(context, AppRoutes.workbench);
+  }
+
   Future<void> _createProject() async {
-    final registry = ref.read(serviceRegistryProvider);
-    final piClient = registry.isRegistered<PiSidecarClient>()
-        ? registry.resolve<PiSidecarClient>()
-        : null;
     final result = await showNewWorkWizardDialog(
       context: context,
       settingsStore: ref.read(appSettingsStoreProvider),
-      piSidecarClient: piClient,
-      titleFieldKey: ProjectListPage.projectNameFieldKey,
     );
     if (result == null || !mounted) return;
     final store = ref.read(appWorkspaceStoreProvider);

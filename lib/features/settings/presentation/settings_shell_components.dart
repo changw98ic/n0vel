@@ -4,7 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/di/app_providers.dart';
-import '../../../app/llm/acp/agy_acp_process_manager.dart';
+import '../../../app/llm/acp/acp_process_manager.dart';
 import '../../../app/plugins/workbench_plugin_host.dart';
 import '../../../app/state/app_settings_storage.dart';
 import '../../../app/state/app_settings_store.dart';
@@ -119,14 +119,18 @@ class SettingsGroup extends StatelessWidget {
 class SettingsAiConnectionSection extends ConsumerStatefulWidget {
   const SettingsAiConnectionSection({
     required this.store,
-    required this.agyPathController,
-    required this.agyModelController,
+    required this.agent,
+    required this.onSelectAgent,
+    required this.acpPathController,
+    required this.acpModelController,
     super.key,
   });
 
   final AppSettingsStore store;
-  final TextEditingController agyPathController;
-  final TextEditingController agyModelController;
+  final AcpAgent agent;
+  final ValueChanged<AcpAgent> onSelectAgent;
+  final TextEditingController acpPathController;
+  final TextEditingController acpModelController;
 
   @override
   ConsumerState<SettingsAiConnectionSection> createState() =>
@@ -135,15 +139,13 @@ class SettingsAiConnectionSection extends ConsumerStatefulWidget {
 
 class _SettingsAiConnectionSectionState
     extends ConsumerState<SettingsAiConnectionSection> {
-  static const _loginCommand = 'agy acp --login';
-
-  Future<AgyAcpProbeResult>? _probe;
+  Future<AcpProbeResult>? _probe;
 
   void _probeConnection() {
-    final manager = ref.read(agyAcpProbeManagerProvider);
+    final manager = ref.read(acpProbeManagerProvider(widget.agent));
     setState(() {
       _probe = manager.probeConnection(
-        customPath: widget.agyPathController.text,
+        customPath: widget.acpPathController.text,
       );
     });
   }
@@ -159,8 +161,8 @@ class _SettingsAiConnectionSectionState
           runSpacing: AppDesignTokens.space8,
           children: [
             for (final (value, label) in const [
-              (AiConnectionMode.byok, '自有密钥 (BYOK)'),
-              (AiConnectionMode.agyAcp, 'AGY ACP 本地'),
+              (AiConnectionMode.byok, '自有密钥'),
+              (AiConnectionMode.acp, '本地 AI 工具'),
               (AiConnectionMode.n0velAccountFree, 'n0vel 免费账号'),
             ])
               SettingsChoiceButton(
@@ -178,12 +180,12 @@ class _SettingsAiConnectionSectionState
               ),
           ],
         ),
-        if (mode == AiConnectionMode.agyAcp) ...[
+        if (mode == AiConnectionMode.acp) ...[
           const SizedBox(height: AppDesignTokens.space16),
-          if (supportsAgyAcpConnection)
-            _buildAgySettings(context)
+          if (supportsAcpConnection)
+            _buildAcpSettings(context)
           else
-            const Text('AGY ACP 本地连接仅支持桌面系统。'),
+            const Text('本地 AI 工具仅支持桌面系统。'),
         ],
         if (mode == AiConnectionMode.n0velAccountFree) ...[
           const SizedBox(height: AppDesignTokens.space16),
@@ -193,27 +195,41 @@ class _SettingsAiConnectionSectionState
     );
   }
 
-  Widget _buildAgySettings(BuildContext context) {
-    return FutureBuilder<AgyAcpProbeResult>(
+  Widget _buildAcpSettings(BuildContext context) {
+    return FutureBuilder<AcpProbeResult>(
       future: _probe,
       builder: (context, probe) {
         final probing = probe.connectionState == ConnectionState.waiting;
         final result = probe.data;
         final palette = desktopPalette(context);
-        final model = widget.agyModelController;
+        final model = widget.acpModelController;
+        final agent = widget.agent;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            SettingsFieldInputBox(
-              label: 'AGY 可执行文件',
-              controller: widget.agyPathController,
-              placeholder: '留空时从 PATH 自动查找',
+            DropdownButton<AcpAgent>(
+              value: agent,
+              items: [
+                for (final item in AcpAgent.values)
+                  DropdownMenuItem(value: item, child: Text(item.label)),
+              ],
+              onChanged: (value) {
+                if (value != null && value != agent) {
+                  widget.onSelectAgent(value);
+                }
+              },
             ),
             const SizedBox(height: AppDesignTokens.space12),
             SettingsFieldInputBox(
-              label: 'AGY 模型',
+              label: '${agent.label} 程序路径',
+              controller: widget.acpPathController,
+              placeholder: '留空时自动查找 ${agent.executable}',
+            ),
+            const SizedBox(height: AppDesignTokens.space12),
+            SettingsFieldInputBox(
+              label: '${agent.label} 模型',
               controller: model,
-              placeholder: '留空时使用 AGY 默认模型',
+              placeholder: '留空时使用 ${agent.label} 默认模型',
             ),
             if (!probing && result != null && result.models.isNotEmpty) ...[
               const SizedBox(height: AppDesignTokens.space8),
@@ -272,13 +288,14 @@ class _SettingsAiConnectionSectionState
                 FilledButton(
                   onPressed: () => _saveSettingsPreference(
                     context,
-                    widget.store.updateAgyAcpSettings(
-                      executablePath: widget.agyPathController.text,
+                    widget.store.updateAcpSettings(
+                      agent: agent,
+                      executablePath: widget.acpPathController.text,
                       model: model.text,
                     ),
-                    failureMessage: '无法保存 AGY 设置。',
+                    failureMessage: '无法保存本地工具设置。',
                   ),
-                  child: const Text('保存 AGY 设置'),
+                  child: const Text('保存本地工具设置'),
                 ),
               ],
             ),
@@ -288,8 +305,8 @@ class _SettingsAiConnectionSectionState
                 liveRegion: true,
                 child: Text(
                   probe.hasError
-                      ? 'AGY 检测失败。${probe.error}'
-                      : result!.detail ?? 'AGY 已连接。',
+                      ? '${agent.label} 检测失败。${probe.error}'
+                      : result!.detail ?? '${agent.label} 已连接。',
                   style: TextStyle(
                     color: probe.hasError || result?.authenticated != true
                         ? palette.danger
@@ -297,19 +314,19 @@ class _SettingsAiConnectionSectionState
                   ),
                 ),
               ),
-              if (result?.authenticated == false)
+              if (result?.authenticated == false && agent == AcpAgent.agy)
                 TextButton.icon(
                   onPressed: () async {
                     await Clipboard.setData(
-                      const ClipboardData(text: _loginCommand),
+                      const ClipboardData(text: 'agy acp --login'),
                     );
                     if (!context.mounted) return;
                     ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('已复制登录命令：$_loginCommand')),
+                      const SnackBar(content: Text('已复制登录命令：agy acp --login')),
                     );
                   },
                   icon: const Icon(Icons.copy, size: AppDesignTokens.iconSmall),
-                  label: const Text('复制 $_loginCommand'),
+                  label: const Text('复制 agy acp --login'),
                 ),
             ],
           ],

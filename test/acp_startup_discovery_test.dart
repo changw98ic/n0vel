@@ -187,7 +187,7 @@ void main() {
       probeGate.complete(null);
       await tester.pumpAndSettle();
 
-      expect(find.text('未发现可用的本地 AI Agent'), findsOneWidget);
+      expect(find.text('未发现可用的本地 AI 工具'), findsOneWidget);
       expect(find.text('去手动配置'), findsOneWidget);
       debugDefaultTargetPlatformOverride = null;
     },

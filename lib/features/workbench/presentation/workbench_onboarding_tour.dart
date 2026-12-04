@@ -35,7 +35,7 @@ const _onboardingSlides = <_OnboardingSlide>[
   _OnboardingSlide(
     tabLabel: '1. 连上 AI',
     title: '先连上 AI：自动探测或 30 秒手动配好',
-    summary: '未配置时启动会自动探测本机已登录的 Agent；也可以手动选常用预设、自动拉取模型列表。',
+    summary: '未配置时启动会自动探测本机已登录的 AI 工具；也可以手动选常用预设、自动拉取模型列表。',
     steps: [
       _TutorialStepItem(
         num: '①',

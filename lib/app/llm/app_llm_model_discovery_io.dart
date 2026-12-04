@@ -15,9 +15,7 @@ Future<AppLlmModelDiscoveryResult> discoverAvailableModelsPlatform({
       uri == null ||
       !uri.hasScheme ||
       (uri.scheme != 'http' && uri.scheme != 'https')) {
-    return const AppLlmModelDiscoveryResult(
-      errorMessage: '请先填写有效的 http/https 接口地址。',
-    );
+    return const AppLlmModelDiscoveryResult(errorMessage: '请先填写有效的接口地址。');
   }
 
   final client = HttpClient()..connectionTimeout = timeout;
@@ -34,13 +32,11 @@ Future<AppLlmModelDiscoveryResult> discoverAvailableModelsPlatform({
     final response = await request.close().timeout(timeout);
     final body = await utf8.decoder.bind(response).join().timeout(timeout);
     if (response.statusCode == 401 || response.statusCode == 403) {
-      return const AppLlmModelDiscoveryResult(
-        errorMessage: '密钥无效或无权限拉取模型列表（HTTP 401/403）。',
-      );
+      return const AppLlmModelDiscoveryResult(errorMessage: '密钥无效或没有权限读取模型列表。');
     }
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      return AppLlmModelDiscoveryResult(
-        errorMessage: '接口返回 HTTP ${response.statusCode}，未能自动发现模型。',
+      return const AppLlmModelDiscoveryResult(
+        errorMessage: '服务暂时拒绝了模型列表查询，请手动填写模型名。',
       );
     }
     final decoded = jsonDecode(body);
@@ -59,7 +55,7 @@ Future<AppLlmModelDiscoveryResult> discoverAvailableModelsPlatform({
     return AppLlmModelDiscoveryResult(errorMessage: '无法连接模型服务（${e.message}）。');
   } on FormatException {
     return const AppLlmModelDiscoveryResult(
-      errorMessage: '接口返回格式不是有效的 JSON 模型列表。',
+      errorMessage: '服务返回了无法识别的模型列表格式，请手动填写模型名。',
     );
   } finally {
     client.close(force: true);
