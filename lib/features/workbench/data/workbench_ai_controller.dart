@@ -249,6 +249,8 @@ class WorkbenchAiController {
           draftExcerpt: excerpt,
           openMarkCount: openMarkCount,
           learnedRules: learnedRules,
+          enableWebSearch:
+              enableWebSearch || _hasExplicitWebSearchPrefix(latestUserMessage),
           providerConfig: buildPiProviderConfig(
             hasPiAuthModels: hasPiAuthModels,
           ),
@@ -348,10 +350,11 @@ class WorkbenchAiController {
   }
 
   static String _extractExplicitWebSearchQuery(String message) {
-    final withoutQuotedProse = message.replaceAll(
-      RegExp(r'关于这段：「[\s\S]*?」\s*'),
-      ' ',
-    );
+    final keptLines = <String>[
+      for (final line in message.split('\n'))
+        if (!line.trimLeft().startsWith('关于这段：「')) line,
+    ];
+    final withoutQuotedProse = keptLines.join(' ');
     final cleaned = withoutQuotedProse
         .replaceFirst(RegExp(r'^\s*(联网查证|联网搜索|联网查询|联网)[：:\s]*'), '')
         .replaceAll(RegExp(r'\s+'), ' ')

@@ -334,11 +334,18 @@ class _EditorialAiChatPanelState extends State<_EditorialAiChatPanel> {
                                 : () {
                                     if (prompt == '联网查证背景资料') {
                                       setState(() => _webSearchEnabled = true);
+                                      final current =
+                                          panel.aiPromptController.text;
+                                      final next = current.trim().isEmpty
+                                          ? '联网查证：'
+                                          : current.trimLeft().startsWith('联网')
+                                          ? current
+                                          : '联网查证：$current';
                                       panel.aiPromptController.value =
-                                          const TextEditingValue(
-                                            text: '联网查证：',
+                                          TextEditingValue(
+                                            text: next,
                                             selection: TextSelection.collapsed(
-                                              offset: 5,
+                                              offset: next.length,
                                             ),
                                           );
                                       panel.aiPromptFocusNode?.requestFocus();

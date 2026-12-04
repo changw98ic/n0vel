@@ -231,7 +231,7 @@ List<SceneRecord> defaultScenesForProject(ProjectRecord project) {
           id: project.sceneId,
           chapterLabel: chapterLabelFromRecentLocation(project.recentLocation),
           title: sceneTitleFromRecentLocation(project.recentLocation),
-          summary: '等待补充目标、冲突和收束条件。',
+          summary: '',
         ),
       ];
   }

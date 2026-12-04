@@ -518,8 +518,7 @@ Widget _buildRightDrawer(
                       settingsHasPersistenceIssue:
                           settingsStore.hasPersistenceIssue,
                       canGenerateAi: orb.canGenerateAi,
-                      isGeneratingAi:
-                          orb.isGeneratingAi || state._revisionAiBusy,
+                      isGeneratingAi: orb.isGeneratingAi,
                       diagnosticReport: settingsStore.diagnosticReport,
                       aiToolMode: orb.aiToolMode,
                       historyEntries: ref

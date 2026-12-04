@@ -447,11 +447,12 @@ async function handleRequest(req: RpcRequest): Promise<void> {
           learnedRules,
           "chat",
         );
+        const enableWebTools = params.enableWebSearch === true;
         const session = await getOrCreateSession(
           sessionKey,
           systemPrompt,
           providerParamsFrom(params),
-          { enableWebTools: true },
+          { enableWebTools },
         );
 
         const userTurn = [

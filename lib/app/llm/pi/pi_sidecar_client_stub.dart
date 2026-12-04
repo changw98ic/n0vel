@@ -24,6 +24,7 @@ class _UnsupportedPiSidecarClient implements PiSidecarClient {
     required int openMarkCount,
     String? projectId,
     List<String>? learnedRules,
+    bool enableWebSearch = false,
     PiProviderConfig providerConfig = const PiProviderConfig(),
     void Function(String delta)? onDelta,
     void Function(String status)? onStatus,

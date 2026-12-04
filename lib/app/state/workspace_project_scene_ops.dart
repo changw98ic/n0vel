@@ -311,16 +311,9 @@ mixin _ProjectSceneOps on _WorkspaceFields {
               id: sceneId,
               chapterLabel: chapterLabelFromRecentLocation(recentLocation),
               title: sceneTitleFromRecentLocation(recentLocation),
-              summary: '等待补充目标、冲突和收束条件。',
+              summary: '',
             ),
-          for (final scene in scenes)
-            if (scene.id == sceneId)
-              scene.copyWith(
-                chapterLabel: chapterLabelFromRecentLocation(recentLocation),
-                title: sceneTitleFromRecentLocation(recentLocation),
-              )
-            else
-              scene,
+          for (final scene in scenes) scene,
         ];
         nextProjects.add(
           project.copyWith(sceneId: sceneId, recentLocation: recentLocation),

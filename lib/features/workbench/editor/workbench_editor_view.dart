@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -342,7 +341,7 @@ class WorkbenchEditorState extends State<WorkbenchEditor>
                             child: ConstrainedBox(
                               constraints: BoxConstraints(
                                 maxWidth: expanded
-                                    ? math.max(typography.maxWidth, 760.0)
+                                    ? typography.maxWidth
                                     : double.infinity,
                               ),
                               child: TextField(

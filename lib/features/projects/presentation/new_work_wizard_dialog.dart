@@ -114,7 +114,12 @@ class _NewWorkWizardDialogState extends State<_NewWorkWizardDialog> {
         client.isSupported;
     final useSettingsCompletion = hasReadySettings;
     if (!usePiForByok && !useSettingsCompletion) {
+      final hasPartialByok =
+          snap.baseUrl.trim().isNotEmpty ||
+          snap.model.trim().isNotEmpty ||
+          snap.apiKey.trim().isNotEmpty;
       if (snap.aiConnectionMode != AiConnectionMode.byok ||
+          hasPartialByok ||
           client == null ||
           !client.isSupported) {
         setState(() => _error = '请先在设置中完成当前 AI 连接配置，或直接创建作品。');

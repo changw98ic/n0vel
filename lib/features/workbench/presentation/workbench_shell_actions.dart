@@ -37,7 +37,11 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
   }
 
   void _toggleToolPanel(WorkbenchToolPanel panel) {
+    final wasDialogue = _orb.isDialogueModeActive;
     _orb.toggleToolPanel(panel);
+    if (wasDialogue && !_orb.isDialogueModeActive) {
+      _dialogueSpeakerFilter = null;
+    }
     if (_orb.activeToolPanel == null) _draftFocusNode.requestFocus();
   }
 
@@ -57,6 +61,7 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
     } else if (_orb.activePluginPanelId case final panelId?) {
       _orb.togglePluginPanel(panelId);
     } else if (_orb.activeToolPanel != null) {
+      if (_orb.isDialogueModeActive) _dialogueSpeakerFilter = null;
       _orb.closeToolPanel();
     } else {
       return false;
