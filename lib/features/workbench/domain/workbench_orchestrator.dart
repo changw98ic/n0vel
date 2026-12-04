@@ -137,7 +137,9 @@ class WorkbenchOrchestrator extends AppStoreListenable {
     learningLoopStore: learningLoopStore,
   );
 
-  WorkbenchToolPanel? _activeToolPanel = WorkbenchToolPanel.ai;
+  late WorkbenchToolPanel? _activeToolPanel = settingsStore.hasConfiguredAi
+      ? WorkbenchToolPanel.ai
+      : null;
   AiToolMode _aiToolMode = AiToolMode.rewrite;
   bool _isGeneratingAi = false;
   final List<WorkbenchAiSelectionDraft> _aiSelections = [];

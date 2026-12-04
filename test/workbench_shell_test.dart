@@ -211,6 +211,9 @@ void main() {
         greaterThanOrEqualTo(4.5),
       );
 
+      expect(find.text('AI 对话'), findsNothing);
+      await tester.tap(find.byKey(WorkbenchShellPage.aiToolButtonKey));
+      await tester.pumpAndSettle();
       expect(find.text('AI 对话'), findsOneWidget);
       final panelBackground = Color.alphaBlend(
         tester
@@ -236,7 +239,7 @@ void main() {
       final toggle = find.byKey(WorkbenchShellPage.chapterListToggleKey);
       final measure = tester.getRect(field);
       expect(drawer, findsNothing);
-      expect(find.byKey(WorkbenchShellPage.toolWindowKey), findsOneWidget);
+      expect(find.byKey(WorkbenchShellPage.toolWindowKey), findsNothing);
 
       await tester.tap(toggle);
       await tester.pumpAndSettle();
