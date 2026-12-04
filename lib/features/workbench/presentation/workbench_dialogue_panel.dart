@@ -98,52 +98,58 @@ class _WorkbenchDialoguePanelState extends State<WorkbenchDialoguePanel> {
 
     return SizedBox(
       width: DesktopLayoutTokens.workbenchToolWindowWidth,
-      child: Material(
-        color: palette.sidebar,
-        shape: Border(left: BorderSide(color: palette.border)),
-        elevation: AppDesignTokens.elevationLow,
-        child: Padding(
-          padding: const EdgeInsets.all(AppDesignTokens.space16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '对白（${widget.segments.length}）',
-                      style: theme.textTheme.titleSmall,
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: '关闭对白模式',
-                    onPressed: widget.onClose,
-                    icon: const Icon(Icons.close, size: 18),
-                  ),
-                ],
-              ),
-              const SizedBox(height: AppDesignTokens.space12),
-              Expanded(
-                child: widget.segments.isEmpty && widget.diagnostics.isEmpty
-                    ? const Center(child: Text('本场暂无对白'))
-                    : CustomScrollView(
-                        slivers: [
-                          SliverToBoxAdapter(child: _buildFilters(speakers)),
-                          if (_revealUnbuiltSegment)
-                            SliverToBoxAdapter(
-                              child: Column(
-                                children: segments.map(row).toList(),
-                              ),
-                            )
-                          else
-                            SliverList.builder(
-                              itemCount: segments.length,
-                              itemBuilder: (_, index) => row(segments[index]),
-                            ),
-                        ],
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: palette.sidebar,
+          border: Border(left: BorderSide(color: palette.border)),
+        ),
+        child: Material(
+          color: Colors.transparent,
+          child: Padding(
+            padding: const EdgeInsets.all(AppDesignTokens.space16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        filter == null
+                            ? '对白（${widget.segments.length}）'
+                            : '对白（${segments.length}/${widget.segments.length}）',
+                        style: theme.textTheme.titleSmall,
                       ),
-              ),
-            ],
+                    ),
+                    IconButton(
+                      tooltip: '关闭对白模式',
+                      onPressed: widget.onClose,
+                      icon: const Icon(Icons.close, size: 18),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: AppDesignTokens.space12),
+                Expanded(
+                  child: widget.segments.isEmpty && widget.diagnostics.isEmpty
+                      ? const Center(child: Text('本场暂无对白'))
+                      : CustomScrollView(
+                          slivers: [
+                            SliverToBoxAdapter(child: _buildFilters(speakers)),
+                            if (_revealUnbuiltSegment)
+                              SliverToBoxAdapter(
+                                child: Column(
+                                  children: segments.map(row).toList(),
+                                ),
+                              )
+                            else
+                              SliverList.builder(
+                                itemCount: segments.length,
+                                itemBuilder: (_, index) => row(segments[index]),
+                              ),
+                          ],
+                        ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

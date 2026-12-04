@@ -140,7 +140,7 @@ class _EditorialAiChatPanelState extends State<_EditorialAiChatPanel> {
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
-                    '${_activeConnectionSummary(panel.settings)} · 偏好 ${panel.learnedRules.length}',
+                    '${_activeConnectionSummary(panel.settings)} · ${panel.learnedRules.isEmpty ? '风格学习' : '已学 ${panel.learnedRules.length} 条风格'}',
                     style: theme.textTheme.labelSmall?.copyWith(
                       color: palette.secondaryText,
                     ),
@@ -497,6 +497,7 @@ class _EditorialAiChatPanelState extends State<_EditorialAiChatPanel> {
             minLines: 2,
             maxLines: 4,
             textInputAction: TextInputAction.send,
+            onChanged: (_) => setState(() {}),
             onSubmitted: (_) => send?.call(),
             style: theme.textTheme.bodyMedium?.copyWith(color: foreground),
             cursorColor: palette.primary,
@@ -545,18 +546,20 @@ class _EditorialAiChatPanelState extends State<_EditorialAiChatPanel> {
                     ? null
                     : (value) => setState(() => _webSearchEnabled = value),
               ),
-              const SizedBox(width: AppDesignTokens.space8),
-              Expanded(
-                child: FilledButton(
-                  key: WorkbenchShellPage.aiGenerateButtonKey,
-                  onPressed: send,
-                  child: Text(
-                    panel.isGeneratingAi
-                        ? (panel.chatActivityStatus.isEmpty
-                              ? '处理中…'
-                              : panel.chatActivityStatus)
-                        : '发送',
-                  ),
+              const Spacer(),
+              FilledButton(
+                key: WorkbenchShellPage.aiGenerateButtonKey,
+                onPressed:
+                    panel.aiPromptController.text.trim().isEmpty &&
+                        !panel.isGeneratingAi
+                    ? null
+                    : send,
+                child: Text(
+                  panel.isGeneratingAi
+                      ? (panel.chatActivityStatus.isEmpty
+                            ? '处理中…'
+                            : panel.chatActivityStatus)
+                      : '发送',
                 ),
               ),
             ],

@@ -173,7 +173,21 @@ class _WorkbenchEditorPaneState extends State<WorkbenchEditorPane> {
                         ),
                         child: _toolbar(context, scene, reveal: true),
                       )
-                    : const SizedBox(height: AppDesignTokens.space24),
+                    : Align(
+                        alignment: Alignment.topRight,
+                        child: Padding(
+                          padding: const EdgeInsets.only(top: 10, right: 20),
+                          child: Text(
+                            'Esc 退出专注',
+                            style: Theme.of(context).textTheme.labelSmall
+                                ?.copyWith(
+                                  color: palette.tertiaryText.withValues(
+                                    alpha: 0.55,
+                                  ),
+                                ),
+                          ),
+                        ),
+                      ),
               ),
             ),
         ],
@@ -191,6 +205,7 @@ class _WorkbenchEditorPaneState extends State<WorkbenchEditorPane> {
     typography: widget.typography,
     readOnly: widget.readOnly,
     expandToFullCanvas: !widget.isRightPaneOpen,
+    isDeepFocus: widget.focusTier == FocusTier.deep,
     backgroundColor: Colors.transparent,
     hintText: '开始写作…',
     onHoverChanged: widget.onHoverChanged,
@@ -201,19 +216,16 @@ class _WorkbenchEditorPaneState extends State<WorkbenchEditorPane> {
   Widget _withinMeasure(Widget child) => LayoutBuilder(
     builder: (context, constraints) {
       final expanded = !widget.isRightPaneOpen;
-      final horizontal = expanded
-          ? (constraints.maxWidth * 0.05).clamp(20.0, 64.0)
-          : 20.0;
       return Align(
-        alignment: Alignment.topLeft,
+        alignment: expanded ? Alignment.topCenter : Alignment.topLeft,
         child: ConstrainedBox(
           constraints: BoxConstraints(
             maxWidth: expanded
-                ? double.infinity
-                : widget.typography.maxWidth + 80,
+                ? widget.typography.maxWidth + 88
+                : double.infinity,
           ),
           child: Padding(
-            padding: EdgeInsets.symmetric(horizontal: horizontal),
+            padding: EdgeInsets.symmetric(horizontal: expanded ? 24.0 : 16.0),
             child: SizedBox(width: double.infinity, child: child),
           ),
         ),

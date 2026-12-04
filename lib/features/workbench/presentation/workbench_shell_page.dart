@@ -51,6 +51,7 @@ import 'workbench_find_replace_bar.dart';
 import 'workbench_dialogue_panel.dart';
 import 'workbench_entity_hover_card.dart';
 import 'workbench_quick_mark_menu.dart';
+import 'workbench_reference_chapter_pane.dart';
 import 'workbench_revision_studio_drawer.dart';
 import 'workbench_story_context_drawer.dart';
 import 'workbench_snapshot_drawer.dart';
@@ -183,6 +184,7 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
   int _revisionCompletedCount = 0;
   int _revisionTotalCount = 0;
   ({String? speaker})? _dialogueSpeakerFilter;
+  String? _referenceSceneId;
   bool _decorationsScheduled = false;
   static const _draftReviewDelay = Duration(milliseconds: 300);
   StreamSubscription<DraftUpdatedEvent>? _draftUpdateSubscription;

@@ -43,6 +43,7 @@ class _QuickMarkComposerDialogState extends State<_QuickMarkComposerDialog> {
   final TextEditingController _noteController = TextEditingController();
   final FocusNode _noteFocusNode = FocusNode();
   QuickMarkCategory? _selectedCategory;
+  final Set<QuickMarkCategory> _appliedCategories = {};
 
   @override
   void dispose() {
@@ -63,6 +64,7 @@ class _QuickMarkComposerDialogState extends State<_QuickMarkComposerDialog> {
     );
     setState(() {
       _selectedCategory ??= category;
+      _appliedCategories.add(category);
     });
     _noteFocusNode.requestFocus();
   }
@@ -136,8 +138,14 @@ class _QuickMarkComposerDialogState extends State<_QuickMarkComposerDialog> {
                 ActionChip(
                   visualDensity: VisualDensity.compact,
                   materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  backgroundColor: palette.surface,
-                  side: BorderSide(color: palette.border),
+                  backgroundColor: _appliedCategories.contains(category)
+                      ? palette.subtle
+                      : palette.surface,
+                  side: BorderSide(
+                    color: _appliedCategories.contains(category)
+                        ? palette.primary
+                        : palette.border,
+                  ),
                   avatar: Icon(
                     Icons.circle,
                     size: 7,
@@ -146,7 +154,9 @@ class _QuickMarkComposerDialogState extends State<_QuickMarkComposerDialog> {
                   label: Text(
                     category.label,
                     style: theme.textTheme.labelSmall?.copyWith(
-                      color: palette.foregroundPrimary,
+                      color: _appliedCategories.contains(category)
+                          ? palette.primary
+                          : palette.foregroundPrimary,
                     ),
                   ),
                   onPressed: () => _insertQuickOption(category),

@@ -8,8 +8,19 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
     if (!_orb.isChapterDrawerOpen) _draftFocusNode.requestFocus();
   }
 
+  void _openReferenceChapter(SceneRecord scene) {
+    _updateView(() => _referenceSceneId = scene.id);
+    if (_orb.activeToolPanel != WorkbenchToolPanel.reference) {
+      _orb.toggleToolPanel(WorkbenchToolPanel.reference);
+    }
+    if (_orb.isChapterDrawerOpen) {
+      _orb.toggleChapterDrawer();
+    }
+  }
+
   void _toggleDeepFocus() {
     _orb.toggleDeepFocus();
+    if (_revisionToolsAvailable) _scheduleReviewDecorations();
     _draftFocusNode.requestFocus();
   }
 
@@ -342,9 +353,27 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
   }
 
   void _showWorkbenchMessage(String message) {
+    final palette = desktopPalette(context);
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          width: 320,
+          duration: const Duration(milliseconds: 2400),
+          backgroundColor: palette.surfaceInverse,
+          shape: RoundedRectangleBorder(
+            borderRadius: AppDesignTokens.borderRadiusMedium,
+          ),
+          content: Text(
+            message,
+            textAlign: TextAlign.center,
+            style: Theme.of(
+              context,
+            ).textTheme.bodySmall?.copyWith(color: palette.foregroundInverse),
+          ),
+        ),
+      );
   }
 
   Future<void> _captureBeforeReplaceAll() async {
@@ -1049,41 +1078,56 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
 
   void _refreshReviewDecorations() {
     final palette = desktopPalette(context);
+    final isDeep = _orb.focusTier == FocusTier.deep;
     _draftController.setLayerDecorations(DecorationLayer.annotation, [
-      for (final mark in _openAnchoredAnnotations)
-        TextDecorationSpan(
-          id: mark.id,
-          layer: DecorationLayer.annotation,
-          start: mark.anchor.effectiveStart!,
-          end: mark.anchor.effectiveEnd!,
-          style: TextStyle(
-            decoration: TextDecoration.underline,
-            decorationColor: quickMarkCategoryAccent(mark.category, palette),
+      if (!isDeep)
+        for (final mark in _openAnchoredAnnotations)
+          TextDecorationSpan(
+            id: mark.id,
+            layer: DecorationLayer.annotation,
+            start: mark.anchor.effectiveStart!,
+            end: mark.anchor.effectiveEnd!,
+            style: TextStyle(
+              backgroundColor: quickMarkCategoryAccent(
+                mark.category,
+                palette,
+              ).withValues(alpha: 0.14),
+              decoration: TextDecoration.underline,
+              decorationStyle: TextDecorationStyle.dotted,
+              decorationColor: quickMarkCategoryAccent(mark.category, palette),
+            ),
           ),
-        ),
     ]);
     _draftController.setLayerDecorations(DecorationLayer.finding, [
-      for (final finding in _findingRanges())
-        TextDecorationSpan(
-          id: finding.id,
-          layer: DecorationLayer.finding,
-          start: finding.range.start,
-          end: finding.range.end,
-          style: TextStyle(
-            decoration: TextDecoration.underline,
-            decorationStyle: TextDecorationStyle.wavy,
-            decorationColor: finding.isError ? palette.danger : palette.info,
+      if (!isDeep)
+        for (final finding in _findingRanges())
+          TextDecorationSpan(
+            id: finding.id,
+            layer: DecorationLayer.finding,
+            start: finding.range.start,
+            end: finding.range.end,
+            style: TextStyle(
+              decoration: TextDecoration.underline,
+              decorationStyle: TextDecorationStyle.wavy,
+              decorationColor: finding.isError ? palette.danger : palette.info,
+            ),
           ),
-        ),
     ]);
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final dialogueSegments = _dialogueSegments;
+    final speakerFilter = _dialogueSpeakerFilter;
+    final highlightedSegments = speakerFilter == null
+        ? dialogueSegments
+        : const DialogueParser().filterBySpeaker(
+            dialogueSegments,
+            speakerFilter.speaker,
+          );
     final dialogueBaseHighlight = isDark
-        ? const Color(0xFF1E4E5F)
-        : const Color(0xFFB7DFEA);
+        ? const Color(0xFF2B4A3E)
+        : const Color(0xFFDCEAD8);
     final dialogueActiveHighlight = isDark
         ? const Color(0xFF7A3118)
-        : const Color(0xFFF3A683);
+        : const Color(0xFFF6C9B2);
     final dialogueSpans = <TextDecorationSpan>[
       if (dialogueSegments.isNotEmpty && _draftController.text.isNotEmpty)
         TextDecorationSpan(
@@ -1096,7 +1140,7 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
             color: isDark ? const Color(0xFFB5A99F) : const Color(0xFF6B625B),
           ),
         ),
-      for (final segment in dialogueSegments)
+      for (final segment in highlightedSegments)
         TextDecorationSpan(
           id: 'dialogue:${segment.index}',
           layer: DecorationLayer.dialogue,

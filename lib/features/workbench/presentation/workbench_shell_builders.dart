@@ -231,6 +231,7 @@ Widget _buildShellBody(_WorkbenchShellPageState state, BuildContext context) {
                                   onSelectScene: state._selectScene,
                                   onCreateScene: state._createScene,
                                   onCollapse: state._toggleChapterDrawer,
+                                  onCompareScene: state._openReferenceChapter,
                                   onOpenOutline: () {
                                     state._toggleChapterDrawer();
                                     state._openRoute(AppRoutes.scenes);
@@ -367,6 +368,8 @@ Widget _buildShellBody(_WorkbenchShellPageState state, BuildContext context) {
                       onToggleStoryContext: state._toggleStoryContext,
                       onToggleAi: () =>
                           state._toggleToolPanel(WorkbenchToolPanel.ai),
+                      onToggleReference: () =>
+                          state._toggleToolPanel(WorkbenchToolPanel.reference),
                       onToggleSnapshots: state._toggleSnapshotDrawer,
                       onRunLocalCheck: state._runLocalCheck,
                       onOpenSettings: () => state._openSettingsAndRestoreAnchor(
@@ -456,6 +459,18 @@ Widget _buildRightDrawer(
   final Widget? drawer = switch (activePanel) {
     WorkbenchToolPanel.revision => _buildRevisionStudio(state),
     WorkbenchToolPanel.dialogue => _buildDialogueDrawer(state),
+    WorkbenchToolPanel.reference => WorkbenchReferenceChapterPane(
+      scenes: workspace.scenes,
+      currentEditingSceneId: workspace.currentSceneOrNull?.id ?? '',
+      selectedSceneId: state._referenceSceneId,
+      readSceneText: (sceneId) => state._draftStore.readTextForScope(
+        '${workspace.currentProjectId}::$sceneId',
+      ),
+      onSelectScene: (sceneId) =>
+          state._updateView(() => state._referenceSceneId = sceneId),
+      onSwitchToEdit: state._selectScene,
+      onClose: state._closeRightDrawer,
+    ),
     WorkbenchToolPanel.resources => _buildStoryContextDrawer(
       state,
       workspace,
@@ -480,103 +495,110 @@ Widget _buildRightDrawer(
   final palette = desktopPalette(context);
   return KeyedSubtree(
     key: ValueKey(pluginPanel?.id ?? activePanel),
-    child: Material(
-      key: WorkbenchShellPage.toolWindowKey,
-      color: palette.sidebar,
-      shape: Border(left: BorderSide(color: palette.border)),
-      elevation: AppDesignTokens.elevationMedium,
-      child: Padding(
-        padding: const EdgeInsets.all(AppDesignTokens.space12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    title,
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      color: palette.foregroundPrimary,
+    child: DecoratedBox(
+      decoration: BoxDecoration(
+        color: palette.sidebar,
+        border: Border(left: BorderSide(color: palette.border)),
+      ),
+      child: Material(
+        key: WorkbenchShellPage.toolWindowKey,
+        color: palette.sidebar,
+        child: Padding(
+          padding: const EdgeInsets.all(AppDesignTokens.space12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      title,
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        color: palette.foregroundPrimary,
+                      ),
                     ),
                   ),
-                ),
-                IconButton(
-                  tooltip: '关闭侧栏',
-                  color: palette.tertiaryText,
-                  onPressed: state._closeRightDrawer,
-                  icon: const Icon(Icons.close),
-                ),
-              ],
-            ),
-            Expanded(
-              child: pluginPanel != null
-                  ? pluginPanel.builder(context, ref)
-                  : ToolWindowPanel(
-                      activePanel: activePanel!,
-                      settings: settingsStore.snapshot,
-                      settingsFeedback: settingsStore.feedback,
-                      settingsHasPersistenceIssue:
-                          settingsStore.hasPersistenceIssue,
-                      canGenerateAi: orb.canGenerateAi,
-                      isGeneratingAi: orb.isGeneratingAi,
-                      diagnosticReport: settingsStore.diagnosticReport,
-                      aiToolMode: orb.aiToolMode,
-                      historyEntries: ref
-                          .watch(appAiHistoryStoreProvider)
-                          .entries,
-                      aiPromptController: state._aiPromptController,
-                      onRetrySecureStore: settingsStore.retrySecureStoreAccess,
-                      draftText: state._draftController.text,
-                      selectionDrafts: orb.aiSelections,
-                      onSelectAiMode: orb.selectAiMode,
-                      onGenerateAiSuggestion: state._generateAiSuggestion,
-                      onReplayAiHistory: state._replayAiHistory,
-                      onDeleteAiHistoryEntry: (entry) =>
-                          orb.removeHistoryEntry(entry.sequence),
-                      onOpenSettings: () => state._openSettingsAndRestoreAnchor(
-                        closeToolPanel: true,
+                  IconButton(
+                    tooltip: '关闭侧栏',
+                    color: palette.tertiaryText,
+                    onPressed: state._closeRightDrawer,
+                    icon: const Icon(Icons.close),
+                  ),
+                ],
+              ),
+              Expanded(
+                child: pluginPanel != null
+                    ? pluginPanel.builder(context, ref)
+                    : ToolWindowPanel(
+                        activePanel: activePanel!,
+                        settings: settingsStore.snapshot,
+                        settingsFeedback: settingsStore.feedback,
+                        settingsHasPersistenceIssue:
+                            settingsStore.hasPersistenceIssue,
+                        canGenerateAi: orb.canGenerateAi,
+                        isGeneratingAi: orb.isGeneratingAi,
+                        diagnosticReport: settingsStore.diagnosticReport,
+                        aiToolMode: orb.aiToolMode,
+                        historyEntries: ref
+                            .watch(appAiHistoryStoreProvider)
+                            .entries,
+                        aiPromptController: state._aiPromptController,
+                        onRetrySecureStore:
+                            settingsStore.retrySecureStoreAccess,
+                        draftText: state._draftController.text,
+                        selectionDrafts: orb.aiSelections,
+                        onSelectAiMode: orb.selectAiMode,
+                        onGenerateAiSuggestion: state._generateAiSuggestion,
+                        onReplayAiHistory: state._replayAiHistory,
+                        onDeleteAiHistoryEntry: (entry) =>
+                            orb.removeHistoryEntry(entry.sequence),
+                        onOpenSettings: () =>
+                            state._openSettingsAndRestoreAnchor(
+                              closeToolPanel: true,
+                            ),
+                        onAddCurrentSelection:
+                            state._addCurrentSelectionFromEditor,
+                        onRemoveSelection: state._removeSelection,
+                        aiPromptFocusNode: state._aiPromptFocusNode,
+                        chatMessages: orb.chatMessages,
+                        chatStreamingReply: orb.chatStreamingReply,
+                        chatActivityStatus: orb.chatActivityStatus,
+                        chatActivitySteps: orb.chatActivitySteps,
+                        chatError: orb.chatError,
+                        chatFailedPrompt: orb.chatFailedPrompt,
+                        isPiSidecarActive: orb.isPiSidecarActive,
+                        learnedRules: orb.learnedRules,
+                        pendingLearningSampleCount:
+                            orb.pendingLearningSampleCount,
+                        isLearningDistilling: orb.isLearningDistilling,
+                        onTriggerLearningDistillation:
+                            orb.isPiAuthorizedForCurrentMode
+                            ? () => unawaited(orb.triggerLearningDistillation())
+                            : null,
+                        onRemoveLearnedRule: (rule) =>
+                            unawaited(orb.removeLearnedRule(rule)),
+                        openMarkCount: state._revisionToolsAvailable
+                            ? ref
+                                  .watch(quickMarkStoreProvider)
+                                  .openAnnotations
+                                  .length
+                            : 0,
+                        onSendChatMessage:
+                            (prompt, {enableWebSearch = false}) =>
+                                state._sendEditorialChatMessage(
+                                  prompt,
+                                  enableWebSearch,
+                                ),
+                        onClearChat: orb.clearChatMessages,
+                        onOpenRevisionStudio: state._revisionToolsAvailable
+                            ? () => state._toggleToolPanel(
+                                WorkbenchToolPanel.revision,
+                              )
+                            : null,
                       ),
-                      onAddCurrentSelection:
-                          state._addCurrentSelectionFromEditor,
-                      onRemoveSelection: state._removeSelection,
-                      aiPromptFocusNode: state._aiPromptFocusNode,
-                      chatMessages: orb.chatMessages,
-                      chatStreamingReply: orb.chatStreamingReply,
-                      chatActivityStatus: orb.chatActivityStatus,
-                      chatActivitySteps: orb.chatActivitySteps,
-                      chatError: orb.chatError,
-                      chatFailedPrompt: orb.chatFailedPrompt,
-                      isPiSidecarActive: orb.isPiSidecarActive,
-                      learnedRules: orb.learnedRules,
-                      pendingLearningSampleCount:
-                          orb.pendingLearningSampleCount,
-                      isLearningDistilling: orb.isLearningDistilling,
-                      onTriggerLearningDistillation:
-                          orb.isPiAuthorizedForCurrentMode
-                          ? () => unawaited(orb.triggerLearningDistillation())
-                          : null,
-                      onRemoveLearnedRule: (rule) =>
-                          unawaited(orb.removeLearnedRule(rule)),
-                      openMarkCount: state._revisionToolsAvailable
-                          ? ref
-                                .watch(quickMarkStoreProvider)
-                                .openAnnotations
-                                .length
-                          : 0,
-                      onSendChatMessage: (prompt, {enableWebSearch = false}) =>
-                          state._sendEditorialChatMessage(
-                            prompt,
-                            enableWebSearch,
-                          ),
-                      onClearChat: orb.clearChatMessages,
-                      onOpenRevisionStudio: state._revisionToolsAvailable
-                          ? () => state._toggleToolPanel(
-                              WorkbenchToolPanel.revision,
-                            )
-                          : null,
-                    ),
-            ),
-          ],
+              ),
+            ],
+          ),
         ),
       ),
     ),
@@ -597,7 +619,10 @@ Widget _buildDialogueDrawer(_WorkbenchShellPageState state) {
     onSelectDiagnostic: (diagnostic) =>
         state._selectDialogue(segments[diagnostic.segmentIndex - 1]),
     onClose: state._closeRightDrawer,
-    onSpeakerFilterChanged: (filter) => state._dialogueSpeakerFilter = filter,
+    onSpeakerFilterChanged: (filter) {
+      state._dialogueSpeakerFilter = filter;
+      state._scheduleReviewDecorations();
+    },
   );
 }
 

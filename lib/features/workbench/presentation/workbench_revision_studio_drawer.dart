@@ -106,58 +106,65 @@ class _WorkbenchRevisionStudioDrawerState
     final theme = Theme.of(context);
     return SizedBox(
       width: DesktopLayoutTokens.workbenchToolWindowWidth,
-      child: Material(
-        color: palette.sidebar,
-        shape: Border(left: BorderSide(color: palette.border)),
-        elevation: AppDesignTokens.elevationLow,
-        child: Padding(
-          padding: const EdgeInsets.all(AppDesignTokens.space16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text('批改', style: theme.textTheme.titleSmall),
-                  ),
-                  IconButton(
-                    tooltip: '关闭审校与评分',
-                    onPressed: widget.onClose,
-                    icon: const Icon(Icons.close, size: 18),
-                  ),
-                ],
-              ),
-              const SizedBox(height: AppDesignTokens.space8),
-              SegmentedButton<_RevisionTab>(
-                showSelectedIcon: false,
-                style: SegmentedButton.styleFrom(
-                  foregroundColor: palette.foregroundPrimary,
-                  selectedForegroundColor: palette.foregroundPrimary,
-                  selectedBackgroundColor: palette.subtle,
-                  side: BorderSide(color: palette.border),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: palette.sidebar,
+          border: Border(left: BorderSide(color: palette.border)),
+        ),
+        child: Material(
+          color: Colors.transparent,
+          child: Padding(
+            padding: const EdgeInsets.all(AppDesignTokens.space16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text('批改', style: theme.textTheme.titleSmall),
+                    ),
+                    IconButton(
+                      tooltip: '关闭审校与评分',
+                      onPressed: widget.onClose,
+                      icon: const Icon(Icons.close, size: 18),
+                    ),
+                  ],
                 ),
-                segments: const [
-                  ButtonSegment(value: _RevisionTab.review, label: Text('标注')),
-                  ButtonSegment(
-                    value: _RevisionTab.rating,
-                    label: Text('章节评分'),
+                const SizedBox(height: AppDesignTokens.space8),
+                SegmentedButton<_RevisionTab>(
+                  showSelectedIcon: false,
+                  style: SegmentedButton.styleFrom(
+                    foregroundColor: palette.foregroundPrimary,
+                    selectedForegroundColor: palette.foregroundPrimary,
+                    selectedBackgroundColor: palette.subtle,
+                    side: BorderSide(color: palette.border),
                   ),
-                ],
-                selected: {_tab},
-                onSelectionChanged: (selection) =>
-                    setState(() => _tab = selection.single),
-              ),
-              const SizedBox(height: AppDesignTokens.space12),
-              if (_tab == _RevisionTab.rating) _ratingHeader(context),
-              Expanded(
-                child: ListView(
-                  key: ValueKey(_tab),
-                  children: _tab == _RevisionTab.review
-                      ? _review(context)
-                      : _rating(context),
+                  segments: const [
+                    ButtonSegment(
+                      value: _RevisionTab.review,
+                      label: Text('标注'),
+                    ),
+                    ButtonSegment(
+                      value: _RevisionTab.rating,
+                      label: Text('章节评分'),
+                    ),
+                  ],
+                  selected: {_tab},
+                  onSelectionChanged: (selection) =>
+                      setState(() => _tab = selection.single),
                 ),
-              ),
-            ],
+                const SizedBox(height: AppDesignTokens.space12),
+                if (_tab == _RevisionTab.rating) _ratingHeader(context),
+                Expanded(
+                  child: ListView(
+                    key: ValueKey(_tab),
+                    children: _tab == _RevisionTab.review
+                        ? _review(context)
+                        : _rating(context),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

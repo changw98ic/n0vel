@@ -16,6 +16,7 @@ class NewWorkCreationResult {
     required this.scenes,
     required this.characters,
     required this.worldNodes,
+    this.isQuickDraft = false,
   });
 
   final String title;
@@ -24,7 +25,10 @@ class NewWorkCreationResult {
   final List<({String chapterLabel, String title, String summary})> scenes;
   final List<({String name, String role, String summary})> characters;
   final List<({String title, String type, String summary})> worldNodes;
+  final bool isQuickDraft;
 }
+
+enum _CreationMode { fullWork, quickDraft }
 
 Future<NewWorkCreationResult?> showNewWorkWizardDialog({
   required BuildContext context,
@@ -64,6 +68,7 @@ class _NewWorkWizardDialogState extends State<_NewWorkWizardDialog> {
   final TextEditingController _premiseController = TextEditingController();
   final TextEditingController _feedbackController = TextEditingController();
 
+  _CreationMode _mode = _CreationMode.fullWork;
   PiCoCreateWorkPlan? _plan;
   bool _generating = false;
   String? _error;
@@ -190,6 +195,26 @@ class _NewWorkWizardDialogState extends State<_NewWorkWizardDialog> {
   }
 
   void _submit() {
+    if (_mode == _CreationMode.quickDraft) {
+      final now = DateTime.now();
+      final fallbackTitle =
+          '草稿 ${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+      final title = _titleController.text.trim().isEmpty
+          ? fallbackTitle
+          : _titleController.text.trim();
+      Navigator.of(context).pop(
+        NewWorkCreationResult(
+          title: title,
+          genre: '草稿',
+          summary: '',
+          scenes: const [],
+          characters: const [],
+          worldNodes: const [],
+          isQuickDraft: true,
+        ),
+      );
+      return;
+    }
     final title = _titleController.text.trim();
     if (title.isEmpty) {
       setState(() => _error = '请输入作品名称。');
@@ -245,7 +270,7 @@ class _NewWorkWizardDialogState extends State<_NewWorkWizardDialog> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      '创建新作品',
+                      '新建作品',
                       style: theme.textTheme.titleMedium?.copyWith(
                         fontWeight: AppDesignTokens.weightBold,
                       ),
@@ -258,65 +283,110 @@ class _NewWorkWizardDialogState extends State<_NewWorkWizardDialog> {
                   ),
                 ],
               ),
+              const SizedBox(height: 14),
+              SegmentedButton<_CreationMode>(
+                showSelectedIcon: false,
+                style: SegmentedButton.styleFrom(
+                  foregroundColor: palette.foregroundPrimary,
+                  selectedForegroundColor: palette.foregroundPrimary,
+                  backgroundColor: palette.canvas,
+                  selectedBackgroundColor: palette.subtle,
+                  side: BorderSide(color: palette.border),
+                ),
+                segments: const [
+                  ButtonSegment(
+                    value: _CreationMode.fullWork,
+                    label: Text('完整开书'),
+                  ),
+                  ButtonSegment(
+                    value: _CreationMode.quickDraft,
+                    label: Text('仅创建草稿'),
+                  ),
+                ],
+                selected: {_mode},
+                onSelectionChanged: _generating
+                    ? null
+                    : (selection) => setState(() {
+                        _mode = selection.single;
+                        _error = null;
+                      }),
+              ),
               const SizedBox(height: 16),
               Flexible(
                 child: SingleChildScrollView(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            flex: 2,
-                            child: TextField(
-                              key: widget.titleFieldKey,
-                              controller: _titleController,
-                              autofocus: true,
-                              decoration: const InputDecoration(
-                                labelText: '作品名称',
-                                hintText: '输入书名',
-                              ),
-                            ),
+                      if (_mode == _CreationMode.quickDraft) ...[
+                        TextField(
+                          key: widget.titleFieldKey,
+                          controller: _titleController,
+                          autofocus: true,
+                          onChanged: (_) => setState(() {}),
+                          onSubmitted: (_) => _submit(),
+                          decoration: const InputDecoration(
+                            labelText: '草稿标题（选填）',
+                            hintText: '留空默认以今天日期命名，直接进入写作台',
                           ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: TextField(
-                              controller: _genreController,
-                              decoration: const InputDecoration(
-                                labelText: '题材',
-                                hintText: '悬疑 / 科幻 / 历史',
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: _premiseController,
-                        minLines: 2,
-                        maxLines: 3,
-                        decoration: const InputDecoration(
-                          labelText: '故事灵感',
-                          hintText: '核心冲突、主角或设定（选填）',
                         ),
-                      ),
-                      const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          OutlinedButton.icon(
-                            onPressed: _generating ? null : _generateWithAi,
-                            icon: const Icon(
-                              Icons.auto_awesome_outlined,
-                              size: 16,
+                      ] else ...[
+                        Row(
+                          children: [
+                            Expanded(
+                              flex: 2,
+                              child: TextField(
+                                key: widget.titleFieldKey,
+                                controller: _titleController,
+                                autofocus: true,
+                                onChanged: (_) => setState(() {}),
+                                decoration: const InputDecoration(
+                                  labelText: '作品名称',
+                                  hintText: '输入书名',
+                                ),
+                              ),
                             ),
-                            label: Text(
-                              _generating
-                                  ? '共创中…'
-                                  : (plan == null ? 'AI 共创大纲与设定' : '重新生成'),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: TextField(
+                                controller: _genreController,
+                                decoration: const InputDecoration(
+                                  labelText: '题材',
+                                  hintText: '悬疑 / 科幻 / 历史',
+                                ),
+                              ),
                             ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _premiseController,
+                          minLines: 3,
+                          maxLines: 4,
+                          textAlignVertical: TextAlignVertical.top,
+                          decoration: const InputDecoration(
+                            labelText: '故事灵感',
+                            alignLabelWithHint: true,
+                            hintText: '核心冲突、主角或设定（选填）',
                           ),
-                        ],
-                      ),
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            OutlinedButton.icon(
+                              onPressed: _generating ? null : _generateWithAi,
+                              icon: const Icon(
+                                Icons.auto_awesome_outlined,
+                                size: 16,
+                              ),
+                              label: Text(
+                                _generating
+                                    ? '共创中…'
+                                    : (plan == null ? 'AI 共创大纲与设定' : '重新生成'),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                       if (_generating) ...[
                         const SizedBox(height: 10),
                         Container(
@@ -478,14 +548,23 @@ class _NewWorkWizardDialogState extends State<_NewWorkWizardDialog> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
-                  OutlinedButton(
+                  TextButton(
                     onPressed: () => Navigator.of(context).pop(),
                     child: const Text('取消'),
                   ),
                   const SizedBox(width: 8),
                   FilledButton(
-                    onPressed: _generating ? null : _submit,
-                    child: Text(plan != null ? '带设定创建并进入写作' : '创建作品'),
+                    onPressed:
+                        _generating ||
+                            (_mode == _CreationMode.fullWork &&
+                                _titleController.text.trim().isEmpty)
+                        ? null
+                        : _submit,
+                    child: Text(
+                      _mode == _CreationMode.quickDraft
+                          ? '立即开写'
+                          : (plan != null ? '带设定创建并进入写作' : '创建作品'),
+                    ),
                   ),
                 ],
               ),

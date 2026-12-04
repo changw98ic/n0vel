@@ -7,6 +7,7 @@ class _ChapterListPanel extends StatelessWidget {
     required this.onSelectScene,
     required this.onCreateScene,
     required this.onCollapse,
+    this.onCompareScene,
     this.onOpenOutline,
     this.onOpenWorkSettings,
   });
@@ -16,6 +17,7 @@ class _ChapterListPanel extends StatelessWidget {
   final ValueChanged<SceneRecord> onSelectScene;
   final VoidCallback onCreateScene;
   final VoidCallback onCollapse;
+  final ValueChanged<SceneRecord>? onCompareScene;
   final VoidCallback? onOpenOutline;
   final VoidCallback? onOpenWorkSettings;
 
@@ -28,106 +30,126 @@ class _ChapterListPanel extends StatelessWidget {
       final chapter = chapterLabelOnly(scene.chapterLabel);
       groups.putIfAbsent(chapter, () => []).add(scene);
     }
-    return Material(
-      color: palette.sidebar,
-      shape: Border(right: BorderSide(color: palette.border)),
-      elevation: AppDesignTokens.elevationLow,
-      child: Padding(
-        padding: const EdgeInsets.all(AppDesignTokens.space12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text('正文章节', style: theme.textTheme.titleMedium),
-                ),
-                IconButton(
-                  tooltip: '关闭章节抽屉',
-                  onPressed: onCollapse,
-                  icon: const Icon(Icons.close),
-                ),
-              ],
-            ),
-            const SizedBox(height: AppDesignTokens.space12),
-            OutlinedButton.icon(
-              onPressed: onCreateScene,
-              icon: const Icon(Icons.add),
-              label: const Text('新建章节'),
-            ),
-            Expanded(
-              child: ListView(
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: palette.sidebar,
+        border: Border(right: BorderSide(color: palette.border)),
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: Padding(
+          padding: const EdgeInsets.all(AppDesignTokens.space12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
                 children: [
-                  for (final group in groups.entries) ...[
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(
-                        AppDesignTokens.space12,
-                        AppDesignTokens.space16,
-                        AppDesignTokens.space12,
-                        AppDesignTokens.space4,
+                  Expanded(
+                    child: Text('正文章节', style: theme.textTheme.titleMedium),
+                  ),
+                  IconButton(
+                    tooltip: '关闭章节抽屉',
+                    onPressed: onCollapse,
+                    icon: const Icon(Icons.close),
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppDesignTokens.space12),
+              OutlinedButton.icon(
+                onPressed: onCreateScene,
+                icon: const Icon(Icons.add),
+                label: const Text('新建章节'),
+              ),
+              Expanded(
+                child: ListView(
+                  children: [
+                    for (final group in groups.entries) ...[
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(
+                          AppDesignTokens.space12,
+                          AppDesignTokens.space16,
+                          AppDesignTokens.space12,
+                          AppDesignTokens.space4,
+                        ),
+                        child: Text(
+                          group.key,
+                          style: theme.textTheme.titleSmall,
+                        ),
                       ),
-                      child: Text(group.key, style: theme.textTheme.titleSmall),
-                    ),
-                    for (final scene in group.value)
-                      ListTile(
-                        dense: true,
-                        minLeadingWidth: AppDesignTokens.space8,
-                        horizontalTitleGap: AppDesignTokens.space8,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: AppDesignTokens.borderRadiusMedium,
+                      for (final scene in group.value)
+                        ListTile(
+                          dense: true,
+                          minLeadingWidth: AppDesignTokens.space8,
+                          horizontalTitleGap: AppDesignTokens.space8,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: AppDesignTokens.borderRadiusMedium,
+                          ),
+                          selected: scene.id == currentSceneId,
+                          selectedTileColor: palette.subtle,
+                          leading: Icon(
+                            Icons.circle,
+                            size: AppDesignTokens.space8,
+                            color: switch (scene.writingStatus) {
+                              SceneWritingStatus.outline =>
+                                palette.tertiaryText,
+                              SceneWritingStatus.drafting => palette.info,
+                              SceneWritingStatus.revising => palette.primary,
+                              SceneWritingStatus.completed => palette.success,
+                            },
+                          ),
+                          title: Text(
+                            scene.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          subtitle: Text(scene.writingStatus.workbenchLabel),
+                          trailing: onCompareScene == null
+                              ? null
+                              : IconButton(
+                                  tooltip: '分屏对照阅读',
+                                  visualDensity: VisualDensity.compact,
+                                  iconSize: 16,
+                                  onPressed: () => onCompareScene!(scene),
+                                  icon: Icon(
+                                    Icons.chrome_reader_mode_outlined,
+                                    color: palette.tertiaryText,
+                                  ),
+                                ),
+                          onTap: () => onSelectScene(scene),
                         ),
-                        selected: scene.id == currentSceneId,
-                        selectedTileColor: palette.subtle,
-                        leading: Icon(
-                          Icons.circle,
-                          size: AppDesignTokens.space8,
-                          color: switch (scene.writingStatus) {
-                            SceneWritingStatus.outline => palette.tertiaryText,
-                            SceneWritingStatus.drafting => palette.info,
-                            SceneWritingStatus.revising => palette.primary,
-                            SceneWritingStatus.completed => palette.success,
-                          },
+                    ],
+                  ],
+                ),
+              ),
+              if (onOpenOutline != null || onOpenWorkSettings != null) ...[
+                Divider(color: palette.border, height: AppDesignTokens.space16),
+                Wrap(
+                  spacing: AppDesignTokens.space4,
+                  runSpacing: AppDesignTokens.space4,
+                  children: [
+                    if (onOpenOutline != null)
+                      TextButton.icon(
+                        onPressed: onOpenOutline,
+                        icon: const Icon(
+                          Icons.account_tree_outlined,
+                          size: AppDesignTokens.iconSmall,
                         ),
-                        title: Text(
-                          scene.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                        label: const Text('大纲管理'),
+                      ),
+                    if (onOpenWorkSettings != null)
+                      TextButton.icon(
+                        onPressed: onOpenWorkSettings,
+                        icon: const Icon(
+                          Icons.folder_outlined,
+                          size: AppDesignTokens.iconSmall,
                         ),
-                        subtitle: Text(scene.writingStatus.workbenchLabel),
-                        onTap: () => onSelectScene(scene),
+                        label: const Text('作品资料'),
                       ),
                   ],
-                ],
-              ),
-            ),
-            if (onOpenOutline != null || onOpenWorkSettings != null) ...[
-              Divider(color: palette.border, height: AppDesignTokens.space16),
-              Wrap(
-                spacing: AppDesignTokens.space4,
-                runSpacing: AppDesignTokens.space4,
-                children: [
-                  if (onOpenOutline != null)
-                    TextButton.icon(
-                      onPressed: onOpenOutline,
-                      icon: const Icon(
-                        Icons.account_tree_outlined,
-                        size: AppDesignTokens.iconSmall,
-                      ),
-                      label: const Text('大纲管理'),
-                    ),
-                  if (onOpenWorkSettings != null)
-                    TextButton.icon(
-                      onPressed: onOpenWorkSettings,
-                      icon: const Icon(
-                        Icons.folder_outlined,
-                        size: AppDesignTokens.iconSmall,
-                      ),
-                      label: const Text('作品资料'),
-                    ),
-                ],
-              ),
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );
@@ -214,6 +236,7 @@ class _WorkbenchStudioRail extends StatelessWidget {
     required this.onToggleDialogue,
     required this.onToggleStoryContext,
     required this.onToggleAi,
+    required this.onToggleReference,
     required this.onToggleSnapshots,
     required this.onRunLocalCheck,
     required this.onOpenSettings,
@@ -230,6 +253,7 @@ class _WorkbenchStudioRail extends StatelessWidget {
   final VoidCallback onToggleDialogue;
   final VoidCallback onToggleStoryContext;
   final VoidCallback onToggleAi;
+  final VoidCallback onToggleReference;
   final VoidCallback onToggleSnapshots;
   final VoidCallback onRunLocalCheck;
   final VoidCallback onOpenSettings;
@@ -327,9 +351,11 @@ class _WorkbenchStudioRail extends StatelessWidget {
       );
     }
 
-    return Material(
-      color: palette.sidebar,
-      shape: Border(left: BorderSide(color: palette.border)),
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: palette.sidebar,
+        border: Border(left: BorderSide(color: palette.border)),
+      ),
       child: SizedBox(
         width: width,
         child: Column(
@@ -342,6 +368,13 @@ class _WorkbenchStudioRail extends StatelessWidget {
               tooltip: 'AI 对话',
               selected: activePanel == WorkbenchToolPanel.ai,
               onPressed: onToggleAi,
+            ),
+            railButton(
+              icon: Icons.chrome_reader_mode_outlined,
+              label: '对照',
+              tooltip: '多章分屏对照',
+              selected: activePanel == WorkbenchToolPanel.reference,
+              onPressed: onToggleReference,
             ),
             if (reviewAvailable) ...[
               railButton(

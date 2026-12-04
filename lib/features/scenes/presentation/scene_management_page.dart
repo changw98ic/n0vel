@@ -80,10 +80,17 @@ class _SceneManagementPageState extends ConsumerState<SceneManagementPage> {
 
     return DesktopShellFrame(
       header: DesktopHeaderBar(
-        title: '章节管理',
+        title: '大纲规划',
+        subtitle: '共 ${store.scenes.length} 章 · 按卷章排布主线与本场目标',
         showBackButton: true,
         actions: [
-          FilledButton(
+          OutlinedButton.icon(
+            onPressed: () => AppNavigator.push(context, AppRoutes.workbench),
+            icon: const Icon(Icons.edit_note_outlined, size: 16),
+            label: const Text('去写作'),
+          ),
+          const SizedBox(width: 8),
+          FilledButton.icon(
             key: SceneManagementPage.newSceneButtonKey,
             onPressed: () => showSceneDialog(
               context,
@@ -92,7 +99,8 @@ class _SceneManagementPageState extends ConsumerState<SceneManagementPage> {
               onConfirm: store.createScene,
               fieldKey: SceneManagementPage.sceneTitleFieldKey,
             ),
-            child: const Text('新建章节'),
+            icon: const Icon(Icons.add, size: 16),
+            label: const Text('新建章节'),
           ),
         ],
       ),
@@ -187,22 +195,95 @@ class _SceneManagementPageState extends ConsumerState<SceneManagementPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('章节详情', style: theme.textTheme.titleMedium),
-                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Container(
+                            width: 4,
+                            height: 18,
+                            decoration: BoxDecoration(
+                              color: appImpastoVermilion,
+                              borderRadius: BorderRadius.circular(2),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              '${chapterLabelOnly(currentScene.chapterLabel)} · ${currentScene.title}',
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          FilledButton.icon(
+                            onPressed: () =>
+                                AppNavigator.push(context, AppRoutes.workbench),
+                            icon: const Icon(Icons.edit_outlined, size: 15),
+                            label: const Text('去写这一章'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: palette.canvas,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: palette.border),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Text(
+                                  '本场目标与推进要点',
+                                  style: theme.textTheme.labelMedium?.copyWith(
+                                    color: palette.primary,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                const Spacer(),
+                                TextButton(
+                                  onPressed: () => showSummaryDialog(
+                                    context,
+                                    initialValue: currentScene.summary,
+                                    onConfirm: store.updateCurrentSceneSummary,
+                                    fieldKey: SceneManagementPage
+                                        .sceneSummaryFieldKey,
+                                  ),
+                                  child: Text(
+                                    currentScene.summary.trim().isEmpty
+                                        ? '添加目标'
+                                        : '编辑',
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              currentScene.summary.trim().isEmpty
+                                  ? '写下本章要推进的核心冲突或转折，进入写作台后将同步展示在右侧「设定与目标」。'
+                                  : currentScene.summary.trim(),
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                color: currentScene.summary.trim().isEmpty
+                                    ? palette.tertiaryText
+                                    : palette.foregroundPrimary,
+                                height: 1.6,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 16),
                       SceneDetailField(
                         label: '章节标题',
                         value: currentScene.title,
                       ),
                       const SizedBox(height: 12),
                       SceneDetailField(
-                        label: '章节标签',
+                        label: '所属分卷 / 章号',
                         value: chapterLabelOnly(currentScene.chapterLabel),
-                      ),
-                      const SizedBox(height: 12),
-                      SceneDetailField(
-                        label: '章节摘要',
-                        value: currentScene.summary,
-                        multiline: true,
                       ),
                     ],
                   ),
@@ -223,23 +304,7 @@ class _SceneManagementPageState extends ConsumerState<SceneManagementPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('章节操作', style: theme.textTheme.titleMedium),
-                      const SizedBox(height: 12),
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: palette.surface,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: palette.border),
-                        ),
-                        child: Text(
-                          '新建、重命名、编辑章节标签、编辑摘要、调整顺序与删除都集中在这里。',
-                          style: theme.textTheme.bodySmall,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      const SceneActionRow(label: '打开位置', value: '写作工作台'),
+                      Text('排布与操作', style: theme.textTheme.titleSmall),
                       const SizedBox(height: 12),
                       FilledButton(
                         style: FilledButton.styleFrom(

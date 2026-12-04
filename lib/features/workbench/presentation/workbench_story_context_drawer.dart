@@ -116,237 +116,243 @@ class _WorkbenchStoryContextDrawerState
 
     return SizedBox(
       width: DesktopLayoutTokens.workbenchToolWindowWidth,
-      child: Material(
-        color: palette.sidebar,
-        shape: Border(left: BorderSide(color: palette.border)),
-        elevation: AppDesignTokens.elevationLow,
-        child: Padding(
-          padding: const EdgeInsets.all(AppDesignTokens.space16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text('设定与目标', style: theme.textTheme.titleSmall),
-                  ),
-                  IconButton(
-                    tooltip: '关闭故事上下文',
-                    onPressed: widget.onClose,
-                    icon: const Icon(Icons.close, size: 18),
-                  ),
-                ],
-              ),
-              const SizedBox(height: AppDesignTokens.space8),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(AppDesignTokens.space12),
-                decoration: BoxDecoration(
-                  color: palette.canvas,
-                  border: Border.all(color: palette.border),
-                  borderRadius: AppDesignTokens.borderRadiusMedium,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: palette.sidebar,
+          border: Border(left: BorderSide(color: palette.border)),
+        ),
+        child: Material(
+          color: Colors.transparent,
+          child: Padding(
+            padding: const EdgeInsets.all(AppDesignTokens.space16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
                   children: [
-                    Row(
-                      children: [
-                        Text(
-                          '本场目标',
-                          style: theme.textTheme.labelMedium?.copyWith(
-                            color: palette.primary,
-                            fontWeight: AppDesignTokens.weightSemibold,
+                    Expanded(
+                      child: Text('设定与目标', style: theme.textTheme.titleSmall),
+                    ),
+                    IconButton(
+                      tooltip: '关闭故事上下文',
+                      onPressed: widget.onClose,
+                      icon: const Icon(Icons.close, size: 18),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: AppDesignTokens.space8),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(AppDesignTokens.space12),
+                  decoration: BoxDecoration(
+                    color: palette.canvas,
+                    border: Border.all(color: palette.border),
+                    borderRadius: AppDesignTokens.borderRadiusMedium,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Text(
+                            '本场目标',
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              color: palette.primary,
+                              fontWeight: AppDesignTokens.weightSemibold,
+                            ),
+                          ),
+                          const Spacer(),
+                          if (widget.onUpdateSceneGoal != null && !_editingGoal)
+                            InkWell(
+                              borderRadius: AppDesignTokens.borderRadiusSmall,
+                              onTap: () {
+                                _goalController.text = widget.sceneGoal;
+                                setState(() => _editingGoal = true);
+                              },
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 4,
+                                  vertical: 2,
+                                ),
+                                child: Text(
+                                  widget.sceneGoal.trim().isEmpty ? '添加' : '编辑',
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: palette.secondaryText,
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      if (_editingGoal) ...[
+                        TextField(
+                          controller: _goalController,
+                          autofocus: true,
+                          minLines: 2,
+                          maxLines: 4,
+                          style: theme.textTheme.bodySmall,
+                          decoration: const InputDecoration(
+                            isDense: true,
+                            hintText: '写下本场要推进的剧情或情绪转折…',
                           ),
                         ),
-                        const Spacer(),
-                        if (widget.onUpdateSceneGoal != null && !_editingGoal)
-                          InkWell(
-                            borderRadius: AppDesignTokens.borderRadiusSmall,
-                            onTap: () {
-                              _goalController.text = widget.sceneGoal;
-                              setState(() => _editingGoal = true);
-                            },
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 4,
-                                vertical: 2,
+                        const SizedBox(height: 6),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            TextButton(
+                              onPressed: () {
+                                _goalController.text = widget.sceneGoal;
+                                setState(() => _editingGoal = false);
+                              },
+                              child: const Text('取消'),
+                            ),
+                            const SizedBox(width: 4),
+                            FilledButton(
+                              onPressed: () {
+                                try {
+                                  widget.onUpdateSceneGoal?.call(
+                                    _goalController.text,
+                                  );
+                                  setState(() {
+                                    _goalSaveError = null;
+                                    _editingGoal = false;
+                                  });
+                                } catch (error) {
+                                  setState(
+                                    () => _goalSaveError = '保存失败：$error',
+                                  );
+                                }
+                              },
+                              child: const Text('保存'),
+                            ),
+                          ],
+                        ),
+                        if (_goalSaveError != null)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Text(
+                              _goalSaveError!,
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: palette.danger,
                               ),
-                              child: Text(
-                                widget.sceneGoal.trim().isEmpty ? '添加' : '编辑',
+                            ),
+                          ),
+                      ] else if (widget.sceneGoal.trim().isNotEmpty)
+                        SelectableText(
+                          widget.sceneGoal.trim(),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: palette.foregroundPrimary,
+                            height: 1.5,
+                          ),
+                        )
+                      else
+                        Text(
+                          '未设定',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: palette.tertiaryText,
+                          ),
+                        ),
+                      for (final beat in widget.beatSummaries.where(
+                        (b) => b.trim().isNotEmpty,
+                      ))
+                        Padding(
+                          padding: const EdgeInsets.only(top: 3),
+                          child: Text(
+                            '· ${beat.trim()}',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: palette.secondaryText,
+                              height: 1.45,
+                            ),
+                          ),
+                        ),
+                      if (widget.previousSceneTail.trim().isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        InkWell(
+                          onTap: () => setState(
+                            () => _showPreviousTail = !_showPreviousTail,
+                          ),
+                          child: Row(
+                            children: [
+                              Text(
+                                '接续上文',
                                 style: theme.textTheme.labelSmall?.copyWith(
                                   color: palette.secondaryText,
                                 ),
                               ),
-                            ),
+                              Icon(
+                                _showPreviousTail
+                                    ? Icons.keyboard_arrow_up
+                                    : Icons.keyboard_arrow_down,
+                                size: 14,
+                                color: palette.tertiaryText,
+                              ),
+                            ],
                           ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    if (_editingGoal) ...[
-                      TextField(
-                        controller: _goalController,
-                        autofocus: true,
-                        minLines: 2,
-                        maxLines: 4,
-                        style: theme.textTheme.bodySmall,
-                        decoration: const InputDecoration(
-                          isDense: true,
-                          hintText: '写下本场要推进的剧情或情绪转折…',
                         ),
-                      ),
-                      const SizedBox(height: 6),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.end,
-                        children: [
-                          TextButton(
-                            onPressed: () {
-                              _goalController.text = widget.sceneGoal;
-                              setState(() => _editingGoal = false);
-                            },
-                            child: const Text('取消'),
-                          ),
-                          const SizedBox(width: 4),
-                          FilledButton(
-                            onPressed: () {
-                              try {
-                                widget.onUpdateSceneGoal?.call(
-                                  _goalController.text,
-                                );
-                                setState(() {
-                                  _goalSaveError = null;
-                                  _editingGoal = false;
-                                });
-                              } catch (error) {
-                                setState(() => _goalSaveError = '保存失败：$error');
-                              }
-                            },
-                            child: const Text('保存'),
+                        if (_showPreviousTail) ...[
+                          const SizedBox(height: 4),
+                          SelectableText(
+                            widget.previousSceneTail.trim(),
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: palette.secondaryText,
+                              height: 1.5,
+                            ),
                           ),
                         ],
-                      ),
-                      if (_goalSaveError != null)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 4),
-                          child: Text(
-                            _goalSaveError!,
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: palette.danger,
-                            ),
-                          ),
-                        ),
-                    ] else if (widget.sceneGoal.trim().isNotEmpty)
-                      SelectableText(
-                        widget.sceneGoal.trim(),
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: palette.foregroundPrimary,
-                          height: 1.5,
-                        ),
-                      )
-                    else
-                      Text(
-                        '未设定',
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: palette.tertiaryText,
-                        ),
-                      ),
-                    for (final beat in widget.beatSummaries.where(
-                      (b) => b.trim().isNotEmpty,
-                    ))
-                      Padding(
-                        padding: const EdgeInsets.only(top: 3),
-                        child: Text(
-                          '· ${beat.trim()}',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: palette.secondaryText,
-                            height: 1.45,
-                          ),
-                        ),
-                      ),
-                    if (widget.previousSceneTail.trim().isNotEmpty) ...[
-                      const SizedBox(height: 8),
-                      InkWell(
-                        onTap: () => setState(
-                          () => _showPreviousTail = !_showPreviousTail,
-                        ),
-                        child: Row(
-                          children: [
-                            Text(
-                              '接续上文',
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: palette.secondaryText,
-                              ),
-                            ),
-                            Icon(
-                              _showPreviousTail
-                                  ? Icons.keyboard_arrow_up
-                                  : Icons.keyboard_arrow_down,
-                              size: 14,
-                              color: palette.tertiaryText,
-                            ),
-                          ],
-                        ),
-                      ),
-                      if (_showPreviousTail) ...[
-                        const SizedBox(height: 4),
-                        SelectableText(
-                          widget.previousSceneTail.trim(),
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: palette.secondaryText,
-                            height: 1.5,
-                          ),
-                        ),
                       ],
                     ],
-                  ],
-                ),
-              ),
-              const SizedBox(height: AppDesignTokens.space8),
-              SizedBox(
-                width: double.infinity,
-                child: SegmentedButton<_ContextTab>(
-                  showSelectedIcon: false,
-                  style: SegmentedButton.styleFrom(
-                    foregroundColor: palette.foregroundPrimary,
-                    selectedForegroundColor: palette.foregroundPrimary,
-                    backgroundColor: palette.surface,
-                    selectedBackgroundColor: palette.subtle,
-                    side: BorderSide(color: palette.border),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppDesignTokens.space4,
-                    ),
                   ),
-                  segments: [
-                    for (final tab in _ContextTab.values)
-                      ButtonSegment(
-                        value: tab,
-                        label: Text(
-                          tab.label,
-                          textAlign: TextAlign.center,
-                          softWrap: false,
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                ),
+                const SizedBox(height: AppDesignTokens.space8),
+                SizedBox(
+                  width: double.infinity,
+                  child: SegmentedButton<_ContextTab>(
+                    showSelectedIcon: false,
+                    style: SegmentedButton.styleFrom(
+                      foregroundColor: palette.foregroundPrimary,
+                      selectedForegroundColor: palette.foregroundPrimary,
+                      backgroundColor: palette.surface,
+                      selectedBackgroundColor: palette.subtle,
+                      side: BorderSide(color: palette.border),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppDesignTokens.space4,
                       ),
-                  ],
-                  selected: {_tab},
-                  onSelectionChanged: (selection) =>
-                      setState(() => _tab = selection.single),
+                    ),
+                    segments: [
+                      for (final tab in _ContextTab.values)
+                        ButtonSegment(
+                          value: tab,
+                          label: Text(
+                            tab.label,
+                            textAlign: TextAlign.center,
+                            softWrap: false,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                    ],
+                    selected: {_tab},
+                    onSelectionChanged: (selection) =>
+                        setState(() => _tab = selection.single),
+                  ),
                 ),
-              ),
-              const SizedBox(height: AppDesignTokens.space8),
-              Expanded(
-                child: data == null
-                    ? const Center(child: Text('本场暂无故事上下文'))
-                    : _buildTab(data),
-              ),
-              if (_tab == _ContextTab.entities &&
-                  widget.onOpenCharacters != null) ...[
-                Divider(color: palette.border),
-                TextButton(
-                  onPressed: widget.onOpenCharacters,
-                  child: const Text('打开人物与设定'),
+                const SizedBox(height: AppDesignTokens.space8),
+                Expanded(
+                  child: data == null
+                      ? const Center(child: Text('本场暂无故事上下文'))
+                      : _buildTab(data),
                 ),
+                if (_tab == _ContextTab.entities &&
+                    widget.onOpenCharacters != null) ...[
+                  Divider(color: palette.border),
+                  TextButton(
+                    onPressed: widget.onOpenCharacters,
+                    child: const Text('打开人物与设定'),
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),

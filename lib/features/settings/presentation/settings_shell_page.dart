@@ -196,7 +196,12 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
       child: DesktopShellFrame(
         header: _header,
         body: ListView(
-          padding: const EdgeInsets.all(AppDesignTokens.space16),
+          padding: const EdgeInsets.fromLTRB(
+            AppDesignTokens.space16,
+            AppDesignTokens.space16,
+            AppDesignTokens.space16,
+            72,
+          ),
           children: [
             Center(
               child: ConstrainedBox(

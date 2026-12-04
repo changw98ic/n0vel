@@ -30,6 +30,7 @@ class WorkbenchEditor extends StatefulWidget {
     this.contextMenuBuilder,
     this.enableCtrlLeftClickQuickMark = true,
     this.expandToFullCanvas = false,
+    this.isDeepFocus = false,
     this.enableAutoParagraphIndent = true,
     this.backgroundColor,
   });
@@ -48,6 +49,7 @@ class WorkbenchEditor extends StatefulWidget {
   final EditableTextContextMenuBuilder? contextMenuBuilder;
   final bool enableCtrlLeftClickQuickMark;
   final bool expandToFullCanvas;
+  final bool isDeepFocus;
   final bool enableAutoParagraphIndent;
   final Color? backgroundColor;
 
@@ -298,51 +300,60 @@ class WorkbenchEditorState extends State<WorkbenchEditor>
         behavior: HitTestBehavior.opaque,
         onPointerSignal: _handlePointerSignal,
         child: ColoredBox(
-          color: widget.backgroundColor ?? palette.surface,
+          color: widget.isDeepFocus
+              ? palette.elevated
+              : (widget.backgroundColor ?? palette.surface),
           child: LayoutBuilder(
             builder: (context, constraints) {
               final expanded = widget.expandToFullCanvas;
-              final outerHorizontal = expanded
-                  ? (constraints.maxWidth * 0.05).clamp(20.0, 64.0)
-                  : 20.0;
-              final innerHorizontal = expanded
-                  ? (constraints.maxWidth * 0.04).clamp(28.0, 64.0)
+              final isDeep = widget.isDeepFocus;
+              final outerHorizontal = isDeep
+                  ? 0.0
+                  : expanded
+                  ? 24.0
+                  : 16.0;
+              final innerHorizontal = isDeep
+                  ? 32.0
+                  : expanded
+                  ? 44.0
                   : 32.0;
               return Padding(
                 padding: EdgeInsets.fromLTRB(
                   outerHorizontal,
-                  14,
+                  isDeep ? 16 : 12,
                   outerHorizontal,
-                  8,
+                  isDeep ? 16 : 8,
                 ),
                 child: Align(
-                  alignment: Alignment.topLeft,
+                  alignment: expanded || isDeep
+                      ? Alignment.topCenter
+                      : Alignment.topLeft,
                   child: ConstrainedBox(
                     constraints: BoxConstraints(
-                      maxWidth: expanded
-                          ? double.infinity
-                          : typography.maxWidth + 40,
+                      maxWidth: isDeep
+                          ? typography.maxWidth + 64
+                          : expanded
+                          ? typography.maxWidth + 88
+                          : double.infinity,
                     ),
                     child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: palette.elevated,
-                        borderRadius: AppDesignTokens.borderRadiusMedium,
-                        border: Border.all(
-                          color: palette.border.withValues(alpha: 0.7),
-                        ),
-                      ),
+                      decoration: isDeep
+                          ? const BoxDecoration(color: Colors.transparent)
+                          : BoxDecoration(
+                              color: palette.elevated,
+                              borderRadius: AppDesignTokens.borderRadiusMedium,
+                              border: Border.all(
+                                color: palette.border.withValues(alpha: 0.7),
+                              ),
+                            ),
                       child: Stack(
                         fit: StackFit.expand,
                         children: [
                           Align(
-                            alignment: expanded
-                                ? Alignment.topCenter
-                                : Alignment.topLeft,
+                            alignment: Alignment.topCenter,
                             child: ConstrainedBox(
                               constraints: BoxConstraints(
-                                maxWidth: expanded
-                                    ? typography.maxWidth
-                                    : double.infinity,
+                                maxWidth: typography.maxWidth,
                               ),
                               child: TextField(
                                 key: widget.textFieldKey,
