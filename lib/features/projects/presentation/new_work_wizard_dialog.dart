@@ -438,7 +438,7 @@ class _BookConversationState extends State<_BookConversation> {
                 Row(
                   children: [
                     Expanded(
-                      child: Text('完整开书', style: theme.textTheme.titleLarge),
+                      child: Text('构建完整作品', style: theme.textTheme.titleLarge),
                     ),
                     TextButton(
                       onPressed: () => _leave(widget.onList),

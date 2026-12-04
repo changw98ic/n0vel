@@ -1,0 +1,395 @@
+import 'dart:io';
+
+import '../../../app/state/app_draft_store.dart';
+import '../../../app/state/app_workspace_store.dart';
+
+enum ImportedDocumentRole {
+  manuscript('正文'),
+  outline('大纲'),
+  detailedOutline('细纲'),
+  characterSetting('人物设定'),
+  worldSetting('设定资料'),
+  ignore('暂不导入');
+
+  const ImportedDocumentRole(this.label);
+
+  final String label;
+}
+
+class ParsedChapter {
+  const ParsedChapter({required this.title, required this.body});
+
+  final String title;
+  final String body;
+}
+
+class ImportedDocumentItem {
+  const ImportedDocumentItem({
+    required this.sourceName,
+    required this.content,
+    required this.role,
+  });
+
+  final String sourceName;
+  final String content;
+  final ImportedDocumentRole role;
+
+  int get charCount => content.replaceAll(RegExp(r'\s+'), '').length;
+
+  List<ParsedChapter> get chapters => role == ImportedDocumentRole.manuscript
+      ? splitManuscriptChapters(
+          content,
+          fallbackTitle: _stripExtension(sourceName),
+        )
+      : const <ParsedChapter>[];
+
+  ImportedDocumentItem copyWith({ImportedDocumentRole? role}) {
+    return ImportedDocumentItem(
+      sourceName: sourceName,
+      content: content,
+      role: role ?? this.role,
+    );
+  }
+}
+
+class ExternalImportPlan {
+  const ExternalImportPlan({required this.bookTitle, required this.items});
+
+  final String bookTitle;
+  final List<ImportedDocumentItem> items;
+
+  int get chapterCount => items
+      .where((item) => item.role == ImportedDocumentRole.manuscript)
+      .fold<int>(0, (sum, item) => sum + item.chapters.length);
+
+  int get outlineCount => items
+      .where(
+        (item) =>
+            item.role == ImportedDocumentRole.outline ||
+            item.role == ImportedDocumentRole.detailedOutline,
+      )
+      .length;
+
+  int get characterCount => items
+      .where((item) => item.role == ImportedDocumentRole.characterSetting)
+      .length;
+
+  int get worldSettingCount => items
+      .where((item) => item.role == ImportedDocumentRole.worldSetting)
+      .length;
+}
+
+class ExternalImportResult {
+  const ExternalImportResult({
+    required this.project,
+    required this.chapterCount,
+    required this.characterCount,
+    required this.worldNodeCount,
+  });
+
+  final ProjectRecord project;
+  final int chapterCount;
+  final int characterCount;
+  final int worldNodeCount;
+}
+
+final _characterNamePattern = RegExp(
+  r'(人物|角色|人设|卡|cast|character)',
+  caseSensitive: false,
+);
+final _worldNamePattern = RegExp(
+  r'(世界观|设定|势力|地点|规则|资料|背景|world|lore|setting)',
+  caseSensitive: false,
+);
+final _detailedOutlineNamePattern = RegExp(
+  r'(细纲|分场|节拍|剧情线|beat|scene)',
+  caseSensitive: false,
+);
+final _outlineNamePattern = RegExp(
+  r'(大纲|总纲|卷纲|提纲|梗概|outline)',
+  caseSensitive: false,
+);
+
+ImportedDocumentRole inferDocumentRole(String fileName, String content) {
+  final stem = _stripExtension(fileName);
+  if (_characterNamePattern.hasMatch(stem)) {
+    return ImportedDocumentRole.characterSetting;
+  }
+  if (_worldNamePattern.hasMatch(stem)) {
+    return ImportedDocumentRole.worldSetting;
+  }
+  if (_detailedOutlineNamePattern.hasMatch(stem)) {
+    return ImportedDocumentRole.detailedOutline;
+  }
+  if (_outlineNamePattern.hasMatch(stem)) {
+    return ImportedDocumentRole.outline;
+  }
+  return ImportedDocumentRole.manuscript;
+}
+
+final _standardSectionHeader = RegExp(
+  r'^##\s*(大纲|细纲|角色|人物|世界观|设定资料|正文)\s*$',
+  multiLine: true,
+);
+
+List<ImportedDocumentItem>? _trySplitStandardSections(
+  String fileName,
+  String content,
+) {
+  final matches = _standardSectionHeader.allMatches(content).toList();
+  if (matches.length < 2) return null;
+  final items = <ImportedDocumentItem>[];
+  for (var i = 0; i < matches.length; i++) {
+    final heading = matches[i].group(1)!.trim();
+    final start = matches[i].end;
+    final end = i + 1 < matches.length ? matches[i + 1].start : content.length;
+    final body = content.substring(start, end).trim();
+    if (body.isEmpty) continue;
+    final role = switch (heading) {
+      '大纲' => ImportedDocumentRole.outline,
+      '细纲' => ImportedDocumentRole.detailedOutline,
+      '角色' || '人物' => ImportedDocumentRole.characterSetting,
+      '世界观' || '设定资料' => ImportedDocumentRole.worldSetting,
+      _ => ImportedDocumentRole.manuscript,
+    };
+    items.add(
+      ImportedDocumentItem(
+        sourceName: '$fileName · $heading',
+        content: body,
+        role: role,
+      ),
+    );
+  }
+  return items.isEmpty ? null : items;
+}
+
+Future<ExternalImportPlan> prepareExternalImportFromFiles(
+  List<File> files, {
+  String? suggestedTitle,
+}) async {
+  final items = <ImportedDocumentItem>[];
+  for (final file in files) {
+    final content = file.readAsStringSync().replaceAll('\r\n', '\n').trim();
+    if (content.isEmpty) continue;
+    final name = file.uri.pathSegments.isEmpty
+        ? file.path
+        : file.uri.pathSegments.last;
+    final split = _trySplitStandardSections(name, content);
+    if (split != null) {
+      items.addAll(split);
+    } else {
+      items.add(
+        ImportedDocumentItem(
+          sourceName: name,
+          content: content,
+          role: inferDocumentRole(name, content),
+        ),
+      );
+    }
+  }
+  final resolvedTitle = suggestedTitle?.trim().isNotEmpty == true
+      ? suggestedTitle!.trim()
+      : files.isNotEmpty
+      ? _stripExtension(
+          files.first.uri.pathSegments.isEmpty
+              ? files.first.path
+              : files.first.uri.pathSegments.last,
+        )
+      : '导入作品';
+  return ExternalImportPlan(bookTitle: resolvedTitle, items: items);
+}
+
+final _chapterHeadingLine = RegExp(
+  r'^(?:#{1,3}\s+)?(第[一二三四五六七八九十百千万零〇0-9]+[章回节卷][^\n]*|Chapter\s+\d+[^\n]*)$',
+  multiLine: true,
+  caseSensitive: false,
+);
+
+List<ParsedChapter> splitManuscriptChapters(
+  String content, {
+  required String fallbackTitle,
+}) {
+  final normalized = content.replaceAll('\r\n', '\n').trim();
+  if (normalized.isEmpty) return const <ParsedChapter>[];
+  final matches = _chapterHeadingLine.allMatches(normalized).toList();
+  if (matches.isEmpty) {
+    return [ParsedChapter(title: fallbackTitle, body: normalized)];
+  }
+  final chapters = <ParsedChapter>[];
+  final prefix = normalized.substring(0, matches.first.start).trim();
+  if (prefix.isNotEmpty) {
+    chapters.add(ParsedChapter(title: '序言', body: prefix));
+  }
+  for (var i = 0; i < matches.length; i++) {
+    final title = matches[i].group(1)!.trim();
+    final bodyStart = matches[i].end;
+    final bodyEnd = i + 1 < matches.length
+        ? matches[i + 1].start
+        : normalized.length;
+    final body = normalized.substring(bodyStart, bodyEnd).trim();
+    chapters.add(ParsedChapter(title: title, body: body));
+  }
+  return chapters;
+}
+
+List<({String name, String summary})> parseCharacterEntries(
+  String content, {
+  required String fallbackName,
+}) {
+  final headingPattern = RegExp(r'^#{2,3}\s+(.+)$', multiLine: true);
+  final matches = headingPattern.allMatches(content).toList();
+  if (matches.isEmpty) {
+    return [(name: fallbackName, summary: content.trim())];
+  }
+  final entries = <({String name, String summary})>[];
+  for (var i = 0; i < matches.length; i++) {
+    final name = matches[i].group(1)!.trim();
+    final start = matches[i].end;
+    final end = i + 1 < matches.length ? matches[i + 1].start : content.length;
+    final summary = content.substring(start, end).trim();
+    if (name.isNotEmpty) {
+      entries.add((name: name, summary: summary));
+    }
+  }
+  return entries.isEmpty
+      ? [(name: fallbackName, summary: content.trim())]
+      : entries;
+}
+
+List<({String title, String summary})> parseWorldEntries(
+  String content, {
+  required String fallbackTitle,
+}) {
+  final headingPattern = RegExp(r'^#{2,3}\s+(.+)$', multiLine: true);
+  final matches = headingPattern.allMatches(content).toList();
+  if (matches.isEmpty) {
+    return [(title: fallbackTitle, summary: content.trim())];
+  }
+  final entries = <({String title, String summary})>[];
+  for (var i = 0; i < matches.length; i++) {
+    final title = matches[i].group(1)!.trim();
+    final start = matches[i].end;
+    final end = i + 1 < matches.length ? matches[i + 1].start : content.length;
+    final summary = content.substring(start, end).trim();
+    if (title.isNotEmpty) {
+      entries.add((title: title, summary: summary));
+    }
+  }
+  return entries.isEmpty
+      ? [(title: fallbackTitle, summary: content.trim())]
+      : entries;
+}
+
+Future<ExternalImportResult> applyExternalImportPlan({
+  required ExternalImportPlan plan,
+  required AppWorkspaceStore workspaceStore,
+  required AppDraftStore draftStore,
+}) async {
+  final outlineTexts = [
+    for (final item in plan.items)
+      if (item.role == ImportedDocumentRole.outline) item.content.trim(),
+  ];
+  final detailedOutlineTexts = [
+    for (final item in plan.items)
+      if (item.role == ImportedDocumentRole.detailedOutline)
+        item.content.trim(),
+  ];
+  final projectSummary = outlineTexts.isNotEmpty
+      ? outlineTexts.join('\n\n')
+      : detailedOutlineTexts.isNotEmpty
+      ? detailedOutlineTexts.first
+      : '';
+
+  final project = workspaceStore.createProject(
+    projectName: plan.bookTitle.trim().isEmpty ? '导入作品' : plan.bookTitle.trim(),
+    summary: projectSummary,
+  );
+
+  final allChapters = <ParsedChapter>[];
+  for (final item in plan.items) {
+    if (item.role == ImportedDocumentRole.manuscript) {
+      allChapters.addAll(item.chapters);
+    }
+  }
+
+  final createdScenes = <SceneRecord>[];
+  for (var i = 0; i < allChapters.length; i++) {
+    final chapter = allChapters[i];
+    workspaceStore.createScene(
+      chapter.title,
+      chapterLabel: '第 ${i + 1} 章',
+      selectNewScene: true,
+    );
+    final scene = workspaceStore.currentSceneOrNull;
+    if (scene != null) {
+      createdScenes.add(scene);
+      draftStore.updateText(chapter.body);
+      await draftStore.flushPersistence();
+    }
+  }
+
+  if (createdScenes.isNotEmpty) {
+    final first = createdScenes.first;
+    workspaceStore.updateCurrentScene(
+      sceneId: first.id,
+      recentLocation: first.displayLocation,
+    );
+  }
+
+  var characterCount = 0;
+  for (final item in plan.items) {
+    if (item.role != ImportedDocumentRole.characterSetting) continue;
+    final entries = parseCharacterEntries(
+      item.content,
+      fallbackName: _stripExtension(item.sourceName),
+    );
+    for (final entry in entries) {
+      final created = workspaceStore.createCharacter();
+      workspaceStore.updateCharacter(
+        characterId: created.id,
+        name: entry.name,
+        summary: entry.summary,
+      );
+      characterCount++;
+    }
+  }
+
+  var worldNodeCount = 0;
+  for (final item in plan.items) {
+    if (item.role != ImportedDocumentRole.worldSetting &&
+        item.role != ImportedDocumentRole.detailedOutline) {
+      continue;
+    }
+    final isDetailed = item.role == ImportedDocumentRole.detailedOutline;
+    final entries = parseWorldEntries(
+      item.content,
+      fallbackTitle: _stripExtension(item.sourceName),
+    );
+    for (final entry in entries) {
+      final created = workspaceStore.createWorldNode();
+      if (created != null) {
+        workspaceStore.updateWorldNode(
+          nodeId: created.id,
+          title: entry.title,
+          type: isDetailed ? '细纲' : '设定',
+          summary: entry.summary,
+        );
+        worldNodeCount++;
+      }
+    }
+  }
+
+  await workspaceStore.flushPersistence();
+  return ExternalImportResult(
+    project: project,
+    chapterCount: createdScenes.length,
+    characterCount: characterCount,
+    worldNodeCount: worldNodeCount,
+  );
+}
+
+String _stripExtension(String name) {
+  final dot = name.lastIndexOf('.');
+  if (dot <= 0) return name;
+  return name.substring(0, dot);
+}

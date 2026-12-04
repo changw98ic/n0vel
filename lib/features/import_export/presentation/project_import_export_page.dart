@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -6,8 +8,11 @@ import '../../../app/navigation/app_navigator.dart';
 import '../../../app/state/app_workspace_store.dart';
 import '../../../app/widgets/app_scrollbar.dart';
 import '../../../app/widgets/desktop_shell.dart';
+import '../data/external_document_importer.dart';
+import '../data/local_file_picker.dart';
 import '../data/project_transfer_service.dart';
 import '../data/standard_format_exporter.dart';
+import 'external_import_preview_dialog.dart';
 import 'import_export_components.dart';
 
 enum ProjectImportExportUiState {
@@ -56,6 +61,8 @@ class _ProjectImportExportPageState
   final ScrollController _exportScrollController = ScrollController();
   final ScrollController _importScrollController = ScrollController();
   final ScrollController _manifestScrollController = ScrollController();
+  final TextEditingController _externalPathController = TextEditingController();
+  bool _importingExternal = false;
 
   @override
   void initState() {
@@ -76,7 +83,80 @@ class _ProjectImportExportPageState
     _exportScrollController.dispose();
     _importScrollController.dispose();
     _manifestScrollController.dispose();
+    _externalPathController.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickAndImportExternal({required bool pickFolder}) async {
+    final paths = await pickLocalImportPaths(pickFolder: pickFolder);
+    if (paths.isEmpty || !mounted) return;
+    _externalPathController.text = paths.first;
+    await _previewAndImportPaths(paths);
+  }
+
+  Future<void> _previewAndImportFromPathInput() async {
+    final raw = _externalPathController.text.trim();
+    if (raw.isEmpty) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('请先选择文件/文件夹，或粘贴本地路径')));
+      return;
+    }
+    await _previewAndImportPaths([raw]);
+  }
+
+  Future<void> _previewAndImportPaths(List<String> paths) async {
+    if (_importingExternal) return;
+    setState(() => _importingExternal = true);
+    try {
+      final files = await collectSupportedTextFiles(paths);
+      if (!mounted) return;
+      if (files.isEmpty) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('未找到可导入的 .txt 或 .md 文件')));
+        return;
+      }
+      String? folderTitle;
+      if (paths.length == 1 && Directory(paths.first).existsSync()) {
+        final segments = Directory(
+          paths.first,
+        ).uri.pathSegments.where((s) => s.isNotEmpty).toList();
+        if (segments.isNotEmpty) folderTitle = segments.last;
+      }
+      final initialPlan = await prepareExternalImportFromFiles(
+        files,
+        suggestedTitle: folderTitle,
+      );
+      if (!mounted) return;
+      if (initialPlan.items.isEmpty) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('所选文件内容为空，无法导入')));
+        return;
+      }
+      final confirmed = await showExternalImportPreviewDialog(
+        context,
+        initialPlan: initialPlan,
+      );
+      if (confirmed == null || !mounted) return;
+      final result = await applyExternalImportPlan(
+        plan: confirmed,
+        workspaceStore: ref.read(appWorkspaceStoreProvider),
+        draftStore: ref.read(appDraftStoreProvider),
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '已导入《${result.project.title}》（${result.chapterCount} 章正文、${result.characterCount} 个人物、${result.worldNodeCount} 条设定）',
+          ),
+        ),
+      );
+      await AppNavigator.push(context, AppRoutes.workbench);
+    } finally {
+      if (mounted) setState(() => _importingExternal = false);
+    }
   }
 
   @override
@@ -186,7 +266,7 @@ class _ProjectImportExportPageState
               width: double.infinity,
               child: OutlinedButton(
                 onPressed: exportDisabled ? null : () => _handleExport(context),
-                child: const Text('导出当前工程 (开发中)'),
+                child: const Text('导出工程包 (.zip)'),
               ),
             ),
             const SizedBox(height: 16),
@@ -238,7 +318,7 @@ class _ProjectImportExportPageState
                 onPressed: exportDisabled
                     ? null
                     : () => _handleFormatExport(context),
-                child: const Text('导出稿件 (开发中)'),
+                child: const Text('导出稿件'),
               ),
             ),
           ],
@@ -260,7 +340,62 @@ class _ProjectImportExportPageState
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('导入工程', style: theme.textTheme.titleMedium),
+            Text('导入外部文稿 / 文件夹', style: theme.textTheme.titleMedium),
+            const SizedBox(height: 6),
+            Text(
+              '支持导入 .txt / .md 单文件或整套作品文件夹，自动识别正文、大纲、细纲与设定并在导入前确认分类。',
+              style: theme.textTheme.bodySmall,
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                FilledButton.icon(
+                  key: const ValueKey<String>('external-import-pick-files'),
+                  onPressed: _importingExternal
+                      ? null
+                      : () => _pickAndImportExternal(pickFolder: false),
+                  icon: const Icon(Icons.description_outlined, size: 16),
+                  label: const Text('选择文件 (.txt / .md)'),
+                ),
+                OutlinedButton.icon(
+                  key: const ValueKey<String>('external-import-pick-folder'),
+                  onPressed: _importingExternal
+                      ? null
+                      : () => _pickAndImportExternal(pickFolder: true),
+                  icon: const Icon(Icons.folder_open_outlined, size: 16),
+                  label: const Text('选择作品文件夹'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    key: const ValueKey<String>('external-import-path-field'),
+                    controller: _externalPathController,
+                    decoration: const InputDecoration(
+                      hintText: '也可直接粘贴本地文件或文件夹路径',
+                      isDense: true,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton(
+                  key: const ValueKey<String>('external-import-preview-button'),
+                  onPressed: _importingExternal
+                      ? null
+                      : _previewAndImportFromPathInput,
+                  child: const Text('识别并导入'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 20),
+            const Divider(height: 1),
+            const SizedBox(height: 16),
+            Text('导入工程包 (.zip)', style: theme.textTheme.titleMedium),
             const SizedBox(height: 12),
             ImportExportFieldRow(
               label: '工程包',
@@ -278,7 +413,7 @@ class _ProjectImportExportPageState
                     ? null
                     : () => _handleImport(context),
                 key: ProjectImportExportPage.executeImportButtonKey,
-                child: const Text('执行导入(开发中)'),
+                child: const Text('导入工程包'),
               ),
             ),
             const SizedBox(height: 16),
