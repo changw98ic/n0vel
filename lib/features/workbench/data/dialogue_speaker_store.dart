@@ -1,0 +1,121 @@
+import 'dart:math';
+
+import 'package:novel_writer/app/state/app_project_scoped_store.dart';
+
+import '../domain/dialogue_parser.dart';
+import '../domain/review_anchor.dart';
+import '../domain/review_anchor_relocator.dart';
+import 'dialogue_speaker_storage.dart';
+
+class DialogueSpeakerStore extends AppProjectScopedStore {
+  DialogueSpeakerStore({
+    DialogueSpeakerStorage? storage,
+    super.workspaceStore,
+    super.eventBus,
+    super.fallbackProjectId,
+  }) : _storage = storage ?? createDefaultDialogueSpeakerStorage() {
+    _load();
+  }
+
+  final DialogueSpeakerStorage _storage;
+  final _overrides = <String, DialogueSpeakerOverride>{};
+  static final _random = Random.secure();
+
+  List<DialogueSpeakerOverride> get overrides =>
+      List.unmodifiable(_overrides.values);
+
+  Future<DialogueSpeakerOverride> setManualSpeaker({
+    required String speakerName,
+    required String documentText,
+    required int startOffset,
+    required int endOffset,
+  }) async {
+    final name = speakerName.trim();
+    if (name.isEmpty) {
+      throw ArgumentError.value(
+        speakerName,
+        'speakerName',
+        'Speaker name is empty',
+      );
+    }
+    final sceneScopeId = activeProjectId;
+    if (sceneScopeId.isEmpty) throw StateError('No active scene');
+    final segment = const DialogueParser()
+        .parse(documentText, manualOverrides: overrides)
+        .firstWhere(
+          (segment) =>
+              segment.startOffset == startOffset &&
+              segment.endOffset == endOffset,
+          orElse: () => throw ArgumentError('Select a complete dialogue span'),
+        );
+    final id =
+        segment.speakerOverrideId ??
+        List.generate(
+          16,
+          (_) => _random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+        ).join();
+    final override = DialogueSpeakerOverride(
+      id: id,
+      sceneScopeId: sceneScopeId,
+      speakerName: name,
+      anchor: ReviewAnchor.fromSelection(
+        id: id,
+        sceneScopeId: sceneScopeId,
+        documentText: documentText,
+        startOffset: startOffset,
+        endOffset: endOffset,
+      ),
+      updatedAtMs: DateTime.now().millisecondsSinceEpoch,
+    );
+    if (segment.speakerOverrideId != null && _overrides.length > 1) {
+      final relocated = const ReviewAnchorRelocator().relocateAll([
+        for (final old in _overrides.values)
+          if (old.id != id) old.anchor,
+      ], currentText: documentText);
+      for (final result in relocated) {
+        final anchor = result.anchor;
+        if (anchor.effectiveStart == startOffset &&
+            anchor.effectiveEnd == endOffset) {
+          _storage.remove(sceneScopeId, anchor.id);
+          _overrides.remove(anchor.id);
+        }
+      }
+    }
+    _storage.save(override);
+    _overrides[id] = override;
+    notifyListeners();
+    return override;
+  }
+
+  Future<void> clearManualSpeaker(String id) async {
+    _storage.remove(activeProjectId, id);
+    if (_overrides.remove(id) != null) notifyListeners();
+  }
+
+  void _load() {
+    final sceneScopeId = activeProjectId;
+    if (sceneScopeId.isEmpty) return;
+    final restored = _storage.load(sceneScopeId);
+    _overrides.clear();
+    for (final override in restored) {
+      _overrides[override.id] = override;
+    }
+  }
+
+  @override
+  void onProjectScopeChanged(String previousProjectId, String nextProjectId) {
+    _overrides.clear();
+  }
+
+  @override
+  Future<void> onRestore() async => _load();
+
+  @override
+  Future<void> clearDeletedProjectScope(String projectId) async {
+    _storage.clearProject(projectId);
+    if (activeProjectId.startsWith('$projectId::')) {
+      _overrides.clear();
+      notifyListeners();
+    }
+  }
+}

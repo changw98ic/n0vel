@@ -4,8 +4,45 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'package:novel_writer/app/state/app_workspace_storage_io.dart';
+import 'package:novel_writer/app/state/workspace_storage_schema.dart';
 
 void main() {
+  test('workspace schema defaults scene status on creation and upgrade', () {
+    for (final existingTable in [false, true]) {
+      final db = sqlite3.openInMemory();
+      addTearDown(db.dispose);
+      const insertScene = '''
+        INSERT INTO workspace_scenes (
+          scope_key, project_id, position_no, id, chapter_label, title, summary
+        ) VALUES ('workspace', 'project', 0, 'scene', 'chapter', 'title', '')
+        ''';
+      if (existingTable) {
+        db.execute('''
+          CREATE TABLE workspace_scenes (
+            scope_key TEXT NOT NULL,
+            project_id TEXT NOT NULL,
+            position_no INTEGER NOT NULL,
+            id TEXT NOT NULL,
+            chapter_label TEXT NOT NULL,
+            title TEXT NOT NULL,
+            summary TEXT NOT NULL,
+            PRIMARY KEY (scope_key, project_id, position_no)
+          )
+          ''');
+        db.execute(insertScene);
+      }
+      WorkspaceSchema.ensureSchema(db);
+      if (!existingTable) db.execute(insertScene);
+
+      expect(
+        db
+            .select('SELECT writing_status FROM workspace_scenes')
+            .single['writing_status'],
+        'drafting',
+      );
+    }
+  });
+
   late Directory tempDir;
   late String dbPath;
 

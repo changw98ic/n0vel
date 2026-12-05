@@ -8,8 +8,8 @@ void main() {
       const config = AppLlmTimeoutConfig.defaults;
       expect(config.connectTimeoutMs, 10000);
       expect(config.sendTimeoutMs, 30000);
-      expect(config.receiveTimeoutMs, 60000);
-      expect(config.idleTimeoutMs, 30000);
+      expect(config.receiveTimeoutMs, 180000);
+      expect(config.idleTimeoutMs, 180000);
     });
 
     test('quickChat preset has shorter timeouts', () {
@@ -70,7 +70,7 @@ void main() {
         expect(modified.connectTimeoutMs, 10000);
         expect(modified.sendTimeoutMs, 30000);
         expect(modified.receiveTimeoutMs, 120000);
-        expect(modified.idleTimeoutMs, 30000);
+        expect(modified.idleTimeoutMs, 180000);
       });
 
       test('preserves all fields when no arguments given', () {

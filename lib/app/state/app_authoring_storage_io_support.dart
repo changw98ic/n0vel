@@ -1,10 +1,40 @@
+import 'dart:ffi';
 import 'dart:io';
 
+import 'package:sqlite3/open.dart' as sqlite3_open;
 import 'package:sqlite3/sqlite3.dart';
 
 import 'authoring_db_schema.dart';
 import 'db_schema_manager.dart';
 import 'telemetry_db_schema.dart';
+
+bool _linuxSqliteConfigured = false;
+
+void ensureLinuxSqlite3Loaded() {
+  if (_linuxSqliteConfigured || !Platform.isLinux) return;
+  _linuxSqliteConfigured = true;
+  sqlite3_open.open.overrideFor(
+    sqlite3_open.OperatingSystem.linux,
+    _openLinuxSqlite3,
+  );
+}
+
+DynamicLibrary _openLinuxSqlite3() {
+  final exeDir = File(Platform.resolvedExecutable).parent.path;
+  for (final candidate in [
+    '$exeDir/lib/libsqlite3.so.0',
+    '$exeDir/lib/libsqlite3.so',
+  ]) {
+    if (File(candidate).existsSync()) {
+      return DynamicLibrary.open(candidate);
+    }
+  }
+  try {
+    return DynamicLibrary.open('libsqlite3.so.0');
+  } on ArgumentError {
+    return DynamicLibrary.open('libsqlite3.so');
+  }
+}
 
 String resolvePlatformDbPath(String name) {
   if (Platform.isWindows) {
@@ -101,6 +131,7 @@ class DatabaseCorruptedException implements Exception {
 /// `PRAGMA integrity_check` for every read/write would otherwise turn a small
 /// mutation into a database-wide scan.
 Database openAuthoringDatabase(String dbPath, {bool verifyIntegrity = true}) {
+  ensureLinuxSqlite3Loaded();
   final file = File(dbPath);
   file.parent.createSync(recursive: true);
   Database? database;
@@ -129,6 +160,7 @@ Database openAuthoringDatabase(String dbPath, {bool verifyIntegrity = true}) {
 /// from a secondary isolate, both of which instantiate unrelated FTS virtual
 /// tables. Exact schema-version equality keeps the shortcut fail closed.
 Database openExistingAuthoringDatabase(String dbPath, {bool readOnly = false}) {
+  ensureLinuxSqlite3Loaded();
   final file = File(dbPath);
   if (!file.existsSync()) {
     throw DatabaseCorruptedException('existing authoring database is missing');
@@ -185,6 +217,7 @@ void _checkIntegrity(Database database) {
 }
 
 Database openTelemetryDatabase(String dbPath) {
+  ensureLinuxSqlite3Loaded();
   final file = File(dbPath);
   file.parent.createSync(recursive: true);
   final database = sqlite3.open(dbPath);

@@ -1,13 +1,23 @@
+import '../../features/workbench/data/chapter_quality_engine.dart';
+import '../../features/workbench/data/chapter_quality_report_store.dart';
+import '../../features/workbench/data/dialogue_speaker_store.dart';
+import '../../features/workbench/data/quick_mark_store.dart';
+import '../../features/workbench/data/story_context_index_service.dart';
+import '../../features/workbench/domain/local_fast_proofreader.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../features/account/data/account_session_store.dart';
 import '../../features/author_feedback/data/author_feedback_store.dart';
 import '../../features/review_tasks/data/review_task_store.dart';
 import '../../features/writing_stats/data/writing_stats_store.dart';
 import '../events/app_event_bus.dart';
 import '../logging/app_event_log.dart';
+import '../llm/acp/acp_process_manager.dart';
+import 'acp_process_managers.dart';
 import '../llm/app_llm_client.dart';
 import '../llm/app_llm_request_pool.dart';
+import '../plugins/workbench_plugin_host.dart';
 import '../state/app_ai_history_store.dart';
 import '../state/app_draft_store.dart';
 import '../state/app_scene_context_store.dart';
@@ -41,28 +51,24 @@ final appLlmClientProvider = Provider<AppLlmClient>((ref) {
   return ref.watch(serviceRegistryProvider).resolve<AppLlmClient>();
 });
 
+final acpProbeManagerProvider = Provider.family<AcpProcessManager, AcpAgent>((
+  ref,
+  agent,
+) {
+  return ref
+      .watch(serviceRegistryProvider)
+      .resolve<AcpProcessManagers>()[agent];
+});
+
 final appLlmRequestPoolProvider = Provider<AppLlmRequestPool>((ref) {
   return ref.watch(serviceRegistryProvider).resolve<AppLlmRequestPool>();
 });
 
 // -- Core store providers --
-// These providers expose ServiceRegistry-owned stores through Riverpod
-// Notifiers. The stores are still the existing controllers for this migration
-// step, but rebuilds are now driven by NotifierProvider instead of ad-hoc
-// Provider invalidation or framework-owned disposal semantics.
 
-/// Bridge notifier that exposes a [ServiceRegistry]-owned [Listenable] store
-/// through Riverpod's [NotifierProvider].
-///
-/// `updateShouldNotify` always returns `true` because stores use a mutable
-/// object pattern — the same instance is re-assigned as state on every
-/// `notifyListeners()` call. Reference equality (`previous == next`) would
-/// always be `true`, so we rely on the store's own `_version` counter for
-/// future selective notification optimizations.
-///
-/// The real optimization path is Riverpod `select()` at the widget level,
-/// which will become the default once stores migrate to native Riverpod
-/// `Notifier`s instead of bridging legacy `Listenable` stores.
+/// Exposes a registry-owned [Listenable] store through [NotifierProvider].
+/// The store mutates in place, so its notifications propagate even when the
+/// instance stays the same.
 abstract class RegistryStoreNotifier<T extends Listenable> extends Notifier<T> {
   @override
   T build() {
@@ -82,6 +88,9 @@ class AppWorkspaceStoreNotifier
 
 class AppSettingsStoreNotifier
     extends RegistryStoreNotifier<AppSettingsStore> {}
+
+class AccountSessionStoreNotifier
+    extends RegistryStoreNotifier<AccountSessionStore> {}
 
 class AppDraftStoreNotifier extends RegistryStoreNotifier<AppDraftStore> {}
 
@@ -112,6 +121,11 @@ final appWorkspaceStoreProvider =
 final appSettingsStoreProvider =
     NotifierProvider<AppSettingsStoreNotifier, AppSettingsStore>(
       AppSettingsStoreNotifier.new,
+    );
+
+final accountSessionStoreProvider =
+    NotifierProvider<AccountSessionStoreNotifier, AccountSessionStore>(
+      AccountSessionStoreNotifier.new,
     );
 
 final appDraftStoreProvider =
@@ -164,6 +178,14 @@ class ReviewTaskStoreNotifier extends RegistryStoreNotifier<ReviewTaskStore> {}
 class StoryGenerationRunStoreNotifier
     extends RegistryStoreNotifier<StoryGenerationRunStore> {}
 
+class WorkbenchPluginHostNotifier
+    extends RegistryStoreNotifier<WorkbenchPluginHost> {}
+
+final workbenchPluginHostProvider =
+    NotifierProvider<WorkbenchPluginHostNotifier, WorkbenchPluginHost>(
+      WorkbenchPluginHostNotifier.new,
+    );
+
 final authorFeedbackStoreProvider =
     NotifierProvider<AuthorFeedbackStoreNotifier, AuthorFeedbackStore>(
       AuthorFeedbackStoreNotifier.new,
@@ -188,3 +210,40 @@ final writingStatsStoreProvider =
     NotifierProvider<WritingStatsStoreNotifier, WritingStatsStore>(
       WritingStatsStoreNotifier.new,
     );
+
+class QuickMarkStoreNotifier extends RegistryStoreNotifier<QuickMarkStore> {}
+
+final quickMarkStoreProvider =
+    NotifierProvider<QuickMarkStoreNotifier, QuickMarkStore>(
+      QuickMarkStoreNotifier.new,
+    );
+
+class DialogueSpeakerStoreNotifier
+    extends RegistryStoreNotifier<DialogueSpeakerStore> {}
+
+final dialogueSpeakerStoreProvider =
+    NotifierProvider<DialogueSpeakerStoreNotifier, DialogueSpeakerStore>(
+      DialogueSpeakerStoreNotifier.new,
+    );
+
+class ChapterQualityReportStoreNotifier
+    extends RegistryStoreNotifier<ChapterQualityReportStore> {}
+
+final chapterQualityReportStoreProvider =
+    NotifierProvider<
+      ChapterQualityReportStoreNotifier,
+      ChapterQualityReportStore
+    >(ChapterQualityReportStoreNotifier.new);
+
+final localFastProofreaderProvider = Provider<LocalFastProofreader>(
+  (ref) => ref.watch(serviceRegistryProvider).resolve<LocalFastProofreader>(),
+);
+
+final storyContextIndexServiceProvider = Provider<StoryContextIndexService>(
+  (ref) =>
+      ref.watch(serviceRegistryProvider).resolve<StoryContextIndexService>(),
+);
+
+final chapterQualityEngineProvider = Provider<ChapterQualityEngine>(
+  (ref) => ref.watch(serviceRegistryProvider).resolve<ChapterQualityEngine>(),
+);

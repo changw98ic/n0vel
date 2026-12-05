@@ -13,6 +13,7 @@ on:
       - "Makefile"
       - "assets/**"
       - "lib/**"
+      - "sidecar/pi-agent/**"
       - "test/**"
       - "tool/**"
       - "pubspec.yaml"
@@ -26,6 +27,7 @@ on:
       - "Makefile"
       - "assets/**"
       - "lib/**"
+      - "sidecar/pi-agent/**"
       - "test/**"
       - "tool/**"
       - "pubspec.yaml"
@@ -58,3 +60,24 @@ jobs:
       # keep the routine gate deterministic and leave that suite manual.
       - name: Core smoke tests
         run: make ci-smoke
+
+  pi-sidecar-check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sidecar/pi-agent
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install sidecar dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck Pi sidecar
+        run: bun run typecheck
+
+      - name: Run Pi sidecar protocol tests
+        run: bun test

@@ -106,9 +106,20 @@ class DesktopHeaderBar extends StatelessWidget {
             decoration: navBarDecoration(context),
             child: Row(
               children: [
+                if (showBackButton) ...[
+                  BackButton(
+                    onPressed: () => Navigator.of(context).maybePop(),
+                    style: ButtonStyle(
+                      foregroundColor: WidgetStatePropertyAll(
+                        palette.foregroundPrimary,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                ],
                 // Brand
                 _BrandLogo(),
-                const SizedBox(width: 28),
+                const SizedBox(width: 24),
                 // Center tabs or title
                 if (tabs.isNotEmpty)
                   Expanded(
@@ -122,17 +133,6 @@ class DesktopHeaderBar extends StatelessWidget {
                   Expanded(
                     child: Row(
                       children: [
-                        if (showBackButton) ...[
-                          BackButton(
-                            onPressed: () => Navigator.of(context).maybePop(),
-                            style: ButtonStyle(
-                              foregroundColor: WidgetStatePropertyAll(
-                                palette.primary,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                        ],
                         Expanded(
                           child: Column(
                             mainAxisAlignment: MainAxisAlignment.center,
@@ -247,20 +247,21 @@ class _BrandLogo extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        ClipRRect(
-          borderRadius: BorderRadius.circular(8),
-          child: const Image(
-            image: AssetImage('assets/icons/app_icon.png'),
-            width: 32,
-            height: 32,
+        Container(
+          width: 4,
+          height: 18,
+          decoration: BoxDecoration(
+            color: appImpastoVermilion,
+            borderRadius: BorderRadius.circular(2),
           ),
         ),
-        const SizedBox(width: 12),
+        const SizedBox(width: 10),
         Text(
-          '文优写作',
+          'n0vel',
           style: theme.textTheme.titleMedium?.copyWith(
             color: palette.navActive,
-            fontWeight: FontWeight.w500,
+            fontWeight: AppDesignTokens.weightBold,
+            letterSpacing: 0.4,
           ),
         ),
       ],

@@ -1,163 +1,5 @@
 part of 'workbench_shell_page.dart';
 
-class _CreationGuideCard extends StatelessWidget {
-  const _CreationGuideCard({
-    required this.currentStageIndex,
-    required this.hasCharacters,
-    required this.hasWorldNodes,
-    required this.hasSceneSummary,
-    required this.hasDraft,
-    required this.hasSceneCharacterBinding,
-    required this.hasSceneWorldReference,
-    required this.hasRun,
-    required this.onOpenCharacters,
-    required this.onOpenWorldbuilding,
-    required this.onOpenOutline,
-  });
-
-  final int currentStageIndex;
-  final bool hasCharacters;
-  final bool hasWorldNodes;
-  final bool hasSceneSummary;
-  final bool hasDraft;
-  final bool hasSceneCharacterBinding;
-  final bool hasSceneWorldReference;
-  final bool hasRun;
-  final VoidCallback onOpenCharacters;
-  final VoidCallback onOpenWorldbuilding;
-  final VoidCallback onOpenOutline;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final palette = desktopPalette(context);
-    final steps = [
-      const _GuideStep('作品设定', true),
-      _GuideStep('人物 / 世界观', hasCharacters && hasWorldNodes),
-      _GuideStep('大纲 / 章节目标', hasSceneSummary),
-      _GuideStep('本章资料', hasSceneCharacterBinding && hasSceneWorldReference),
-      _GuideStep('生成候选稿', hasDraft || hasRun),
-      _GuideStep('改稿 / 定稿', hasRun),
-    ];
-    final currentStep = steps[currentStageIndex.clamp(0, steps.length - 1)];
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-      decoration: glassCardDecoration(context, color: palette.glassCard),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          const Icon(
-            Icons.flag_outlined,
-            size: 18,
-            color: workbenchAccentColor,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Text('创作向导', style: theme.textTheme.titleSmall),
-                Text(
-                  '当前：${currentStep.label}',
-                  style: theme.textTheme.bodySmall,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                for (var index = 0; index < steps.length; index += 1)
-                  Icon(
-                    steps[index].done
-                        ? Icons.check_circle
-                        : index == currentStageIndex
-                        ? Icons.radio_button_checked
-                        : Icons.circle_outlined,
-                    size: 13,
-                    color: steps[index].done
-                        ? appSuccessColor
-                        : index == currentStageIndex
-                        ? workbenchAccentColor
-                        : theme.disabledColor,
-                    semanticLabel: steps[index].label,
-                  ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          Wrap(
-            spacing: 4,
-            runSpacing: 4,
-            children: [
-              TextButton(
-                onPressed: onOpenCharacters,
-                style: TextButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  visualDensity: VisualDensity.compact,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                child: const Text('人物'),
-              ),
-              TextButton(
-                onPressed: onOpenWorldbuilding,
-                style: TextButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  visualDensity: VisualDensity.compact,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                child: const Text('世界观'),
-              ),
-              TextButton(
-                onPressed: onOpenOutline,
-                style: TextButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  visualDensity: VisualDensity.compact,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                child: const Text('资料'),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _GuideStep {
-  const _GuideStep(this.label, this.done);
-
-  final String label;
-  final bool done;
-}
-
-class _WorkbenchDialogField extends StatelessWidget {
-  const _WorkbenchDialogField({required this.label, required this.child});
-
-  final String label;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(12),
-      decoration: glassCardDecoration(
-        context,
-        color: desktopPalette(context).glassCard,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label, style: Theme.of(context).textTheme.bodySmall),
-          const SizedBox(height: 6),
-          child,
-        ],
-      ),
-    );
-  }
-}
-
 class _ChapterListPanel extends StatelessWidget {
   const _ChapterListPanel({
     required this.scenes,
@@ -165,6 +7,9 @@ class _ChapterListPanel extends StatelessWidget {
     required this.onSelectScene,
     required this.onCreateScene,
     required this.onCollapse,
+    this.onCompareScene,
+    this.onOpenOutline,
+    this.onOpenWorkSettings,
   });
 
   final List<SceneRecord> scenes;
@@ -172,150 +17,140 @@ class _ChapterListPanel extends StatelessWidget {
   final ValueChanged<SceneRecord> onSelectScene;
   final VoidCallback onCreateScene;
   final VoidCallback onCollapse;
+  final ValueChanged<SceneRecord>? onCompareScene;
+  final VoidCallback? onOpenOutline;
+  final VoidCallback? onOpenWorkSettings;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(AppDesignTokens.radiusXLarge),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-        child: Container(
-          width: DesktopLayoutTokens.workbenchChapterSidebarWidth,
-          padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 20),
-          decoration: frostedSidebarDecoration(context),
+    final palette = desktopPalette(context);
+    final groups = <String, List<SceneRecord>>{};
+    for (final scene in scenes) {
+      final chapter = chapterLabelOnly(scene.chapterLabel);
+      groups.putIfAbsent(chapter, () => []).add(scene);
+    }
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: palette.sidebar,
+        border: Border(right: BorderSide(color: palette.border)),
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: Padding(
+          padding: const EdgeInsets.all(AppDesignTokens.space12),
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Row(
                 children: [
-                  const Text(
-                    '正文章节',
-                    style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.normal,
-                      color: Color(0xFF243226),
-                    ),
+                  Expanded(
+                    child: Text('正文章节', style: theme.textTheme.titleMedium),
                   ),
-                  const Spacer(),
-                  GestureDetector(
-                    onTap: onCollapse,
-                    child: const Icon(
-                      Icons.keyboard_double_arrow_left,
-                      size: 20,
-                      color: Color(0xFF5F665E),
-                    ),
+                  IconButton(
+                    tooltip: '关闭章节抽屉',
+                    onPressed: onCollapse,
+                    icon: const Icon(Icons.close),
                   ),
                 ],
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: AppDesignTokens.space12),
+              OutlinedButton.icon(
+                onPressed: onCreateScene,
+                icon: const Icon(Icons.add),
+                label: const Text('新建章节'),
+              ),
               Expanded(
-                child: ListView.separated(
-                  itemCount: scenes.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 6),
-                  itemBuilder: (context, index) {
-                    final scene = scenes[index];
-                    final isActive = scene.id == currentSceneId;
-                    return MouseRegion(
-                      cursor: SystemMouseCursors.click,
-                      child: GestureDetector(
-                        onTap: () => onSelectScene(scene),
-                        child: Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.symmetric(
-                          vertical: 10,
-                          horizontal: 8,
+                child: ListView(
+                  children: [
+                    for (final group in groups.entries) ...[
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(
+                          AppDesignTokens.space12,
+                          AppDesignTokens.space16,
+                          AppDesignTokens.space12,
+                          AppDesignTokens.space4,
                         ),
-                        decoration: BoxDecoration(
-                          color: isActive
-                              ? const Color(0xFFE8E2D6)
-                              : const Color(0x00FBFAF6),
-                          borderRadius: BorderRadius.circular(8),
-                          border: isActive
-                              ? Border.all(color: const Color(0xFFD8D2C6))
-                              : null,
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              scene.title,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: isActive
-                                    ? const Color(0xFF243226)
-                                    : const Color(0xFF5F665E),
-                                fontWeight: isActive ? FontWeight.w600 : null,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              scene.displayLocation,
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: isActive
-                                    ? const Color(0xFF77736A)
-                                    : const Color(0xFF8A867C),
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ],
+                        child: Text(
+                          group.key,
+                          style: theme.textTheme.titleSmall,
                         ),
                       ),
-                    ),
-                  );
-                },
-              ),
-            ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ModePillButton extends StatefulWidget {
-  const _ModePillButton({required this.onPressed});
-
-  final VoidCallback onPressed;
-
-  @override
-  State<_ModePillButton> createState() => _ModePillButtonState();
-}
-
-class _ModePillButtonState extends State<_ModePillButton> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTap: widget.onPressed,
-        child: Container(
-          decoration: BoxDecoration(
-            color: _hovered
-                ? const Color(0xFF354636)
-                : const Color(0xFF243226),
-            borderRadius: BorderRadius.circular(9999),
-          ),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.auto_awesome, size: 16, color: Colors.white),
-              const SizedBox(width: 8),
-              Text(
-                '阅读模式',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w600,
+                      for (final scene in group.value)
+                        ListTile(
+                          dense: true,
+                          minLeadingWidth: AppDesignTokens.space8,
+                          horizontalTitleGap: AppDesignTokens.space8,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: AppDesignTokens.borderRadiusMedium,
+                          ),
+                          selected: scene.id == currentSceneId,
+                          selectedTileColor: palette.subtle,
+                          leading: Icon(
+                            Icons.circle,
+                            size: AppDesignTokens.space8,
+                            color: switch (scene.writingStatus) {
+                              SceneWritingStatus.outline =>
+                                palette.tertiaryText,
+                              SceneWritingStatus.aiDraft => const Color(
+                                0xFFB6813B,
+                              ),
+                              SceneWritingStatus.drafting => palette.info,
+                              SceneWritingStatus.revising => palette.primary,
+                              SceneWritingStatus.completed => palette.success,
+                            },
+                          ),
+                          title: Text(
+                            scene.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          subtitle: Text(scene.writingStatus.workbenchLabel),
+                          trailing: onCompareScene == null
+                              ? null
+                              : IconButton(
+                                  tooltip: '分屏对照阅读',
+                                  visualDensity: VisualDensity.compact,
+                                  iconSize: 16,
+                                  onPressed: () => onCompareScene!(scene),
+                                  icon: Icon(
+                                    Icons.chrome_reader_mode_outlined,
+                                    color: palette.tertiaryText,
+                                  ),
+                                ),
+                          onTap: () => onSelectScene(scene),
+                        ),
+                    ],
+                  ],
                 ),
               ),
+              if (onOpenOutline != null || onOpenWorkSettings != null) ...[
+                Divider(color: palette.border, height: AppDesignTokens.space16),
+                Wrap(
+                  spacing: AppDesignTokens.space4,
+                  runSpacing: AppDesignTokens.space4,
+                  children: [
+                    if (onOpenOutline != null)
+                      TextButton.icon(
+                        onPressed: onOpenOutline,
+                        icon: const Icon(
+                          Icons.account_tree_outlined,
+                          size: AppDesignTokens.iconSmall,
+                        ),
+                        label: const Text('大纲管理'),
+                      ),
+                    if (onOpenWorkSettings != null)
+                      TextButton.icon(
+                        onPressed: onOpenWorkSettings,
+                        icon: const Icon(
+                          Icons.folder_outlined,
+                          size: AppDesignTokens.iconSmall,
+                        ),
+                        label: const Text('作品资料'),
+                      ),
+                  ],
+                ),
+              ],
             ],
           ),
         ),
@@ -324,45 +159,335 @@ class _ModePillButtonState extends State<_ModePillButton> {
   }
 }
 
-class EditorToolbarIconButton extends StatefulWidget {
-  const EditorToolbarIconButton({
-    super.key,
-    required this.icon,
-    required this.tooltip,
-    this.onTap,
-    this.isActive = false,
+enum _DrawerEdge { left, right }
+
+class _SmoothSlidingDrawerHost extends StatefulWidget {
+  const _SmoothSlidingDrawerHost({
+    required this.edge,
+    required this.isOpen,
+    required this.width,
+    required this.child,
   });
 
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback? onTap;
-  final bool isActive;
+  final _DrawerEdge edge;
+  final bool isOpen;
+  final double width;
+  final Widget? child;
 
   @override
-  State<EditorToolbarIconButton> createState() =>
-      _EditorToolbarIconButtonState();
+  State<_SmoothSlidingDrawerHost> createState() =>
+      _SmoothSlidingDrawerHostState();
 }
 
-class _EditorToolbarIconButtonState extends State<EditorToolbarIconButton> {
-  bool _hovered = false;
+class _SmoothSlidingDrawerHostState extends State<_SmoothSlidingDrawerHost> {
+  Widget? _renderedChild;
+
+  @override
+  void initState() {
+    super.initState();
+    _renderedChild = widget.child;
+  }
+
+  @override
+  void didUpdateWidget(_SmoothSlidingDrawerHost oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.child != null) {
+      _renderedChild = widget.child;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final enabled = widget.onTap != null;
-    final color = enabled && (widget.isActive || _hovered)
-        ? const Color(0xFF243226)
-        : const Color(0xFFB0B5AF);
-    return Tooltip(
-      message: enabled ? widget.tooltip : '${widget.tooltip}（开发中）',
-      child: MouseRegion(
-        cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
-        onEnter: enabled ? (_) => setState(() => _hovered = true) : null,
-        onExit: enabled ? (_) => setState(() => _hovered = false) : null,
-        child: GestureDetector(
-          onTap: widget.onTap,
-          child: Icon(widget.icon, size: 18, color: color),
+    final activeChild = widget.child ?? _renderedChild;
+    final offset = widget.isOpen ? 0.0 : -widget.width;
+    return AnimatedPositioned(
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOutCubic,
+      top: 0,
+      bottom: 0,
+      left: widget.edge == _DrawerEdge.left ? offset : null,
+      right: widget.edge == _DrawerEdge.right ? offset : null,
+      width: widget.width,
+      onEnd: () {
+        if (!widget.isOpen && mounted && _renderedChild != null) {
+          setState(() => _renderedChild = null);
+        }
+      },
+      child: IgnorePointer(
+        ignoring: !widget.isOpen,
+        child: activeChild == null
+            ? const SizedBox.shrink()
+            : AnimatedSwitcher(
+                duration: const Duration(milliseconds: 160),
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeInCubic,
+                child: activeChild,
+              ),
+      ),
+    );
+  }
+}
+
+class _WorkbenchStudioRail extends StatelessWidget {
+  const _WorkbenchStudioRail({
+    required this.activePanel,
+    required this.isSnapshotOpen,
+    required this.isDialogueActive,
+    required this.reviewAvailable,
+    required this.hasRevisionBadge,
+    required this.onToggleRevision,
+    required this.onToggleDialogue,
+    required this.onToggleStoryContext,
+    required this.onToggleAi,
+    required this.onToggleReference,
+    required this.onToggleSnapshots,
+    required this.onRunLocalCheck,
+    required this.onOpenSettings,
+  });
+
+  static const double width = 56;
+
+  final WorkbenchToolPanel? activePanel;
+  final bool isSnapshotOpen;
+  final bool isDialogueActive;
+  final bool reviewAvailable;
+  final bool hasRevisionBadge;
+  final VoidCallback onToggleRevision;
+  final VoidCallback onToggleDialogue;
+  final VoidCallback onToggleStoryContext;
+  final VoidCallback onToggleAi;
+  final VoidCallback onToggleReference;
+  final VoidCallback onToggleSnapshots;
+  final VoidCallback onRunLocalCheck;
+  final VoidCallback onOpenSettings;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = desktopPalette(context);
+
+    Widget railButton({
+      required IconData icon,
+      required String label,
+      required String tooltip,
+      required VoidCallback onPressed,
+      Key? key,
+      bool selected = false,
+      bool showDot = false,
+    }) {
+      final theme = Theme.of(context);
+      return Tooltip(
+        message: tooltip,
+        waitDuration: const Duration(milliseconds: 300),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 3),
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Material(
+                color: selected ? palette.subtle : Colors.transparent,
+                borderRadius: AppDesignTokens.borderRadiusMedium,
+                child: InkWell(
+                  key: key,
+                  borderRadius: AppDesignTokens.borderRadiusMedium,
+                  onTap: onPressed,
+                  child: SizedBox(
+                    width: 44,
+                    height: 44,
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          icon,
+                          size: 18,
+                          color: selected
+                              ? palette.primary
+                              : palette.secondaryText,
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          label,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            fontSize: 10,
+                            height: 1.1,
+                            color: selected
+                                ? palette.foregroundPrimary
+                                : palette.tertiaryText,
+                            fontWeight: selected
+                                ? AppDesignTokens.weightSemibold
+                                : AppDesignTokens.weightRegular,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              if (selected)
+                Positioned(
+                  left: -6,
+                  top: 8,
+                  bottom: 8,
+                  child: Container(
+                    width: 3,
+                    decoration: BoxDecoration(
+                      color: appImpastoVermilion,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+              if (showDot)
+                Positioned(
+                  top: 5,
+                  right: 5,
+                  child: Container(
+                    width: 6,
+                    height: 6,
+                    decoration: const BoxDecoration(
+                      color: appImpastoVermilion,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: palette.sidebar,
+        border: Border(left: BorderSide(color: palette.border)),
+      ),
+      child: SizedBox(
+        width: width,
+        child: Column(
+          children: [
+            const SizedBox(height: AppDesignTokens.space8),
+            railButton(
+              key: WorkbenchShellPage.aiToolButtonKey,
+              icon: Icons.auto_awesome_outlined,
+              label: '对话',
+              tooltip: 'AI 对话',
+              selected: activePanel == WorkbenchToolPanel.ai,
+              onPressed: onToggleAi,
+            ),
+            railButton(
+              icon: Icons.chrome_reader_mode_outlined,
+              label: '对照',
+              tooltip: '多章分屏对照',
+              selected: activePanel == WorkbenchToolPanel.reference,
+              onPressed: onToggleReference,
+            ),
+            if (reviewAvailable) ...[
+              railButton(
+                icon: Icons.fact_check_outlined,
+                label: '批改',
+                tooltip: '标注与批量修改',
+                selected: activePanel == WorkbenchToolPanel.revision,
+                showDot: hasRevisionBadge,
+                onPressed: onToggleRevision,
+              ),
+              railButton(
+                icon: Icons.forum_outlined,
+                label: '对白',
+                tooltip: '对白模式',
+                selected:
+                    isDialogueActive ||
+                    activePanel == WorkbenchToolPanel.dialogue,
+                onPressed: onToggleDialogue,
+              ),
+            ],
+            railButton(
+              icon: Icons.auto_stories_outlined,
+              label: '设定',
+              tooltip: '故事上下文',
+              selected: activePanel == WorkbenchToolPanel.resources,
+              onPressed: onToggleStoryContext,
+            ),
+            railButton(
+              key: WorkbenchShellPage.openVersionsButtonKey,
+              icon: Icons.history,
+              label: '快照',
+              tooltip: '版本恢复点',
+              selected: isSnapshotOpen,
+              onPressed: onToggleSnapshots,
+            ),
+            if (reviewAvailable) ...[
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppDesignTokens.space12,
+                  vertical: AppDesignTokens.space4,
+                ),
+                child: Divider(color: palette.border, height: 1),
+              ),
+              railButton(
+                icon: Icons.spellcheck,
+                label: '快检',
+                tooltip: '快速检查',
+                onPressed: onRunLocalCheck,
+              ),
+            ],
+            const Spacer(),
+            railButton(
+              icon: Icons.tune_outlined,
+              label: '设置',
+              tooltip: 'AI 连接与设置',
+              onPressed: onOpenSettings,
+            ),
+            const SizedBox(height: AppDesignTokens.space8),
+          ],
         ),
       ),
     );
   }
+}
+
+class _EntityHoverLayout extends SingleChildLayoutDelegate {
+  const _EntityHoverLayout(
+    this.anchor, {
+    required this.leftInset,
+    required this.rightInset,
+  });
+
+  final Rect anchor;
+  final double leftInset;
+  final double rightInset;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
+      BoxConstraints.loose(
+        Size(
+          math.min(
+            math.max(0.0, constraints.maxWidth - leftInset - rightInset),
+            DesktopLayoutTokens.projectDetailWidth,
+          ),
+          constraints.maxHeight,
+        ),
+      );
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) {
+    final below = anchor.bottom + AppDesignTokens.space4;
+    final preferredY = below + childSize.height <= size.height
+        ? below
+        : anchor.top - childSize.height - AppDesignTokens.space4;
+    return Offset(
+      anchor.left.clamp(
+        leftInset,
+        leftInset +
+            math.max(
+              0.0,
+              size.width - leftInset - rightInset - childSize.width,
+            ),
+      ),
+      preferredY.clamp(0.0, math.max(0.0, size.height - childSize.height)),
+    );
+  }
+
+  @override
+  bool shouldRelayout(_EntityHoverLayout oldDelegate) =>
+      oldDelegate.anchor != anchor ||
+      oldDelegate.leftInset != leftInset ||
+      oldDelegate.rightInset != rightInset;
 }

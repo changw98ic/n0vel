@@ -1,7 +1,14 @@
+import '../../features/account/data/account_session_store.dart';
+import '../../features/workbench/data/chapter_quality_report_store.dart';
+import '../../features/workbench/data/dialogue_speaker_store.dart';
+import '../../features/workbench/data/quick_mark_store.dart';
 import '../logging/app_event_log.dart';
 import '../events/app_event_bus.dart';
 import '../llm/app_llm_client.dart';
+import '../llm/acp/acp_process_manager.dart';
 import '../llm/app_llm_request_pool.dart';
+import '../llm/pi/learning_loop_store.dart';
+import '../llm/pi/pi_sidecar_client.dart';
 import '../state/app_ai_history_store.dart';
 import '../state/app_auto_backup.dart';
 import '../state/app_draft_store.dart';
@@ -22,6 +29,7 @@ import '../../features/story_generation/data/story_memory_storage.dart';
 import '../../features/story_generation/data/story_context_cache.dart';
 import '../rag/hybrid_retriever.dart';
 import 'service_registry.dart';
+import 'acp_process_managers.dart';
 
 void registerCoreServices(ServiceRegistry registry) {
   registry.registerFactory<AppWorkspaceStore>(
@@ -42,6 +50,27 @@ void registerCoreServices(ServiceRegistry registry) {
         ]);
       },
       projectDeletionCleaners: [
+        (projectId) async {
+          if (r.isRegistered<QuickMarkStore>()) {
+            await r.resolve<QuickMarkStore>().clearDeletedProjectScope(
+              projectId,
+            );
+          }
+        },
+        (projectId) async {
+          if (r.isRegistered<DialogueSpeakerStore>()) {
+            await r.resolve<DialogueSpeakerStore>().clearDeletedProjectScope(
+              projectId,
+            );
+          }
+        },
+        (projectId) async {
+          if (r.isRegistered<ChapterQualityReportStore>()) {
+            await r
+                .resolve<ChapterQualityReportStore>()
+                .clearDeletedProjectScope(projectId);
+          }
+        },
         (projectId) =>
             r.resolve<RoleplaySessionStore>().clearProject(projectId),
         (projectId) =>
@@ -64,6 +93,12 @@ void registerCoreServices(ServiceRegistry registry) {
         await backupService.pruneBackups(keepCount: 10);
       },
     ),
+  );
+
+  registry.registerFactory<PiSidecarClient>((_) => createPiSidecarClient());
+
+  registry.registerFactory<LearningLoopStore>(
+    (r) => LearningLoopStore(sidecarClient: r.resolve<PiSidecarClient>()),
   );
 
   registry.registerFactory<AppAiHistoryStore>(
@@ -124,6 +159,16 @@ void registerCoreServices(ServiceRegistry registry) {
 
   registry.registerFactory<AppSettingsStore>(
     (r) => AppSettingsStore(
+      discoverAcpAgent: () {
+        final settings = r.resolve<AppSettingsStore>();
+        final managers = r.resolve<AcpProcessManagers>();
+        return discoverFirstReadyAcpAgent(
+          (agent) => managers[agent].probeConnection(),
+          shouldContinue: () => settings.canAutoDiscoverAcp,
+          onProbing: settings.reportStartupDiscoveryProbing,
+        );
+      },
+      accountSessionStore: r.resolve<AccountSessionStore>(),
       llmClient: r.resolve<AppLlmClient>(),
       requestPool: r.resolve<AppLlmRequestPool>(),
       eventLog: r.resolve<AppEventLog>(),
@@ -137,4 +182,18 @@ void registerCoreServices(ServiceRegistry registry) {
       eventBus: r.resolve<AppEventBus>(),
     ),
   );
+}
+
+Future<AcpAgent?> discoverFirstReadyAcpAgent(
+  Future<AcpProbeResult> Function(AcpAgent agent) probe, {
+  required bool Function() shouldContinue,
+  void Function(AcpAgent agent)? onProbing,
+}) async {
+  for (final agent in AcpAgent.values) {
+    if (!shouldContinue()) return null;
+    onProbing?.call(agent);
+    final result = await probe(agent);
+    if (result.authenticated == true) return agent;
+  }
+  return null;
 }

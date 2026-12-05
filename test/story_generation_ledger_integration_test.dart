@@ -43,6 +43,7 @@ void main() {
     coordinator = GenerationCommitCoordinator(db: db)..ensureTables();
     settings = AppSettingsStore(storage: InMemoryAppSettingsStorage());
     workspace = AppWorkspaceStore(storage: InMemoryAppWorkspaceStorage());
+    workspace.loadSampleProject();
     generation = StoryGenerationStore(
       storage: InMemoryStoryGenerationStorage(),
       workspaceStore: workspace,

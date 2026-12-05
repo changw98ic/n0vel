@@ -13,6 +13,7 @@ import '../../../app/state/story_outline_store.dart';
 import 'export_config.dart';
 import 'export_dtos.dart';
 import 'project_transfer_models.dart';
+import 'zip_utf8_flags.dart';
 import 'store_payload_contributor.dart';
 
 /// Handles project export: building the zip package from store payloads.
@@ -189,6 +190,7 @@ class ProjectTransferExporter {
           manifest: manifest,
         );
       }
+      ensureZipUtf8FilenameFlags(packageFile);
       await logTransferEvent(
         _eventLog,
         action: 'project.export.succeeded',

@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:novel_writer/app/llm/app_llm_canonical_hash.dart';
+import 'package:novel_writer/app/llm/app_llm_client_types.dart';
 
 import '../domain/contracts/settings_contract.dart';
 import '../domain/literary_quality_models.dart';
@@ -13,7 +14,8 @@ import 'story_prompt_registry.dart';
 /// The structured evaluator needs room for provider reasoning plus its closed
 /// JSON object. Keeping the ceiling equal to the initial limit avoids the
 /// generic story-generation token ladder for this bounded stage.
-const int literaryQualityEvaluationMaxTokens = 8192;
+const int literaryQualityEvaluationMaxTokens =
+    AppLlmChatRequest.unlimitedMaxTokens;
 const int _literaryQualityMaxTransientRetries = 2;
 const int _literaryQualityMaxOutputRetries = 1;
 
@@ -278,6 +280,8 @@ final class SceneLiteraryQualityOutputParser {
     required SceneLiteraryQualityEvaluationInput input,
     required String promptReleaseHash,
     required String providerModel,
+    bool requireCalibratedProviderModel = true,
+    bool tolerant = false,
   }) {
     try {
       return _parse(
@@ -285,6 +289,8 @@ final class SceneLiteraryQualityOutputParser {
         input: input,
         promptReleaseHash: promptReleaseHash,
         providerModel: providerModel,
+        requireCalibratedProviderModel: requireCalibratedProviderModel,
+        tolerant: tolerant,
       );
     } on SceneLiteraryQualityEvaluationException {
       rethrow;
@@ -301,6 +307,8 @@ final class SceneLiteraryQualityOutputParser {
     required SceneLiteraryQualityEvaluationInput input,
     required String promptReleaseHash,
     required String providerModel,
+    required bool requireCalibratedProviderModel,
+    required bool tolerant,
   }) {
     if (providerModel.trim().isEmpty) {
       throw const FormatException('providerModel is required');
@@ -309,15 +317,19 @@ final class SceneLiteraryQualityOutputParser {
       rubricVersion: input.rubricVersion,
       promptReleaseHash: promptReleaseHash,
     );
-    if (providerModel !=
-        input.calibration.certification.evaluatorModelRelease) {
+    if (requireCalibratedProviderModel &&
+        providerModel !=
+            input.calibration.certification.evaluatorModelRelease) {
       throw const FormatException(
         'provider model does not match calibration authority',
       );
     }
 
-    _DuplicateJsonKeyScanner(rawOutput).scan();
-    final decoded = jsonDecode(rawOutput);
+    final jsonSource = tolerant
+        ? _extractBalancedJsonObject(rawOutput)
+        : rawOutput;
+    _DuplicateJsonKeyScanner(jsonSource).scan();
+    final decoded = jsonDecode(jsonSource);
     final root = _asObject(decoded, r'$');
     _expectExactKeys(root, r'$', const {
       'schemaVersion',
@@ -327,15 +339,19 @@ final class SceneLiteraryQualityOutputParser {
       'readerEffect',
       'findings',
       'evaluatorSelfConfidence',
-    });
+    }, allowUnknown: tolerant);
     if (_requiredInt(root, 'schemaVersion', r'$') != 1) {
       throw const FormatException('unsupported evaluator schemaVersion');
     }
 
-    final craft = _parseCraft(_requiredObject(root, 'craft', r'$'));
+    final craft = _parseCraft(
+      _requiredObject(root, 'craft', r'$'),
+      tolerant: tolerant,
+    );
     final parsedFindings = _parseFindings(
       _requiredList(root, 'findings', r'$'),
       input,
+      tolerant: tolerant,
     );
     final findingIds = {
       for (final finding in parsedFindings) finding.findingId,
@@ -348,6 +364,7 @@ final class SceneLiteraryQualityOutputParser {
       _requiredObject(root, 'styleFit', r'$'),
       input,
       parsedFindings,
+      tolerant: tolerant,
     );
     _validateFindingConsistency(
       craft: craft,
@@ -359,6 +376,7 @@ final class SceneLiteraryQualityOutputParser {
       _requiredObject(root, 'semanticHardReview', r'$'),
       parsedFindings,
       input.calibration,
+      tolerant: tolerant,
     );
     final readerEffect = _parseReaderEffect(
       _requiredObject(root, 'readerEffect', r'$'),
@@ -366,6 +384,7 @@ final class SceneLiteraryQualityOutputParser {
       input.calibration.overallConfidence,
       providerModel,
       promptReleaseHash,
+      tolerant: tolerant,
     );
     final evaluatorSelfConfidence = _requiredDouble(
       root,
@@ -453,13 +472,16 @@ final class SceneLiteraryQualityOutputParser {
     );
   }
 
-  CraftScore _parseCraft(Map<String, Object?> json) {
-    _expectExactKeys(json, r'$.craft', const {'dimensions'});
+  CraftScore _parseCraft(Map<String, Object?> json, {required bool tolerant}) {
+    _expectExactKeys(json, r'$.craft', const {
+      'dimensions',
+    }, allowUnknown: tolerant);
     final rawDimensions = _requiredObject(json, 'dimensions', r'$.craft');
     _expectExactKeys(
       rawDimensions,
       r'$.craft.dimensions',
       CraftScore.weights.keys.toSet(),
+      allowUnknown: tolerant,
     );
     return CraftScore(
       dimensions: {
@@ -471,8 +493,9 @@ final class SceneLiteraryQualityOutputParser {
 
   List<QualityFinding> _parseFindings(
     List<Object?> values,
-    SceneLiteraryQualityEvaluationInput input,
-  ) {
+    SceneLiteraryQualityEvaluationInput input, {
+    required bool tolerant,
+  }) {
     final findings = <QualityFinding>[];
     for (var index = 0; index < values.length; index += 1) {
       final path =
@@ -492,7 +515,7 @@ final class SceneLiteraryQualityOutputParser {
         'effectiveFunction',
         'expectedReturnCondition',
         'deviationAuthorizationRefs',
-      });
+      }, allowUnknown: tolerant);
       final findingClass = _enumValue(
         _requiredString(json, 'findingClass', path),
         QualityFindingClass.values,
@@ -505,8 +528,15 @@ final class SceneLiteraryQualityOutputParser {
         (value) => value.wire,
         '$path.severity',
       );
+      final rawAxis = _requiredString(json, 'axis', path);
+      final normalizedAxis = switch (rawAxis) {
+        'prosePrecision' => 'prose',
+        'coherence' => 'causality',
+        'completenessAndTurn' => 'rhythm',
+        _ => rawAxis,
+      };
       final axis = _enumValue(
-        _requiredString(json, 'axis', path),
+        normalizedAxis,
         QualityAxis.values,
         (value) => value.wire,
         '$path.axis',
@@ -521,6 +551,7 @@ final class SceneLiteraryQualityOutputParser {
         _requiredList(json, 'evidence', path),
         input.prose,
         path,
+        tolerant: tolerant,
       );
       final contractRefs = _uniqueStrings(
         _requiredList(json, 'contractRefs', path),
@@ -533,6 +564,7 @@ final class SceneLiteraryQualityOutputParser {
         _requiredList(json, 'deviationAuthorizationRefs', path),
         '$path.deviationAuthorizationRefs',
         input,
+        tolerant: tolerant,
       );
       if (findingClass == QualityFindingClass.hardError &&
           severity != QualitySeverity.blocker &&
@@ -567,8 +599,9 @@ final class SceneLiteraryQualityOutputParser {
   List<TextEvidenceSpan> _parseEvidence(
     List<Object?> values,
     String prose,
-    String parentPath,
-  ) {
+    String parentPath, {
+    required bool tolerant,
+  }) {
     final spans = <TextEvidenceSpan>[];
     final seen = <String>{};
     for (var index = 0; index < values.length; index += 1) {
@@ -578,20 +611,29 @@ final class SceneLiteraryQualityOutputParser {
         'startOffset',
         'endOffset',
         'localExcerpt',
-      });
+      }, allowUnknown: tolerant);
       final excerpt = _requiredString(json, 'localExcerpt', path);
       if (excerpt.length > 240) {
         throw FormatException('$path.localExcerpt exceeds 240 code units');
       }
-      final startOffset = _requiredInt(json, 'startOffset', path);
-      final endOffset = _requiredInt(json, 'endOffset', path);
-      if (startOffset < 0 ||
-          endOffset <= startOffset ||
-          endOffset > prose.length ||
-          !_isUtf16Boundary(prose, startOffset) ||
-          !_isUtf16Boundary(prose, endOffset) ||
-          prose.substring(startOffset, endOffset) != excerpt) {
-        throw FormatException('$path does not bind the exact prose revision');
+      var startOffset = _requiredInt(json, 'startOffset', path);
+      var endOffset = _requiredInt(json, 'endOffset', path);
+      final exactValid =
+          startOffset >= 0 &&
+          endOffset > startOffset &&
+          endOffset <= prose.length &&
+          _isUtf16Boundary(prose, startOffset) &&
+          _isUtf16Boundary(prose, endOffset) &&
+          prose.substring(startOffset, endOffset) == excerpt;
+      if (!exactValid) {
+        final relocated = tolerant
+            ? _relocateExcerptOffset(prose, excerpt, startOffset)
+            : null;
+        if (relocated == null) {
+          throw FormatException('$path does not bind the exact prose revision');
+        }
+        startOffset = relocated;
+        endOffset = relocated + excerpt.length;
       }
       final evidenceKey = '$startOffset:$endOffset:$excerpt';
       if (!seen.add(evidenceKey)) {
@@ -601,12 +643,11 @@ final class SceneLiteraryQualityOutputParser {
         TextEvidenceSpan(
           startOffset: startOffset,
           endOffset: endOffset,
-          excerptDigest:
-              AppLlmCanonicalHash.domainHash('literary-text-evidence-span-v1', {
-                'startOffset': startOffset,
-                'endOffset': endOffset,
-                'localExcerpt': excerpt,
-              }),
+          excerptDigest: TextEvidenceSpan.computeExcerptDigest(
+            startOffset: startOffset,
+            endOffset: endOffset,
+            localExcerpt: excerpt,
+          ),
           localExcerpt: excerpt,
         ),
       );
@@ -617,8 +658,9 @@ final class SceneLiteraryQualityOutputParser {
   StyleFitResult _parseStyleFit(
     Map<String, Object?> json,
     SceneLiteraryQualityEvaluationInput input,
-    List<QualityFinding> findings,
-  ) {
+    List<QualityFinding> findings, {
+    required bool tolerant,
+  }) {
     const path = r'$.styleFit';
     _expectExactKeys(json, path, const {
       'decision',
@@ -626,7 +668,7 @@ final class SceneLiteraryQualityOutputParser {
       'deviationIds',
       'evidenceRefs',
       'deviationAuthorizationRefs',
-    });
+    }, allowUnknown: tolerant);
     final decision = _enumValue(
       _requiredString(json, 'decision', path),
       StyleFitDecision.values,
@@ -665,6 +707,7 @@ final class SceneLiteraryQualityOutputParser {
       _requiredList(json, 'deviationAuthorizationRefs', path),
       '$path.deviationAuthorizationRefs',
       input,
+      tolerant: tolerant,
     );
     final authorizedDeviationIds = {
       for (final value in authorizations) value.referenceId,
@@ -749,10 +792,14 @@ final class SceneLiteraryQualityOutputParser {
   SemanticHardReviewResult _parseSemanticHardReview(
     Map<String, Object?> json,
     List<QualityFinding> findings,
-    SceneLiteraryQualityCalibration calibration,
-  ) {
+    SceneLiteraryQualityCalibration calibration, {
+    required bool tolerant,
+  }) {
     const path = r'$.semanticHardReview';
-    _expectExactKeys(json, path, const {'passed', 'hardFindingIds'});
+    _expectExactKeys(json, path, const {
+      'passed',
+      'hardFindingIds',
+    }, allowUnknown: tolerant);
     final passed = _requiredBool(json, 'passed', path);
     final hardFindingIds = _uniqueStrings(
       _requiredList(json, 'hardFindingIds', path),
@@ -784,23 +831,36 @@ final class SceneLiteraryQualityOutputParser {
     Set<String> findingIds,
     double calibratedConfidence,
     String providerModel,
-    String promptReleaseHash,
-  ) {
+    String promptReleaseHash, {
+    required bool tolerant,
+  }) {
     const path = r'$.readerEffect';
-    _expectExactKeys(json, path, const {'effectEstimates', 'warnings'});
+    _expectExactKeys(json, path, const {
+      'effectEstimates',
+      'warnings',
+    }, allowUnknown: tolerant);
     final rawEstimates = _requiredObject(json, 'effectEstimates', path);
-    _expectExactKeys(rawEstimates, '$path.effectEstimates', const {
+    const expectedAxes = {
       'tension',
       'clarity',
       'curiosity',
       'emotionalImpact',
       'momentum',
-    });
+    };
+    _expectExactKeys(
+      rawEstimates,
+      '$path.effectEstimates',
+      expectedAxes,
+      allowUnknown: tolerant,
+    );
     final estimates = <String, ReaderEstimate<double>>{};
-    for (final entry in rawEstimates.entries) {
-      final estimatePath = '$path.effectEstimates.${entry.key}';
-      final estimate = _asObject(entry.value, estimatePath);
-      _expectExactKeys(estimate, estimatePath, const {'value', 'evidenceRefs'});
+    for (final axis in expectedAxes) {
+      final estimatePath = '$path.effectEstimates.$axis';
+      final estimate = _asObject(rawEstimates[axis], estimatePath);
+      _expectExactKeys(estimate, estimatePath, const {
+        'value',
+        'evidenceRefs',
+      }, allowUnknown: tolerant);
       final value = _requiredDouble(estimate, 'value', estimatePath);
       if (value < 0 || value > 100) {
         throw FormatException('$estimatePath.value must be 0..100');
@@ -812,7 +872,7 @@ final class SceneLiteraryQualityOutputParser {
       if (!findingIds.containsAll(evidenceRefs)) {
         throw FormatException('$estimatePath contains an unknown evidenceRef');
       }
-      estimates[entry.key] = ReaderEstimate<double>(
+      estimates[axis] = ReaderEstimate<double>(
         value: value,
         source: ReaderEstimateSource.modelProxy,
         method: 'literary-evaluator:$providerModel:$promptReleaseHash',
@@ -833,8 +893,9 @@ final class SceneLiteraryQualityOutputParser {
   List<DeviationAuthorizationRef> _parseAuthorizations(
     List<Object?> values,
     String parentPath,
-    SceneLiteraryQualityEvaluationInput input,
-  ) {
+    SceneLiteraryQualityEvaluationInput input, {
+    required bool tolerant,
+  }) {
     final trusted = {
       for (final value in input.deviationAuthorizationAllowlist)
         _authorizationKey(value),
@@ -844,7 +905,10 @@ final class SceneLiteraryQualityOutputParser {
     for (var index = 0; index < values.length; index += 1) {
       final path = '$parentPath[$index]';
       final json = _asObject(values[index], path);
-      _expectExactKeys(json, path, const {'authorizedBy', 'referenceId'});
+      _expectExactKeys(json, path, const {
+        'authorizedBy',
+        'referenceId',
+      }, allowUnknown: tolerant);
       final value = DeviationAuthorizationRef(
         authorizedBy: _enumValue(
           _requiredString(json, 'authorizedBy', path),
@@ -908,6 +972,18 @@ final class SceneLiteraryQualityOutputParser {
   }
 }
 
+typedef AppLlmTokenUsage = ({
+  int? promptTokens,
+  int? completionTokens,
+  int? totalTokens,
+});
+
+typedef SceneLiteraryQualityEvaluationOutcome = ({
+  LayeredQualityResult result,
+  AppLlmTokenUsage? tokenUsage,
+  String providerModel,
+});
+
 /// Additive shadow evaluator. It is not wired into the legacy 95/90 gate.
 final class SceneLiteraryQualityEvaluator {
   SceneLiteraryQualityEvaluator({
@@ -928,7 +1004,13 @@ final class SceneLiteraryQualityEvaluator {
 
   Future<LayeredQualityResult> evaluate(
     SceneLiteraryQualityEvaluationInput input,
-  ) async {
+  ) async => (await evaluateWithMetadata(input)).result;
+
+  Future<SceneLiteraryQualityEvaluationOutcome> evaluateWithMetadata(
+    SceneLiteraryQualityEvaluationInput input, {
+    bool standaloneWorkbenchReview = false,
+    void Function(String chunk)? onPartialText,
+  }) async {
     final promptIdentity = promptInvocation;
     input.calibration.validateAuthority(
       rubricVersion: input.rubricVersion,
@@ -968,22 +1050,25 @@ final class SceneLiteraryQualityEvaluator {
       messages: messages,
       initialMaxTokens: literaryQualityEvaluationMaxTokens,
       maxEscalatedTokens: literaryQualityEvaluationMaxTokens,
+      onPartialText: onPartialText,
       maxTransientRetries: _literaryQualityMaxTransientRetries,
       maxOutputRetries: _literaryQualityMaxOutputRetries,
-      evaluationFingerprintSeed: StoryGenerationEvaluationFingerprintSeed(
-        artifactDigest: ArtifactDigest.fromUtf8String(input.prose),
-        evaluationBundleHash: evaluationBundleHash,
-        judgeInput: <String, Object?>{
-          'evaluationInputDigest': AppLlmCanonicalHash.domainHash(
-            'scene-literary-evaluation-input-v1',
-            input.promptInputJson,
-          ),
-        },
-        rubricHash: rubricHash,
-        blindingPolicy: evaluationTrace == null
-            ? 'shadow-evaluator-not-blinded-v1'
-            : 'formal-evaluation-context-v1',
-      ),
+      evaluationFingerprintSeed: standaloneWorkbenchReview
+          ? null
+          : StoryGenerationEvaluationFingerprintSeed(
+              artifactDigest: ArtifactDigest.fromUtf8String(input.prose),
+              evaluationBundleHash: evaluationBundleHash,
+              judgeInput: <String, Object?>{
+                'evaluationInputDigest': AppLlmCanonicalHash.domainHash(
+                  'scene-literary-evaluation-input-v1',
+                  input.promptInputJson,
+                ),
+              },
+              rubricHash: rubricHash,
+              blindingPolicy: evaluationTrace == null
+                  ? 'shadow-evaluator-not-blinded-v1'
+                  : 'formal-evaluation-context-v1',
+            ),
       shouldRetryOutput: (text) {
         try {
           parser.parse(
@@ -992,6 +1077,8 @@ final class SceneLiteraryQualityEvaluator {
             promptReleaseHash: promptIdentity.release.contentHash,
             providerModel:
                 input.calibration.certification.evaluatorModelRelease,
+            requireCalibratedProviderModel: !standaloneWorkbenchReview,
+            tolerant: standaloneWorkbenchReview,
           );
           return false;
         } catch (_) {
@@ -1012,23 +1099,48 @@ final class SceneLiteraryQualityEvaluator {
         resolvedVariables: variables,
       ),
     );
-    if (!result.succeeded) {
+    if (result.failureKind != null) {
       throw SceneLiteraryQualityEvaluationException(
         'provider_failure',
         '${result.failureKind}: ${result.detail ?? 'no detail'}',
       );
     }
-    final providerModel = result.providerModel?.trim();
+    var providerModel = result.providerModel?.trim();
     if (providerModel == null || providerModel.isEmpty) {
+      if (!standaloneWorkbenchReview) {
+        throw const SceneLiteraryQualityEvaluationException(
+          'missing_provider_model',
+          'provider response did not bind the actual evaluator model',
+        );
+      }
+      providerModel = input.calibration.certification.evaluatorModelRelease;
+    }
+    final text = result.text;
+    if (text == null || text.isEmpty) {
       throw const SceneLiteraryQualityEvaluationException(
-        'missing_provider_model',
-        'provider response did not bind the actual evaluator model',
+        'empty_provider_output',
+        'provider response did not contain a quality evaluation',
       );
     }
-    return parser.parse(
-      rawOutput: result.text!,
-      input: input,
-      promptReleaseHash: promptIdentity.release.contentHash,
+    return (
+      result: parser.parse(
+        rawOutput: text,
+        input: input,
+        promptReleaseHash: promptIdentity.release.contentHash,
+        providerModel: providerModel,
+        requireCalibratedProviderModel: !standaloneWorkbenchReview,
+        tolerant: standaloneWorkbenchReview,
+      ),
+      tokenUsage:
+          result.promptTokens == null &&
+              result.completionTokens == null &&
+              result.totalTokens == null
+          ? null
+          : (
+              promptTokens: result.promptTokens,
+              completionTokens: result.completionTokens,
+              totalTokens: result.totalTokens,
+            ),
       providerModel: providerModel,
     );
   }
@@ -1199,17 +1311,77 @@ T _enumValue<T>(
 void _expectExactKeys(
   Map<String, Object?> json,
   String path,
-  Set<String> expected,
-) {
+  Set<String> expected, {
+  bool allowUnknown = false,
+}) {
   final actual = json.keys.toSet();
   final missing = expected.difference(actual).toList()..sort();
-  final unknown = actual.difference(expected).toList()..sort();
+  final unknown = allowUnknown
+      ? const <String>[]
+      : (actual.difference(expected).toList()..sort());
   if (missing.isNotEmpty || unknown.isNotEmpty) {
     throw FormatException(
       '$path schema mismatch; missing=${missing.join(',')}; '
       'unknown=${unknown.join(',')}',
     );
   }
+}
+
+/// Extracts the first balanced top-level JSON object from [raw], tolerating
+/// surrounding markdown code fences or trailing commentary.
+String _extractBalancedJsonObject(String raw) {
+  final start = raw.indexOf('{');
+  if (start < 0) return raw;
+  var depth = 0;
+  var inString = false;
+  var escaped = false;
+  for (var i = start; i < raw.length; i += 1) {
+    final ch = raw.codeUnitAt(i);
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch == 0x5c /* \ */ ) {
+        escaped = true;
+      } else if (ch == 0x22 /* " */ ) {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch == 0x22 /* " */ ) {
+      inString = true;
+    } else if (ch == 0x7b /* { */ ) {
+      depth += 1;
+    } else if (ch == 0x7d /* } */ ) {
+      depth -= 1;
+      if (depth == 0) {
+        return raw.substring(start, i + 1);
+      }
+    }
+  }
+  return raw;
+}
+
+/// Finds the closest valid UTF-16 occurrence of [excerpt] in [prose] near
+/// [hintOffset], returning null when [excerpt] is absent from [prose].
+int? _relocateExcerptOffset(String prose, String excerpt, int hintOffset) {
+  if (excerpt.isEmpty) return null;
+  int? best;
+  var bestDistance = prose.length + 1;
+  var searchFrom = 0;
+  while (searchFrom <= prose.length - excerpt.length) {
+    final index = prose.indexOf(excerpt, searchFrom);
+    if (index < 0) break;
+    final end = index + excerpt.length;
+    if (_isUtf16Boundary(prose, index) && _isUtf16Boundary(prose, end)) {
+      final distance = (index - hintOffset).abs();
+      if (distance < bestDistance) {
+        best = index;
+        bestDistance = distance;
+      }
+    }
+    searchFrom = index + 1;
+  }
+  return best;
 }
 
 /// Detects duplicate object keys before [jsonDecode] can overwrite them.

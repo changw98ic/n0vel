@@ -308,6 +308,7 @@ final class _CapturingSettings implements StoryGenerationSettingsContract {
     String? callSiteId,
     String? variantId,
     String? generationBundleHash,
+    void Function(String)? onPartialText,
   }) async {
     calls += 1;
     metadata = Map<String, Object?>.unmodifiable(traceMetadata);

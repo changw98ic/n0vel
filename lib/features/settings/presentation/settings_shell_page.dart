@@ -4,12 +4,77 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/di/app_providers.dart';
 import '../../../app/llm/app_llm_client.dart';
+import '../../../app/llm/app_llm_model_discovery.dart';
 import '../../../app/state/app_settings_storage.dart';
 import '../../../app/state/app_settings_store.dart';
-import '../../../app/widgets/desktop_shell.dart';
+import '../../../app/theme/app_design_tokens.dart';
 import '../../../app/widgets/app_loading_state.dart';
+import '../../../app/widgets/desktop_shell.dart';
 import 'settings_dialogs.dart';
 import 'settings_shell_components.dart';
+import '../../workbench/presentation/workbench_onboarding_tour.dart';
+
+enum _SettingsTab {
+  ai('AI 连接', Icons.auto_awesome_outlined),
+  appearance('外观与排版', Icons.palette_outlined),
+  routing('高级设置', Icons.tune_outlined),
+  plugins('插件', Icons.extension_outlined);
+
+  const _SettingsTab(this.label, this.icon);
+
+  final String label;
+  final IconData icon;
+}
+
+class _QuickProviderPreset {
+  const _QuickProviderPreset({
+    required this.label,
+    required this.providerName,
+    required this.baseUrl,
+    required this.model,
+    this.autoDiscoverOnSelect = false,
+  });
+
+  final String label;
+  final String providerName;
+  final String baseUrl;
+  final String model;
+  final bool autoDiscoverOnSelect;
+}
+
+const _quickProviderPresets = <_QuickProviderPreset>[
+  _QuickProviderPreset(
+    label: 'DeepSeek',
+    providerName: 'DeepSeek',
+    baseUrl: 'https://api.deepseek.com/v1',
+    model: 'deepseek-chat',
+  ),
+  _QuickProviderPreset(
+    label: 'OpenAI',
+    providerName: 'OpenAI',
+    baseUrl: 'https://api.openai.com/v1',
+    model: 'gpt-4.1-mini',
+  ),
+  _QuickProviderPreset(
+    label: 'Moonshot (Kimi)',
+    providerName: 'Moonshot',
+    baseUrl: 'https://api.moonshot.cn/v1',
+    model: 'moonshot-v1-8k',
+  ),
+  _QuickProviderPreset(
+    label: '硅基流动',
+    providerName: 'SiliconFlow',
+    baseUrl: 'https://api.siliconflow.cn/v1',
+    model: 'deepseek-ai/DeepSeek-V3',
+  ),
+  _QuickProviderPreset(
+    label: 'Ollama 本地',
+    providerName: 'Ollama',
+    baseUrl: 'http://127.0.0.1:11434/v1',
+    model: 'qwen2.5:14b',
+    autoDiscoverOnSelect: true,
+  ),
+];
 
 class SettingsShellPage extends ConsumerStatefulWidget {
   const SettingsShellPage({super.key});
@@ -18,6 +83,13 @@ class SettingsShellPage extends ConsumerStatefulWidget {
   static const baseUrlFieldKey = ValueKey<String>('settings-base-url-field');
   static const modelFieldKey = ValueKey<String>('settings-model-field');
   static const apiKeyFieldKey = ValueKey<String>('settings-api-key-field');
+  static const discoverModelsButtonKey = ValueKey<String>(
+    'settings-discover-models-button',
+  );
+  static const tabAiKey = ValueKey<String>('settings-tab-ai');
+  static const tabAppearanceKey = ValueKey<String>('settings-tab-appearance');
+  static const tabRoutingKey = ValueKey<String>('settings-tab-routing');
+  static const tabPluginsKey = ValueKey<String>('settings-tab-plugins');
   static const connectTimeoutFieldKey = ValueKey<String>(
     'settings-connect-timeout-field',
   );
@@ -29,9 +101,6 @@ class SettingsShellPage extends ConsumerStatefulWidget {
   );
   static const maxConcurrentRequestsFieldKey = ValueKey<String>(
     'settings-max-concurrent-requests-field',
-  );
-  static const testConnectionButtonKey = ValueKey<String>(
-    'settings-test-connection-button',
   );
   static const saveButtonKey = ValueKey<String>('settings-save-button');
   static const retrySecureStoreButtonKey = ValueKey<String>(
@@ -48,27 +117,53 @@ class SettingsShellPage extends ConsumerStatefulWidget {
   static const providerCatalogButtonKey = ValueKey<String>(
     'settings-provider-catalog-button',
   );
-  static const profileListKey = ValueKey<String>('settings-profile-list');
   static const addRouteButtonKey = ValueKey<String>(
     'settings-add-route-button',
   );
-  static const routeListKey = ValueKey<String>('settings-route-list');
 
   @override
   ConsumerState<SettingsShellPage> createState() => _SettingsShellPageState();
 }
 
 class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
-  late final TextEditingController _providerController;
-  late final TextEditingController _baseUrlController;
-  late final TextEditingController _modelController;
-  late final TextEditingController _apiKeyController;
-  late final TextEditingController _connectTimeoutController;
-  late final TextEditingController _sendTimeoutController;
-  late final TextEditingController _receiveTimeoutController;
-  late final TextEditingController _maxConcurrentRequestsController;
+  static const _maxContentWidth = 920.0;
+  static const _header = DesktopHeaderBar(
+    title: '设置',
+    subtitle: '管理 AI 连接、外观排版、高级选项与插件',
+    showBackButton: true,
+  );
+
+  final _providerController = TextEditingController();
+  final _baseUrlController = TextEditingController();
+  final _modelController = TextEditingController();
+  final _apiKeyController = TextEditingController();
+  final _connectTimeoutController = TextEditingController();
+  final _sendTimeoutController = TextEditingController();
+  final _receiveTimeoutController = TextEditingController();
+  final _maxConcurrentRequestsController = TextEditingController();
+  final _acpPathController = TextEditingController();
+  final _acpModelController = TextEditingController();
+  _SettingsTab _activeTab = _SettingsTab.ai;
+  AcpAgent? _draftAcpAgent;
   bool _hydratedFromStore = false;
   bool _apiKeyVisible = false;
+  bool _discoveringModels = false;
+  List<String> _discoveredModels = const <String>[];
+  String? _discoveryError;
+  int _discoveryRequestSerial = 0;
+
+  Iterable<TextEditingController> get _controllers => [
+    _providerController,
+    _baseUrlController,
+    _modelController,
+    _apiKeyController,
+    _connectTimeoutController,
+    _sendTimeoutController,
+    _receiveTimeoutController,
+    _maxConcurrentRequestsController,
+    _acpPathController,
+    _acpModelController,
+  ];
 
   void _handleFormChanged() {
     if (mounted) {
@@ -77,64 +172,81 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
   }
 
   @override
-  void initState() {
-    super.initState();
-    _providerController = TextEditingController(text: 'OpenAI 兼容服务');
-    _baseUrlController = TextEditingController(
-      text: 'https://api.example.com/v1',
-    );
-    _modelController = TextEditingController(text: 'gpt-4.1-mini');
-    _apiKeyController = TextEditingController();
-    _connectTimeoutController = TextEditingController(text: '10000');
-    _sendTimeoutController = TextEditingController(text: '30000');
-    _receiveTimeoutController = TextEditingController(text: '60000');
-    _maxConcurrentRequestsController = TextEditingController(text: '1');
-    _providerController.addListener(_handleFormChanged);
-    _baseUrlController.addListener(_handleFormChanged);
-    _modelController.addListener(_handleFormChanged);
-    _apiKeyController.addListener(_handleFormChanged);
-    _connectTimeoutController.addListener(_handleFormChanged);
-    _sendTimeoutController.addListener(_handleFormChanged);
-    _receiveTimeoutController.addListener(_handleFormChanged);
-    _maxConcurrentRequestsController.addListener(_handleFormChanged);
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (_hydratedFromStore) {
-      return;
-    }
-    _synchronizeControllers(ref.read(appSettingsStoreProvider).snapshot);
-    _hydratedFromStore = true;
-  }
-
-  @override
   void dispose() {
-    _providerController.removeListener(_handleFormChanged);
-    _baseUrlController.removeListener(_handleFormChanged);
-    _modelController.removeListener(_handleFormChanged);
-    _apiKeyController.removeListener(_handleFormChanged);
-    _connectTimeoutController.removeListener(_handleFormChanged);
-    _sendTimeoutController.removeListener(_handleFormChanged);
-    _receiveTimeoutController.removeListener(_handleFormChanged);
-    _maxConcurrentRequestsController.removeListener(_handleFormChanged);
-    _providerController.dispose();
-    _baseUrlController.dispose();
-    _modelController.dispose();
-    _apiKeyController.dispose();
-    _connectTimeoutController.dispose();
-    _sendTimeoutController.dispose();
-    _receiveTimeoutController.dispose();
-    _maxConcurrentRequestsController.dispose();
+    for (final controller in _controllers) {
+      controller.dispose();
+    }
     super.dispose();
   }
+
+  Future<void> _discoverModels() async {
+    final requestId = ++_discoveryRequestSerial;
+    setState(() {
+      _discoveringModels = true;
+      _discoveryError = null;
+    });
+    final result = await discoverAvailableModels(
+      baseUrl: _baseUrlController.text.trim(),
+      apiKey: _apiKeyController.text.trim(),
+    );
+    if (!mounted || requestId != _discoveryRequestSerial) return;
+    setState(() {
+      _discoveringModels = false;
+      if (result.succeeded) {
+        _discoveredModels = result.models;
+        _discoveryError = null;
+        if (_modelController.text.trim().isEmpty && result.models.isNotEmpty) {
+          _modelController.text = result.models.first;
+        }
+      } else {
+        _discoveredModels = const <String>[];
+        _discoveryError = result.errorMessage;
+      }
+    });
+  }
+
+  void _applyQuickPreset(_QuickProviderPreset preset) {
+    setState(() {
+      _providerController.text = preset.providerName;
+      _baseUrlController.text = preset.baseUrl;
+      _modelController.text = preset.model;
+      _discoveredModels = const <String>[];
+      _discoveryError = null;
+    });
+    if (preset.autoDiscoverOnSelect) {
+      _discoverModels();
+    }
+  }
+
+  Key _tabKey(_SettingsTab tab) => switch (tab) {
+    _SettingsTab.ai => SettingsShellPage.tabAiKey,
+    _SettingsTab.appearance => SettingsShellPage.tabAppearanceKey,
+    _SettingsTab.routing => SettingsShellPage.tabRoutingKey,
+    _SettingsTab.plugins => SettingsShellPage.tabPluginsKey,
+  };
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final palette = desktopPalette(context);
     final settingsStore = ref.watch(appSettingsStoreProvider);
+    if (!settingsStore.isReady) {
+      return const DesktopShellFrame(
+        header: _header,
+        body: Center(child: AppLoadingIndicator()),
+      );
+    }
     final settings = settingsStore.snapshot;
+    if (!_hydratedFromStore) {
+      _synchronizeControllers(settings);
+      _acpPathController.text = settings.acpExecutablePath;
+      _acpModelController.text = settings.acpModel;
+      for (final controller in _controllers) {
+        controller.addListener(_handleFormChanged);
+      }
+      _hydratedFromStore = true;
+    }
+    final pluginHost = ref.watch(workbenchPluginHostProvider);
     final feedback = settingsStore.feedback;
     final connectionTestState = settingsStore.connectionTestState;
     final diagnosticReport = settingsStore.diagnosticReport;
@@ -150,32 +262,57 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
     );
     final canSaveConfigurationUi =
         _modelController.text.trim().isEmpty || hasSupportedModel;
-    final statusTitle =
-        connectionTestState.status == AppSettingsConnectionTestStatus.idle
-        ? feedback.title
-        : connectionTestState.title;
-    final statusMessage =
-        connectionTestState.status == AppSettingsConnectionTestStatus.idle
-        ? feedback.message
-        : connectionTestState.message;
-    final showPersistenceOverlay =
-        settingsStore.hasPersistenceIssue && diagnosticReport != null;
+    final showConnectionTestStatus =
+        settings.aiConnectionMode == AiConnectionMode.byok &&
+        !settingsStore.hasPersistenceIssue &&
+        connectionTestState.status != AppSettingsConnectionTestStatus.idle;
+    final statusTitle = showConnectionTestStatus
+        ? connectionTestState.title
+        : feedback.title;
+    final statusMessage = showConnectionTestStatus
+        ? connectionTestState.message
+        : feedback.message;
 
-    final providerPanel = _buildProviderPanel(
-      context: context,
-      theme: theme,
-      settingsStore: settingsStore,
-      settings: settings,
-      feedbackColor: feedbackColor,
-      parsedConnectTimeout: parsedConnectTimeout,
-      parsedSendTimeout: parsedSendTimeout,
-      parsedReceiveTimeout: parsedReceiveTimeout,
-      canSaveConfigurationUi: canSaveConfigurationUi,
-      statusTitle: statusTitle,
-      statusMessage: statusMessage,
-      diagnosticReport: diagnosticReport,
-      showPersistenceOverlay: showPersistenceOverlay,
-    );
+    final activeContent = switch (_activeTab) {
+      _SettingsTab.ai => _buildAiTab(
+        context: context,
+        theme: theme,
+        palette: palette,
+        settingsStore: settingsStore,
+        settings: settings,
+        feedbackColor: feedbackColor,
+        parsedConnectTimeout: parsedConnectTimeout,
+        parsedSendTimeout: parsedSendTimeout,
+        parsedReceiveTimeout: parsedReceiveTimeout,
+        canSaveConfigurationUi: canSaveConfigurationUi,
+        statusTitle: statusTitle,
+        statusMessage: statusMessage,
+        diagnosticReport: diagnosticReport,
+      ),
+      _SettingsTab.appearance => _buildAppearanceTab(
+        context: context,
+        settingsStore: settingsStore,
+        settings: settings,
+      ),
+      _SettingsTab.routing => _buildRoutingTab(
+        context: context,
+        theme: theme,
+        palette: palette,
+        settingsStore: settingsStore,
+        settings: settings,
+        feedbackColor: feedbackColor,
+        parsedConnectTimeout: parsedConnectTimeout,
+        parsedSendTimeout: parsedSendTimeout,
+        parsedReceiveTimeout: parsedReceiveTimeout,
+        canSaveConfigurationUi: canSaveConfigurationUi,
+        statusTitle: statusTitle,
+        diagnosticReport: diagnosticReport,
+      ),
+      _SettingsTab.plugins => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [SettingsPluginManagement(host: pluginHost)],
+      ),
+    };
 
     return PopScope(
       canPop: !_isFormDirty(settings),
@@ -187,13 +324,12 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
           builder: (dialogContext) => DesktopModalDialog(
             title: '未保存的修改',
             description: '当前设置有未保存的修改，确定要离开吗？',
-            body: const SizedBox.shrink(),
+            body: null,
             actions: [
               OutlinedButton(
                 onPressed: () => Navigator.of(dialogContext).pop(false),
                 child: const Text('继续编辑'),
               ),
-              const SizedBox(width: 8),
               FilledButton(
                 onPressed: () => Navigator.of(dialogContext).pop(true),
                 child: const Text('离开'),
@@ -206,45 +342,122 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
         }
       },
       child: DesktopShellFrame(
-        header: const DesktopHeaderBar(
-          title: '设置',
-          subtitle: '管理模型连接、界面偏好与高级选项',
-          showBackButton: true,
-        ),
+        header: _header,
         body: LayoutBuilder(
-        builder: (context, constraints) {
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const SizedBox(width: 16),
-              Expanded(
-                child: ListView(
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  children: [
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 720),
-                      child: providerPanel,
+          builder: (context, constraints) {
+            final horizontal = constraints.maxWidth < 720 ? 16.0 : 28.0;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(
+                  padding: EdgeInsets.symmetric(horizontal: horizontal),
+                  decoration: BoxDecoration(
+                    border: Border(bottom: BorderSide(color: palette.border)),
+                  ),
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        for (final tab in _SettingsTab.values)
+                          _buildTabButton(
+                            context: context,
+                            palette: palette,
+                            theme: theme,
+                            tab: tab,
+                            selected: _activeTab == tab,
+                          ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
-              ),
-            ],
-          );
-        },
+                Expanded(
+                  child: ListView(
+                    padding: EdgeInsets.fromLTRB(
+                      horizontal,
+                      20,
+                      horizontal,
+                      48,
+                    ),
+                    children: [
+                      Align(
+                        alignment: Alignment.topLeft,
+                        child: ConstrainedBox(
+                          key: SettingsShellPage.providerConfigKey,
+                          constraints: const BoxConstraints(
+                            maxWidth: _maxContentWidth,
+                          ),
+                          child: activeContent,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+        statusBar: DesktopStatusStrip(
+          leftText: statusTitle ?? '配置保存在本地 · 导出包不包含接口密钥',
+          rightText: settings.themePreference == AppThemePreference.dark
+              ? '深色模式'
+              : '浅色模式',
+        ),
       ),
-      statusBar: DesktopStatusStrip(
-        leftText: statusTitle ?? '配置保存在本地 · 导出包不包含接口密钥',
-        rightText: settings.themePreference == AppThemePreference.dark
-            ? '深色模式'
-            : '浅色模式',
-      ),
-    ),
     );
   }
 
-  Widget _buildProviderPanel({
+  Widget _buildTabButton({
+    required BuildContext context,
+    required DesktopPalette palette,
+    required ThemeData theme,
+    required _SettingsTab tab,
+    required bool selected,
+  }) {
+    return InkWell(
+      key: _tabKey(tab),
+      onTap: () => setState(() => _activeTab = tab),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          border: Border(
+            bottom: BorderSide(
+              color: selected ? appImpastoVermilion : Colors.transparent,
+              width: 2,
+            ),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              tab.icon,
+              size: 16,
+              color: selected
+                  ? palette.foregroundPrimary
+                  : palette.secondaryText,
+            ),
+            const SizedBox(width: 6),
+            Text(
+              tab.label,
+              style: theme.textTheme.labelLarge?.copyWith(
+                color: selected
+                    ? palette.foregroundPrimary
+                    : palette.secondaryText,
+                fontWeight: selected
+                    ? AppDesignTokens.weightSemibold
+                    : AppDesignTokens.weightRegular,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAiTab({
     required BuildContext context,
     required ThemeData theme,
+    required DesktopPalette palette,
     required AppSettingsStore settingsStore,
     required AppSettingsSnapshot settings,
     required Color feedbackColor,
@@ -255,269 +468,130 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
     required String? statusTitle,
     required String? statusMessage,
     required String? diagnosticReport,
-    required bool showPersistenceOverlay,
   }) {
-    return Container(
-      key: SettingsShellPage.providerConfigKey,
-      padding: const EdgeInsets.all(16),
-      decoration: appPanelDecoration(context),
-      child: ListView(
-        shrinkWrap: true,
-        children: [
-          Text('设置', style: theme.textTheme.titleMedium),
-          const SizedBox(height: 4),
-          Text(
-            '设置与模型密钥',
-            style: theme.textTheme.headlineSmall?.copyWith(
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text('连接你自己的模型服务，其余写作流程保持本地运行。', style: theme.textTheme.bodySmall),
-          const SizedBox(height: 16),
-          SettingsGroup(
-            title: '外观',
-            subtitle: '只影响当前界面阅读感，不改变作品内容。',
-            children: [
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  SettingsThemeButton(
-                    buttonKey: SettingsShellPage.themeLightButtonKey,
-                    label: '浅色',
-                    selected:
-                        settings.themePreference == AppThemePreference.light,
-                    onTap: () {
-                      ref
-                          .read(appSettingsStoreProvider)
-                          .setThemePreference(AppThemePreference.light);
-                    },
-                  ),
-                  SettingsThemeButton(
-                    buttonKey: SettingsShellPage.themeDarkButtonKey,
-                    label: '深色',
-                    selected:
-                        settings.themePreference == AppThemePreference.dark,
-                    onTap: () {
-                      ref
-                          .read(appSettingsStoreProvider)
-                          .setThemePreference(AppThemePreference.dark);
-                    },
-                  ),
-                ],
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
+    final showByok = settings.aiConnectionMode == AiConnectionMode.byok;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SettingsAiConnectionSection(
+          key: ValueKey(_draftAcpAgent ?? settings.acpAgent),
+          store: settingsStore,
+          agent: _draftAcpAgent ?? settings.acpAgent,
+          onSelectAgent: (agent) {
+            setState(() {
+              _draftAcpAgent = agent;
+              _acpPathController.text = agent == settings.acpAgent
+                  ? settings.acpExecutablePath
+                  : '';
+              _acpModelController.text = agent == settings.acpAgent
+                  ? settings.acpModel
+                  : '';
+            });
+          },
+          acpPathController: _acpPathController,
+          acpModelController: _acpModelController,
+        ),
+        if (showByok) ...[
+          const SizedBox(height: AppDesignTokens.space12),
           SettingsGroup(
             title: '默认模型',
-            subtitle: '用于未被路由规则覆盖的写作、检查和改稿请求。',
+            subtitle: '点选常用服务自动填入地址，或点击「自动发现模型」从接口拉取可用模型列表。',
             children: [
-              SettingsFieldInputBox(
-                label: '模型服务',
-                controller: _providerController,
-              ),
-              const SizedBox(height: 12),
-              SettingsFieldInputBox(
-                label: '接口地址',
-                controller: _baseUrlController,
-                fieldKey: SettingsShellPage.baseUrlFieldKey,
-              ),
-              const SizedBox(height: 12),
-              SettingsFieldInputBox(
-                label: '模型',
-                controller: _modelController,
-                fieldKey: SettingsShellPage.modelFieldKey,
-              ),
-              const SizedBox(height: 12),
-              SettingsFieldInputBox(
-                label: '密钥',
-                controller: _apiKeyController,
-                fieldKey: SettingsShellPage.apiKeyFieldKey,
-                obscureText: !_apiKeyVisible,
-                placeholder: '输入密钥',
-                onToggleObscure: () {
-                  setState(() {
-                    _apiKeyVisible = !_apiKeyVisible;
-                  });
-                },
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          SettingsGroup(
-            title: '请求节奏',
-            subtitle: '建议先保持默认值；网络较慢时再放宽等待时间。',
-            children: [
-              Wrap(
-                spacing: 12,
-                runSpacing: 12,
-                children: [
-                  SizedBox(
-                    width: 156,
-                    child: SettingsFieldInputBox(
-                      label: '连接超时',
-                      controller: _connectTimeoutController,
-                      fieldKey: SettingsShellPage.connectTimeoutFieldKey,
-                      suffix: 'ms',
-                      keyboardType: TextInputType.number,
-                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                    ),
-                  ),
-                  SizedBox(
-                    width: 156,
-                    child: SettingsFieldInputBox(
-                      label: '发送超时',
-                      controller: _sendTimeoutController,
-                      fieldKey: SettingsShellPage.sendTimeoutFieldKey,
-                      suffix: 'ms',
-                      keyboardType: TextInputType.number,
-                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                    ),
-                  ),
-                  SizedBox(
-                    width: 156,
-                    child: SettingsFieldInputBox(
-                      label: '接收超时',
-                      controller: _receiveTimeoutController,
-                      fieldKey: SettingsShellPage.receiveTimeoutFieldKey,
-                      suffix: 'ms',
-                      keyboardType: TextInputType.number,
-                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                    ),
-                  ),
-                  SizedBox(
-                    width: 156,
-                    child: SettingsFieldInputBox(
-                      label: '并发上限',
-                      controller: _maxConcurrentRequestsController,
-                      fieldKey: SettingsShellPage.maxConcurrentRequestsFieldKey,
-                      keyboardType: TextInputType.number,
-                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          SettingsGroup(
-            title: '多模型服务配置',
-            subtitle: '为不同 AI 阶段指定独立服务；未匹配时使用默认模型。',
-            children: [
-              if (settings.providerProfiles.isEmpty)
-                Text('暂无额外模型服务。', style: theme.textTheme.bodySmall)
-              else ...[
-                for (final profile in settings.providerProfiles) ...[
-                  SettingsProfileCard(
-                    profile: profile,
-                    onTest: () => _testProfileConnection(context, profile),
-                    onSetPrimary: profile.id == 'primary'
-                        ? null
-                        : () {
-                            ref
-                                .read(appSettingsStoreProvider)
-                                .setPrimaryProviderProfile(profile.id);
-                            _synchronizeControllers(
-                              ref.read(appSettingsStoreProvider).snapshot,
-                            );
-                          },
-                    onEdit: profile.id == 'primary'
-                        ? null
-                        : () => showProfileDialog(
-                            context: context,
-                            store: ref.read(appSettingsStoreProvider),
-                            existing: profile,
-                          ),
-                    onDelete: profile.id == 'primary'
-                        ? null
-                        : () {
-                            ref
-                                .read(appSettingsStoreProvider)
-                                .removeProviderProfile(profile.id);
-                          },
-                  ),
-                  const SizedBox(height: 8),
-                ],
-              ],
-              const SizedBox(height: 4),
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  FilledButton.icon(
-                    key: SettingsShellPage.providerCatalogButtonKey,
-                    onPressed: () => showProviderCatalogDialog(
-                      context: context,
-                      store: settingsStore,
-                      onSynchronizeControllers: _synchronizeControllers,
+                  for (final preset in _quickProviderPresets)
+                    SettingsChoiceButton(
+                      label: preset.label,
+                      selected:
+                          _baseUrlController.text.trim() == preset.baseUrl,
+                      onTap: () => _applyQuickPreset(preset),
                     ),
-                    icon: const Icon(Icons.add_circle_outline, size: 18),
-                    label: const Text('一键添加供应商'),
+                ],
+              ),
+              const SizedBox(height: AppDesignTokens.space12),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: SettingsFieldInputBox(
+                      label: '模型服务',
+                      controller: _providerController,
+                    ),
                   ),
-                  OutlinedButton.icon(
-                    key: SettingsShellPage.addProfileButtonKey,
-                    onPressed: () => showProfileDialog(
-                      context: context,
-                      store: ref.read(appSettingsStoreProvider),
+                  const SizedBox(width: AppDesignTokens.space12),
+                  Expanded(
+                    child: SettingsFieldInputBox(
+                      label: '接口地址',
+                      controller: _baseUrlController,
+                      fieldKey: SettingsShellPage.baseUrlFieldKey,
                     ),
-                    icon: const Icon(Icons.edit_note, size: 18),
-                    label: const Text('手动配置'),
                   ),
                 ],
               ),
-              const SizedBox(height: 8),
-              OutlinedButton.icon(
-                onPressed: () {
-                  ref
-                      .read(appSettingsStoreProvider)
-                      .applySingleChapterGenerationProviderPreset();
-                },
-                icon: const Icon(Icons.route_outlined, size: 18),
-                label: const Text('应用单章生成路由预设'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          SettingsGroup(
-            title: '路由规则',
-            subtitle: '按请求类型匹配到指定模型服务，留空使用默认模型。',
-            children: [
-              if (settings.requestProviderRoutes.isEmpty)
-                Text('暂无路由规则。', style: theme.textTheme.bodySmall)
-              else ...[
-                for (final route in settings.requestProviderRoutes) ...[
-                  SettingsRouteCard(
-                    route: route,
-                    profiles: settings.providerProfiles,
-                    onEdit: () => showRouteDialog(
-                      context: context,
-                      settingsStore: ref.read(appSettingsStoreProvider),
-                      existing: route,
+              const SizedBox(height: AppDesignTokens.space12),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: SettingsFieldInputBox(
+                      label: '模型',
+                      controller: _modelController,
+                      fieldKey: SettingsShellPage.modelFieldKey,
                     ),
-                    onDelete: () {
-                      ref
-                          .read(appSettingsStoreProvider)
-                          .removeRequestProviderRoute(route.traceNamePattern);
-                    },
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(width: AppDesignTokens.space12),
+                  Expanded(
+                    child: SettingsFieldInputBox(
+                      label: '密钥',
+                      controller: _apiKeyController,
+                      fieldKey: SettingsShellPage.apiKeyFieldKey,
+                      obscureText: !_apiKeyVisible,
+                      placeholder: '输入密钥（本地 Ollama 可留空）',
+                      onToggleObscure: () {
+                        setState(() {
+                          _apiKeyVisible = !_apiKeyVisible;
+                        });
+                      },
+                    ),
+                  ),
                 ],
-              ],
-              const SizedBox(height: 4),
-              OutlinedButton(
-                key: SettingsShellPage.addRouteButtonKey,
-                onPressed: () => showRouteDialog(
-                  context: context,
-                  settingsStore: ref.read(appSettingsStoreProvider),
+              ),
+              const SizedBox(height: AppDesignTokens.space12),
+              _buildModelDiscoveryRow(theme, palette),
+              const SizedBox(height: AppDesignTokens.space16),
+              _buildConnectionActions(
+                showSave: true,
+                feedbackColor: feedbackColor,
+                canSaveConfigurationUi: canSaveConfigurationUi,
+                parsedConnectTimeout: parsedConnectTimeout,
+                parsedSendTimeout: parsedSendTimeout,
+                parsedReceiveTimeout: parsedReceiveTimeout,
+                statusTitle: statusTitle,
+                diagnosticReport: diagnosticReport,
+              ),
+              if (diagnosticReport == null &&
+                  statusMessage != null &&
+                  statusMessage.isNotEmpty) ...[
+                const SizedBox(height: AppDesignTokens.space8),
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    statusMessage,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: statusTitle == null ? null : feedbackColor,
+                    ),
+                  ),
                 ),
-                child: const Text('添加路由'),
-              ),
+              ],
             ],
           ),
-          const SizedBox(height: 16),
+        ] else if (settingsStore.hasPersistenceIssue ||
+            statusTitle != null) ...[
+          const SizedBox(height: AppDesignTokens.space12),
           _buildConnectionActions(
+            showSave: false,
             feedbackColor: feedbackColor,
             canSaveConfigurationUi: canSaveConfigurationUi,
             parsedConnectTimeout: parsedConnectTimeout,
@@ -525,25 +599,413 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
             parsedReceiveTimeout: parsedReceiveTimeout,
             statusTitle: statusTitle,
             diagnosticReport: diagnosticReport,
-            includeKeys: true,
           ),
-          if (!showPersistenceOverlay &&
+          if (diagnosticReport == null &&
               statusMessage != null &&
               statusMessage.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Text(
-              statusMessage,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: statusTitle == null ? null : feedbackColor,
+            const SizedBox(height: AppDesignTokens.space8),
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                statusMessage,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: statusTitle == null ? null : feedbackColor,
+                ),
               ),
             ),
           ],
         ],
-      ),
+      ],
+    );
+  }
+
+  Widget _buildModelDiscoveryRow(ThemeData theme, DesktopPalette palette) {
+    final visibleModels = _discoveredModels.take(10).toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            OutlinedButton.icon(
+              key: SettingsShellPage.discoverModelsButtonKey,
+              onPressed: _discoveringModels ? null : _discoverModels,
+              icon: _discoveringModels
+                  ? const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.travel_explore_outlined, size: 16),
+              label: Text(_discoveringModels ? '正在发现模型…' : '自动发现模型'),
+            ),
+            if (_discoveredModels.length > visibleModels.length)
+              PopupMenuButton<String>(
+                tooltip: '查看全部已发现模型',
+                onSelected: (modelId) {
+                  setState(() => _modelController.text = modelId);
+                },
+                itemBuilder: (context) => [
+                  for (final id in _discoveredModels)
+                    PopupMenuItem(value: id, child: Text(id)),
+                ],
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 7,
+                  ),
+                  decoration: BoxDecoration(
+                    color: palette.buttonSecondaryFill,
+                    border: Border.all(color: palette.buttonSecondaryBorder),
+                    borderRadius: AppDesignTokens.borderRadiusSmall,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        '全部 ${_discoveredModels.length} 个模型',
+                        style: theme.textTheme.labelMedium,
+                      ),
+                      const SizedBox(width: 4),
+                      Icon(
+                        Icons.keyboard_arrow_down,
+                        size: 16,
+                        color: palette.secondaryText,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            if (_discoveredModels.isNotEmpty)
+              Text(
+                '已发现 ${_discoveredModels.length} 个可用模型，点选即可填入',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: palette.success,
+                ),
+              ),
+          ],
+        ),
+        if (_discoveryError != null) ...[
+          const SizedBox(height: 6),
+          Text(
+            _discoveryError!,
+            style: theme.textTheme.bodySmall?.copyWith(color: palette.danger),
+          ),
+        ],
+        if (visibleModels.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final modelId in visibleModels)
+                SettingsChoiceButton(
+                  label: modelId,
+                  selected: _modelController.text.trim() == modelId,
+                  onTap: () => setState(() => _modelController.text = modelId),
+                ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildAppearanceTab({
+    required BuildContext context,
+    required AppSettingsStore settingsStore,
+    required AppSettingsSnapshot settings,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: SettingsGroup(
+                title: '外观（即时生效）',
+                children: [
+                  Wrap(
+                    spacing: AppDesignTokens.space8,
+                    runSpacing: AppDesignTokens.space8,
+                    children: [
+                      SettingsChoiceButton(
+                        buttonKey: SettingsShellPage.themeLightButtonKey,
+                        label: '浅色',
+                        selected:
+                            settings.themePreference ==
+                            AppThemePreference.light,
+                        onTap: () {
+                          ref
+                              .read(appSettingsStoreProvider)
+                              .setThemePreference(AppThemePreference.light);
+                        },
+                      ),
+                      SettingsChoiceButton(
+                        buttonKey: SettingsShellPage.themeDarkButtonKey,
+                        label: '深色',
+                        selected:
+                            settings.themePreference == AppThemePreference.dark,
+                        onTap: () {
+                          ref
+                              .read(appSettingsStoreProvider)
+                              .setThemePreference(AppThemePreference.dark);
+                        },
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: AppDesignTokens.space12),
+            Expanded(
+              child: SettingsGroup(
+                title: '使用指南',
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: () => showOnboardingCarouselDialog(context),
+                    icon: const Icon(Icons.school_outlined, size: 16),
+                    label: const Text('查看使用指南'),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: AppDesignTokens.space12),
+        SettingsWorkbenchPreferences(store: settingsStore),
+      ],
+    );
+  }
+
+  Widget _buildRoutingTab({
+    required BuildContext context,
+    required ThemeData theme,
+    required DesktopPalette palette,
+    required AppSettingsStore settingsStore,
+    required AppSettingsSnapshot settings,
+    required Color feedbackColor,
+    required int parsedConnectTimeout,
+    required int parsedSendTimeout,
+    required int parsedReceiveTimeout,
+    required bool canSaveConfigurationUi,
+    required String? statusTitle,
+    required String? diagnosticReport,
+  }) {
+    final showByok = settings.aiConnectionMode == AiConnectionMode.byok;
+    if (!showByok) {
+      return SettingsGroup(
+        title: '多模型与场景分配',
+        subtitle: '当前未使用自有密钥模式。切换到「自有密钥」后，可为不同写作场景分别指定模型。',
+        children: [
+          OutlinedButton(
+            onPressed: () => setState(() => _activeTab = _SettingsTab.ai),
+            child: const Text('返回 AI 连接设置'),
+          ),
+        ],
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SettingsGroup(
+          title: '多模型服务配置',
+          subtitle: '为不同 AI 阶段指定独立服务；未匹配时使用默认模型。',
+          children: [
+            if (settings.providerProfiles.isEmpty)
+              Text('暂无额外模型服务。', style: theme.textTheme.bodySmall)
+            else ...[
+              for (final profile in settings.providerProfiles) ...[
+                SettingsProfileCard(
+                  profile: profile,
+                  onTest: () => _testProfileConnection(profile),
+                  onSetPrimary: profile.id == 'primary'
+                      ? null
+                      : () {
+                          ref
+                              .read(appSettingsStoreProvider)
+                              .setPrimaryProviderProfile(profile.id);
+                          _synchronizeControllers(
+                            ref.read(appSettingsStoreProvider).snapshot,
+                          );
+                        },
+                  onEdit: profile.id == 'primary'
+                      ? null
+                      : () => showProfileDialog(
+                          context: context,
+                          store: ref.read(appSettingsStoreProvider),
+                          existing: profile,
+                        ),
+                  onDelete: profile.id == 'primary'
+                      ? null
+                      : () {
+                          ref
+                              .read(appSettingsStoreProvider)
+                              .removeProviderProfile(profile.id);
+                        },
+                ),
+                const SizedBox(height: AppDesignTokens.space8),
+              ],
+            ],
+            const SizedBox(height: AppDesignTokens.space4),
+            Wrap(
+              spacing: AppDesignTokens.space8,
+              runSpacing: AppDesignTokens.space8,
+              children: [
+                FilledButton.icon(
+                  key: SettingsShellPage.providerCatalogButtonKey,
+                  onPressed: () => showProviderCatalogDialog(
+                    context: context,
+                    store: settingsStore,
+                    onSynchronizeControllers: _synchronizeControllers,
+                  ),
+                  icon: const Icon(
+                    Icons.add_circle_outline,
+                    size: AppDesignTokens.iconMedium,
+                  ),
+                  label: const Text('一键添加供应商'),
+                ),
+                OutlinedButton.icon(
+                  key: SettingsShellPage.addProfileButtonKey,
+                  onPressed: () => showProfileDialog(
+                    context: context,
+                    store: ref.read(appSettingsStoreProvider),
+                  ),
+                  icon: const Icon(
+                    Icons.edit_note,
+                    size: AppDesignTokens.iconMedium,
+                  ),
+                  label: const Text('手动配置'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () {
+                    ref
+                        .read(appSettingsStoreProvider)
+                        .applySingleChapterGenerationProviderPreset();
+                  },
+                  icon: const Icon(
+                    Icons.route_outlined,
+                    size: AppDesignTokens.iconMedium,
+                  ),
+                  label: const Text('一键分配预设'),
+                ),
+              ],
+            ),
+          ],
+        ),
+        const SizedBox(height: AppDesignTokens.space12),
+        SettingsGroup(
+          title: '按场景分配模型',
+          subtitle: '按写作任务分配不同模型服务，留空则统一使用默认模型。',
+          children: [
+            if (settings.requestProviderRoutes.isEmpty)
+              Text('暂未单独分配，全部使用默认模型。', style: theme.textTheme.bodySmall)
+            else ...[
+              for (final route in settings.requestProviderRoutes) ...[
+                SettingsRouteCard(
+                  route: route,
+                  profiles: settings.providerProfiles,
+                  onEdit: () => showRouteDialog(
+                    context: context,
+                    settingsStore: ref.read(appSettingsStoreProvider),
+                    existing: route,
+                  ),
+                  onDelete: () {
+                    ref
+                        .read(appSettingsStoreProvider)
+                        .removeRequestProviderRoute(route.traceNamePattern);
+                  },
+                ),
+                const SizedBox(height: AppDesignTokens.space8),
+              ],
+            ],
+            const SizedBox(height: AppDesignTokens.space4),
+            OutlinedButton(
+              key: SettingsShellPage.addRouteButtonKey,
+              onPressed: () => showRouteDialog(
+                context: context,
+                settingsStore: ref.read(appSettingsStoreProvider),
+              ),
+              child: const Text('添加分配'),
+            ),
+          ],
+        ),
+        const SizedBox(height: AppDesignTokens.space12),
+        SettingsGroup(
+          title: '请求节奏（超时与并发）',
+          subtitle: '建议先保持默认值；网络较慢时再放宽等待时间，修改后点击保存。',
+          children: [
+            Wrap(
+              spacing: AppDesignTokens.space12,
+              runSpacing: AppDesignTokens.space12,
+              children: [
+                SizedBox(
+                  width: 156,
+                  child: SettingsFieldInputBox(
+                    label: '连接超时',
+                    controller: _connectTimeoutController,
+                    fieldKey: SettingsShellPage.connectTimeoutFieldKey,
+                    suffix: 'ms',
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  ),
+                ),
+                SizedBox(
+                  width: 156,
+                  child: SettingsFieldInputBox(
+                    label: '发送超时',
+                    controller: _sendTimeoutController,
+                    fieldKey: SettingsShellPage.sendTimeoutFieldKey,
+                    suffix: 'ms',
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  ),
+                ),
+                SizedBox(
+                  width: 156,
+                  child: SettingsFieldInputBox(
+                    label: '接收超时',
+                    controller: _receiveTimeoutController,
+                    fieldKey: SettingsShellPage.receiveTimeoutFieldKey,
+                    suffix: 'ms',
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  ),
+                ),
+                SizedBox(
+                  width: 156,
+                  child: SettingsFieldInputBox(
+                    label: '并发上限',
+                    controller: _maxConcurrentRequestsController,
+                    fieldKey: SettingsShellPage.maxConcurrentRequestsFieldKey,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: AppDesignTokens.space16),
+            _buildConnectionActions(
+              showSave: true,
+              feedbackColor: feedbackColor,
+              canSaveConfigurationUi: canSaveConfigurationUi,
+              parsedConnectTimeout: parsedConnectTimeout,
+              parsedSendTimeout: parsedSendTimeout,
+              parsedReceiveTimeout: parsedReceiveTimeout,
+              statusTitle: statusTitle,
+              diagnosticReport: diagnosticReport,
+            ),
+          ],
+        ),
+      ],
     );
   }
 
   Widget _buildConnectionActions({
+    required bool showSave,
     required Color feedbackColor,
     required bool canSaveConfigurationUi,
     required int parsedConnectTimeout,
@@ -551,57 +1013,55 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
     required int parsedReceiveTimeout,
     required String? statusTitle,
     required String? diagnosticReport,
-    required bool includeKeys,
   }) {
     final theme = Theme.of(context);
     return Wrap(
-      spacing: 8,
-      runSpacing: 8,
+      spacing: AppDesignTokens.space8,
+      runSpacing: AppDesignTokens.space8,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        AppLoadingButton(
-          key: includeKeys ? SettingsShellPage.saveButtonKey : null,
-          onPressed: canSaveConfigurationUi
-              ? () async {
-                  final currentTimeout = AppLlmTimeoutConfig(
-                    connectTimeoutMs: parsedConnectTimeout,
-                    sendTimeoutMs: parsedSendTimeout,
-                    receiveTimeoutMs: parsedReceiveTimeout,
-                  );
-                  final currentMaxConcurrentRequests =
-                      int.tryParse(
-                        _maxConcurrentRequestsController.text.trim(),
-                      ) ??
-                      0;
-                  await ref
-                      .read(appSettingsStoreProvider)
-                      .saveWithFeedback(
-                        providerName: _providerController.text.trim(),
-                        baseUrl: _baseUrlController.text.trim(),
-                        model: _modelController.text.trim(),
-                        apiKey: _apiKeyController.text.trim(),
-                        timeout: currentTimeout,
-                        maxConcurrentRequests: currentMaxConcurrentRequests,
-                      );
-                  if (!mounted) return;
-                  _synchronizeControllers(
-                    ref.read(appSettingsStoreProvider).snapshot,
-                  );
-                }
-              : null,
-          child: const Text('保存配置'),
-        ),
+        if (showSave)
+          AppLoadingButton(
+            key: SettingsShellPage.saveButtonKey,
+            onPressed: canSaveConfigurationUi
+                ? () async {
+                    final currentTimeout = AppLlmTimeoutConfig(
+                      connectTimeoutMs: parsedConnectTimeout,
+                      sendTimeoutMs: parsedSendTimeout,
+                      receiveTimeoutMs: parsedReceiveTimeout,
+                    );
+                    final currentMaxConcurrentRequests =
+                        int.tryParse(
+                          _maxConcurrentRequestsController.text.trim(),
+                        ) ??
+                        0;
+                    await ref
+                        .read(appSettingsStoreProvider)
+                        .saveWithFeedback(
+                          providerName: _providerController.text.trim(),
+                          baseUrl: _baseUrlController.text.trim(),
+                          model: _modelController.text.trim(),
+                          apiKey: _apiKeyController.text.trim(),
+                          timeout: currentTimeout,
+                          maxConcurrentRequests: currentMaxConcurrentRequests,
+                        );
+                    if (!mounted) return;
+                    _synchronizeControllers(
+                      ref.read(appSettingsStoreProvider).snapshot,
+                    );
+                  }
+                : null,
+            child: const Text('保存配置'),
+          ),
         if (ref.read(appSettingsStoreProvider).canRetrySecureStoreAccess)
           OutlinedButton(
-            key: includeKeys
-                ? SettingsShellPage.retrySecureStoreButtonKey
-                : null,
+            key: SettingsShellPage.retrySecureStoreButtonKey,
             onPressed: _retrySecureStoreAccess,
             child: const Text('重试配置'),
           ),
         if (diagnosticReport != null)
           OutlinedButton(
-            key: includeKeys ? SettingsShellPage.copyDiagnosticButtonKey : null,
+            key: SettingsShellPage.copyDiagnosticButtonKey,
             onPressed: () =>
                 copyDiagnosticToClipboard(context, diagnosticReport),
             child: const Text('复制诊断'),
@@ -611,7 +1071,7 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
             statusTitle,
             style: theme.textTheme.bodySmall?.copyWith(
               color: feedbackColor,
-              fontWeight: FontWeight.w600,
+              fontWeight: AppDesignTokens.weightSemibold,
             ),
           ),
       ],
@@ -626,8 +1086,24 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
     }
 
     if (issue == AppSettingsPersistenceIssue.fileReadFailed) {
+      final previous = settingsStore.snapshot;
       await settingsStore.retrySecureStoreAccess();
-      _synchronizeRecoveredApiKey(settingsStore.snapshot);
+      if (!mounted) return;
+      final recovered = settingsStore.snapshot;
+      _synchronizeRecoveredApiKey(recovered);
+      if (_acpPathController.text.trim() == previous.acpExecutablePath &&
+          recovered.acpExecutablePath != previous.acpExecutablePath) {
+        _acpPathController.text = recovered.acpExecutablePath;
+      }
+      if (_acpModelController.text.trim() == previous.acpModel &&
+          recovered.acpModel != previous.acpModel) {
+        _acpModelController.text = recovered.acpModel;
+      }
+      return;
+    }
+
+    if (settingsStore.snapshot.aiConnectionMode != AiConnectionMode.byok) {
+      await settingsStore.retrySecureStoreAccess();
       return;
     }
 
@@ -649,18 +1125,26 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
   }
 
   bool _isFormDirty(AppSettingsSnapshot settings) {
-    return _providerController.text.trim() != settings.providerName ||
-        _baseUrlController.text.trim() != settings.baseUrl ||
-        _modelController.text.trim() != settings.model ||
-        _apiKeyController.text.trim() != settings.apiKey ||
-        _connectTimeoutController.text.trim() !=
-            settings.timeout.connectTimeoutMs.toString() ||
-        _sendTimeoutController.text.trim() !=
-            settings.timeout.sendTimeoutMs.toString() ||
-        _receiveTimeoutController.text.trim() !=
-            settings.timeout.receiveTimeoutMs.toString() ||
-        _maxConcurrentRequestsController.text.trim() !=
-            settings.maxConcurrentRequests.toString();
+    return switch (settings.aiConnectionMode) {
+      AiConnectionMode.n0velAccountFree => false,
+      AiConnectionMode.acp =>
+        (_draftAcpAgent ?? settings.acpAgent) != settings.acpAgent ||
+            _acpPathController.text.trim() != settings.acpExecutablePath ||
+            _acpModelController.text.trim() != settings.acpModel,
+      AiConnectionMode.byok =>
+        _providerController.text.trim() != settings.providerName ||
+            _baseUrlController.text.trim() != settings.baseUrl ||
+            _modelController.text.trim() != settings.model ||
+            _apiKeyController.text.trim() != settings.apiKey ||
+            _connectTimeoutController.text.trim() !=
+                settings.timeout.connectTimeoutMs.toString() ||
+            _sendTimeoutController.text.trim() !=
+                settings.timeout.sendTimeoutMs.toString() ||
+            _receiveTimeoutController.text.trim() !=
+                settings.timeout.receiveTimeoutMs.toString() ||
+            _maxConcurrentRequestsController.text.trim() !=
+                settings.maxConcurrentRequests.toString(),
+    };
   }
 
   void _synchronizeControllers(AppSettingsSnapshot settings) {
@@ -687,10 +1171,7 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
     );
   }
 
-  void _testProfileConnection(
-    BuildContext context,
-    AppLlmProviderProfile profile,
-  ) {
+  void _testProfileConnection(AppLlmProviderProfile profile) {
     final settingsStore = ref.read(appSettingsStoreProvider);
     settingsStore.testConnection(
       baseUrl: profile.baseUrl,
@@ -704,7 +1185,7 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
   Color _feedbackColor(AppSettingsFeedbackTone tone) {
     final palette = desktopPalette(context);
     return switch (tone) {
-      AppSettingsFeedbackTone.info => palette.info,
+      AppSettingsFeedbackTone.info => palette.secondaryText,
       AppSettingsFeedbackTone.success => palette.success,
       AppSettingsFeedbackTone.error => palette.danger,
     };

@@ -236,36 +236,50 @@ void main() {
           'label',
           'content',
           'updated_at_ms',
+          'kind',
+          'content_hash',
         ]),
       );
     });
 
-    test('updated_at_ms advances on subsequent saves', () async {
+    test('save preserves each creation time and snapshot metadata', () async {
       final storage = SqliteAppVersionStorage(dbPath: dbPath);
 
       await storage.save({
         'entries': [
-          {'label': '第一次', 'content': 'ts1'},
+          {
+            'label': '第一次',
+            'content': 'ts1',
+            'createdAtMs': 100,
+            'kind': 'manual',
+            'contentHash': 'explicit-hash',
+          },
         ],
       }, projectId: 'project-ts');
 
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-
+      final firstSave = (await storage.load(projectId: 'project-ts'))!;
       await storage.save({
         'entries': [
-          {'label': '第二次', 'content': 'ts2'},
+          {'label': '第二次', 'content': 'ts2', 'createdAtMs': 200},
+          ...(firstSave['entries'] as List),
+          {'label': '没有时间戳', 'content': 'legacy', 'createdAtMs': 0},
+          {'label': '无效的时间戳', 'content': 'negative', 'createdAtMs': -1},
         ],
       }, projectId: 'project-ts');
 
-      final database = sqlite3.open(dbPath);
-      addTearDown(database.dispose);
-
-      final row = database
-          .select(
-            "SELECT updated_at_ms FROM version_entries WHERE project_id = 'project-ts'",
-          )
-          .first;
-      expect(row['updated_at_ms'] as int, greaterThan(0));
+      final loaded = (await storage.load(projectId: 'project-ts'))!;
+      final entries = (loaded['entries'] as List).cast<Map>();
+      expect(entries[0]['createdAtMs'], 200);
+      expect(entries[1], {
+        'label': '第一次',
+        'content': 'ts1',
+        'createdAtMs': 100,
+        'kind': 'manual',
+        'contentHash': 'explicit-hash',
+      });
+      expect(entries[2]['createdAtMs'], 0);
+      expect(entries[3]['createdAtMs'], -1);
+      expect(entries[2]['contentHash'], startsWith('sha256:'));
     });
 
     test('legacy schema migration preserves existing data', () async {
@@ -280,7 +294,7 @@ void main() {
       ''');
       database.execute(
         'INSERT INTO version_entries (sequence_no, label, content, updated_at_ms) VALUES (?, ?, ?, ?)',
-        [0, '遗留版本', '遗留内容', DateTime.now().millisecondsSinceEpoch],
+        [0, '遗留版本', '遗留内容', 123],
       );
       database.dispose();
 
@@ -292,6 +306,8 @@ void main() {
       expect(entries.length, 1);
       expect((entries[0] as Map)['label'], '遗留版本');
       expect((entries[0] as Map)['content'], '遗留内容');
+      expect((entries[0] as Map)['createdAtMs'], 123);
+      expect((entries[0] as Map)['kind'], 'auto');
     });
 
     test(

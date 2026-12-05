@@ -25,7 +25,7 @@ const List<CharacterRecord> defaultCharacters = <CharacterRecord>[
     need: '在保命和忠诚之间做一次明确选择',
     summary: '说话更快，信息密度高，遇到追问会先交代事实再谈立场。',
     referenceSummary: '主要在证人房间提供交通调度信息并牵动后续仓库夜谈。',
-    linkedSceneIds: ['scene-05-witness-room', 'scene-12-warehouse-talk'],
+    linkedSceneIds: ['scene-05-witness-room'],
   ),
   CharacterRecord(
     id: 'character-fuxingzhou',
@@ -49,7 +49,7 @@ const List<WorldNodeRecord> defaultWorldNodes = <WorldNodeRecord>[
     summary: '进入风暴预警后的仓库，出入口需要重新验证定位和通行状态。',
     ruleSummary: '风暴预警触发后，所有出入口二次核验。',
     referenceSummary: '会直接影响雨夜码头与仓库夜谈两场的行动路线。',
-    linkedSceneIds: ['scene-03-rainy-dock', 'scene-12-warehouse-talk'],
+    linkedSceneIds: ['scene-03-rainy-dock', 'scene-05-witness-room'],
   ),
   WorldNodeRecord(
     id: 'world-storm',
@@ -71,7 +71,7 @@ const List<WorldNodeRecord> defaultWorldNodes = <WorldNodeRecord>[
     summary: '会导致仓库门禁记录偏移，给追逐段制造错位信息。',
     ruleSummary: '旧脚本触发时，门禁记录会与真实通行不一致。',
     referenceSummary: '是仓库层数记录偏移与时间线跳跃两条问题的共同来源。',
-    linkedSceneIds: ['scene-05-witness-room', 'scene-12-warehouse-talk'],
+    linkedSceneIds: ['scene-05-witness-room'],
   ),
 ];
 
@@ -86,13 +86,13 @@ const List<AuditIssueRecord> defaultAuditIssues = <AuditIssueRecord>[
     id: 'audit-warehouse-floor',
     title: '误把仓库当一层',
     evidence: '仓库层数认知与旧港地图不一致，可能导致后续追逐段空间关系错位。',
-    target: '场景 99',
+    target: '场景 03',
   ),
   AuditIssueRecord(
     id: 'audit-timeline-gap',
     title: '时间线跳跃',
     evidence: '同一小时内出现了两次不可能同时成立的行动记录。',
-    target: '场景 04',
+    target: '场景 05',
   ),
 ];
 
@@ -127,41 +127,24 @@ const String defaultAuditActionFeedback = '等待处理';
 // Default Builders
 // ============================================================================
 
-List<ProjectRecord> buildDefaultProjects() {
+const String sampleYuechaoWitnessRoomDraft =
+    '证人房间的吊灯晃了一下，把桌面上那份被海水泡皱的调度单切成了明暗两半。柳溪没有急着翻页，只是盯着对面的岳人——他指节发白，袖口还沾着旧港码头的铁锈灰。\n\n'
+    '“风暴预警拉响前两小时，所有外来船都不准靠泊。”柳溪把调度单往前推了半寸，“可你的签字落在十一点四十。告诉我，那条船到底是谁放进来的？”\n\n'
+    '岳人喉结动了动，目光越过她的肩头看了一眼紧闭的铁门：“不是我放的。巡检系统里那套失效脚本又自己跑了一遍——傅行舟的人比你早十分钟到码头。”';
+
+List<ProjectRecord> buildDefaultProjects() => const [];
+
+ProjectRecord buildSampleProject() {
   final now = DateTime.now();
-  return [
-    ProjectRecord(
-      id: 'project-yuechao',
-      sceneId: 'scene-05-witness-room',
-      title: '月潮回声',
-      genre: '悬疑 / 8.7 万字',
-      summary: '证人房间的对峙停在最危险的地方，只差最后一步就会撬开旧港城的暗线。',
-      recentLocation: '第 3 章 / 场景 05 · 证人房间对峙',
-      lastOpenedAtMs: now.millisecondsSinceEpoch,
-    ),
-    ProjectRecord(
-      id: 'project-yangang',
-      sceneId: 'scene-12-warehouse-talk',
-      title: '盐港档案',
-      genre: '都市现实 / 4.3 万字',
-      summary: '仓库夜谈刚写到一半，线人给出的口供还没有被彻底拆开。',
-      recentLocation: '第 1 卷 / 场景 12 · 仓库夜谈',
-      lastOpenedAtMs: now
-          .subtract(const Duration(days: 1))
-          .millisecondsSinceEpoch,
-    ),
-    ProjectRecord(
-      id: 'project-huijin',
-      sceneId: 'scene-03-platform-farewell',
-      title: '灰烬天气',
-      genre: '成长 / 2.1 万字',
-      summary: '站台告别之后的那场沉默还没补完，整段情绪需要再收紧一次。',
-      recentLocation: '第 2 章 / 场景 03 · 站台告别',
-      lastOpenedAtMs: now
-          .subtract(const Duration(days: 3))
-          .millisecondsSinceEpoch,
-    ),
-  ];
+  return ProjectRecord(
+    id: 'project-yuechao',
+    sceneId: 'scene-05-witness-room',
+    title: '月潮回声',
+    genre: '悬疑 / 示例作品',
+    summary: '证人房间的对峙停在最危险的地方，只差最后一步就会撬开旧港城的暗线。',
+    recentLocation: '第 3 章 / 场景 05 · 证人房间对峙',
+    lastOpenedAtMs: now.millisecondsSinceEpoch,
+  );
 }
 
 Map<String, List<CharacterRecord>> buildDefaultProjectCharacters(
@@ -248,7 +231,7 @@ List<SceneRecord> defaultScenesForProject(ProjectRecord project) {
           id: project.sceneId,
           chapterLabel: chapterLabelFromRecentLocation(project.recentLocation),
           title: sceneTitleFromRecentLocation(project.recentLocation),
-          summary: '等待补充目标、冲突和收束条件。',
+          summary: '',
         ),
       ];
   }

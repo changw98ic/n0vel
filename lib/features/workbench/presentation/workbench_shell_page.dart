@@ -1,24 +1,66 @@
-import 'dart:ui';
+import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/di/app_providers.dart';
+import '../../../app/llm/pi/learning_loop_store.dart';
+import '../../../app/llm/pi/pi_sidecar_client.dart';
+import '../../../app/events/app_domain_events.dart';
+import '../../../app/keyboard/app_shortcuts.dart';
 import '../../../app/navigation/app_navigator.dart';
 import '../../../app/navigation/reading_route_data.dart';
+import '../../../app/plugins/n0vel_plugin.dart';
 import '../../../app/state/app_ai_history_store.dart';
 import '../../../app/state/app_draft_store.dart';
 import '../../../app/state/app_settings_store.dart';
 import '../../../app/state/app_workspace_store.dart';
-import '../../../app/state/story_generation_run_store.dart';
+import '../../../app/state/app_version_store.dart';
+import '../../../app/state/story_outline_store.dart';
 import '../../../app/theme/app_design_tokens.dart';
+import '../../../app/widgets/app_dialog.dart';
 import '../../../app/widgets/desktop_shell.dart';
-import '../../author_feedback/data/author_feedback_store.dart';
+import '../../account/data/account_session_store.dart';
+import '../../account/presentation/account_auth_sheet.dart';
 import '../../author_feedback/domain/author_feedback_models.dart';
-import '../../review_tasks/data/review_task_store.dart';
+import '../../characters/data/character_relation_storage.dart';
+import '../../story_generation/data/generation_ledger.dart';
+import '../../story_generation/data/narrative_continuity_verifier.dart';
+import '../../story_generation/domain/contracts/memory_policy.dart';
+import '../../story_generation/domain/literary_quality_models.dart';
+import '../../story_generation/domain/memory_models.dart';
+import '../../story_generation/domain/story_pipeline_interfaces.dart';
+import '../domain/publishing_platform_rubric.dart';
+import '../../../app/state/story_arc_store.dart';
+import '../data/chapter_quality_engine.dart';
+import '../data/quick_mark_store.dart';
+import '../domain/chapter_quality_report_models.dart';
+import '../domain/dialogue_parser.dart';
+import '../domain/local_fast_proofreader.dart';
+import '../domain/quick_mark_models.dart';
+import '../domain/review_anchor.dart';
+import '../domain/review_anchor_relocator.dart';
+import '../domain/story_context_models.dart';
+import '../editor/workbench_editor_controller.dart';
+import '../editor/workbench_editor_models.dart';
+import '../editor/workbench_editor_view.dart';
+import 'workbench_command_palette.dart';
+import 'workbench_find_replace_bar.dart';
+import 'workbench_dialogue_panel.dart';
+import 'workbench_entity_hover_card.dart';
+import 'workbench_onboarding_tour.dart';
+import 'workbench_quick_mark_menu.dart';
+import 'workbench_reference_chapter_pane.dart';
+import 'workbench_revision_studio_drawer.dart';
+import 'workbench_story_context_drawer.dart';
+import 'workbench_snapshot_drawer.dart';
 
 import 'workbench_ai_revision_helpers.dart';
 import 'workbench_editor_helpers.dart';
+import 'workbench_text_helpers.dart';
 import 'workbench_tool_window_panel.dart';
 import 'workbench_types.dart';
 import '../data/workbench_ai_controller.dart';
@@ -38,13 +80,9 @@ class WorkbenchShellPage extends ConsumerStatefulWidget {
     this.uiState = WorkbenchUiState.defaultHidden,
   });
 
-  static const menuDrawerHandleKey = ValueKey<String>(
-    'workbench-menu-drawer-handle',
-  );
   static const menuDrawerPanelKey = ValueKey<String>(
     'workbench-menu-drawer-panel',
   );
-  static const breadcrumbKey = ValueKey<String>('workbench-breadcrumb');
   static const editorPaneKey = ValueKey<String>('workbench-editor-pane');
   static const editorSurfaceHeaderKey = ValueKey<String>(
     'workbench-editor-surface-header',
@@ -55,29 +93,12 @@ class WorkbenchShellPage extends ConsumerStatefulWidget {
   static const editorTextFieldKey = ValueKey<String>(
     'workbench-editor-text-field',
   );
-  static const toolRailKey = ValueKey<String>('workbench-tool-rail');
   static const chapterListToggleKey = ValueKey<String>(
     'workbench-chapter-list-toggle',
   );
   static const toolWindowKey = ValueKey<String>('workbench-tool-window');
-  static const statusBarKey = ValueKey<String>('workbench-status-bar');
-  static const runSimulationButtonKey = ValueKey<String>(
-    'workbench-run-simulation-button',
-  );
-  static const failSimulationButtonKey = ValueKey<String>(
-    'workbench-fail-simulation-button',
-  );
-  static const cancelRunButtonKey = ValueKey<String>(
-    'workbench-cancel-run-button',
-  );
   static const runSnapshotPanelKey = ValueKey<String>(
     'workbench-run-snapshot-panel',
-  );
-  static const runSnapshotHeadlineKey = ValueKey<String>(
-    'workbench-run-snapshot-headline',
-  );
-  static const runSnapshotStageKey = ValueKey<String>(
-    'workbench-run-snapshot-stage',
   );
   static const runRecoveryPromptKey = ValueKey<String>(
     'workbench-run-recovery-prompt',
@@ -88,41 +109,17 @@ class WorkbenchShellPage extends ConsumerStatefulWidget {
   static const runRecoveryDiscardButtonKey = ValueKey<String>(
     'workbench-run-recovery-discard-button',
   );
-  static const saveVersionButtonKey = ValueKey<String>(
-    'workbench-save-version-button',
-  );
   static const openVersionsButtonKey = ValueKey<String>(
     'workbench-open-versions-button',
-  );
-  static const resourcesToolButtonKey = ValueKey<String>(
-    'workbench-tool-button-resources',
   );
   static const sceneTitleFieldKey = ValueKey<String>(
     'workbench-scene-title-field',
   );
   static const aiToolButtonKey = ValueKey<String>('workbench-tool-button-ai');
-  static const settingsToolButtonKey = ValueKey<String>(
-    'workbench-tool-button-settings',
-  );
-  static const feedbackToolButtonKey = ValueKey<String>(
-    'workbench-tool-button-feedback',
-  );
-  static const reviewTasksToolButtonKey = ValueKey<String>(
-    'workbench-tool-button-review-tasks',
-  );
-  static const mapReviewTasksButtonKey = ValueKey<String>(
-    'workbench-map-review-tasks-button',
-  );
   static const aiGenerateButtonKey = ValueKey<String>(
     'workbench-ai-generate-button',
   );
   static const aiPromptFieldKey = ValueKey<String>('workbench-ai-prompt-field');
-  static const aiClearPromptButtonKey = ValueKey<String>(
-    'workbench-ai-clear-prompt-button',
-  );
-  static const aiClearHistoryButtonKey = ValueKey<String>(
-    'workbench-ai-clear-history-button',
-  );
   static const aiRewriteModeButtonKey = ValueKey<String>(
     'workbench-ai-mode-rewrite',
   );
@@ -131,9 +128,6 @@ class WorkbenchShellPage extends ConsumerStatefulWidget {
   );
   static const aiAddSelectionButtonKey = ValueKey<String>(
     'workbench-ai-add-selection-button',
-  );
-  static const aiSelectionListKey = ValueKey<String>(
-    'workbench-ai-selection-list',
   );
   static const readingToolButtonKey = ValueKey<String>(
     'workbench-tool-button-reading',
@@ -160,15 +154,6 @@ class WorkbenchShellPage extends ConsumerStatefulWidget {
   static ValueKey<String> aiHistoryPromptKey(int sequence) =>
       ValueKey<String>('workbench-ai-history-prompt-$sequence');
 
-  static ValueKey<String> aiSelectionSummaryKey(int index) =>
-      ValueKey<String>('workbench-ai-selection-summary-$index');
-
-  static ValueKey<String> aiSelectionEditButtonKey(int index) =>
-      ValueKey<String>('workbench-ai-selection-edit-$index');
-
-  static ValueKey<String> aiSelectionRemoveButtonKey(int index) =>
-      ValueKey<String>('workbench-ai-selection-remove-$index');
-
   final WorkbenchUiState uiState;
 
   @override
@@ -176,94 +161,314 @@ class WorkbenchShellPage extends ConsumerStatefulWidget {
 }
 
 class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
-  WorkbenchOrchestrator? _orchestrator;
+  late final WorkbenchOrchestrator _orb;
   final TextEditingController _aiPromptController = TextEditingController();
+  final FocusNode _aiPromptFocusNode = FocusNode();
   final FocusNode _draftFocusNode = FocusNode();
+  final FocusNode _findFocusNode = FocusNode();
   final ScrollController _editorScrollController = ScrollController();
-  TextEditingController? _draftController;
-  AppDraftStore? _draftStore;
+  var _editorKey = GlobalKey<WorkbenchEditorState>();
+  final _previousSceneTails = <String, Future<String>>{};
+  late final WorkbenchTextEditingController _draftController;
+  late final AppDraftStore _draftStore;
+  var _undoController = UndoHistoryController();
   TextSelection _lastEditorSelection = const TextSelection.collapsed(offset: 0);
-  String _lastDraftText = '';
-  String? _activeDraftScopeId;
-  String? _activeSceneId;
+  late String _lastDraftText;
+  late String _activeDraftScopeId;
   WorkbenchEditorReturnAnchor? _pendingReturnAnchor;
+  bool _draftOperationInProgress = false;
+  bool _syncingDraft = false;
+  bool _savingManualSnapshot = false;
+  late final bool _revisionToolsAvailable;
+  late final QuickMarkStore _quickMarkStore;
+  late final ChapterQualityEngine _chapterQualityEngine;
+  bool _revisionAiBusy = false;
+  int _revisionCompletedCount = 0;
+  int _revisionTotalCount = 0;
+  PublishingPlatformTrack _selectedPlatformTrack =
+      PublishingPlatformTrack.qidian;
+  ({String? speaker})? _dialogueSpeakerFilter;
+  String? _referenceSceneId;
+  bool _decorationsScheduled = false;
+  static const _draftReviewDelay = Duration(milliseconds: 300);
+  StreamSubscription<DraftUpdatedEvent>? _draftUpdateSubscription;
+  Timer? _draftReviewTimer;
+  Timer? _ratingDraftTimer;
+  DraftUpdatedEvent? _pendingRatingDraft;
+  String? _pendingQuickMarkRestoreScope;
+  int _dialogueOverridesRevision = 0;
+  ({
+    String text,
+    List<String> names,
+    int overridesRevision,
+    List<DialogueSegment> segments,
+    List<DialogueDiagnostic> diagnostics,
+  })?
+  _dialogueCache;
+  ({
+    (String, LocalProofreadReport?, ChapterQualityReportRecord?) key,
+    List<({String id, TextRange range, bool isError})> ranges,
+  })?
+  _findingCache;
+  ({
+    (String, String, PointInTimeStoryContext) key,
+    List<ForeshadowingTriggerHint> hints,
+  })?
+  _foreshadowingCache;
+  Set<String> _selectedAnnotationIds = {};
+  LocalProofreadReport? _localProofreadReport;
+  int _showReviewRequest = 0;
+  int? _activeDialogueIndex;
+  PointInTimeStoryContext? _storyContext;
+  String? _focusedStoryEntityId;
+  int _storyFocusRequest = 0;
+  final _dismissedForeshadowingScopes = <String>{};
+  ContextEntityHoverMatch? _hoverMatch;
+  Timer? _hoverExitTimer;
+  bool _pointerInHoverCard = false;
+  Future<
+    ({List<ChapterSummary> summaries, List<CharacterRelationRecord> relations})
+  >?
+  _storySources;
+  String? _storySourcesProjectId;
 
-  WorkbenchOrchestrator get _orb => _orchestrator!;
+  bool get _isEditorDirty =>
+      _draftStore.persistenceStatus != DraftPersistenceStatus.saved ||
+      _draftController.text != _draftStore.snapshot.text;
 
-  bool get _isEditorDirty {
-    final controller = _draftController;
-    final store = _draftStore;
-    if (controller == null || store == null) return false;
-    return controller.text != store.snapshot.text;
+  void _openOnboardingTutorial() {
+    showOnboardingCarouselDialog(
+      context,
+      onFinished: () => unawaited(
+        ref.read(appSettingsStoreProvider).setOnboardingCompleted(true),
+      ),
+    );
   }
 
   @override
   void initState() {
     super.initState();
+    _draftStore = ref.read(appDraftStoreProvider);
+    _editorScrollController.addListener(_dismissEntityHover);
+    _revisionToolsAvailable = ref
+        .read(serviceRegistryProvider)
+        .isRegistered<QuickMarkStore>();
+    _lastDraftText = _draftStore.snapshot.text;
+    _activeDraftScopeId = _draftStore.activeProjectId;
+    _draftController = WorkbenchTextEditingController(text: _lastDraftText)
+      ..addListener(_onEditorChanged);
+    if (_revisionToolsAvailable) {
+      _quickMarkStore = ref.read(quickMarkStoreProvider);
+      ref.read(dialogueSpeakerStoreProvider);
+      _chapterQualityEngine = ref.read(chapterQualityEngineProvider);
+      _draftUpdateSubscription = ref
+          .read(appEventBusProvider)
+          .listen<DraftUpdatedEvent>((event) {
+            if (event.previousText != event.currentText) {
+              if (event.sceneScopeId == _activeDraftScopeId &&
+                  event.currentText == _draftController.text) {
+                _pendingRatingDraft = event;
+                _ratingDraftTimer?.cancel();
+                _ratingDraftTimer = Timer(_draftReviewDelay, _flushRatingDraft);
+              } else {
+                _flushRatingDraft();
+                _chapterQualityEngine.onDraftContentChanged(
+                  event.sceneScopeId,
+                  event.currentText,
+                );
+              }
+            }
+          });
+    }
+    final registry = ref.read(serviceRegistryProvider);
+    _orb = WorkbenchOrchestrator(
+      draftStore: _draftStore,
+      versionStore: ref.read(appVersionStoreProvider),
+      settingsStore: ref.read(appSettingsStoreProvider),
+      workspaceStore: ref.read(appWorkspaceStoreProvider),
+      historyStore: ref.read(appAiHistoryStoreProvider),
+      sceneContextStore: ref.read(appSceneContextStoreProvider),
+      authorFeedbackStore: ref.read(authorFeedbackStoreProvider),
+      piSidecarClient: registry.isRegistered<PiSidecarClient>()
+          ? registry.resolve<PiSidecarClient>()
+          : null,
+      learningLoopStore: registry.isRegistered<LearningLoopStore>()
+          ? registry.resolve<LearningLoopStore>()
+          : null,
+      eventLog: ref.read(appEventLogProvider),
+    )..addListener(_onOrchestratorChanged);
+    _draftStore.addListener(_syncDraftFromStore);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+        _draftFocusNode.requestFocus();
+      }
+      if (mounted && _revisionToolsAvailable) {
+        _refreshReviewForDraft();
+        unawaited(_refreshStoryContext());
+      }
+    });
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_orchestrator == null) {
-      _orchestrator = WorkbenchOrchestrator(
-        draftStore: ref.read(appDraftStoreProvider),
-        versionStore: ref.read(appVersionStoreProvider),
-        settingsStore: ref.read(appSettingsStoreProvider),
-        workspaceStore: ref.read(appWorkspaceStoreProvider),
-        historyStore: ref.read(appAiHistoryStoreProvider),
-        sceneContextStore: ref.read(appSceneContextStoreProvider),
-        simulationStore: ref.read(appSimulationStoreProvider),
-        authorFeedbackStore: ref.read(authorFeedbackStoreProvider),
-        reviewTaskStore: ref.read(reviewTaskStoreProvider),
-        storyRunStore: ref.read(storyGenerationRunStoreProvider),
-        eventLog: ref.read(appEventLogProvider),
-      );
-      _orchestrator!.addListener(_onOrchestratorChanged);
-    }
-    final draftStore = ref.read(appDraftStoreProvider);
-    final workspace = ref.read(appWorkspaceStoreProvider);
-    final sceneId = workspace.currentProjectOrNull?.sceneId;
-
-    if (_draftController == null) {
-      _draftStore = draftStore;
-      _draftController = TextEditingController(
-        text: _draftStore!.snapshot.text,
-      );
-      _lastDraftText = _draftStore!.snapshot.text;
-      _activeDraftScopeId = _draftStore!.activeProjectId;
-      _activeSceneId = sceneId;
-      _draftController!.addListener(() => _draftControllerListener(this));
-      _lastEditorSelection = _draftController!.selection;
-    } else if (sceneId != _activeSceneId) {
-      _activeSceneId = sceneId;
-      _draftStore = draftStore;
-      final newText = draftStore.snapshot.text;
-      _draftController!.text = newText;
-      _lastDraftText = newText;
-    }
+    if (_revisionToolsAvailable) _scheduleReviewDecorations();
   }
 
   void _onOrchestratorChanged() {
-    if (mounted) setState(() {});
+    setState(() {});
+    if (_revisionToolsAvailable) _scheduleReviewDecorations();
   }
 
-  @override
-  void didUpdateWidget(covariant WorkbenchShellPage oldWidget) {
-    super.didUpdateWidget(oldWidget);
+  void _updateView(VoidCallback change) => setState(change);
+
+  void _setDraftOperationInProgress(bool inProgress) =>
+      setState(() => _draftOperationInProgress = inProgress);
+
+  void _onEditorChanged() {
+    if (_pendingReturnAnchor == null) {
+      _lastEditorSelection = _draftController.selection;
+    }
+    if (_syncingDraft || _lastDraftText == _draftController.text) return;
+    _lastDraftText = _draftController.text;
+    _orb.clearSelections();
+    _draftStore.updateText(_lastDraftText);
+    _inferSceneStatusAfterAuthorEdit(_lastDraftText);
+    if (_revisionToolsAvailable) _refreshReviewForDraft(defer: true);
+  }
+
+  void _inferSceneStatusAfterAuthorEdit(String text) {
+    final workspace = ref.read(appWorkspaceStoreProvider);
+    final scene = workspace.currentSceneOrNull;
+    if (scene == null) return;
+    final hasProse = text.trim().isNotEmpty;
+    final nextStatus = !hasProse
+        ? SceneWritingStatus.outline
+        : switch (scene.writingStatus) {
+            SceneWritingStatus.outline => SceneWritingStatus.drafting,
+            SceneWritingStatus.aiDraft ||
+            SceneWritingStatus.completed => SceneWritingStatus.revising,
+            SceneWritingStatus.drafting ||
+            SceneWritingStatus.revising => scene.writingStatus,
+          };
+    if (nextStatus != scene.writingStatus) {
+      workspace.updateSceneWritingStatus(sceneId: scene.id, status: nextStatus);
+    }
+  }
+
+  void _syncDraftFromStore() {
+    final scopeId = _draftStore.activeProjectId;
+    final text = _draftStore.snapshot.text;
+    final changedScene = scopeId != _activeDraftScopeId;
+    if (!changedScene && text == _draftController.text) return;
+
+    _syncingDraft = true;
+    try {
+      if (changedScene) {
+        _orb.saveChatDraftInput(_activeDraftScopeId, _aiPromptController.text);
+        if (_revisionToolsAvailable) {
+          _flushDraftReview(refreshHints: false);
+          _pendingQuickMarkRestoreScope = scopeId;
+        }
+        _activeDraftScopeId = scopeId;
+        final restoredChatDraft = _orb.chatDraftInputFor(scopeId);
+        _aiPromptController.value = TextEditingValue(
+          text: restoredChatDraft,
+          selection: TextSelection.collapsed(offset: restoredChatDraft.length),
+        );
+        _dialogueCache = null;
+        _findingCache = null;
+        _foreshadowingCache = null;
+        _selectedAnnotationIds = {};
+        _localProofreadReport = null;
+        _focusedStoryEntityId = null;
+        _storyContext = null;
+        _dismissEntityHover();
+        _previousSceneTails.remove(scopeId);
+        final oldUndo = _undoController;
+        _undoController = UndoHistoryController();
+        _editorKey = GlobalKey<WorkbenchEditorState>();
+        WidgetsBinding.instance.addPostFrameCallback((_) => oldUndo.dispose());
+        _pendingReturnAnchor = null;
+        _orb.closeFindBar();
+        _draftController.clearAllDecorations();
+      }
+      _orb.clearSelections();
+      _lastDraftText = text;
+      _draftController.value = TextEditingValue(
+        text: text,
+        selection: changedScene
+            ? TextSelection.collapsed(offset: text.length)
+            : clampWorkbenchEditorSelection(_lastEditorSelection, text.length),
+      );
+      if (_revisionToolsAvailable) {
+        _refreshReviewForDraft();
+        if (changedScene) unawaited(_refreshStoryContext());
+      }
+      if (_pendingReturnAnchor != null) {
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => _maybeApplyPendingReturnAnchor(),
+        );
+      }
+    } finally {
+      _syncingDraft = false;
+    }
   }
 
   @override
   void dispose() {
-    _orchestrator?.removeListener(_onOrchestratorChanged);
-    _orchestrator?.dispose();
+    if (_revisionToolsAvailable) _flushDraftReview(refreshHints: false);
+    _hoverExitTimer?.cancel();
+    unawaited(_draftUpdateSubscription?.cancel());
+    _draftStore.removeListener(_syncDraftFromStore);
+    _orb.removeListener(_onOrchestratorChanged);
+    _orb.dispose();
     _aiPromptController.dispose();
+    _aiPromptFocusNode.dispose();
     _draftFocusNode.dispose();
-    _editorScrollController.dispose();
-    _draftController?.dispose();
+    _findFocusNode.dispose();
+    _editorScrollController
+      ..removeListener(_dismissEntityHover)
+      ..dispose();
+    _draftController.dispose();
+    _undoController.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => _buildShellBody(this, context);
+  Widget build(BuildContext context) => WorkbenchShortcutActions(
+    onSaveVersion: _saveSnapshot,
+    onToggleChapterDrawer: _toggleChapterDrawer,
+    onToggleResourcesPanel: _toggleStoryContext,
+    onToggleAiPanel: () => _toggleToolPanel(WorkbenchToolPanel.ai),
+    onToggleSettingsPanel: () => _toggleToolPanel(WorkbenchToolPanel.settings),
+    onOpenReadingMode: _openReadingMode,
+    onCreateScene: _createScene,
+    onCloseActivePanel: _dismissOverlay,
+    onSelectPreviousScene: () => _selectRelativeScene(-1),
+    onSelectNextScene: () => _selectRelativeScene(1),
+    onOpenCommandPalette: _openCommandPalette,
+    onToggleDeepFocus: _toggleDeepFocus,
+    onFindInChapter: _openFindBar,
+    onReplaceInChapter: () => _openFindBar(replace: true),
+    onOpenVersionHistory: _toggleSnapshotDrawer,
+    onToggleDialogueMode: _revisionToolsAvailable ? _toggleDialogueMode : null,
+    onNextDialogue: _orb.isDialogueModeActive ? () => _jumpDialogue(1) : null,
+    onPrevDialogue: _orb.isDialogueModeActive ? () => _jumpDialogue(-1) : null,
+    onNextReviewIssue: _revisionToolsAvailable
+        ? () => _jumpReviewIssue(1)
+        : null,
+    onPrevReviewIssue: _revisionToolsAvailable
+        ? () => _jumpReviewIssue(-1)
+        : null,
+    onQuickMark: _revisionToolsAvailable ? _openQuickMarkPicker : null,
+    onToggleRevisionStudio: _revisionToolsAvailable
+        ? () => _toggleToolPanel(WorkbenchToolPanel.revision)
+        : null,
+    child: Focus(
+      autofocus: true,
+      skipTraversal: true,
+      child: _buildShellBody(this, context),
+    ),
+  );
 }

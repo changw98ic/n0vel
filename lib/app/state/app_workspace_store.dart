@@ -330,6 +330,11 @@ mixin _WorkspaceFields on AppStoreListenable {
 
   void _commitMutation() {
     _hasLocalMutations = true;
+    unawaited(saveCurrentWorkspace());
+    notifyListeners();
+  }
+
+  Future<void> saveCurrentWorkspace() {
     // A failed write must not poison the serial queue permanently. The next
     // user mutation is an explicit retry and should be allowed to persist the
     // newest full snapshot after the failure notification has been emitted.
@@ -342,9 +347,7 @@ mixin _WorkspaceFields on AppStoreListenable {
             rethrowOnFailure: true,
           ),
         );
-    _persistenceTail = next;
-    unawaited(next);
-    notifyListeners();
+    return _persistenceTail = next;
   }
 
   @override
@@ -504,6 +507,30 @@ class AppWorkspaceStore extends AppStoreListenable
   WorkspaceStyleFacade get styleFacade => _AppWorkspaceStyleFacade(this);
 
   WorkspaceAuditFacade get auditFacade => _AppWorkspaceAuditFacade(this);
+
+  void updateSceneWritingStatus({
+    required String sceneId,
+    required SceneWritingStatus status,
+  }) {
+    final scenes = _scenesForCurrentProject();
+    final index = scenes.indexWhere((scene) => scene.id == sceneId);
+    if (index == -1 || scenes[index].writingStatus == status) return;
+
+    scenes[index] = scenes[index].copyWith(writingStatus: status);
+    _scenesByProjectId[_currentProjectId] = scenes;
+    _commitMutation();
+  }
+
+  void updateSceneSummary({required String sceneId, required String summary}) {
+    final scenes = _scenesForCurrentProject();
+    final index = scenes.indexWhere((scene) => scene.id == sceneId);
+    final trimmed = summary.trim();
+    if (index == -1 || scenes[index].summary == trimmed) return;
+
+    scenes[index] = scenes[index].copyWith(summary: trimmed);
+    _scenesByProjectId[_currentProjectId] = scenes;
+    _commitMutation();
+  }
 
   @override
   final AppWorkspaceStorage _storage;

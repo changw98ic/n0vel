@@ -1,12 +1,24 @@
+import 'dart:convert';
+import 'dart:math' as math;
+
 import '../../../app/logging/app_event_log.dart';
 import '../../../app/logging/app_event_log_privacy.dart';
 import '../../../app/llm/app_llm_client.dart';
 import '../../../app/llm/app_product_prompt_registry.dart';
+import '../../../app/llm/pi/learning_loop_store.dart';
+import '../../../app/llm/pi/pi_sidecar_client.dart';
 import '../../../app/state/app_scene_context_store.dart';
 import '../../../app/state/app_settings_store.dart';
 import '../../../app/state/app_simulation_store.dart';
 import '../../../app/state/app_workspace_store.dart';
 import '../presentation/workbench_ai_revision_helpers.dart';
+
+class EditorialChatMessage {
+  const EditorialChatMessage({required this.isUser, required this.text});
+
+  final bool isUser;
+  final String text;
+}
 
 class AiRequestMetadata {
   const AiRequestMetadata({
@@ -16,7 +28,7 @@ class AiRequestMetadata {
     required this.sceneSummary,
     required this.characterSummary,
     required this.worldSummary,
-    required this.simulationSummary,
+    this.simulationSummary = '',
   });
 
   final String providerSummary;
@@ -40,35 +52,121 @@ class WorkbenchAiController {
     required this.settingsStore,
     required this.workspaceStore,
     required this.eventLog,
+    this.piSidecarClient,
+    this.learningLoopStore,
   });
 
   final AppSettingsStore settingsStore;
   final AppWorkspaceStore workspaceStore;
   final AppEventLog eventLog;
+  final PiSidecarClient? piSidecarClient;
+  final LearningLoopStore? learningLoopStore;
+
+  bool get isPiSidecarActive =>
+      piSidecarClient != null && piSidecarClient!.isSupported;
+
+  bool isPiAuthorized({required bool hasPiAuthModels}) {
+    if (!isPiSidecarActive) return false;
+    final s = settingsStore.snapshot;
+    if (s.aiConnectionMode != AiConnectionMode.byok) return false;
+    if (settingsStore.hasAnyReadyConfiguration &&
+        !settingsStore.hasPersistenceIssue) {
+      return true;
+    }
+    return hasPiAuthModels;
+  }
+
+  PiProviderConfig buildPiProviderConfig({required bool hasPiAuthModels}) {
+    final s = settingsStore.snapshot;
+    if (s.aiConnectionMode == AiConnectionMode.byok &&
+        settingsStore.hasAnyReadyConfiguration &&
+        !settingsStore.hasPersistenceIssue) {
+      return PiProviderConfig(
+        provider: s.providerName.trim().toLowerCase(),
+        model: s.model.trim(),
+        apiKey: s.apiKey.trim(),
+        baseUrl: s.baseUrl.trim(),
+      );
+    }
+    if (s.aiConnectionMode == AiConnectionMode.byok && hasPiAuthModels) {
+      return const PiProviderConfig(usePiAuth: true);
+    }
+    return const PiProviderConfig();
+  }
+
+  String _composeStoryContext(AiRequestMetadata metadata) {
+    final characters = workspaceStore.characters
+        .map(
+          (c) =>
+              '${c.name}${c.role.isNotEmpty ? '（${c.role}）' : ''}'
+              '${c.summary.isNotEmpty ? '：${c.summary}' : (c.note.isNotEmpty ? '：${c.note}' : '')}',
+        )
+        .join('\n');
+    final worldNodes = workspaceStore.worldNodes
+        .map(
+          (w) =>
+              '${w.title}${w.type.isNotEmpty ? '（${w.type}）' : ''}'
+              '${w.summary.isNotEmpty ? '：${w.summary}' : (w.ruleSummary.isNotEmpty ? '：${w.ruleSummary}' : '')}',
+        )
+        .join('\n');
+    return [
+      if (metadata.sceneSummary.isNotEmpty) '场景：${metadata.sceneSummary}',
+      if (metadata.styleSummary.isNotEmpty) '风格：${metadata.styleSummary}',
+      if (characters.isNotEmpty) '角色设定：\n$characters',
+      if (worldNodes.isNotEmpty) '世界观设定：\n$worldNodes',
+    ].join('\n\n');
+  }
 
   AiRequestMetadata buildRequestMetadata({
     required AppSettingsSnapshot settings,
     required AppSceneContextSnapshot sceneContext,
-    required AppSimulationSnapshot simulation,
+    AppSimulationSnapshot? simulation,
   }) {
-    final endpoint =
-        Uri.tryParse(settings.baseUrl.trim())?.host.isNotEmpty == true
-        ? Uri.tryParse(settings.baseUrl.trim())!.host
-        : settings.baseUrl.trim();
-    final simulationSummary = switch (simulation.status) {
-      SimulationStatus.none => '还没有 AI 试写记录',
-      SimulationStatus.running =>
-        '${simulation.headline} · ${simulation.stageSummary}',
-      SimulationStatus.completed =>
-        '${simulation.headline} · ${simulation.summary}',
-      SimulationStatus.failed =>
-        '${simulation.headline} · ${simulation.summary}',
+    final (providerSummary, endpoint) = switch (settings.aiConnectionMode) {
+      AiConnectionMode.byok => () {
+        final baseUrl = settings.baseUrl.trim();
+        final host = Uri.tryParse(baseUrl)?.host;
+        return (
+          '${settings.providerName} · ${settings.model}',
+          host != null && host.isNotEmpty ? host : baseUrl,
+        );
+      }(),
+      AiConnectionMode.acp => (
+        '${settings.acpAgent.label} ACP · ${settings.acpModel.trim().isEmpty ? '默认模型' : settings.acpModel.trim()}',
+        '本地 ${settings.acpAgent.label} ACP',
+      ),
+      AiConnectionMode.n0velAccountFree => () {
+        final gatewayUrl = settings.accountGatewayUrl.trim();
+        final host = Uri.tryParse(gatewayUrl)?.host;
+        return (
+          'n0vel 免费账号',
+          host != null && host.isNotEmpty ? host : gatewayUrl,
+        );
+      }(),
     };
+    final simulationSummary = switch (simulation) {
+      null => '',
+      AppSimulationSnapshot(status: SimulationStatus.none) => '还没有 AI 试写记录',
+      AppSimulationSnapshot(
+        status: SimulationStatus.running,
+        :final headline,
+        :final stageSummary,
+      ) =>
+        '$headline · $stageSummary',
+      AppSimulationSnapshot(:final headline, :final summary) =>
+        '$headline · $summary',
+    };
+    final currentGoal = workspaceStore.currentSceneOrNull?.summary.trim() ?? '';
+    final effectiveSceneSummary = currentGoal.isEmpty
+        ? sceneContext.sceneSummary
+        : sceneContext.sceneSummary.isEmpty
+        ? '本场目标：$currentGoal'
+        : '${sceneContext.sceneSummary}\n本场目标：$currentGoal';
     return AiRequestMetadata(
-      providerSummary: '${settings.providerName} · ${settings.model}',
+      providerSummary: providerSummary,
       endpointLabel: endpoint,
       styleSummary: activeStyleSummary(),
-      sceneSummary: sceneContext.sceneSummary,
+      sceneSummary: effectiveSceneSummary,
       characterSummary: sceneContext.characterSummary,
       worldSummary: sceneContext.worldSummary,
       simulationSummary: simulationSummary,
@@ -86,8 +184,297 @@ class WorkbenchAiController {
     return '${profile.name} · 强度 ${workspaceStore.styleIntensity}';
   }
 
-  Future<String> requestAiOutput({
-    required String prompt,
+  static Future<AppLlmChatResult> _dispatchProductCompletionWithStore({
+    required AppSettingsStore settingsStore,
+    required AppProductPromptInvocation promptInvocation,
+    required List<AppLlmChatMessage> messages,
+    required Map<String, Object?> resolvedVariables,
+  }) {
+    // llm-call-site: boundary.workbench.product-request
+    return settingsStore.requestAiCompletion(
+      messages: messages,
+      promptReleaseRef: promptInvocation.promptReleaseRef,
+      promptInvocationEvidence: promptInvocation.evidence(
+        messages: messages,
+        resolvedVariables: resolvedVariables,
+      ),
+      stageId: promptInvocation.stageId,
+      callSiteId: promptInvocation.callSiteId,
+      variantId: promptInvocation.variantId,
+      generationBundleHash: promptInvocation.generationBundleHash,
+    );
+  }
+
+  Future<AppLlmChatResult> _dispatchProductCompletion({
+    required AppProductPromptInvocation promptInvocation,
+    required List<AppLlmChatMessage> messages,
+    required Map<String, Object?> resolvedVariables,
+  }) => _dispatchProductCompletionWithStore(
+    settingsStore: settingsStore,
+    promptInvocation: promptInvocation,
+    messages: messages,
+    resolvedVariables: resolvedVariables,
+  );
+
+  Future<String> requestEditorialChatReply({
+    required List<EditorialChatMessage> history,
+    required AiRequestMetadata metadata,
+    required String draftText,
+    required int openMarkCount,
+    bool hasPiAuthModels = false,
+    bool enableWebSearch = false,
+    String? sessionKey,
+    void Function(String delta)? onDelta,
+    void Function(String status)? onStatus,
+    String? correlationId,
+  }) async {
+    final excerpt = draftText.length > 4000
+        ? '${draftText.substring(0, 4000)}\n…（正文过长，已截取前 4000 字）'
+        : draftText;
+    final storyContext = _composeStoryContext(metadata);
+    final latestUserMessage = history.last.text;
+
+    if (isPiAuthorized(hasPiAuthModels: hasPiAuthModels)) {
+      final projectId = workspaceStore.currentProjectId;
+      final store = learningLoopStore;
+      final learnedRules = store != null && store.isProjectLoaded(projectId)
+          ? store.rulesForProject(projectId)
+          : null;
+      try {
+        final reply = await piSidecarClient!.chat(
+          sessionKey: sessionKey ?? workspaceStore.currentSceneScopeId,
+          projectId: projectId,
+          message: latestUserMessage,
+          storyContext: storyContext,
+          draftExcerpt: excerpt,
+          openMarkCount: openMarkCount,
+          learnedRules: learnedRules,
+          enableWebSearch:
+              enableWebSearch || _hasExplicitWebSearchPrefix(latestUserMessage),
+          providerConfig: buildPiProviderConfig(
+            hasPiAuthModels: hasPiAuthModels,
+          ),
+          onDelta: onDelta,
+          onStatus: onStatus,
+        );
+        if (reply.isEmpty) {
+          throw const AiRequestException(
+            title: 'AI 对话失败',
+            message: 'Pi 内核未返回内容，请稍后重试或检查模型配置。',
+          );
+        }
+        return reply;
+      } on AiRequestException {
+        rethrow;
+      } catch (error) {
+        throw AiRequestException(title: 'Pi 内核对话失败', message: error.toString());
+      }
+    }
+
+    var effectiveStoryContext = storyContext;
+    final sidecar = piSidecarClient;
+    final explicitSearch =
+        enableWebSearch || _hasExplicitWebSearchPrefix(latestUserMessage);
+    if (sidecar != null && sidecar.isSupported && explicitSearch) {
+      final searchQuery = _extractExplicitWebSearchQuery(latestUserMessage);
+      if (searchQuery.isEmpty) {
+        return '请写明想联网查证的具体主题或关键词（例如：「联网查证：唐代长安宵禁制度」）。';
+      }
+      onStatus?.call('正在联网搜索：$searchQuery');
+      try {
+        final results = await sidecar.webSearch(query: searchQuery, limit: 5);
+        final formatted = results.isNotEmpty
+            ? [
+                '【实时联网检索结果（系统已通过联网工具实时抓取，请直接基于以下资料回答并附上来源链接，不要声称无法联网）】',
+                '检索词：$searchQuery',
+                for (var i = 0; i < results.length; i++)
+                  '${i + 1}. ${results[i].title}\n   链接：${results[i].url}${results[i].snippet.isNotEmpty ? '\n   摘要：${results[i].snippet}' : ''}',
+              ].join('\n')
+            : '【实时联网检索结果】检索词「$searchQuery」未返回公开网页结果。';
+        effectiveStoryContext = effectiveStoryContext.isEmpty
+            ? formatted
+            : '$effectiveStoryContext\n\n$formatted';
+      } catch (error) {
+        final failureNote = '【实时联网检索失败】$error';
+        effectiveStoryContext = effectiveStoryContext.isEmpty
+            ? failureNote
+            : '$effectiveStoryContext\n\n$failureNote';
+      }
+      onStatus?.call('正在整理检索结果并生成回复…');
+    }
+
+    final priorTurns = history.length > 1
+        ? history.sublist(math.max(0, history.length - 13), history.length - 1)
+        : const <EditorialChatMessage>[];
+    final conversationHistory = priorTurns.isEmpty
+        ? '（首轮对话）'
+        : priorTurns
+              .map((msg) => '${msg.isUser ? '作者' : '编辑搭档'}：${msg.text}')
+              .join('\n');
+    final promptInvocation = AppProductPromptRegistry.current.invocation(
+      stageId: 'workbench',
+      callSiteId: 'editorial-chat',
+    );
+    final resolvedVariables = <String, Object?>{
+      'storyContext': effectiveStoryContext.isEmpty
+          ? '（当前作品暂无额外设定）'
+          : effectiveStoryContext,
+      'draftExcerpt': excerpt.trim().isEmpty ? '（当前章节暂无正文）' : excerpt,
+      'openMarkCount': '$openMarkCount',
+      'conversationHistory': conversationHistory,
+      'userMessage': latestUserMessage,
+    };
+    final messages = promptInvocation.render(resolvedVariables).messages;
+    final result = await _dispatchProductCompletion(
+      promptInvocation: promptInvocation,
+      messages: messages,
+      resolvedVariables: resolvedVariables,
+    );
+    if (!result.succeeded) {
+      throw buildRequestException(result);
+    }
+    final text = (result.text ?? '').trim();
+    if (text.isEmpty) {
+      throw const AiRequestException(
+        title: 'AI 对话失败',
+        message: '模型返回了空内容，请稍后重试或检查模型配置。',
+      );
+    }
+    return text;
+  }
+
+  static bool _hasExplicitWebSearchPrefix(String message) {
+    final trimmed = message.trim();
+    if (trimmed.isEmpty) return false;
+    return RegExp(r'^(联网查证|联网搜索|联网查询|联网)[：:\s]').hasMatch(trimmed);
+  }
+
+  static String _extractExplicitWebSearchQuery(String message) {
+    final keptLines = <String>[
+      for (final line in message.split('\n'))
+        if (!line.trimLeft().startsWith('关于这段：「')) line,
+    ];
+    final withoutQuotedProse = keptLines.join(' ');
+    final cleaned = withoutQuotedProse
+        .replaceFirst(RegExp(r'^\s*(联网查证|联网搜索|联网查询|联网)[：:\s]*'), '')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (cleaned.length < 2) return '';
+    return cleaned.length > 80 ? cleaned.substring(0, 80) : cleaned;
+  }
+
+  static Future<String> requestBookPlanningReply({
+    required AppSettingsStore settingsStore,
+    required List<EditorialChatMessage> history,
+    bool preparePlan = false,
+  }) async {
+    final promptInvocation = AppProductPromptRegistry.current.invocation(
+      stageId: 'workbench',
+      callSiteId: 'editorial-chat',
+    );
+    final resolvedVariables = <String, Object?>{
+      'storyContext': '作者正在与你讨论一本新书，还没有创建作品。',
+      'draftExcerpt': '尚无正文',
+      'openMarkCount': '0',
+      'conversationHistory': history
+          .map((turn) => "${turn.isUser ? '作者' : '编辑搭档'}：${turn.text}")
+          .join('\n'),
+      'userMessage': preparePlan
+          ? '根据整段讨论整理作者可确认的当前开书方案。尊重作者最近的修订。'
+                '未讨论的章节、人物或世界条目用空数组；未定书名可拟一个暂名。'
+                '只输出 JSON 对象，结构为 '
+                '{"title":"书名","genre":"题材","summary":"故事梗概",'
+                '"scenes":[{"chapterLabel":"章序","title":"章节名","summary":"情节"}],'
+                '"characters":[{"name":"姓名","role":"角色","summary":"简介"}],'
+                '"worldNodes":[{"title":"设定名","type":"类型","summary":"设定"}]}'
+          : '回应作者的最新消息，帮作者一步步形成自己的作品。'
+                '先接住具体想法，每轮只追问最值得明确的一件事；'
+                '结合此前讨论逐步完善人物、冲突、背景、章节或书名，'
+                '已确定的内容不重复追问。作者请你提案时给出具体建议。用自然对话回复。',
+    };
+    final messages = promptInvocation.render(resolvedVariables).messages;
+    final result = await _dispatchProductCompletionWithStore(
+      settingsStore: settingsStore,
+      promptInvocation: promptInvocation,
+      messages: messages,
+      resolvedVariables: resolvedVariables,
+    );
+    if (!result.succeeded) {
+      throw StateError(
+        result.detail?.trim().isNotEmpty == true ? result.detail! : 'AI 请求失败',
+      );
+    }
+    final text = (result.text ?? '').trim();
+    if (text.isEmpty) throw StateError('AI 返回了空内容，请重试。');
+    return text;
+  }
+
+  static ({String title, String genre, PiCoCreateWorkPlan plan}) parseBookPlan(
+    String raw,
+  ) {
+    final fenced = RegExp(
+      r'```(?:json)?\s*([\s\S]*?)```',
+      caseSensitive: false,
+    ).firstMatch(raw);
+    final candidate = fenced != null ? fenced.group(1)!.trim() : raw;
+    final start = candidate.indexOf('{');
+    final end = candidate.lastIndexOf('}');
+    if (start == -1 || end <= start) {
+      throw StateError('AI 未返回有效企划结构，请重试。');
+    }
+    final decoded = jsonDecode(candidate.substring(start, end + 1));
+    if (decoded is! Map) {
+      throw StateError('AI 企划格式无效，请重试。');
+    }
+    String field(Map record, String key) {
+      final value = record[key];
+      if (value is! String) throw FormatException('开书方案缺少文本字段 $key。');
+      return value.trim();
+    }
+
+    List<Map> entries(String key) {
+      final value = decoded[key];
+      if (value is! List || value.any((item) => item is! Map)) {
+        throw FormatException('开书方案的 $key 列表格式无效。');
+      }
+      return value.cast<Map>();
+    }
+
+    final title = field(decoded, 'title');
+    if (title.isEmpty) throw const FormatException('开书方案缺少书名。');
+    final plan = PiCoCreateWorkPlan(
+      summary: field(decoded, 'summary'),
+      scenes: [
+        for (final s in entries('scenes'))
+          (
+            chapterLabel: field(s, 'chapterLabel'),
+            title: field(s, 'title'),
+            summary: field(s, 'summary'),
+          ),
+      ],
+      characters: [
+        for (final c in entries('characters'))
+          (
+            name: field(c, 'name'),
+            role: field(c, 'role'),
+            summary: field(c, 'summary'),
+          ),
+      ],
+      worldNodes: [
+        for (final w in entries('worldNodes'))
+          (
+            title: field(w, 'title'),
+            type: field(w, 'type'),
+            summary: field(w, 'summary'),
+          ),
+      ],
+    );
+    if (!plan.isValid) throw const FormatException('开书方案没有故事内容。');
+    return (title: title, genre: field(decoded, 'genre'), plan: plan);
+  }
+
+  Future<String> _requestAiOutput({
+    required String effectivePrompt,
     required bool continueMode,
     required AiRequestMetadata metadata,
     required String originalText,
@@ -96,9 +483,6 @@ class WorkbenchAiController {
     required String taskType,
     String? correlationId,
   }) async {
-    final effectivePrompt = prompt.isEmpty
-        ? WorkbenchAiRevisionHelpers.defaultIntent(continueMode: continueMode)
-        : prompt;
     await logEvent(
       category: AppEventLogCategory.ai,
       action: 'ai.chat.request.started',
@@ -130,18 +514,10 @@ class WorkbenchAiController {
       'nextText': nextText,
     };
     final messages = promptInvocation.render(resolvedVariables).messages;
-    // llm-call-site: boundary.workbench.product-request
-    final result = await settingsStore.requestAiCompletion(
+    final result = await _dispatchProductCompletion(
+      promptInvocation: promptInvocation,
       messages: messages,
-      promptReleaseRef: promptInvocation.promptReleaseRef,
-      promptInvocationEvidence: promptInvocation.evidence(
-        messages: messages,
-        resolvedVariables: resolvedVariables,
-      ),
-      stageId: promptInvocation.stageId,
-      callSiteId: promptInvocation.callSiteId,
-      variantId: promptInvocation.variantId,
-      generationBundleHash: promptInvocation.generationBundleHash,
+      resolvedVariables: resolvedVariables,
     );
     if (result.succeeded) {
       final text = result.text!.trim();
@@ -185,11 +561,72 @@ class WorkbenchAiController {
     String original,
     List<WorkbenchAiSelectionDraft> selections,
     AiRequestMetadata metadata,
-    String? correlationId,
-  ) async {
+    String? correlationId, {
+    bool hasPiAuthModels = false,
+    void Function(int completed, int total)? onProgress,
+  }) async {
     final sorted = List<WorkbenchAiSelectionDraft>.from(selections)
       ..sort((left, right) => left.start.compareTo(right.start));
+
+    if (isPiAuthorized(hasPiAuthModels: hasPiAuthModels) && sorted.isNotEmpty) {
+      final projectId = workspaceStore.currentProjectId;
+      final store = learningLoopStore;
+      final learnedRules = store != null && store.isProjectLoaded(projectId)
+          ? store.rulesForProject(projectId)
+          : null;
+      final marks = <PiBatchRevisionMark>[
+        for (var i = 0; i < sorted.length; i += 1)
+          PiBatchRevisionMark(
+            id: 'mark-$i',
+            quotedText: original.substring(sorted[i].start, sorted[i].end),
+            prompt: sorted[i].prompt.isEmpty
+                ? WorkbenchAiRevisionHelpers.defaultIntent(continueMode: false)
+                : sorted[i].prompt,
+          ),
+      ];
+      final revisions = await piSidecarClient!.batchRevise(
+        projectId: projectId,
+        draftText: original,
+        marks: marks,
+        storyContext: _composeStoryContext(metadata),
+        learnedRules: learnedRules,
+        providerConfig: buildPiProviderConfig(hasPiAuthModels: hasPiAuthModels),
+      );
+      final piBlocks = <WorkbenchAiReviewBlock>[];
+      for (var i = 0; i < sorted.length; i += 1) {
+        final markId = 'mark-$i';
+        final replacement = revisions[markId];
+        if (replacement == null) {
+          throw AiRequestException(
+            title: '批量修订结果不完整',
+            message: 'Pi 内核缺少标注 $markId 的修订结果。',
+          );
+        }
+        final originalText = original.substring(sorted[i].start, sorted[i].end);
+        piBlocks.add(
+          WorkbenchAiReviewBlock(
+            blockLabel: '片段 ${i + 1}',
+            previousText: WorkbenchAiRevisionHelpers.contextWindow(
+              original,
+              end: sorted[i].start,
+              backwards: true,
+            ),
+            originalText: originalText,
+            nextText: WorkbenchAiRevisionHelpers.contextWindow(
+              original,
+              start: sorted[i].end,
+            ),
+            authorPrompt: marks[i].prompt,
+            suggestionText: replacement,
+            selection: sorted[i],
+          ),
+        );
+      }
+      return piBlocks;
+    }
+
     final blocks = <WorkbenchAiReviewBlock>[];
+    onProgress?.call(0, sorted.length);
     for (var index = 0; index < sorted.length; index += 1) {
       final previousText = WorkbenchAiRevisionHelpers.contextWindow(
         original,
@@ -204,8 +641,12 @@ class WorkbenchAiController {
         original,
         start: sorted[index].end,
       );
-      final suggestionText = await requestAiOutput(
-        prompt: sorted[index].prompt,
+      final prompt = sorted[index].prompt;
+      final effectivePrompt = prompt.isEmpty
+          ? WorkbenchAiRevisionHelpers.defaultIntent(continueMode: false)
+          : prompt;
+      final suggestionText = await _requestAiOutput(
+        effectivePrompt: effectivePrompt,
         continueMode: false,
         metadata: metadata,
         originalText: originalText,
@@ -220,41 +661,39 @@ class WorkbenchAiController {
           previousText: previousText,
           originalText: originalText,
           nextText: nextText,
-          authorPrompt: sorted[index].prompt,
+          authorPrompt: effectivePrompt,
           suggestionText: suggestionText,
           selection: sorted[index],
         ),
       );
+      onProgress?.call(index + 1, sorted.length);
     }
     return blocks;
   }
 
   Future<List<WorkbenchAiReviewBlock>> requestFallbackReviewBlocks({
     required String original,
-    required String prompt,
+    required String effectivePrompt,
     required bool continueMode,
     required AiRequestMetadata metadata,
     String? correlationId,
   }) async {
-    final effectivePrompt = prompt.isEmpty
-        ? WorkbenchAiRevisionHelpers.defaultIntent(continueMode: continueMode)
-        : prompt;
-    final suggestionText = await requestAiOutput(
-      prompt: effectivePrompt,
+    final suggestionText = await _requestAiOutput(
+      effectivePrompt: effectivePrompt,
       continueMode: continueMode,
       metadata: metadata,
       originalText: original,
-      previousText: '夜雨还没有停。',
-      nextText: '她听见码头深处传来金属回响。',
+      previousText: '',
+      nextText: '',
       taskType: continueMode ? '续写' : '整段改写',
       correlationId: correlationId,
     );
     return [
       WorkbenchAiReviewBlock(
         blockLabel: continueMode ? '续写块 1' : '修改块 1',
-        previousText: '上一段预览：夜雨还没有停。',
+        previousText: '',
         originalText: original,
-        nextText: '下一段预览：她听见码头深处传来金属回响。',
+        nextText: '',
         authorPrompt: effectivePrompt,
         suggestionText: suggestionText,
       ),

@@ -20,6 +20,8 @@ mixin AppSettingsStoreAiRouting on AppStoreListenable {
   AiRequestService get storeAiRequestService;
   LlmProviderService get storeProviderService;
   AppLlmRequestPool get storeRequestPool;
+  String get storeManagedAccountModel;
+  String get storeManagedAccountGatewayUrl;
 
   /// 根据 providerProfileId 获取对应的请求池。
   AppLlmRequestPool storeRequestPoolForProfile(String? providerProfileId);
@@ -29,6 +31,7 @@ mixin AppSettingsStoreAiRouting on AppStoreListenable {
   Future<AppLlmChatResult> requestAiCompletion({
     required List<AppLlmChatMessage> messages,
     int? maxTokens,
+    void Function(String chunk)? onPartialText,
     String? traceName,
     Map<String, Object?> traceMetadata = const {},
     PromptReleaseRef? promptReleaseRef,
@@ -41,6 +44,7 @@ mixin AppSettingsStoreAiRouting on AppStoreListenable {
   }) => _requestAiCompletion(
     messages: messages,
     maxTokens: maxTokens,
+    onPartialText: onPartialText,
     traceName: traceName,
     traceMetadata: traceMetadata,
     promptReleaseRef: promptReleaseRef,
@@ -95,6 +99,7 @@ mixin AppSettingsStoreAiRouting on AppStoreListenable {
   Future<AppLlmChatResult> _requestAiCompletion({
     required List<AppLlmChatMessage> messages,
     required int? maxTokens,
+    void Function(String chunk)? onPartialText,
     required String? traceName,
     required Map<String, Object?> traceMetadata,
     required PromptReleaseRef? promptReleaseRef,
@@ -189,10 +194,7 @@ mixin AppSettingsStoreAiRouting on AppStoreListenable {
     final failoverEndpoints =
         physicalDispatchPolicy == AppLlmPhysicalDispatchPolicy.single
         ? const <FailoverEndpoint>[]
-        : storeAiRequestService.buildFailoverEndpoints(
-            profiles: requestSnapshot.providerProfiles,
-            excludeProfileId: resolved.providerProfileId,
-          );
+        : _failoverEndpointsFor(requestSnapshot, resolved);
 
     // llm-call-site: boundary.settings.central-request
     return storeAiRequestService.requestCompletion(
@@ -202,6 +204,7 @@ mixin AppSettingsStoreAiRouting on AppStoreListenable {
       requestPoolForProvider: storeRequestPoolForProfile,
       messages: messages,
       maxTokens: maxTokens,
+      onPartialText: onPartialText,
       traceName: resolvedTraceName,
       traceMetadata: traceMetadata,
       promptReleaseRef: promptReleaseRef,
@@ -241,6 +244,12 @@ mixin AppSettingsStoreAiRouting on AppStoreListenable {
 
   String providerSummaryForTrace(String traceName) {
     final routedSettings = _resolveRequestSettings(traceName);
+    if (storeSnapshot.aiConnectionMode != AiConnectionMode.byok) {
+      final model = routedSettings.model;
+      return model.isEmpty
+          ? routedSettings.providerName
+          : '${routedSettings.providerName} · $model';
+    }
     final source = routedSettings.providerProfileId == null
         ? '默认配置'
         : '路由：${routedSettings.providerProfileId}';
@@ -272,10 +281,7 @@ mixin AppSettingsStoreAiRouting on AppStoreListenable {
     final normalizedTraceName = traceName.trim();
     if (normalizedTraceName.isEmpty) return null;
     final resolved = _resolveRequestSettings(normalizedTraceName);
-    final failovers = storeAiRequestService.buildFailoverEndpoints(
-      profiles: storeSnapshot.providerProfiles,
-      excludeProfileId: resolved.providerProfileId,
-    );
+    final failovers = _failoverEndpointsFor(storeSnapshot, resolved);
     return <String, Object?>{
       'contract': 'story-generation-model-route-v1',
       'traceName': normalizedTraceName,
@@ -310,6 +316,7 @@ mixin AppSettingsStoreAiRouting on AppStoreListenable {
   }) {
     final normalizedTraceName = traceName.trim();
     if (normalizedTraceName.isEmpty) return null;
+    if (storeSnapshot.aiConnectionMode != AiConnectionMode.byok) return null;
     if (!storeAiRequestService.supportsSinglePhysicalDispatch) return null;
     final resolved = _resolveRequestSettings(normalizedTraceName);
     final normalizedBaseUrl = resolved.baseUrl.trim();
@@ -358,11 +365,40 @@ mixin AppSettingsStoreAiRouting on AppStoreListenable {
 
   /// 解析请求路由，返回用于 AI 请求的配置。
   /// 委托给 LlmProviderService.resolveRoute。
+  List<FailoverEndpoint> _failoverEndpointsFor(
+    AppSettingsSnapshot snapshot,
+    ResolvedRequestSettings resolved,
+  ) => snapshot.aiConnectionMode == AiConnectionMode.byok
+      ? storeAiRequestService.buildFailoverEndpoints(
+          profiles: snapshot.providerProfiles,
+          excludeProfileId: resolved.providerProfileId,
+        )
+      : const [];
+
   ResolvedRequestSettings _resolveRequestSettings(String traceName) {
+    final snapshot = storeSnapshot;
+    switch (snapshot.aiConnectionMode) {
+      case AiConnectionMode.acp:
+        return ResolvedRequestSettings(
+          providerName: '${snapshot.acpAgent.label} ACP',
+          baseUrl: '',
+          model: snapshot.acpModel,
+          apiKey: '',
+        );
+      case AiConnectionMode.n0velAccountFree:
+        return ResolvedRequestSettings(
+          providerName: 'n0vel 免费账号',
+          baseUrl: storeManagedAccountGatewayUrl,
+          model: storeManagedAccountModel,
+          apiKey: '',
+        );
+      case AiConnectionMode.byok:
+        break;
+    }
     final route = storeProviderService.resolveRoute(
       traceName,
-      storeSnapshot.requestProviderRoutes,
-      storeSnapshot.providerProfiles,
+      snapshot.requestProviderRoutes,
+      snapshot.providerProfiles,
       isLocalCompatibleEndpoint:
           storeAiRequestService.isLocalCompatibleEndpoint,
     );
@@ -376,10 +412,10 @@ mixin AppSettingsStoreAiRouting on AppStoreListenable {
       );
     }
     return ResolvedRequestSettings(
-      providerName: storeSnapshot.providerName,
-      baseUrl: storeSnapshot.baseUrl,
-      model: storeSnapshot.model,
-      apiKey: storeSnapshot.apiKey,
+      providerName: snapshot.providerName,
+      baseUrl: snapshot.baseUrl,
+      model: snapshot.model,
+      apiKey: snapshot.apiKey,
     );
   }
 }

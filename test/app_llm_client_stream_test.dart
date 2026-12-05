@@ -221,6 +221,50 @@ void main() {
       expect(deltas, ['instant']);
     });
 
+    test('chat delivers incremental onPartialText chunks and usage', () async {
+      final server = await _startStreamServer((request) async {
+        await utf8.decoder.bind(request).join();
+        request.response.statusCode = HttpStatus.ok;
+        request.response.headers.contentType = ContentType(
+          'text',
+          'event-stream',
+          charset: 'utf-8',
+        );
+        request.response.write(
+          'data: {"model":"deepseek-flash","choices":[{"delta":{"content":"第一段"},"index":0}]}\n\n',
+        );
+        await request.response.flush();
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        request.response.write(
+          'data: {"model":"deepseek-flash","choices":[{"delta":{"content":"第二段"},"index":0}],"usage":{"prompt_tokens":10,"completion_tokens":6,"total_tokens":16}}\n\n',
+        );
+        request.response.write('data: [DONE]\n\n');
+        await request.response.close();
+      });
+      addTearDown(() => server.close(force: true));
+
+      final chunks = <String>[];
+      final result = await createDefaultAppLlmClient().chat(
+        AppLlmChatRequest(
+          baseUrl: _baseUrl(server),
+          apiKey: 'sk-test',
+          model: 'deepseek-chat',
+          preferStreaming: false,
+          onPartialText: chunks.add,
+          timeout: const AppLlmTimeoutConfig.uniform(2000),
+          messages: const [
+            AppLlmChatMessage(role: 'user', content: 'stream progress'),
+          ],
+        ),
+      );
+
+      expect(result.succeeded, isTrue);
+      expect(chunks, ['第一段', '第二段']);
+      expect(result.text, '第一段第二段');
+      expect(result.providerModel, 'deepseek-flash');
+      expect(result.totalTokens, 16);
+    });
+
     test('throws AppLlmStreamException for 401 unauthorized', () async {
       final server = await _startStreamServer((request) async {
         await utf8.decoder.bind(request).join();

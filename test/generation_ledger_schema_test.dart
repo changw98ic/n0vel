@@ -43,7 +43,7 @@ void main() {
         );
         expect(
           db.select('PRAGMA user_version').single['user_version'],
-          authoringSchemaMigrations.length,
+          authoringDatabaseVersion,
         );
 
         final pendingPrimaryKey =
@@ -564,7 +564,10 @@ void main() {
       migrations: authoringSchemaMigrations,
     ).ensureSchema(db);
 
-    expect(db.select('PRAGMA user_version').single['user_version'], 29);
+    expect(
+      db.select('PRAGMA user_version').single['user_version'],
+      authoringDatabaseVersion,
+    );
     final guardSql =
         db.select(
               '''SELECT sql FROM sqlite_master
@@ -662,7 +665,10 @@ void main() {
     ''');
     createStoryGenerationRunIdentityWriteGuards(db);
     latest.ensureSchema(db);
-    expect(db.select('PRAGMA user_version').single['user_version'], 29);
+    expect(
+      db.select('PRAGMA user_version').single['user_version'],
+      authoringDatabaseVersion,
+    );
   });
 
   test('V29 admission-guard repair rolls back with a failed migration', () {

@@ -13,6 +13,7 @@ enum AppLlmCallSiteDisposition {
 abstract final class AppLlmCallSiteIds {
   static const workbenchRewrite = 'prompt.workbench.rewrite.zh';
   static const workbenchContinue = 'prompt.workbench.continue.zh';
+  static const workbenchEditorialChat = 'prompt.workbench.editorial-chat.zh';
   static const simulationRealAgentTurn = 'prompt.simulation.real-agent-turn.zh';
   static const settingsConnectionProbe =
       'operational.settings.connection-probe';
@@ -127,7 +128,7 @@ final class AppLlmCallSiteInventory {
   );
 
   static const String expectedContentHash =
-      'sha256:8eb9babf0ca56cb650a328c19b255b87f6668ae563c552ed35095c8113f59d86';
+      'sha256:c062424b2a0aa7a478a91075e66254cc2307656990f52236fec628a6a8a48de6';
 
   final List<AppLlmCallSiteInventoryEntry> entries;
 
@@ -338,6 +339,18 @@ AppLlmCallSiteInventoryEntry _productPrompt(
 
 const List<AppLlmCallSiteInventoryEntry>
 _boundaryEntries = <AppLlmCallSiteInventoryEntry>[
+  AppLlmCallSiteInventoryEntry(
+    id: 'boundary.connection-router.chat-dispatch',
+    sourcePath: 'lib/app/llm/app_llm_connection_router.dart',
+    disposition: AppLlmCallSiteDisposition.infrastructureBoundary,
+    reason: 'Routes an authorized chat request to the selected connection.',
+  ),
+  AppLlmCallSiteInventoryEntry(
+    id: 'boundary.connection-router.stream',
+    sourcePath: 'lib/app/llm/app_llm_connection_router.dart',
+    disposition: AppLlmCallSiteDisposition.infrastructureBoundary,
+    reason: 'Routes an authorized stream request to the selected connection.',
+  ),
   AppLlmCallSiteInventoryEntry(
     id: 'boundary.gateway.primary',
     sourcePath: 'lib/app/llm/app_llm_client_gateway.dart',
@@ -682,6 +695,13 @@ _entries = <AppLlmCallSiteInventoryEntry>[
     'continue',
     'lib/features/workbench/data/workbench_ai_controller.dart',
     'User-facing workbench continuation prompt release.',
+  ),
+  _productPrompt(
+    AppLlmCallSiteIds.workbenchEditorialChat,
+    'workbench',
+    'editorial-chat',
+    'lib/features/workbench/data/workbench_ai_controller.dart',
+    'User-facing workbench editorial chat prompt release.',
   ),
   _productPrompt(
     AppLlmCallSiteIds.simulationRealAgentTurn,

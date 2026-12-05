@@ -12,7 +12,11 @@ ci-smoke:
 		test/main_test.dart \
 		test/app_initialization_integration_test.dart \
 		test/db_integrity_test.dart \
-		test/macos_ci_contract_test.dart
+		test/macos_ci_contract_test.dart \
+		test/author_lifecycle_e2e_test.dart \
+		test/chapter_quality_engine_test.dart \
+		test/pi_sidecar_and_learning_loop_test.dart \
+		test/acp_llm_client_test.dart
 
 rag-vector-eval:
 	dart run tool/rag_vector_index_evaluator.dart --vectors 100000 --dimensions 64

@@ -257,7 +257,10 @@ class CharacterDeleteOverlay extends StatelessWidget {
                 children: [
                   OutlinedButton(onPressed: onCancel, child: const Text('取消')),
                   const SizedBox(width: 10),
-                  FilledButton(onPressed: onForceDelete, child: const Text('确认删除')),
+                  FilledButton(
+                    onPressed: onForceDelete,
+                    child: const Text('确认删除'),
+                  ),
                 ],
               ),
             ],

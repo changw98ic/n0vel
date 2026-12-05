@@ -583,6 +583,7 @@ final class _TestSettings
     String? callSiteId,
     String? variantId,
     String? generationBundleHash,
+    void Function(String)? onPartialText,
   }) => _dispatch();
 
   @override
@@ -694,6 +695,7 @@ final class _IoTestSettings
     String? callSiteId,
     String? variantId,
     String? generationBundleHash,
+    void Function(String)? onPartialText,
   }) => _request(messages: messages, maxTokens: maxTokens, single: false);
 
   @override
@@ -866,6 +868,7 @@ final class _MissingRouteSettings
     String? callSiteId,
     String? variantId,
     String? generationBundleHash,
+    void Function(String)? onPartialText,
   }) async {
     calls += 1;
     return const AppLlmChatResult.success(text: 'unexpected');

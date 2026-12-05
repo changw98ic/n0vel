@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/di/app_providers.dart';
 import '../../../app/navigation/app_navigator.dart';
+import '../../../app/navigation/reading_route_data.dart';
 import '../../../app/state/fulltext_search_service.dart';
 import '../../../app/state/fulltext_search_storage.dart';
 import '../../../app/widgets/desktop_shell.dart';
@@ -287,9 +288,39 @@ class _FulltextSearchPageState extends ConsumerState<FulltextSearchPage> {
     ref.read(fulltextSearchProvider.notifier).search();
   }
 
-  void _navigateToScene(FulltextResultRow row) {
-    // 跳转到阅读模式，定位到对应章节/场景
-    AppNavigator.push(context, AppRoutes.reading);
+  Future<void> _navigateToScene(FulltextResultRow row) async {
+    final workspace = ref.read(appWorkspaceStoreProvider);
+    final draftStore = ref.read(appDraftStoreProvider);
+    final project = workspace.currentProjectOrNull;
+    if (project == null) {
+      await AppNavigator.push(context, AppRoutes.reading);
+      return;
+    }
+    final documents = <ReadingSceneDocument>[];
+    for (final scene in workspace.scenes) {
+      final text = await draftStore.readTextForScope(
+        '${project.id}::${scene.id}',
+      );
+      documents.add(
+        ReadingSceneDocument(
+          sceneId: scene.id,
+          locationLabel: scene.displayLocation,
+          text: text,
+        ),
+      );
+    }
+    if (!mounted) return;
+    if (documents.isEmpty) {
+      await AppNavigator.push(context, AppRoutes.reading);
+      return;
+    }
+    final hasMatchedScene = documents.any((d) => d.sceneId == row.sceneId);
+    final session = ReadingSessionData(
+      projectTitle: project.title,
+      initialSceneId: hasMatchedScene ? row.sceneId : documents.first.sceneId,
+      documents: documents,
+    );
+    await AppNavigator.push(context, AppRoutes.reading, arguments: session);
   }
 }
 

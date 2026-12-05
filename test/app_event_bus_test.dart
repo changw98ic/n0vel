@@ -158,6 +158,8 @@ void main() {
         storage: InMemoryAppWorkspaceStorage(),
         eventBus: bus,
       );
+      store.createProject(projectName: '测试作品甲');
+      store.createProject(projectName: '测试作品乙');
     });
 
     tearDown(() {
@@ -365,12 +367,14 @@ void main() {
       final storeNoBus = AppWorkspaceStore(
         storage: InMemoryAppWorkspaceStorage(),
       );
+      storeNoBus.createProject(projectName: '无总线作品甲');
+      storeNoBus.createProject(projectName: '无总线作品乙');
 
       storeNoBus.selectProject(storeNoBus.projects.last.id);
       expect(storeNoBus.currentProjectId, storeNoBus.projects.last.id);
 
       storeNoBus.createProject();
-      expect(storeNoBus.projects.length, greaterThan(1));
+      expect(storeNoBus.projects.length, greaterThan(2));
 
       storeNoBus.dispose();
     });

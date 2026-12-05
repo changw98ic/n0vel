@@ -7,6 +7,7 @@ import 'package:novel_writer/app/state/app_settings_storage.dart';
 import 'package:novel_writer/app/state/app_draft_storage_io.dart';
 import 'package:novel_writer/app/state/app_settings_storage_io.dart';
 import 'package:novel_writer/app/state/app_simulation_storage_io.dart';
+import 'package:novel_writer/app/state/app_version_models.dart';
 import 'package:novel_writer/app/state/app_version_storage_io.dart';
 import 'package:novel_writer/app/state/app_workspace_storage_io.dart';
 
@@ -109,7 +110,13 @@ void main() {
         expect(await storage.load(projectId: 'project-a'), isNull);
         expect(await storage.load(projectId: 'project-b'), {
           'entries': [
-            {'label': 'B1', 'content': '项目 B 版本'},
+            {
+              'label': 'B1',
+              'content': '项目 B 版本',
+              'createdAtMs': 0,
+              'kind': 'auto',
+              'contentHash': VersionEntry.hashContent('项目 B 版本'),
+            },
           ],
         });
 
@@ -135,7 +142,13 @@ void main() {
         final migratedStorage = SqliteAppVersionStorage(dbPath: legacyDbPath);
         expect(await migratedStorage.load(projectId: 'project-yuechao'), {
           'entries': [
-            {'label': '旧版', 'content': '旧版内容'},
+            {
+              'label': '旧版',
+              'content': '旧版内容',
+              'createdAtMs': 1,
+              'kind': 'auto',
+              'contentHash': '',
+            },
           ],
         });
         expect(await migratedStorage.load(projectId: 'project-other'), isNull);

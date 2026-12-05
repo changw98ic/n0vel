@@ -1,550 +1,724 @@
 part of 'workbench_shell_page.dart';
 
-// ---------------------------------------------------------------------------
-// Draft sync helpers
-// ---------------------------------------------------------------------------
-
-void _draftControllerListener(_WorkbenchShellPageState state) {
-  final next = state._draftController!.text;
-  if (state._pendingReturnAnchor == null) {
-    state._lastEditorSelection = state._draftController!.selection;
-  }
-  if (state._lastDraftText != next) {
-    state._lastDraftText = next;
-    state._orb.clearSelectionsIfNotEmpty();
-  }
-  if (state._draftStore!.snapshot.text != next) {
-    state._draftStore!.updateText(next);
-  }
-}
-
-void _syncDraftScopeChange(
-  _WorkbenchShellPageState state,
-  AppDraftSnapshot draft,
-  AppDraftStore draftStore,
-  AppWorkspaceStore workspace,
-) {
-  if (state._activeDraftScopeId != draftStore.activeProjectId) {
-    state._activeDraftScopeId = draftStore.activeProjectId;
-    state._orb.clearSelections();
-    state._lastDraftText = draft.text;
-    state._lastEditorSelection = TextSelection.collapsed(
-      offset: draft.text.length,
-    );
-    if (state._pendingReturnAnchor != null &&
-        state._pendingReturnAnchor!.sceneId !=
-            workspace.currentProject.sceneId) {
-      state._pendingReturnAnchor = null;
-    }
-    if (state._draftController != null &&
-        state._pendingReturnAnchor == null &&
-        state._draftController!.text == draft.text) {
-      state._draftController!.selection = clampWorkbenchEditorSelection(
-        state._lastEditorSelection,
-        state._draftController!.text.length,
-      );
+Widget _buildShellBody(_WorkbenchShellPageState state, BuildContext context) {
+  final ref = state.ref;
+  final workspace = ref.watch(appWorkspaceStoreProvider);
+  final draftStore = ref.watch(appDraftStoreProvider);
+  final versionStore = ref.watch(appVersionStoreProvider);
+  final settingsStore = ref.watch(appSettingsStoreProvider);
+  final pluginHost = ref.watch(workbenchPluginHostProvider);
+  final orb = state._orb;
+  final scene = workspace.currentSceneOrNull;
+  final reviewAvailable = state._revisionToolsAvailable;
+  final registry = ref.read(serviceRegistryProvider);
+  final hasAccount = registry.isRegistered<AccountSessionStore>();
+  if (reviewAvailable) {
+    ref.listen(quickMarkStoreProvider, (_, store) {
+      if (store.activeProjectId == draftStore.activeProjectId) {
+        if (state._pendingQuickMarkRestoreScope == store.activeProjectId) {
+          state._relocateQuickMarks();
+        }
+        state._scheduleReviewDecorations();
+      }
+    });
+    ref.listen(dialogueSpeakerStoreProvider, (_, _) {
+      state._dialogueOverridesRevision++;
+      state._scheduleReviewDecorations();
+    });
+    ref.listen(chapterQualityReportStoreProvider, (_, _) {
+      state._scheduleReviewDecorations();
+    });
+    ref.listen(appWorkspaceStoreProvider, (_, _) {
+      state._scheduleReviewDecorations();
+      unawaited(state._refreshStoryContext());
+    });
+    if (registry.isRegistered<StoryArcStore>()) {
+      ref.listen(storyArcStoreProvider, (_, _) {
+        unawaited(state._refreshStoryContext());
+      });
     }
   }
-}
-
-void _applyDraftTextSync(
-  _WorkbenchShellPageState state,
-  AppDraftSnapshot draft,
-  TextSelection selectionToRestore,
-) {
-  if (state._draftController != null &&
-      state._draftController!.text != draft.text) {
-    state._draftController!.value = TextEditingValue(
-      text: draft.text,
-      selection: clampWorkbenchEditorSelection(
-        selectionToRestore,
-        draft.text.length,
-      ),
-    );
-    state._lastDraftText = draft.text;
-  }
-}
-
-TextSelection? _normalizedEditorSelection(
-  _WorkbenchShellPageState state,
-  String text,
-) {
-  final controller = state._draftController;
-  if (controller == null) return null;
-  final selection = clampWorkbenchEditorSelection(
-    controller.selection,
-    text.length,
-  );
-  if (!selection.isValid || selection.isCollapsed) return null;
-  return TextSelection(
-    baseOffset: selection.start,
-    extentOffset: selection.end,
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Status banner (reserved for future use)
-// ---------------------------------------------------------------------------
-
-Widget? _buildStatusBanner(WorkbenchUiState uiState) {
-  switch (uiState) {
-    case WorkbenchUiState.defaultHidden:
-    case WorkbenchUiState.simulationCompleted:
-    case WorkbenchUiState.simulationFailedSummary:
-    case WorkbenchUiState.noSimulationYet:
-    case WorkbenchUiState.menuDrawerOpen:
-    case WorkbenchUiState.apiKeyMissing:
-    case WorkbenchUiState.missingCharacterBinding:
-    case WorkbenchUiState.missingCharacterReference:
-    case WorkbenchUiState.missingWorldReference:
-    case WorkbenchUiState.contextSynced:
-      return null;
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Run recovery prompt widget
-// ---------------------------------------------------------------------------
-
-class _RunRecoveryPrompt extends StatelessWidget {
-  const _RunRecoveryPrompt({
-    required this.snapshot,
-    required this.onRetry,
-    required this.onDiscard,
+  final hints =
+      state._dismissedForeshadowingScopes.contains(draftStore.activeProjectId)
+      ? const <ForeshadowingTriggerHint>[]
+      : state._foreshadowingCache?.hints ?? const <ForeshadowingTriggerHint>[];
+  final isDeep = orb.focusTier == FocusTier.deep;
+  final settings = settingsStore.snapshot;
+  final pluginPanel = pluginHost
+      .activeWorkbenchPanels()
+      .where((panel) => panel.id == orb.activePluginPanelId)
+      .firstOrNull;
+  final banners = pluginHost.buildWorkbenchOverlayBanners(context, ref);
+  ref.listen(workbenchPluginHostProvider, (_, host) {
+    final activeId = orb.activePluginPanelId;
+    if (activeId != null &&
+        !host.activeWorkbenchPanels().any((panel) => panel.id == activeId)) {
+      state._togglePluginPanel(activeId);
+    }
   });
+  final palette = desktopPalette(context);
+  final toolDrawer = pluginPanel != null || orb.activeToolPanel != null
+      ? _buildRightDrawer(state, context, pluginPanel, settingsStore)
+      : null;
 
-  final StoryGenerationRunSnapshot snapshot;
-  final VoidCallback onRetry;
-  final VoidCallback onDiscard;
+  final hasRevisionBadge =
+      reviewAvailable &&
+      (ref.watch(quickMarkStoreProvider).openAnnotations.isNotEmpty ||
+          ref.watch(chapterQualityReportStoreProvider).latestReadyReport !=
+              null);
+  final activeRightDrawer = orb.isSnapshotDrawerOpen
+      ? WorkbenchSnapshotDrawer(
+          key: ValueKey(('snapshot', draftStore.activeProjectId)),
+          entries: versionStore.entries,
+          currentText: state._draftController.text,
+          onSaveSnapshot: state._saveSnapshot,
+          onRestoreSnapshot: (entry) {
+            if (state._isActiveScope(draftStore.activeProjectId)) {
+              state._restoreSnapshot(entry);
+            }
+          },
+          onClose: state._closeRightDrawer,
+        )
+      : toolDrawer;
+  final isRightDrawerOpen = activeRightDrawer != null;
+  final isRightDrawerVisible = isRightDrawerOpen && !isDeep;
 
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final palette = desktopPalette(context);
-    final stageSummary = snapshot.stageSummary.trim();
-    final sceneLabel = snapshot.sceneLabel.trim();
-    final detailParts = [
-      if (sceneLabel.isNotEmpty) sceneLabel,
-      if (stageSummary.isNotEmpty) stageSummary,
-    ];
-    final detailText = detailParts.join(' · ').trim().isEmpty
-        ? '应用重启后恢复了一轮未完成的生成记录。可以重新开始当前章节，或丢弃这条恢复记录。'
-        : '${detailParts.join(' · ')}。可以重新开始当前章节，或丢弃这条恢复记录。';
-    return Material(
-      key: WorkbenchShellPage.runRecoveryPromptKey,
-      elevation: 12,
-      color: Colors.transparent,
-      borderRadius: BorderRadius.circular(AppDesignTokens.radiusLarge),
-      child: Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: palette.elevated,
-          borderRadius: BorderRadius.circular(AppDesignTokens.radiusLarge),
-          border: Border.all(color: workbenchAccentColor),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.12),
-              blurRadius: 24,
-              offset: const Offset(0, 12),
-            ),
-          ],
+  return PopScope(
+    canPop: !state._isEditorDirty && !state._draftOperationInProgress,
+    onPopInvokedWithResult: (didPop, _) {
+      final route = ModalRoute.of(context);
+      if (didPop || route == null || route.isFirst) return;
+      state._navigateAfterSaving(() => Navigator.of(context).pop());
+    },
+    child: Scaffold(
+      backgroundColor: palette.surface,
+      body: SafeArea(
+        child: LayoutBuilder(
+          builder: (context, outerConstraints) {
+            final viewportWidth = outerConstraints.maxWidth;
+            final dockRightPane = viewportWidth >= 960;
+            final dockedRightWidth = math.min(
+              420.0,
+              math.max(340.0, viewportWidth * 0.34),
+            );
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final drawerWidth = math.min(
+                        constraints.maxWidth,
+                        DesktopLayoutTokens.workbenchToolWindowWidth,
+                      );
+                      final chapterWidth = math.min(
+                        constraints.maxWidth,
+                        DesktopLayoutTokens.workbenchChapterSidebarWidth,
+                      );
+                      final sceneScopeId = draftStore.activeProjectId;
+                      final rightInset =
+                          (!dockRightPane && isRightDrawerVisible)
+                          ? drawerWidth
+                          : 0.0;
+                      final leftInset = orb.isChapterDrawerOpen
+                          ? chapterWidth
+                          : 0.0;
+                      final canvasWidth = math.max(
+                        0.0,
+                        constraints.maxWidth - leftInset - rightInset,
+                      );
+                      final findBesideDrawer =
+                          constraints.maxWidth - rightInset >=
+                          AppDesignTokens.space48 * 4 +
+                              AppDesignTokens.space12 +
+                              AppDesignTokens.space8 * 2;
+                      final findRight = findBesideDrawer ? rightInset : 0.0;
+                      return WorkbenchEditorPane(
+                        scene: scene,
+                        projectTitle:
+                            workspace.currentProjectOrNull?.title ?? '',
+                        onOpenShelf: state._openShelf,
+                        onOpenReadingMode: state._openReadingMode,
+                        persistenceStatus: draftStore.persistenceStatus,
+                        draftController: state._draftController,
+                        focusNode: state._draftFocusNode,
+                        scrollController: state._editorScrollController,
+                        undoController: state._undoController,
+                        editorKey: state._editorKey,
+                        typography: EditorTypographyConfig(
+                          fontSize: settings.editorFontSize,
+                          lineHeight: settings.editorLineHeight,
+                          maxWidth: settings.editorMaxWidth,
+                        ),
+                        focusTier: orb.focusTier,
+                        isDirty: state._isEditorDirty,
+                        readOnly: state._draftOperationInProgress,
+                        isChapterDrawerOpen: orb.isChapterDrawerOpen,
+                        isAiOpen: orb.activeToolPanel == WorkbenchToolPanel.ai,
+                        isRightPaneOpen: isRightDrawerVisible,
+                        onToggleChapterDrawer: state._toggleChapterDrawer,
+                        onCreateFirstChapter: state._createScene,
+                        onChangeWritingStatus: scene == null
+                            ? null
+                            : (status) =>
+                                  state._changeWritingStatus(scene, status),
+                        onFind: state._openFindBar,
+                        onReplace: () => state._openFindBar(replace: true),
+                        onOpenSnapshots: state._toggleSnapshotDrawer,
+                        onOpenCommandPalette: state._openCommandPalette,
+                        onToggleDeepFocus: state._toggleDeepFocus,
+                        onToggleAi: () =>
+                            state._toggleToolPanel(WorkbenchToolPanel.ai),
+                        onAutoFormat: state._autoFormatManuscript,
+                        onOpenTutorial: state._openOnboardingTutorial,
+                        moreActions: {
+                          '大纲规划': () => state._openRoute(AppRoutes.scenes),
+                          '作品资料': () =>
+                              state._openRoute(AppRoutes.workSettingsHub),
+                          if (hasAccount) '免费 AI 账号': state._openFreeAiAccount,
+                          '设置': () => state._openSettingsAndRestoreAnchor(
+                            closeToolPanel: false,
+                          ),
+                        },
+                        onQuickMarkTrigger:
+                            reviewAvailable && !state._draftOperationInProgress
+                            ? state._handleQuickMarkPointer
+                            : null,
+                        contextMenuBuilder:
+                            reviewAvailable && !state._draftOperationInProgress
+                            ? state._buildSelectionMenu
+                            : null,
+                        onHoverChanged: reviewAvailable
+                            ? state._handleEntityHover
+                            : null,
+                        topEdgeBanner: hints.isEmpty
+                            ? null
+                            : WorkbenchForeshadowingHintBanner(
+                                hints: hints,
+                                onInspect: () => state._openStoryContext(
+                                  hints.first.foreshadowingId,
+                                ),
+                                onDismiss: () => state._updateView(
+                                  () => state._dismissedForeshadowingScopes.add(
+                                    sceneScopeId,
+                                  ),
+                                ),
+                              ),
+                        canvasOverlays: [
+                          Positioned.fill(
+                            child: IgnorePointer(
+                              ignoring: !orb.isChapterDrawerOpen,
+                              child: GestureDetector(
+                                onTap: state._toggleChapterDrawer,
+                                child: AnimatedOpacity(
+                                  opacity: orb.isChapterDrawerOpen ? 1.0 : 0.0,
+                                  duration: const Duration(milliseconds: 240),
+                                  curve: Curves.easeOutCubic,
+                                  child: ColoredBox(
+                                    color: palette.shadowBase.withValues(
+                                      alpha: 0.16,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          _SmoothSlidingDrawerHost(
+                            edge: _DrawerEdge.left,
+                            isOpen: orb.isChapterDrawerOpen,
+                            width: chapterWidth,
+                            child: orb.isChapterDrawerOpen
+                                ? SizedBox(
+                                    key: WorkbenchShellPage.menuDrawerPanelKey,
+                                    width: chapterWidth,
+                                    child: _ChapterListPanel(
+                                      scenes: workspace.scenes,
+                                      currentSceneId: scene?.id ?? '',
+                                      onSelectScene: state._selectScene,
+                                      onCreateScene: state._createScene,
+                                      onCollapse: state._toggleChapterDrawer,
+                                      onCompareScene:
+                                          state._openReferenceChapter,
+                                      onOpenOutline: () {
+                                        state._toggleChapterDrawer();
+                                        state._openRoute(AppRoutes.scenes);
+                                      },
+                                      onOpenWorkSettings: () {
+                                        state._toggleChapterDrawer();
+                                        state._openRoute(
+                                          AppRoutes.workSettingsHub,
+                                        );
+                                      },
+                                    ),
+                                  )
+                                : null,
+                          ),
+                          if (banners.isNotEmpty)
+                            Positioned(
+                              top: 0,
+                              left: AppDesignTokens.space12,
+                              right:
+                                  (isRightDrawerOpen &&
+                                      constraints.maxWidth - drawerWidth >=
+                                          chapterWidth)
+                                  ? drawerWidth + AppDesignTokens.space12
+                                  : AppDesignTokens.space12,
+                              child: Column(children: banners),
+                            ),
+                          if (!dockRightPane)
+                            _SmoothSlidingDrawerHost(
+                              edge: _DrawerEdge.right,
+                              isOpen: isRightDrawerVisible,
+                              width: drawerWidth,
+                              child: isRightDrawerVisible
+                                  ? activeRightDrawer
+                                  : null,
+                            ),
+                          if (state._hoverMatch case final match?
+                              when canvasWidth >= AppDesignTokens.space48 * 3)
+                            Positioned.fill(
+                              child: _buildEntityHoverOverlay(
+                                state,
+                                match,
+                                leftInset: leftInset,
+                                rightInset: rightInset,
+                              ),
+                            ),
+                          if (orb.isFindBarOpen)
+                            Positioned(
+                              top: rightInset > 0 && !findBesideDrawer
+                                  ? AppDesignTokens.space48
+                                  : 0,
+                              right: findRight,
+                              width: math.min(
+                                constraints.maxWidth - findRight,
+                                WorkbenchFindReplaceBar.maxWidth +
+                                    AppDesignTokens.space12,
+                              ),
+                              child: IgnorePointer(
+                                ignoring: state._draftOperationInProgress,
+                                child: WorkbenchFindReplaceBar(
+                                  key: ValueKey(sceneScopeId),
+                                  controller: state._draftController,
+                                  focusNode: state._findFocusNode,
+                                  showReplace: orb.isReplaceMode,
+                                  onShowReplaceChanged: (replace) =>
+                                      orb.openFindBar(replace: replace),
+                                  onClose: state._closeFindBar,
+                                  onDecorationsChanged: (spans) {
+                                    if (orb.isFindBarOpen) {
+                                      state._draftController
+                                          .setLayerDecorations(
+                                            DecorationLayer.searchHit,
+                                            spans,
+                                          );
+                                    }
+                                  },
+                                  onActiveMatchChanged: (range) => state
+                                      ._editorKey
+                                      .currentState
+                                      ?.scrollToOffset(range.start),
+                                  onBeforeReplaceAll:
+                                      state._captureBeforeReplaceAll,
+                                ),
+                              ),
+                            ),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+                if (dockRightPane)
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 240),
+                    curve: Curves.easeOutCubic,
+                    width: isRightDrawerVisible ? dockedRightWidth : 0,
+                    child: ClipRect(
+                      child: OverflowBox(
+                        alignment: Alignment.topLeft,
+                        minWidth: dockedRightWidth,
+                        maxWidth: dockedRightWidth,
+                        child: ExcludeFocus(
+                          excluding: !isRightDrawerVisible,
+                          child: IgnorePointer(
+                            ignoring: !isRightDrawerVisible,
+                            child: activeRightDrawer == null
+                                ? const SizedBox.shrink()
+                                : AnimatedSwitcher(
+                                    duration: const Duration(milliseconds: 160),
+                                    switchInCurve: Curves.easeOutCubic,
+                                    switchOutCurve: Curves.easeInCubic,
+                                    child: activeRightDrawer,
+                                  ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 240),
+                  curve: Curves.easeOutCubic,
+                  width: isDeep ? 0 : _WorkbenchStudioRail.width,
+                  child: ClipRect(
+                    child: OverflowBox(
+                      alignment: Alignment.topRight,
+                      minWidth: _WorkbenchStudioRail.width,
+                      maxWidth: _WorkbenchStudioRail.width,
+                      child: IgnorePointer(
+                        ignoring: isDeep,
+                        child: _WorkbenchStudioRail(
+                          activePanel: orb.activeToolPanel,
+                          isSnapshotOpen: orb.isSnapshotDrawerOpen,
+                          isDialogueActive: orb.isDialogueModeActive,
+                          reviewAvailable: reviewAvailable && scene != null,
+                          hasRevisionBadge: hasRevisionBadge,
+                          onToggleRevision: () => state._toggleToolPanel(
+                            WorkbenchToolPanel.revision,
+                          ),
+                          onToggleDialogue: state._toggleDialogueMode,
+                          onToggleStoryContext: state._toggleStoryContext,
+                          onToggleAi: () =>
+                              state._toggleToolPanel(WorkbenchToolPanel.ai),
+                          onToggleReference: () => state._toggleToolPanel(
+                            WorkbenchToolPanel.reference,
+                          ),
+                          onToggleSnapshots: state._toggleSnapshotDrawer,
+                          onRunLocalCheck: state._runLocalCheck,
+                          onOpenSettings: () =>
+                              state._openSettingsAndRestoreAnchor(
+                                closeToolPanel: false,
+                              ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
         ),
-        child: Row(
-          children: [
-            const Icon(
-              Icons.restore_outlined,
-              color: workbenchAccentColor,
-              size: 22,
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
+      ),
+    ),
+  );
+}
+
+Widget _buildStoryContextDrawer(
+  _WorkbenchShellPageState state,
+  AppWorkspaceStore workspace,
+  SceneRecord? scene,
+) {
+  final registry = state.ref.read(serviceRegistryProvider);
+  final outline = registry.isRegistered<StoryOutlineStore>()
+      ? state.ref.watch(storyOutlineStoreProvider).snapshot
+      : null;
+  final beats = [
+    if (scene != null && outline?.projectId == workspace.currentProjectId)
+      for (final plan in outline!.scenePlans)
+        if (plan.id == scene.id)
+          for (final beat in plan.beats) beat.content,
+  ];
+  Widget buildDrawer(String tail) => WorkbenchStoryContextDrawer(
+    contextData: state._storyContext,
+    sceneGoal: scene?.summary ?? '',
+    beatSummaries: beats,
+    previousSceneTail: tail,
+    onUpdateSceneGoal: scene == null
+        ? null
+        : (goal) =>
+              workspace.updateSceneSummary(sceneId: scene.id, summary: goal),
+    initialFocusedEntityId: state._focusedStoryEntityId,
+    focusRequest: state._storyFocusRequest,
+    onOpenCharacters: () => state._openRoute(AppRoutes.characters),
+    onClose: state._closeRightDrawer,
+  );
+  if (scene == null) return buildDrawer('');
+  final index = workspace.scenes.indexWhere((item) => item.id == scene.id);
+  if (index <= 0) return buildDrawer('');
+  final previousId = workspace.scenes[index - 1].id;
+  final scopeId = '${workspace.currentProjectId}::$previousId';
+  final tail = state._previousSceneTails.putIfAbsent(scopeId, () {
+    late final Future<String> loading;
+    loading = state._draftStore.readTextForScope(scopeId).then((text) {
+      final tail = text
+          .trimRight()
+          .characters
+          .takeLast(300)
+          .toString()
+          .trimLeft();
+      if (identical(state._previousSceneTails[scopeId], loading)) {
+        state._previousSceneTails[scopeId] = SynchronousFuture(tail);
+      }
+      return tail;
+    });
+    return loading;
+  });
+  return FutureBuilder(
+    key: ValueKey(scopeId),
+    future: tail,
+    builder: (_, snapshot) =>
+        buildDrawer(snapshot.hasError ? '' : snapshot.data ?? ''),
+  );
+}
+
+Widget _buildRightDrawer(
+  _WorkbenchShellPageState state,
+  BuildContext context,
+  WorkbenchPluginPanelSpec? pluginPanel,
+  AppSettingsStore settingsStore,
+) {
+  final ref = state.ref;
+  final orb = state._orb;
+  final activePanel = orb.activeToolPanel;
+  final draftScope = state._draftStore.activeProjectId;
+  final workspace = ref.watch(appWorkspaceStoreProvider);
+  final Widget? drawer = switch (activePanel) {
+    WorkbenchToolPanel.revision => _buildRevisionStudio(state),
+    WorkbenchToolPanel.dialogue => _buildDialogueDrawer(state),
+    WorkbenchToolPanel.reference => WorkbenchReferenceChapterPane(
+      scenes: workspace.scenes,
+      currentEditingSceneId: workspace.currentSceneOrNull?.id ?? '',
+      selectedSceneId: state._referenceSceneId,
+      readSceneText: (sceneId) => state._draftStore.readTextForScope(
+        '${workspace.currentProjectId}::$sceneId',
+      ),
+      onSelectScene: (sceneId) =>
+          state._updateView(() => state._referenceSceneId = sceneId),
+      onSwitchToEdit: state._selectScene,
+      onClose: state._closeRightDrawer,
+    ),
+    WorkbenchToolPanel.resources => _buildStoryContextDrawer(
+      state,
+      workspace,
+      workspace.currentSceneOrNull,
+    ),
+    _ => null,
+  };
+  if (drawer != null) {
+    return KeyedSubtree(
+      key: ValueKey((activePanel, draftScope)),
+      child: KeyedSubtree(key: WorkbenchShellPage.toolWindowKey, child: drawer),
+    );
+  }
+
+  final title =
+      pluginPanel?.label ??
+      switch (activePanel!) {
+        WorkbenchToolPanel.ai => 'AI 对话',
+        WorkbenchToolPanel.settings => '设置快捷面板',
+        _ => throw StateError('Unexpected workbench panel: $activePanel'),
+      };
+  final palette = desktopPalette(context);
+  return KeyedSubtree(
+    key: ValueKey(pluginPanel?.id ?? activePanel),
+    child: DecoratedBox(
+      decoration: BoxDecoration(
+        color: palette.sidebar,
+        border: Border(left: BorderSide(color: palette.border)),
+      ),
+      child: Material(
+        key: WorkbenchShellPage.toolWindowKey,
+        color: palette.sidebar,
+        child: Padding(
+          padding: const EdgeInsets.all(AppDesignTokens.space12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
                 children: [
-                  Text('检测到未完成的 AI 试写', style: theme.textTheme.titleSmall),
-                  const SizedBox(height: 4),
-                  Text(
-                    detailText,
-                    style: theme.textTheme.bodySmall,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
+                  Expanded(
+                    child: Text(
+                      title,
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        color: palette.foregroundPrimary,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: '关闭侧栏',
+                    color: palette.tertiaryText,
+                    onPressed: state._closeRightDrawer,
+                    icon: const Icon(Icons.close),
                   ),
                 ],
               ),
-            ),
-            const SizedBox(width: 12),
-            TextButton(
-              key: WorkbenchShellPage.runRecoveryDiscardButtonKey,
-              onPressed: onDiscard,
-              child: const Text('丢弃'),
-            ),
-            const SizedBox(width: 8),
-            FilledButton(
-              key: WorkbenchShellPage.runRecoveryRetryButtonKey,
-              onPressed: onRetry,
-              child: const Text('重新开始'),
-            ),
-          ],
+              Expanded(
+                child: pluginPanel != null
+                    ? pluginPanel.builder(context, ref)
+                    : ToolWindowPanel(
+                        activePanel: activePanel!,
+                        settings: settingsStore.snapshot,
+                        settingsFeedback: settingsStore.feedback,
+                        settingsHasPersistenceIssue:
+                            settingsStore.hasPersistenceIssue,
+                        canGenerateAi: orb.canGenerateAi,
+                        isGeneratingAi: orb.isGeneratingAi,
+                        diagnosticReport: settingsStore.diagnosticReport,
+                        aiToolMode: orb.aiToolMode,
+                        historyEntries: ref
+                            .watch(appAiHistoryStoreProvider)
+                            .entries,
+                        aiPromptController: state._aiPromptController,
+                        onRetrySecureStore:
+                            settingsStore.retrySecureStoreAccess,
+                        draftText: state._draftController.text,
+                        selectionDrafts: orb.aiSelections,
+                        onSelectAiMode: orb.selectAiMode,
+                        onGenerateAiSuggestion: state._generateAiSuggestion,
+                        onReplayAiHistory: state._replayAiHistory,
+                        onDeleteAiHistoryEntry: (entry) =>
+                            orb.removeHistoryEntry(entry.sequence),
+                        onOpenSettings: () =>
+                            state._openSettingsAndRestoreAnchor(
+                              closeToolPanel: true,
+                            ),
+                        onAddCurrentSelection:
+                            state._addCurrentSelectionFromEditor,
+                        onRemoveSelection: state._removeSelection,
+                        aiPromptFocusNode: state._aiPromptFocusNode,
+                        chatMessages: orb.chatMessages,
+                        chatStreamingReply: orb.chatStreamingReply,
+                        chatActivityStatus: orb.chatActivityStatus,
+                        chatActivitySteps: orb.chatActivitySteps,
+                        chatError: orb.chatError,
+                        chatFailedPrompt: orb.chatFailedPrompt,
+                        isPiSidecarActive: orb.isPiSidecarActive,
+                        learnedRules: orb.learnedRules,
+                        pendingLearningSampleCount:
+                            orb.pendingLearningSampleCount,
+                        isLearningDistilling: orb.isLearningDistilling,
+                        onTriggerLearningDistillation:
+                            orb.isPiAuthorizedForCurrentMode
+                            ? () => unawaited(orb.triggerLearningDistillation())
+                            : null,
+                        onRemoveLearnedRule: (rule) =>
+                            unawaited(orb.removeLearnedRule(rule)),
+                        openMarkCount: state._revisionToolsAvailable
+                            ? ref
+                                  .watch(quickMarkStoreProvider)
+                                  .openAnnotations
+                                  .length
+                            : 0,
+                        onSendChatMessage:
+                            (prompt, {enableWebSearch = false}) =>
+                                state._sendEditorialChatMessage(
+                                  prompt,
+                                  enableWebSearch,
+                                ),
+                        onClearChat: orb.clearChatMessages,
+                        onOpenRevisionStudio: state._revisionToolsAvailable
+                            ? () => state._toggleToolPanel(
+                                WorkbenchToolPanel.revision,
+                              )
+                            : null,
+                      ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+Widget _buildDialogueDrawer(_WorkbenchShellPageState state) {
+  state.ref.watch(dialogueSpeakerStoreProvider);
+  final segments = state._dialogueSegments;
+  return WorkbenchDialoguePanel(
+    segments: segments,
+    diagnostics: state._dialogueCache!.diagnostics,
+    knownCharacterNames: state._dialogueCache!.names,
+    activeSegmentIndex: state._activeDialogueIndex,
+    onSelectSegment: state._selectDialogue,
+    onAssignSpeaker: state._assignSpeaker,
+    onClearManualSpeaker: state._clearManualSpeaker,
+    onSelectDiagnostic: (diagnostic) =>
+        state._selectDialogue(segments[diagnostic.segmentIndex - 1]),
+    onClose: state._closeRightDrawer,
+    onSpeakerFilterChanged: (filter) {
+      state._dialogueSpeakerFilter = filter;
+      state._scheduleReviewDecorations();
+    },
+  );
+}
+
+Widget _buildRevisionStudio(_WorkbenchShellPageState state) {
+  final marks = state.ref.watch(quickMarkStoreProvider);
+  final rating = state.ref.watch(chapterQualityReportStoreProvider);
+  final track = state._selectedPlatformTrack;
+  return WorkbenchRevisionStudioDrawer(
+    annotations: marks.annotations,
+    selectedAnnotationIds: state._selectedAnnotationIds,
+    localReport: state._localProofreadReport,
+    qualityReport: rating.latestReportForTrack(track),
+    readyReport: rating.latestReadyReportForTrack(track),
+    isProseEmpty: state._draftController.text.trim().isEmpty,
+    comparison: rating.comparisonForTrack(track),
+    canGenerateAi: state._orb.canGenerateAi,
+    isGeneratingAi: state._revisionAiBusy,
+    completedCount: state._revisionCompletedCount,
+    totalCount: state._revisionTotalCount,
+    onSelectionChanged: (selection) =>
+        state._updateView(() => state._selectedAnnotationIds = selection),
+    onBatchRevise: state._batchReviseQuickMarks,
+    onJumpToAnchor: state._jumpToAnchor,
+    onRepairAnchor: state._repairQuickMark,
+    onEditNote: state._editQuickMarkNote,
+    onToggleResolved: state._toggleQuickMarkResolved,
+    onDelete: state._deleteQuickMark,
+    onRunLocalCheck: state._runLocalCheck,
+    onTriggerQualityRating: state._triggerChapterRating,
+    onJumpToEvidence: state._jumpToQualityEvidence,
+    platformTrack: track,
+    onPlatformTrackChanged: (nextTrack) =>
+        state._updateView(() => state._selectedPlatformTrack = nextTrack),
+    streamingCharCount: rating.streamingCharCountForTrack(track),
+    onClose: state._closeRightDrawer,
+    showReviewRequest: state._showReviewRequest,
+  );
+}
+
+Widget _buildEntityHoverOverlay(
+  _WorkbenchShellPageState state,
+  ContextEntityHoverMatch match, {
+  required double leftInset,
+  required double rightInset,
+}) => Builder(
+  builder: (context) {
+    final range = TextRange(start: match.startOffset, end: match.endOffset);
+    final bounds = state._editorKey.currentState?.boundingBoxForRange(range);
+    final viewport =
+        state._editorKey.currentContext?.findRenderObject() as RenderBox?;
+    if (bounds == null || viewport == null || !viewport.hasSize) {
+      return const SizedBox.shrink();
+    }
+    return CustomSingleChildLayout(
+      delegate: _EntityHoverLayout(
+        Rect.fromPoints(
+          viewport.globalToLocal(bounds.topLeft),
+          viewport.globalToLocal(bounds.bottomRight),
+        ),
+        leftInset: leftInset,
+        rightInset: rightInset,
+      ),
+      child: MouseRegion(
+        onEnter: (_) {
+          state._pointerInHoverCard = true;
+          state._hoverExitTimer?.cancel();
+        },
+        onExit: (_) {
+          state._pointerInHoverCard = false;
+          state._hoverExitTimer?.cancel();
+          state._hoverExitTimer = Timer(
+            AppDesignTokens.durationNormal,
+            state._dismissEntityHover,
+          );
+        },
+        child: WorkbenchEntityHoverCard(
+          card: match.card,
+          onOpenDrawer: () => state._openStoryContext(match.card.id),
+          onDismiss: state._dismissEntityHover,
         ),
       ),
     );
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Shell body builder (main build delegate)
-// ---------------------------------------------------------------------------
-
-Widget _buildShellBody(_WorkbenchShellPageState state, BuildContext context) {
-  final workspace = state.ref.watch(appWorkspaceStoreProvider);
-  final draft = state.ref.watch(appDraftStoreProvider).snapshot;
-  final draftStore = state.ref.watch(appDraftStoreProvider);
-
-  _syncDraftScopeChange(state, draft, draftStore, workspace);
-
-  final selectionToRestore =
-      state._pendingReturnAnchor?.selection ?? state._lastEditorSelection;
-  _applyDraftTextSync(state, draft, selectionToRestore);
-  state._maybeApplyPendingReturnAnchor();
-
-  final currentSelectionPreview = WorkbenchAiRevisionHelpers.selectionPreview(
-    draft.text,
-    _normalizedEditorSelection(state, draft.text),
-  );
-  final authorFeedbackStore = state.ref.watch(authorFeedbackStoreProvider);
-  final reviewTaskStore = state.ref.watch(reviewTaskStoreProvider);
-  final storyRunStore = state.ref.watch(storyGenerationRunStoreProvider);
-  final storyRunSnapshot = storyRunStore.snapshot;
-  final settingsStore = state.ref.watch(appSettingsStoreProvider);
-  final settings = settingsStore.snapshot;
-  final settingsFeedback = settingsStore.feedback;
-  final diagnosticReport = settingsStore.diagnosticReport;
-  final guideStageIndex = state._orb.creativeGuideStageIndex;
-  final hasSceneCharacterBinding = state._orb.sceneCharacterBinding;
-  final hasSceneWorldReference = state._orb.sceneWorldReference;
-  final statusBanner = _buildStatusBanner(state.widget.uiState);
-  final runRecoveryPrompt =
-      state._orb.shouldPromptForRunRecovery(storyRunSnapshot)
-      ? _RunRecoveryPrompt(
-          snapshot: storyRunSnapshot,
-          onRetry: () => state._orb.retryRecoveredRun(),
-          onDiscard: () => state._orb.discardRecoveredRun(),
-        )
-      : null;
-
-  return PopScope(
-    canPop: !state._isEditorDirty,
-    onPopInvokedWithResult: (didPop, _) async {
-      if (didPop) return;
-      final shouldLeave = await showDialog<bool>(
-        context: context,
-        barrierLabel: '关闭',
-        builder: (context) => DesktopModalDialog(
-          title: '未保存的修改',
-          description: '当前正文有未保存的修改，确定要离开吗？',
-          body: const SizedBox.shrink(),
-          actions: [
-            OutlinedButton(
-              onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('继续编辑'),
-            ),
-            const SizedBox(width: 8),
-            FilledButton(
-              onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('离开'),
-            ),
-          ],
-        ),
-      );
-      if (shouldLeave == true && context.mounted) {
-        Navigator.of(context).pop();
-      }
-    },
-    child: DesktopShellFrame(
-      header: DesktopHeaderBar(
-        tabs: const ['作品资料', '大纲', '正文'],
-        activeTabIndex: 2,
-        onTabChanged: (i) async {
-          if (i == 2) return;
-          final canNavigate = await AppNavTabs.confirmIfBlocked(context);
-          if (!context.mounted || !canNavigate) return;
-          Navigator.of(context).popUntil((route) => route.isFirst);
-          if (i == 1) {
-            AppNavigator.push(context, AppRoutes.scenes);
-          } else {
-            AppNavigator.push(context, AppRoutes.workSettingsHub);
-          }
-        },
-        actions: [_ModePillButton(onPressed: state._openReadingMode)],
-      ),
-      body: LayoutBuilder(
-        builder: (context, layoutConstraints) {
-          final toolWindow = _buildToolWindow(
-            state,
-            context: context,
-            workspace: workspace,
-            draft: draft,
-            authorFeedbackStore: authorFeedbackStore,
-            reviewTaskStore: reviewTaskStore,
-            storyRunSnapshot: storyRunSnapshot,
-            settings: settings,
-            settingsFeedback: settingsFeedback,
-            diagnosticReport: diagnosticReport,
-            settingsStore: settingsStore,
-            currentSelectionPreview: currentSelectionPreview,
-            guideStageIndex: guideStageIndex,
-            hasSceneCharacterBinding: hasSceneCharacterBinding,
-            hasSceneWorldReference: hasSceneWorldReference,
-            statusBanner: statusBanner,
-          );
-
-          final editorPane = WorkbenchEditorPane(
-            hasScenes: workspace.scenes.isNotEmpty,
-            sceneTitle: workspace.currentSceneOrNull?.title ?? '',
-            draftText: draft.text,
-            persistenceStatus: draftStore.persistenceStatus,
-            draftController: state._draftController,
-            focusNode: state._draftFocusNode,
-            scrollController: state._editorScrollController,
-            isToolPanelOpen: state._orb.activeToolPanel != null,
-            onToggleToolPanel: () =>
-                state._orb.toggleToolPanel(WorkbenchToolPanel.ai),
-            onCreateFirstChapter: () => state._showSceneDialog(
-              context,
-              title: '新建章节',
-              initialValue: '',
-              onConfirm: state.ref.read(appWorkspaceStoreProvider).createScene,
-            ),
-            isDirty: state._isEditorDirty,
-          );
-
-          final chapterListPanel =
-              state._orb.isChapterListOpen && workspace.scenes.isNotEmpty
-              ? _ChapterListPanel(
-                  scenes: workspace.scenes,
-                  currentSceneId: workspace.currentProjectOrNull?.sceneId ?? '',
-                  onSelectScene: (scene) {
-                    workspace.updateCurrentScene(
-                      sceneId: scene.id,
-                      recentLocation: scene.displayLocation,
-                    );
-                  },
-                  onCreateScene: () => state._showSceneDialog(
-                    context,
-                    title: '新建章节',
-                    initialValue: '',
-                    onConfirm: workspace.createScene,
-                  ),
-                  onCollapse: () => state._orb.toggleChapterList(),
-                )
-              : null;
-
-          const panelDivider = VerticalDivider(
-            width: 1,
-            thickness: 1,
-            color: Color(0x5CD6DDD0),
-          );
-
-          final workbenchBody = Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (chapterListPanel != null) ...[chapterListPanel, panelDivider],
-              editorPane,
-              if (toolWindow != null) ...[panelDivider, toolWindow],
-            ],
-          );
-          if (runRecoveryPrompt == null) return workbenchBody;
-          return Stack(
-            children: [
-              workbenchBody,
-              Positioned(
-                top: 12,
-                left: 24,
-                right: toolWindow == null
-                    ? 24
-                    : DesktopLayoutTokens.workbenchToolWindowWidth + 48,
-                child: runRecoveryPrompt,
-              ),
-            ],
-          );
-        },
-      ),
-    ),
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Tool window builder
-// ---------------------------------------------------------------------------
-
-Widget? _buildToolWindow(
-  _WorkbenchShellPageState state, {
-  required BuildContext context,
-  required AppWorkspaceStore workspace,
-  required AppDraftSnapshot draft,
-  required AuthorFeedbackStore authorFeedbackStore,
-  required ReviewTaskStore reviewTaskStore,
-  required StoryGenerationRunSnapshot storyRunSnapshot,
-  required AppSettingsSnapshot settings,
-  required AppSettingsFeedback settingsFeedback,
-  required String? diagnosticReport,
-  required AppSettingsStore settingsStore,
-  required String currentSelectionPreview,
-  required int guideStageIndex,
-  required bool hasSceneCharacterBinding,
-  required bool hasSceneWorldReference,
-  required Widget? statusBanner,
-}) {
-  if (state._orb.activeToolPanel == null) return null;
-
-  final isAiPanel = state._orb.activeToolPanel == WorkbenchToolPanel.ai;
-  return ClipRRect(
-    borderRadius: BorderRadius.circular(AppDesignTokens.radiusXLarge),
-    child: BackdropFilter(
-      filter: ImageFilter.blur(
-        sigmaX: isAiPanel ? 18 : 20,
-        sigmaY: isAiPanel ? 18 : 20,
-      ),
-      child: Container(
-        key: WorkbenchShellPage.toolWindowKey,
-        width: DesktopLayoutTokens.workbenchToolWindowWidth,
-        padding: const EdgeInsets.all(20),
-        decoration: isAiPanel
-            ? darkAiPanelDecoration(context)
-            : glassPanelDecoration(context),
-        child: ToolWindowPanel(
-          activePanel: state._orb.activeToolPanel!,
-          authorFeedbackStore: authorFeedbackStore,
-          reviewTaskStore: reviewTaskStore,
-          scenes: workspace.scenes,
-          currentSceneId: workspace.currentProjectOrNull?.sceneId ?? '',
-          currentChapterId: workspace.currentSceneOrNull?.chapterLabel ?? '',
-          currentSceneLabel:
-              workspace.currentSceneOrNull?.displayLocation ?? '',
-          sourceRunId: state._orb.sourceRunId(
-            workspace.currentProjectOrNull?.id ?? '',
-          ),
-          sourceRunLabel: state._orb.sourceRunLabel(),
-          sceneContext: state.ref.watch(appSceneContextStoreProvider).snapshot,
-          uiState: state.widget.uiState,
-          settings: settings,
-          settingsFeedback: settingsFeedback,
-          settingsHasPersistenceIssue: settingsStore.hasPersistenceIssue,
-          canGenerateAi: state._orb.canGenerateAi,
-          isGeneratingAi: state._orb.isGeneratingAi,
-          diagnosticReport: diagnosticReport,
-          aiToolMode: state._orb.aiToolMode,
-          historyEntries: state.ref.watch(appAiHistoryStoreProvider).entries,
-          aiPromptController: state._aiPromptController,
-          onRetrySecureStore: settingsStore.retrySecureStoreAccess,
-          draftText: draft.text,
-          currentSelectionPreview: currentSelectionPreview,
-          selectionDrafts: List<WorkbenchAiSelectionDraft>.unmodifiable(
-            state._orb.aiSelections,
-          ),
-          onSelectAiMode: (mode) {
-            state._orb.selectAiMode(mode);
-          },
-          onGenerateAiSuggestion: state._generateAiSuggestion,
-          onReplayAiHistory: state._replayAiHistory,
-          onDeleteAiHistoryEntry: (entry) {
-            state.ref
-                .read(appAiHistoryStoreProvider)
-                .removeEntry(entry.sequence);
-          },
-          onClearAiHistory: () {
-            state.ref.read(appAiHistoryStoreProvider).clear();
-          },
-          onSyncContext: () {
-            state._orb.syncContext();
-          },
-          onSelectScene: (scene) {
-            workspace.updateCurrentScene(
-              sceneId: scene.id,
-              recentLocation: scene.displayLocation,
-            );
-          },
-          onCreateScene: () => state._showSceneDialog(
-            context,
-            title: '新建章节',
-            initialValue: '',
-            onConfirm: workspace.createScene,
-          ),
-          onRenameScene: () => state._showSceneDialog(
-            context,
-            title: '重命名章节',
-            initialValue: workspace.currentSceneOrNull?.title ?? '',
-            onConfirm: workspace.renameCurrentScene,
-          ),
-          onDeleteScene: () =>
-              state._confirmDeleteScene(context, workspace.deleteCurrentScene),
-          canDeleteScene: workspace.canDeleteCurrentScene,
-          onOpenSettings: () =>
-              state._openSettingsAndRestoreAnchor(closeToolPanel: true),
-          onShowAiMetadata: () {
-            final metadata = state._orb.buildRequestMetadata();
-            showAppSheet(
-              context: context,
-              title: 'AI 请求配置',
-              child: SingleChildScrollView(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('请求配置：${metadata.providerSummary}'),
-                    const SizedBox(height: 8),
-                    Text('接口：${metadata.endpointLabel}'),
-                    const SizedBox(height: 8),
-                    Text('风格约束：${metadata.styleSummary}'),
-                    const SizedBox(height: 8),
-                    Text('章节上下文：${metadata.sceneSummary}'),
-                    const SizedBox(height: 8),
-                    Text(metadata.characterSummary),
-                    const SizedBox(height: 8),
-                    Text(metadata.worldSummary),
-                    const SizedBox(height: 8),
-                    Text('模拟摘要：${metadata.simulationSummary}'),
-                  ],
-                ),
-              ),
-            );
-          },
-          candidatePresentation: storyRunSnapshot.candidatePresentation,
-          candidateActionFeedback: state._orb.candidateActionFeedback,
-          onAcceptCandidate: state._orb.acceptCurrentCandidate,
-          onRejectCandidate: state._orb.rejectCurrentCandidate,
-          storyRunSnapshot: storyRunSnapshot,
-          onCancelRun: state._orb.cancelCurrentRun,
-          onRetryRun: state._orb.retryCurrentRun,
-          onAddCurrentSelection: state._addCurrentSelectionFromEditor,
-          onEditSelectionPrompt: state._editSelectionPrompt,
-          onRemoveSelection: state._removeSelection,
-          statusBanner: statusBanner,
-          creationGuide: _CreationGuideCard(
-            currentStageIndex: guideStageIndex,
-            hasCharacters: workspace.characters.isNotEmpty,
-            hasWorldNodes: workspace.worldNodes.isNotEmpty,
-            hasSceneSummary: workspace.currentScene.summary.trim().isNotEmpty,
-            hasDraft: draft.text.trim().isNotEmpty,
-            hasSceneCharacterBinding: hasSceneCharacterBinding,
-            hasSceneWorldReference: hasSceneWorldReference,
-            hasRun: storyRunSnapshot.hasRun,
-            onOpenCharacters: () {
-              final anchor = state._captureReturnAnchor();
-              AppNavigator.push(context, AppRoutes.characters);
-              state._restoreReturnAnchor(anchor);
-            },
-            onOpenWorldbuilding: () {
-              final anchor = state._captureReturnAnchor();
-              AppNavigator.push(context, AppRoutes.worldbuilding);
-              state._restoreReturnAnchor(anchor);
-            },
-            onOpenOutline: () {
-              AppNavigator.push(context, AppRoutes.characters);
-            },
-          ),
-        ),
-      ),
-    ),
-  );
-}
+  },
+);

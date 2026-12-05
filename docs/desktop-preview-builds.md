@@ -55,7 +55,7 @@ dist/NovelWriter-macos-arm64-preview.zip
 dist/NovelWriter-macos-arm64-preview.zip.sha256
 ```
 
-On Intel Macs the archive name uses `x86_64` instead of `arm64`.
+macOS builds target Apple Silicon (arm64) only. Intel Macs are not supported.
 
 The packaging script disables Flutter icon tree shaking for preview builds. This
 keeps the local packaging path usable even when a developer's Flutter engine

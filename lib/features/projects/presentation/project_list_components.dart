@@ -23,14 +23,14 @@ class ProjectShelfCard extends StatefulWidget {
 
 class _ProjectShelfCardState extends State<ProjectShelfCard> {
   static const _coverColors = [
-    Color(0xFF2D3436),
-    Color(0xFF6C5CE7),
-    Color(0xFF00B894),
-    Color(0xFFE17055),
-    Color(0xFF0984E3),
-    Color(0xFFB83B5E),
-    Color(0xFF636E72),
-    Color(0xFF1B9CFC),
+    Color(0xFF2E231D),
+    Color(0xFFC24616),
+    Color(0xFF5A2E34),
+    Color(0xFF8C5B28),
+    Color(0xFF3D342E),
+    Color(0xFF6E3B26),
+    Color(0xFF4A352A),
+    Color(0xFFA83A10),
   ];
 
   bool _hovered = false;
@@ -88,101 +88,140 @@ class _ProjectShelfCardState extends State<ProjectShelfCard> {
         child: GestureDetector(
           onTap: widget.onTap,
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 160),
-            curve: Curves.easeOut,
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
             transform: Matrix4.translationValues(0, translateY, 0),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(AppDesignTokens.radiusLarge),
               boxShadow: [
                 BoxShadow(
-                  color: const Color(
-                    0x221F2A1D,
-                  ).withValues(alpha: shadowAlpha / 0.13),
+                  color: const Color(0x382E231D),
+                  blurRadius: _hovered ? 0 : 0,
+                  offset: _pressed
+                      ? const Offset(2, 2)
+                      : _hovered
+                      ? const Offset(6, 8)
+                      : const Offset(4, 5),
+                ),
+                BoxShadow(
+                  color: const Color(0xFF2E231D).withValues(alpha: shadowAlpha),
                   blurRadius: shadowBlur,
                   offset: shadowOffset,
                 ),
               ],
             ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(AppDesignTokens.radiusLarge),
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 20,
-                ),
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [topColor, base, bottomColor],
-                  ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    Text(
-                      widget.project.title,
-                      style: const TextStyle(
-                        fontFamily: AppDesignTokens.fontHeading,
-                        fontSize: AppDesignTokens.fontSizeHeadline,
-                        color: Colors.white,
-                        fontWeight: AppDesignTokens.weightBold,
-                        height: AppDesignTokens.lineHeightTight,
-                      ),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Positioned.fill(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(
+                      AppDesignTokens.radiusLarge,
                     ),
-                    const SizedBox(height: 6),
-                    Text(
-                      widget.project.genre.isNotEmpty
-                          ? '长篇 / ${widget.project.genre}'
-                          : '长篇',
-                      style: const TextStyle(
-                        fontFamily: AppDesignTokens.fontCaption,
-                        fontSize: AppDesignTokens.fontSizeCaption,
-                        color: Color(0xFFF5F1E8),
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      widget.project.tag,
-                      style: const TextStyle(
-                        fontFamily: AppDesignTokens.fontCaption,
-                        fontSize: AppDesignTokens.fontSizeCaption,
-                        color: Color(0xFFE5DED2),
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    const SizedBox(height: 12),
-                    Container(
+                    child: Container(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 6,
+                        horizontal: 16,
+                        vertical: 20,
                       ),
                       decoration: BoxDecoration(
-                        color: Colors.white,
+                        border: Border.all(
+                          color: const Color(0x402E231D),
+                          width: 1.5,
+                        ),
                         borderRadius: BorderRadius.circular(
-                          AppDesignTokens.radiusFull,
+                          AppDesignTokens.radiusLarge,
                         ),
-                        border: Border.all(color: const Color(0x66FFFFFF)),
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [topColor, base, bottomColor],
+                        ),
                       ),
-                      child: Text(
-                        widget.project.lastOpenedAtMs > 0 ? '继续写' : '打开',
-                        style: const TextStyle(
-                          fontFamily: AppDesignTokens.fontCaption,
-                          fontSize: AppDesignTokens.fontSizeSmall,
-                          fontWeight: AppDesignTokens.weightMedium,
-                          color: Color(0xFF243226),
-                        ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          Text(
+                            widget.project.title,
+                            style: const TextStyle(
+                              fontFamily: AppDesignTokens.fontHeading,
+                              fontSize: AppDesignTokens.fontSizeHeadline,
+                              color: Colors.white,
+                              fontWeight: AppDesignTokens.weightBold,
+                              height: AppDesignTokens.lineHeightTight,
+                            ),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            widget.project.genre.isNotEmpty
+                                ? (widget.project.genre.contains('篇')
+                                      ? widget.project.genre
+                                      : '长篇 / ${widget.project.genre}')
+                                : '长篇',
+                            style: const TextStyle(
+                              fontFamily: AppDesignTokens.fontCaption,
+                              fontSize: AppDesignTokens.fontSizeCaption,
+                              color: Color(0xFFE4E4E7),
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            widget.project.tag,
+                            style: const TextStyle(
+                              fontFamily: AppDesignTokens.fontCaption,
+                              fontSize: AppDesignTokens.fontSizeCaption,
+                              color: Color(0xFFD4D4D8),
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          const SizedBox(height: 12),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF3EFE6),
+                              borderRadius: BorderRadius.circular(
+                                AppDesignTokens.radiusMedium,
+                              ),
+                            ),
+                            child: Text(
+                              widget.project.lastOpenedAtMs > 0 ? '继续写' : '打开',
+                              style: const TextStyle(
+                                fontFamily: AppDesignTokens.fontCaption,
+                                fontSize: AppDesignTokens.fontSizeSmall,
+                                fontWeight: AppDesignTokens.weightSemibold,
+                                color: Color(0xFF2E231D),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                  ],
+                  ),
                 ),
-              ),
+                Positioned(
+                  top: -5,
+                  right: 16,
+                  child: Container(
+                    width: 14,
+                    height: 22,
+                    decoration: const BoxDecoration(
+                      color: Color(0xFFD9541E),
+                      borderRadius: BorderRadius.vertical(
+                        top: Radius.circular(3),
+                        bottom: Radius.circular(2),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ),

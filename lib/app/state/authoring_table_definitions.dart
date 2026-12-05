@@ -39,6 +39,7 @@ void createWorkspaceTables(Database db) {
       chapter_label TEXT NOT NULL,
       title TEXT NOT NULL,
       summary TEXT NOT NULL,
+      writing_status TEXT NOT NULL DEFAULT 'drafting',
       PRIMARY KEY (scope_key, project_id, position_no)
     )
   ''');
@@ -93,6 +94,8 @@ void createVersionTables(Database db) {
       label TEXT NOT NULL,
       content TEXT NOT NULL,
       updated_at_ms INTEGER NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'auto',
+      content_hash TEXT NOT NULL DEFAULT '',
       PRIMARY KEY (project_id, sequence_no)
     )
   ''');
@@ -2917,5 +2920,54 @@ void createAgentEvaluationV26Tables(Database db) {
       '{"policy":"bundle-rollback-or-restore-backup","inPlaceDowngrade":false}',
       0
     )
+  ''');
+}
+
+void createWorkbenchRevisionTables(Database db) {
+  db.execute('''
+    CREATE TABLE IF NOT EXISTS workbench_annotations (
+      id TEXT PRIMARY KEY,
+      scene_scope_id TEXT NOT NULL,
+      category TEXT NOT NULL,
+      note TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'open',
+      anchor_json TEXT NOT NULL,
+      created_at_ms INTEGER NOT NULL,
+      updated_at_ms INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_workbench_annotations_scope
+    ON workbench_annotations(scene_scope_id, updated_at_ms);
+
+    CREATE TABLE IF NOT EXISTS workbench_dialogue_speakers (
+      id TEXT PRIMARY KEY,
+      scene_scope_id TEXT NOT NULL,
+      speaker_name TEXT NOT NULL,
+      is_manual INTEGER NOT NULL DEFAULT 1,
+      anchor_json TEXT NOT NULL,
+      updated_at_ms INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_workbench_dialogue_speakers_scope
+    ON workbench_dialogue_speakers(scene_scope_id);
+
+    CREATE TABLE IF NOT EXISTS workbench_quality_reports (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL,
+      scene_scope_id TEXT NOT NULL,
+      chapter_key TEXT NOT NULL,
+      content_hash TEXT NOT NULL,
+      evaluator_version TEXT NOT NULL,
+      status TEXT NOT NULL,
+      overall_score REAL,
+      layered_result_json TEXT,
+      token_usage_json TEXT,
+      error_summary TEXT,
+      evaluated_at_ms INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_workbench_quality_reports_scope
+    ON workbench_quality_reports(scene_scope_id, evaluated_at_ms DESC);
+    CREATE INDEX IF NOT EXISTS idx_workbench_quality_reports_dedup
+    ON workbench_quality_reports(scene_scope_id, content_hash, evaluator_version);
+    CREATE INDEX IF NOT EXISTS idx_workbench_quality_reports_project
+    ON workbench_quality_reports(project_id);
   ''');
 }

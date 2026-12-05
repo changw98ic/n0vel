@@ -77,9 +77,9 @@ class AppDesignTokens {
   static const double breakpointMedium = 860;
   static const double breakpointWide = 1200;
 
-  static const Color gradientStart = Color(0xFFF7F2E8);
-  static const Color gradientMid = Color(0xFFE6EFE9);
-  static const Color gradientEnd = Color(0xFFDDD7CA);
+  static const Color gradientStart = Color(0xFFF3EFE6);
+  static const Color gradientMid = Color(0xFFF3EFE6);
+  static const Color gradientEnd = Color(0xFFECE6DA);
   static const List<double> gradientStops = [0.0, 0.52, 1.0];
 
   static const double glassBlurRadius = 20;

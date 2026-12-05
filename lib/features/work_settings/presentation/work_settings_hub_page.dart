@@ -92,381 +92,451 @@ class _WorkSettingsHubPageState extends ConsumerState<WorkSettingsHubPage> {
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    // Left: Overview sidebar (330px glass)
+                    // Left: Book Dossier & Readiness Guide
                     SizedBox(
-                      width: 330,
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(
-                          AppDesignTokens.radiusXLarge,
+                      width: 320,
+                      child: Container(
+                        padding: const EdgeInsets.all(20),
+                        decoration: BoxDecoration(
+                          color: palette.elevated,
+                          borderRadius: AppDesignTokens.borderRadiusLarge,
+                          border: Border.all(color: palette.border),
                         ),
-                        child: BackdropFilter(
-                          filter: ImageFilter.blur(
-                            sigmaX: AppDesignTokens.glassBlurRadius,
-                            sigmaY: AppDesignTokens.glassBlurRadius,
+                        child: ScrollConfiguration(
+                          behavior: ScrollConfiguration.of(context).copyWith(
+                            dragDevices: {
+                              PointerDeviceKind.touch,
+                              PointerDeviceKind.mouse,
+                              PointerDeviceKind.trackpad,
+                            },
                           ),
-                          child: Container(
-                            padding: const EdgeInsets.all(18),
-                            decoration: frostedSidebarDecoration(context),
-                            child: ScrollConfiguration(
-                              behavior: ScrollConfiguration.of(context)
-                                  .copyWith(
-                                    dragDevices: {
-                                      PointerDeviceKind.touch,
-                                      PointerDeviceKind.mouse,
-                                      PointerDeviceKind.trackpad,
-                                    },
-                                  ),
-                              child: Scrollbar(
-                                controller: _sidebarScrollController,
-                                thumbVisibility: true,
-                                child: SingleChildScrollView(
-                                  controller: _sidebarScrollController,
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
+                          child: Scrollbar(
+                            controller: _sidebarScrollController,
+                            thumbVisibility: true,
+                            child: SingleChildScrollView(
+                              controller: _sidebarScrollController,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
                                     children: [
-                                      // Project title
-                                      Text(
-                                        summary.headerSubtitle,
-                                        style: theme.textTheme.titleMedium
-                                            ?.copyWith(
-                                              fontWeight: FontWeight.w600,
-                                              color: palette.primary,
-                                            ),
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                      const SizedBox(height: 20),
-                                      // Stat chips
                                       Container(
-                                        width: double.infinity,
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 14,
-                                          vertical: 10,
-                                        ),
+                                        width: 4,
+                                        height: 18,
                                         decoration: BoxDecoration(
-                                          color: palette.subtle.withValues(
-                                            alpha: 0.5,
-                                          ),
+                                          color: appImpastoVermilion,
                                           borderRadius: BorderRadius.circular(
-                                            AppDesignTokens.radiusMedium,
+                                            2,
                                           ),
                                         ),
-                                        child: Wrap(
-                                          spacing: 24,
-                                          runSpacing: 6,
-                                          children: [
-                                            WorkSettingsStatChip(
-                                              icon: Icons.edit_note_outlined,
-                                              label: '进度',
-                                              value: summary.writingSummary,
-                                            ),
-                                            WorkSettingsStatChip(
-                                              icon: Icons.history_edu_outlined,
-                                              label: '设定',
-                                              value: summary.recentSettings,
-                                            ),
-                                            WorkSettingsStatChip(
-                                              icon: Icons
-                                                  .playlist_add_check_outlined,
-                                              label: '下一步',
-                                              value: summary.nextStep,
-                                            ),
-                                          ],
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Text(
+                                          workspaceStore
+                                                  .currentProjectOrNull
+                                                  ?.title ??
+                                              '作品档案',
+                                          style: theme.textTheme.titleMedium
+                                              ?.copyWith(
+                                                fontWeight:
+                                                    AppDesignTokens.weightBold,
+                                                color:
+                                                    palette.foregroundPrimary,
+                                              ),
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
                                         ),
-                                      ),
-                                      const SizedBox(height: 20),
-                                      Text(
-                                        '下一步建议',
-                                        style: theme.textTheme.bodySmall
-                                            ?.copyWith(
-                                              fontWeight: FontWeight.w600,
-                                              color: palette.secondaryText,
-                                            ),
-                                      ),
-                                      const SizedBox(height: 6),
-                                      Text(
-                                        summary.nextStep,
-                                        style: theme.textTheme.bodySmall
-                                            ?.copyWith(
-                                              color: palette.tertiaryText,
-                                            ),
                                       ),
                                     ],
                                   ),
-                                ),
+                                  if ((workspaceStore
+                                              .currentProjectOrNull
+                                              ?.genre ??
+                                          '')
+                                      .trim()
+                                      .isNotEmpty) ...[
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      workspaceStore.currentProjectOrNull!.genre
+                                          .trim(),
+                                      style: theme.textTheme.labelMedium
+                                          ?.copyWith(
+                                            color: palette.secondaryText,
+                                          ),
+                                    ),
+                                  ],
+                                  if ((workspaceStore
+                                              .currentProjectOrNull
+                                              ?.summary ??
+                                          '')
+                                      .trim()
+                                      .isNotEmpty) ...[
+                                    const SizedBox(height: 12),
+                                    Text(
+                                      workspaceStore
+                                          .currentProjectOrNull!
+                                          .summary
+                                          .trim(),
+                                      style: theme.textTheme.bodySmall
+                                          ?.copyWith(
+                                            color: palette.secondaryText,
+                                            height: 1.55,
+                                          ),
+                                    ),
+                                  ],
+                                  const SizedBox(height: 18),
+                                  Text(
+                                    '创作准备度引导',
+                                    style: theme.textTheme.labelMedium
+                                        ?.copyWith(
+                                          color: palette.primary,
+                                          fontWeight:
+                                              AppDesignTokens.weightSemibold,
+                                        ),
+                                  ),
+                                  const SizedBox(height: 10),
+                                  for (final step in [
+                                    (
+                                      label:
+                                          '1. 章节大纲（${workspaceStore.scenes.length} 章）',
+                                      done: workspaceStore.scenes.any(
+                                        (s) => s.summary.trim().isNotEmpty,
+                                      ),
+                                      route: AppRoutes.scenes,
+                                    ),
+                                    (
+                                      label:
+                                          '2. 人物小传（${workspaceStore.characters.length} 位）',
+                                      done:
+                                          workspaceStore.characters.isNotEmpty,
+                                      route: AppRoutes.characters,
+                                    ),
+                                    (
+                                      label:
+                                          '3. 世界观设定（${workspaceStore.worldNodes.length} 条）',
+                                      done:
+                                          workspaceStore.worldNodes.isNotEmpty,
+                                      route: AppRoutes.worldbuilding,
+                                    ),
+                                    (
+                                      label: '4. 文风设置',
+                                      done: workspaceStore.styleIntensity > 0,
+                                      route: AppRoutes.style,
+                                    ),
+                                  ])
+                                    Padding(
+                                      padding: const EdgeInsets.only(bottom: 8),
+                                      child: InkWell(
+                                        borderRadius:
+                                            AppDesignTokens.borderRadiusSmall,
+                                        onTap: () => AppNavigator.push(
+                                          context,
+                                          step.route,
+                                        ),
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                            vertical: 9,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: palette.canvas,
+                                            borderRadius: AppDesignTokens
+                                                .borderRadiusSmall,
+                                            border: Border.all(
+                                              color: palette.border,
+                                            ),
+                                          ),
+                                          child: Row(
+                                            children: [
+                                              Icon(
+                                                step.done
+                                                    ? Icons.check_circle
+                                                    : Icons
+                                                          .radio_button_unchecked,
+                                                size: 15,
+                                                color: step.done
+                                                    ? palette.success
+                                                    : palette.tertiaryText,
+                                              ),
+                                              const SizedBox(width: 8),
+                                              Expanded(
+                                                child: Text(
+                                                  step.label,
+                                                  style: theme
+                                                      .textTheme
+                                                      .bodySmall
+                                                      ?.copyWith(
+                                                        color: palette
+                                                            .foregroundPrimary,
+                                                      ),
+                                                ),
+                                              ),
+                                              Icon(
+                                                Icons.chevron_right,
+                                                size: 15,
+                                                color: palette.tertiaryText,
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  const SizedBox(height: 12),
+                                  SizedBox(
+                                    width: double.infinity,
+                                    child: FilledButton.icon(
+                                      onPressed: () => AppNavigator.push(
+                                        context,
+                                        AppRoutes.workbench,
+                                      ),
+                                      icon: const Icon(
+                                        Icons.edit_note,
+                                        size: 16,
+                                      ),
+                                      label: const Text('继续写作'),
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           ),
                         ),
                       ),
                     ),
-                    const SizedBox(width: 28),
-                    // Right: Main content (fill)
+                    const SizedBox(width: 24),
+                    // Right: Main content (paper card)
                     Expanded(
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(
-                          AppDesignTokens.radiusXLarge,
+                      child: Container(
+                        padding: const EdgeInsets.all(24),
+                        decoration: BoxDecoration(
+                          color: palette.elevated,
+                          borderRadius: AppDesignTokens.borderRadiusLarge,
+                          border: Border.all(color: palette.border),
                         ),
-                        child: BackdropFilter(
-                          filter: ImageFilter.blur(
-                            sigmaX: AppDesignTokens.glassBlurRadius,
-                            sigmaY: AppDesignTokens.glassBlurRadius,
+                        child: ScrollConfiguration(
+                          behavior: ScrollConfiguration.of(context).copyWith(
+                            dragDevices: {
+                              PointerDeviceKind.touch,
+                              PointerDeviceKind.mouse,
+                              PointerDeviceKind.trackpad,
+                            },
                           ),
-                          child: Container(
-                            padding: const EdgeInsets.all(24),
-                            decoration: glassCardDecoration(context),
-                            child: ScrollConfiguration(
-                              behavior: ScrollConfiguration.of(context)
-                                  .copyWith(
-                                    dragDevices: {
-                                      PointerDeviceKind.touch,
-                                      PointerDeviceKind.mouse,
-                                      PointerDeviceKind.trackpad,
-                                    },
-                                  ),
-                              child: Scrollbar(
-                                controller: _mainScrollController,
-                                thumbVisibility: true,
-                                child: SingleChildScrollView(
-                                  controller: _mainScrollController,
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
+                          child: Scrollbar(
+                            controller: _mainScrollController,
+                            thumbVisibility: true,
+                            child: SingleChildScrollView(
+                              controller: _mainScrollController,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
                                     children: [
-                                      Row(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.spaceBetween,
-                                        children: [
-                                          Text(
-                                            '核心设定与大纲',
-                                            style: theme.textTheme.titleMedium
-                                                ?.copyWith(
-                                                  fontWeight: FontWeight.w600,
-                                                  color: palette.primary,
-                                                ),
-                                          ),
-                                          Row(
-                                            children: [
-                                              TextButton.icon(
-                                                icon: const Icon(
-                                                  Icons.people_outline,
-                                                  size: 16,
-                                                ),
-                                                label: const Text(
-                                                  '人物库',
-                                                  style: TextStyle(
-                                                    fontSize: 12,
-                                                  ),
-                                                ),
-                                                onPressed: () =>
-                                                    AppNavigator.push(
-                                                      context,
-                                                      AppRoutes.characters,
-                                                    ),
-                                              ),
-                                              TextButton.icon(
-                                                icon: const Icon(
-                                                  Icons.public_outlined,
-                                                  size: 16,
-                                                ),
-                                                label: const Text(
-                                                  '世界观',
-                                                  style: TextStyle(
-                                                    fontSize: 12,
-                                                  ),
-                                                ),
-                                                onPressed: () =>
-                                                    AppNavigator.push(
-                                                      context,
-                                                      AppRoutes.worldbuilding,
-                                                    ),
-                                              ),
-                                              TextButton.icon(
-                                                icon: const Icon(
-                                                  Icons.auto_stories_outlined,
-                                                  size: 16,
-                                                ),
-                                                label: const Text(
-                                                  '参考资料',
-                                                  style: TextStyle(
-                                                    fontSize: 12,
-                                                  ),
-                                                ),
-                                                onPressed: () =>
-                                                    AppNavigator.push(
-                                                      context,
-                                                      AppRoutes.style,
-                                                    ),
-                                              ),
-                                            ],
-                                          ),
-                                        ],
-                                      ),
-                                      const SizedBox(height: 20),
-                                      Row(
-                                        children: [
-                                          const Icon(
-                                            Icons.group_outlined,
-                                            size: 18,
-                                            color: Color(0xFFB6813B),
-                                          ),
-                                          const SizedBox(width: 8),
-                                          Text(
-                                            '核心出场角色',
-                                            style: theme.textTheme.titleSmall
-                                                ?.copyWith(
-                                                  fontWeight: FontWeight.bold,
-                                                  color: palette.primary,
-                                                ),
-                                          ),
-                                        ],
-                                      ),
-                                      const SizedBox(height: 12),
-                                      workspaceStore.characters.isEmpty
-                                          ? Container(
-                                              height: 100,
-                                              alignment: Alignment.center,
-                                              child: Text(
-                                                '角色库暂无角色，点击右上角人物库添加',
-                                                style: theme.textTheme.bodySmall
-                                                    ?.copyWith(
-                                                      color:
-                                                          palette.tertiaryText,
-                                                    ),
-                                              ),
-                                            )
-                                          : SizedBox(
-                                              height: 140,
-                                              child: PremiumHorizontalScrollView(
-                                                builder:
-                                                    (
-                                                      context,
-                                                      controller,
-                                                    ) => ListView.separated(
-                                                      controller: controller,
-                                                      scrollDirection:
-                                                          Axis.horizontal,
-                                                      itemCount: workspaceStore
-                                                          .characters
-                                                          .length,
-                                                      separatorBuilder:
-                                                          (context, index) =>
-                                                              const SizedBox(
-                                                                width: 12,
-                                                              ),
-                                                      itemBuilder: (context, index) {
-                                                        final char = workspaceStore
-                                                            .characters[index];
-                                                        final initial =
-                                                            char.name.isNotEmpty
-                                                            ? char.name
-                                                                  .substring(
-                                                                    0,
-                                                                    1,
-                                                                  )
-                                                            : '?';
-                                                        return FrostedCharacterCard(
-                                                          name: char.name,
-                                                          role: char.role,
-                                                          avatarInitial:
-                                                              initial,
-                                                          onTap: () =>
-                                                              AppNavigator.push(
-                                                                context,
-                                                                AppRoutes
-                                                                    .characters,
-                                                              ),
-                                                        );
-                                                      },
-                                                    ),
-                                              ),
+                                      Text(
+                                        '核心设定与大纲',
+                                        style: theme.textTheme.titleMedium
+                                            ?.copyWith(
+                                              fontWeight: FontWeight.w600,
+                                              color: palette.primary,
                                             ),
-                                      const SizedBox(height: 24),
+                                      ),
                                       Row(
                                         children: [
-                                          const Icon(
-                                            Icons.auto_stories_outlined,
-                                            size: 18,
-                                            color: Color(0xFFB6813B),
+                                          TextButton.icon(
+                                            icon: const Icon(
+                                              Icons.people_outline,
+                                              size: 16,
+                                            ),
+                                            label: const Text(
+                                              '人物库',
+                                              style: TextStyle(fontSize: 12),
+                                            ),
+                                            onPressed: () => AppNavigator.push(
+                                              context,
+                                              AppRoutes.characters,
+                                            ),
                                           ),
-                                          const SizedBox(width: 8),
-                                          Text(
-                                            '正文章节预览',
-                                            style: theme.textTheme.titleSmall
-                                                ?.copyWith(
-                                                  fontWeight: FontWeight.bold,
-                                                  color: palette.primary,
-                                                ),
+                                          TextButton.icon(
+                                            icon: const Icon(
+                                              Icons.public_outlined,
+                                              size: 16,
+                                            ),
+                                            label: const Text(
+                                              '世界观',
+                                              style: TextStyle(fontSize: 12),
+                                            ),
+                                            onPressed: () => AppNavigator.push(
+                                              context,
+                                              AppRoutes.worldbuilding,
+                                            ),
+                                          ),
+                                          TextButton.icon(
+                                            icon: const Icon(
+                                              Icons.auto_stories_outlined,
+                                              size: 16,
+                                            ),
+                                            label: const Text(
+                                              '文风设置',
+                                              style: TextStyle(fontSize: 12),
+                                            ),
+                                            onPressed: () => AppNavigator.push(
+                                              context,
+                                              AppRoutes.style,
+                                            ),
                                           ),
                                         ],
                                       ),
-                                      const SizedBox(height: 12),
-                                      workspaceStore.scenes.isEmpty
-                                          ? Container(
-                                              height: 160,
-                                              alignment: Alignment.center,
-                                              child: Text(
-                                                '正文暂无章节，请前往编辑新建第一章',
-                                                style: theme.textTheme.bodySmall
-                                                    ?.copyWith(
-                                                      color:
-                                                          palette.tertiaryText,
-                                                    ),
-                                              ),
-                                            )
-                                          : SizedBox(
-                                              height: 190,
-                                              child: PremiumHorizontalScrollView(
-                                                builder:
-                                                    (
-                                                      context,
-                                                      controller,
-                                                    ) => ListView.separated(
-                                                      controller: controller,
-                                                      scrollDirection:
-                                                          Axis.horizontal,
-                                                      itemCount: workspaceStore
-                                                          .scenes
-                                                          .length,
-                                                      separatorBuilder:
-                                                          (context, index) =>
-                                                              const SizedBox(
-                                                                width: 12,
-                                                              ),
-                                                      itemBuilder: (context, index) {
-                                                        final scene =
-                                                            workspaceStore
-                                                                .scenes[index];
-                                                        return FrostedChapterCard(
-                                                          title: scene.title,
-                                                          location: scene
-                                                              .displayChapterLabel,
-                                                          summary:
-                                                              scene.summary,
-                                                          onTap: () {
-                                                            workspaceStore
-                                                                .updateCurrentScene(
-                                                                  sceneId:
-                                                                      scene.id,
-                                                                  recentLocation:
-                                                                      scene
-                                                                          .displayLocation,
-                                                                );
-                                                            AppNavigator.push(
-                                                              context,
-                                                              AppRoutes
-                                                                  .workbench,
-                                                            );
-                                                          },
-                                                        );
-                                                      },
-                                                    ),
-                                              ),
-                                            ),
                                     ],
                                   ),
-                                ),
+                                  const SizedBox(height: 20),
+                                  Row(
+                                    children: [
+                                      const Icon(
+                                        Icons.group_outlined,
+                                        size: 18,
+                                        color: Color(0xFFB6813B),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Text(
+                                        '核心出场角色',
+                                        style: theme.textTheme.titleSmall
+                                            ?.copyWith(
+                                              fontWeight: FontWeight.bold,
+                                              color: palette.primary,
+                                            ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 12),
+                                  workspaceStore.characters.isEmpty
+                                      ? Container(
+                                          height: 100,
+                                          alignment: Alignment.center,
+                                          child: Text(
+                                            '角色库暂无角色，点击右上角人物库添加',
+                                            style: theme.textTheme.bodySmall
+                                                ?.copyWith(
+                                                  color: palette.tertiaryText,
+                                                ),
+                                          ),
+                                        )
+                                      : SizedBox(
+                                          height: 140,
+                                          child: PremiumHorizontalScrollView(
+                                            builder: (context, controller) =>
+                                                ListView.separated(
+                                                  controller: controller,
+                                                  scrollDirection:
+                                                      Axis.horizontal,
+                                                  itemCount: workspaceStore
+                                                      .characters
+                                                      .length,
+                                                  separatorBuilder:
+                                                      (context, index) =>
+                                                          const SizedBox(
+                                                            width: 12,
+                                                          ),
+                                                  itemBuilder: (context, index) {
+                                                    final char = workspaceStore
+                                                        .characters[index];
+                                                    final initial =
+                                                        char.name.isNotEmpty
+                                                        ? char.name.substring(
+                                                            0,
+                                                            1,
+                                                          )
+                                                        : '?';
+                                                    return FrostedCharacterCard(
+                                                      name: char.name,
+                                                      role: char.role,
+                                                      avatarInitial: initial,
+                                                      onTap: () =>
+                                                          AppNavigator.push(
+                                                            context,
+                                                            AppRoutes
+                                                                .characters,
+                                                          ),
+                                                    );
+                                                  },
+                                                ),
+                                          ),
+                                        ),
+                                  const SizedBox(height: 24),
+                                  Row(
+                                    children: [
+                                      const Icon(
+                                        Icons.auto_stories_outlined,
+                                        size: 18,
+                                        color: Color(0xFFB6813B),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Text(
+                                        '正文章节预览',
+                                        style: theme.textTheme.titleSmall
+                                            ?.copyWith(
+                                              fontWeight: FontWeight.bold,
+                                              color: palette.primary,
+                                            ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 12),
+                                  workspaceStore.scenes.isEmpty
+                                      ? Container(
+                                          height: 160,
+                                          alignment: Alignment.center,
+                                          child: Text(
+                                            '正文暂无章节，请前往编辑新建第一章',
+                                            style: theme.textTheme.bodySmall
+                                                ?.copyWith(
+                                                  color: palette.tertiaryText,
+                                                ),
+                                          ),
+                                        )
+                                      : SizedBox(
+                                          height: 190,
+                                          child: PremiumHorizontalScrollView(
+                                            builder: (context, controller) =>
+                                                ListView.separated(
+                                                  controller: controller,
+                                                  scrollDirection:
+                                                      Axis.horizontal,
+                                                  itemCount: workspaceStore
+                                                      .scenes
+                                                      .length,
+                                                  separatorBuilder:
+                                                      (context, index) =>
+                                                          const SizedBox(
+                                                            width: 12,
+                                                          ),
+                                                  itemBuilder: (context, index) {
+                                                    final scene = workspaceStore
+                                                        .scenes[index];
+                                                    return FrostedChapterCard(
+                                                      title: scene.title,
+                                                      location: scene
+                                                          .displayChapterLabel,
+                                                      summary: scene.summary,
+                                                      onTap: () {
+                                                        workspaceStore
+                                                            .updateCurrentScene(
+                                                              sceneId: scene.id,
+                                                              recentLocation: scene
+                                                                  .displayLocation,
+                                                            );
+                                                        AppNavigator.push(
+                                                          context,
+                                                          AppRoutes.workbench,
+                                                        );
+                                                      },
+                                                    );
+                                                  },
+                                                ),
+                                          ),
+                                        ),
+                                ],
                               ),
                             ),
                           ),

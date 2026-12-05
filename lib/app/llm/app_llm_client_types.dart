@@ -301,8 +301,8 @@ class AppLlmTimeoutConfig {
   static const AppLlmTimeoutConfig defaults = AppLlmTimeoutConfig(
     connectTimeoutMs: 10000,
     sendTimeoutMs: 30000,
-    receiveTimeoutMs: 60000,
-    idleTimeoutMs: 30000,
+    receiveTimeoutMs: 180000,
+    idleTimeoutMs: 180000,
   );
 
   static const AppLlmTimeoutConfig longGeneration = AppLlmTimeoutConfig(

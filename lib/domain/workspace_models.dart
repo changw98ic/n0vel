@@ -95,18 +95,35 @@ class ProjectRecord {
   }
 }
 
+enum SceneWritingStatus {
+  outline,
+  aiDraft,
+  drafting,
+  revising,
+  completed;
+
+  String get wireValue => name;
+
+  static SceneWritingStatus fromWireValue(Object? value) => values.firstWhere(
+    (status) => status.wireValue == value,
+    orElse: () => drafting,
+  );
+}
+
 class SceneRecord {
   const SceneRecord({
     required this.id,
     this.chapterLabel = '第 1 章 / 场景 01',
     this.title = '等待命名',
     this.summary = '等待补充目标、冲突和收束条件。',
+    this.writingStatus = SceneWritingStatus.drafting,
   });
 
   final String id;
   final String chapterLabel;
   final String title;
   final String summary;
+  final SceneWritingStatus writingStatus;
 
   SceneLocationParts get locationParts =>
       SceneLocationParts.fromLabel(displayChapterLabel);
@@ -127,12 +144,29 @@ class SceneRecord {
     return '$label · $trimmedTitle';
   }
 
+  SceneRecord copyWith({
+    String? id,
+    String? chapterLabel,
+    String? title,
+    String? summary,
+    SceneWritingStatus? writingStatus,
+  }) {
+    return SceneRecord(
+      id: id ?? this.id,
+      chapterLabel: chapterLabel ?? this.chapterLabel,
+      title: title ?? this.title,
+      summary: summary ?? this.summary,
+      writingStatus: writingStatus ?? this.writingStatus,
+    );
+  }
+
   Map<String, Object?> toJson() {
     return {
       'id': id,
       'chapterLabel': chapterLabel,
       'title': title,
       'summary': summary,
+      'writingStatus': writingStatus.wireValue,
     };
   }
 
@@ -142,6 +176,7 @@ class SceneRecord {
       chapterLabel: json['chapterLabel']?.toString() ?? '第 1 章 / 场景 01',
       title: json['title']?.toString() ?? '等待命名',
       summary: json['summary']?.toString() ?? '等待补充目标、冲突和收束条件。',
+      writingStatus: SceneWritingStatus.fromWireValue(json['writingStatus']),
     );
   }
 }

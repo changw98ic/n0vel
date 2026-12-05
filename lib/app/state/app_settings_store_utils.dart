@@ -70,7 +70,11 @@ String normalizeRequestedModel(String model) {
 
 bool isSupportedModelFromUtils(String model) {
   const supportedModels = {
+    'gpt-4.1',
     'gpt-4.1-mini',
+    'gpt-4.1-nano',
+    'gpt-4o',
+    'gpt-4o-mini',
     'gpt-5.4',
     'gpt-5.4-mini',
     'kimi-k2.6',
@@ -94,6 +98,15 @@ bool isSupportedModelFromUtils(String model) {
     'glm-4-flash-250414',
   };
   const supportedModelPrefixes = {
+    'gpt-',
+    'deepseek-',
+    'moonshot-',
+    'kimi-',
+    'claude-',
+    'gemini-',
+    'o1',
+    'o3',
+    'o4',
     'glm-',
     'qwen',
     'qwq',

@@ -52,8 +52,15 @@ void main() {
       }),
     );
     expect(
-      db.select('SELECT * FROM schema_compatibility_contracts'),
-      hasLength(14),
+      db
+          .select(
+            'SELECT schema_version FROM schema_compatibility_contracts ORDER BY schema_version',
+          )
+          .map((row) => row['schema_version']),
+      [
+        for (var version = 16; version <= authoringDatabaseVersion; version++)
+          version,
+      ],
     );
     final latestContract = db
         .select(
@@ -61,9 +68,9 @@ void main() {
           'ORDER BY schema_version DESC LIMIT 1',
         )
         .single;
-    expect(latestContract['schema_version'], 29);
-    expect(latestContract['min_reader_version'], 29);
-    expect(latestContract['min_writer_version'], 29);
+    expect(latestContract['schema_version'], authoringDatabaseVersion);
+    expect(latestContract['min_reader_version'], authoringDatabaseVersion);
+    expect(latestContract['min_writer_version'], authoringDatabaseVersion);
   });
 
   test('V16 objects roll back atomically when migration fails', () {
@@ -107,7 +114,10 @@ void main() {
     DatabaseSchemaManager(
       migrations: authoringSchemaMigrations,
     ).ensureSchema(db);
-    expect(db.select('PRAGMA user_version').single['user_version'], 29);
+    expect(
+      db.select('PRAGMA user_version').single['user_version'],
+      authoringDatabaseVersion,
+    );
     db.execute(
       '''INSERT INTO story_generation_runs (
            run_id, request_id, project_id, chapter_id, scene_id,

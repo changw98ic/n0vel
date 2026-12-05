@@ -1,665 +1,685 @@
 part of 'workbench_tool_window_panel.dart';
 
-Widget _buildAiPanel(ToolWindowPanel panel, BuildContext context) {
-  final theme = Theme.of(context);
-  final palette = desktopPalette(context);
-  final diagnosticText = panel.diagnosticReport;
-  String selectionPreviewForDraft(WorkbenchAiSelectionDraft selection) {
-    final safeStart = selection.start.clamp(0, panel.draftText.length).toInt();
-    final safeEnd = selection.end
-        .clamp(safeStart, panel.draftText.length)
-        .toInt();
-    final excerpt = panel.draftText.substring(safeStart, safeEnd).trim();
-    if (excerpt.isEmpty) {
-      return '尚未选择正文片段';
-    }
-    if (excerpt.length <= 36) {
-      return excerpt;
-    }
-    return '${excerpt.substring(0, 36)}...';
+Widget _buildAiPanel(ToolWindowPanel panel, BuildContext context) =>
+    _EditorialAiChatPanel(panel: panel);
+
+class _EditorialAiChatPanel extends StatefulWidget {
+  const _EditorialAiChatPanel({required this.panel});
+
+  final ToolWindowPanel panel;
+
+  @override
+  State<_EditorialAiChatPanel> createState() => _EditorialAiChatPanelState();
+}
+
+class _EditorialAiChatPanelState extends State<_EditorialAiChatPanel> {
+  final ScrollController _scrollController = ScrollController();
+  bool _showJumpToLatest = false;
+  bool _showSkillsDrawer = false;
+  bool _webSearchEnabled = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollController.addListener(_handleScroll);
   }
 
-  final hasSettingsWarning =
-      panel.settingsHasPersistenceIssue && panel.settingsFeedback.title != null;
-  return Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Text(
-        '助手',
-        style: theme.textTheme.labelSmall?.copyWith(
-          color: const Color(0xFFC9D2C4),
-        ),
-      ),
-      const SizedBox(height: 6),
-      Text(
-        '写作助手',
-        style: theme.textTheme.headlineSmall?.copyWith(
-          color: Colors.white,
-          fontWeight: FontWeight.normal,
-        ),
-      ),
-      const SizedBox(height: 6),
-      Text(
-        '选段 · 改写 · 续写',
-        style: theme.textTheme.bodySmall?.copyWith(
-          color: const Color(0xFFDDE5D8),
-          height: 1.45,
-        ),
-      ),
-      const SizedBox(height: 16),
-      Row(
-        children: [
-          Expanded(
-            child: _AiModeTab(
-              key: WorkbenchShellPage.aiRewriteModeButtonKey,
-              label: '改写',
-              isActive: panel.aiToolMode == AiToolMode.rewrite,
-              onTap: () => panel.onSelectAiMode(AiToolMode.rewrite),
+  @override
+  void didUpdateWidget(_EditorialAiChatPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final oldCount = oldWidget.panel.chatMessages.length;
+    final newCount = widget.panel.chatMessages.length;
+    final errorAppeared =
+        widget.panel.chatError != null &&
+        widget.panel.chatError != oldWidget.panel.chatError;
+    final streamed =
+        widget.panel.chatStreamingReply.length >
+        oldWidget.panel.chatStreamingReply.length;
+    final statusChanged =
+        widget.panel.chatActivityStatus != oldWidget.panel.chatActivityStatus ||
+        (widget.panel.isGeneratingAi && !oldWidget.panel.isGeneratingAi);
+    if (newCount > oldCount || errorAppeared || streamed || statusChanged) {
+      final userJustSent =
+          newCount > oldCount && widget.panel.chatMessages.last.isUser;
+      if (userJustSent || !_showJumpToLatest) {
+        _scrollToBottom();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _scrollController.removeListener(_handleScroll);
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _handleScroll() {
+    if (!_scrollController.hasClients) return;
+    final pos = _scrollController.position;
+    final awayFromBottom = pos.maxScrollExtent - pos.pixels > 48;
+    if (awayFromBottom != _showJumpToLatest) {
+      setState(() => _showJumpToLatest = awayFromBottom);
+    }
+  }
+
+  void _scrollToBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollController.hasClients) return;
+      final target = _scrollController.position.maxScrollExtent;
+      _scrollController.animateTo(
+        target,
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeOutCubic,
+      );
+      if (_showJumpToLatest) {
+        setState(() => _showJumpToLatest = false);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final panel = widget.panel;
+    final theme = Theme.of(context);
+    final palette = desktopPalette(context);
+    final foreground = palette.foregroundPrimary;
+    final muted = palette.secondaryText;
+    final diagnosticText = panel.diagnosticReport;
+    final warning = panel.settingsHasPersistenceIssue
+        ? panel.settingsFeedback.title
+        : null;
+    final send = panel.isGeneratingAi
+        ? null
+        : () => panel.onSendChatMessage?.call(
+            null,
+            enableWebSearch: _webSearchEnabled,
+          );
+    final cardDecoration = BoxDecoration(
+      color: palette.elevated,
+      border: Border.all(color: palette.border),
+      borderRadius: AppDesignTokens.borderRadiusMedium,
+    );
+    final controlBorder = OutlineInputBorder(
+      borderSide: BorderSide(color: palette.borderStrong),
+      borderRadius: AppDesignTokens.borderRadiusMedium,
+    );
+    final caption = theme.textTheme.labelMedium?.copyWith(color: muted);
+    final body = theme.textTheme.bodySmall?.copyWith(
+      color: foreground,
+      height: 1.55,
+    );
+    const starterPrompts = ['核对本场人物设定', '分析这段节奏与逻辑', '联网查证背景资料'];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: AppDesignTokens.space8),
+        InkWell(
+          borderRadius: AppDesignTokens.borderRadiusMedium,
+          onTap: () => setState(() => _showSkillsDrawer = !_showSkillsDrawer),
+          child: Container(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppDesignTokens.space12,
+              vertical: 6,
+            ),
+            decoration: BoxDecoration(
+              color: palette.canvas,
+              border: Border.all(color: palette.border),
+              borderRadius: AppDesignTokens.borderRadiusMedium,
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.hub_outlined,
+                  size: 14,
+                  color: panel.isPiSidecarActive
+                      ? palette.primary
+                      : palette.tertiaryText,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    '${_activeConnectionSummary(panel.settings)} · ${panel.learnedRules.isEmpty ? '风格学习' : '已学 ${panel.learnedRules.length} 条风格'}',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: palette.secondaryText,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                Icon(
+                  _showSkillsDrawer
+                      ? Icons.keyboard_arrow_up
+                      : Icons.keyboard_arrow_down,
+                  size: 16,
+                  color: palette.tertiaryText,
+                ),
+              ],
             ),
           ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: _AiModeTab(
-              key: WorkbenchShellPage.aiContinueModeButtonKey,
-              label: '续写',
-              isActive: panel.aiToolMode == AiToolMode.continueWriting,
-              onTap: () => panel.onSelectAiMode(AiToolMode.continueWriting),
+        ),
+        if (_showSkillsDrawer) ...[
+          const SizedBox(height: 6),
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: cardDecoration,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (panel.learnedRules.isEmpty)
+                  Text('暂无已学习偏好', style: caption)
+                else
+                  for (final rule in panel.learnedRules)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Row(
+                        children: [
+                          Expanded(child: Text('· $rule', style: body)),
+                          if (panel.onRemoveLearnedRule != null)
+                            IconButton(
+                              tooltip: '移除此偏好',
+                              visualDensity: VisualDensity.compact,
+                              iconSize: 14,
+                              onPressed: () => panel.onRemoveLearnedRule!(rule),
+                              icon: const Icon(Icons.close),
+                            ),
+                        ],
+                      ),
+                    ),
+                if (panel.pendingLearningSampleCount > 0 &&
+                    panel.onTriggerLearningDistillation != null) ...[
+                  const SizedBox(height: 6),
+                  OutlinedButton(
+                    onPressed: panel.isLearningDistilling
+                        ? null
+                        : panel.onTriggerLearningDistillation,
+                    child: Text(
+                      panel.isLearningDistilling
+                          ? '正在提炼…'
+                          : '提炼偏好（${panel.pendingLearningSampleCount}）',
+                    ),
+                  ),
+                ],
+              ],
             ),
           ),
         ],
-      ),
-      const SizedBox(height: 16),
-      Expanded(
-        child: ListView(
-          padding: const EdgeInsets.only(bottom: 8),
-          children: [
-            if (panel.statusBanner != null) ...[
-              panel.statusBanner!,
-              const SizedBox(height: 12),
-            ],
-            Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: const Color(0x14FFFFFF),
-                borderRadius: BorderRadius.circular(
-                  AppDesignTokens.radiusXLarge,
-                ),
-                border: Border.all(color: const Color(0x20FFFFFF)),
+        const SizedBox(height: AppDesignTokens.space8),
+        if (panel.openMarkCount > 0 && panel.onOpenRevisionStudio != null) ...[
+          InkWell(
+            borderRadius: AppDesignTokens.borderRadiusMedium,
+            onTap: panel.onOpenRevisionStudio,
+            child: Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppDesignTokens.space12,
+                vertical: AppDesignTokens.space8,
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              decoration: BoxDecoration(
+                color: palette.surface,
+                border: Border.all(
+                  color: appImpastoVermilion.withValues(alpha: 0.55),
+                ),
+                borderRadius: AppDesignTokens.borderRadiusMedium,
+              ),
+              child: Row(
                 children: [
-                  Text(
-                    hasSettingsWarning
-                        ? 'AI 配置异常'
-                        : panel.canGenerateAi
-                        ? 'AI 已就绪'
-                        : 'AI 暂不可用',
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      color: const Color(0xFFC9D2C4),
+                  Container(
+                    width: 6,
+                    height: 6,
+                    decoration: const BoxDecoration(
+                      color: appImpastoVermilion,
+                      shape: BoxShape.circle,
                     ),
                   ),
-                  const SizedBox(height: 8),
-                  Text(
-                    hasSettingsWarning
-                        ? panel.settingsFeedback.title!
-                        : panel.canGenerateAi
-                        ? '当前模型：${panel.settings.model}'
-                        : '需要生成候选稿时，再到设置连接模型服务。',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: Colors.white,
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '当前章节有 ${panel.openMarkCount} 条标注待处理',
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: foreground,
+                        fontWeight: AppDesignTokens.weightSemibold,
+                      ),
                     ),
                   ),
-                  if (!hasSettingsWarning && panel.canGenerateAi) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      '当前模式：${panel.aiToolMode == AiToolMode.rewrite ? '改写' : '续写'}',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: Colors.white,
-                      ),
+                  Text(
+                    '去批量修改 →',
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: palette.primary,
                     ),
-                  ],
-                  if (hasSettingsWarning) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      panel.settingsFeedback.message ?? '',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: appDangerColor,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        TextButton(
-                          key: WorkbenchShellPage.aiRetrySecureStoreButtonKey,
-                          onPressed: () => panel.onRetrySecureStore(),
-                          child: const Text('重试配置'),
-                        ),
-                        TextButton(
-                          onPressed: panel.onOpenSettings,
-                          child: const Text('检查设置'),
-                        ),
-                        if (diagnosticText != null)
-                          TextButton(
-                            key: WorkbenchShellPage.aiCopyDiagnosticButtonKey,
-                            onPressed: () => copyDiagnosticToClipboard(
-                              context,
-                              diagnosticText,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: AppDesignTokens.space8),
+        ],
+        Expanded(
+          child: Stack(
+            children: [
+              ListView(
+                controller: _scrollController,
+                padding: const EdgeInsets.only(bottom: AppDesignTokens.space12),
+                children: [
+                  if (warning != null || !panel.canGenerateAi)
+                    Container(
+                      padding: const EdgeInsets.all(AppDesignTokens.space12),
+                      decoration: cardDecoration,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            warning ?? '未连接 AI',
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              color: warning == null
+                                  ? foreground
+                                  : palette.danger,
                             ),
-                            child: const Text('复制诊断'),
+                          ),
+                          if (warning != null &&
+                              panel.settingsFeedback.message != null) ...[
+                            const SizedBox(height: AppDesignTokens.space4),
+                            Text(
+                              panel.settingsFeedback.message!,
+                              style: caption,
+                            ),
+                          ],
+                          const SizedBox(height: AppDesignTokens.space8),
+                          Wrap(
+                            spacing: AppDesignTokens.space4,
+                            children: [
+                              if (warning != null)
+                                TextButton(
+                                  key: WorkbenchShellPage
+                                      .aiRetrySecureStoreButtonKey,
+                                  onPressed: panel.onRetrySecureStore,
+                                  child: const Text('重试配置'),
+                                ),
+                              FilledButton(
+                                onPressed: panel.onOpenSettings,
+                                child: const Text('配置 AI'),
+                              ),
+                              if (diagnosticText != null)
+                                TextButton(
+                                  key: WorkbenchShellPage
+                                      .aiCopyDiagnosticButtonKey,
+                                  onPressed: () => copyDiagnosticToClipboard(
+                                    context,
+                                    diagnosticText,
+                                  ),
+                                  child: const Text('复制诊断'),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    )
+                  else if (panel.chatMessages.isEmpty &&
+                      !panel.isGeneratingAi) ...[
+                    const SizedBox(height: AppDesignTokens.space8),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final prompt in starterPrompts)
+                          ActionChip(
+                            label: Text(
+                              prompt,
+                              style: theme.textTheme.labelMedium,
+                            ),
+                            backgroundColor: palette.elevated,
+                            side: BorderSide(color: palette.border),
+                            onPressed: panel.isGeneratingAi
+                                ? null
+                                : () {
+                                    if (prompt == '联网查证背景资料') {
+                                      setState(() => _webSearchEnabled = true);
+                                      final current =
+                                          panel.aiPromptController.text;
+                                      final next = current.trim().isEmpty
+                                          ? '联网查证：'
+                                          : current.trimLeft().startsWith('联网')
+                                          ? current
+                                          : '联网查证：$current';
+                                      panel.aiPromptController.value =
+                                          TextEditingValue(
+                                            text: next,
+                                            selection: TextSelection.collapsed(
+                                              offset: next.length,
+                                            ),
+                                          );
+                                      panel.aiPromptFocusNode?.requestFocus();
+                                    } else {
+                                      panel.onSendChatMessage?.call(prompt);
+                                    }
+                                  },
                           ),
                       ],
                     ),
-                  ] else if (!panel.canGenerateAi) ...[
-                    const SizedBox(height: 8),
-                    TextButton(
-                      onPressed: panel.onOpenSettings,
-                      child: const Text('前往设置'),
+                  ] else ...[
+                    for (final message in panel.chatMessages) ...[
+                      Align(
+                        alignment: message.isUser
+                            ? Alignment.centerRight
+                            : Alignment.centerLeft,
+                        child: Container(
+                          margin: const EdgeInsets.only(
+                            bottom: AppDesignTokens.space8,
+                          ),
+                          padding: const EdgeInsets.all(
+                            AppDesignTokens.space12,
+                          ),
+                          constraints: const BoxConstraints(maxWidth: 320),
+                          decoration: BoxDecoration(
+                            color: message.isUser
+                                ? palette.surfaceInverse
+                                : palette.elevated,
+                            borderRadius: AppDesignTokens.borderRadiusMedium,
+                            border: message.isUser
+                                ? null
+                                : Border.all(color: palette.border),
+                          ),
+                          child: SelectableText(
+                            message.text,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: message.isUser
+                                  ? palette.foregroundInverse
+                                  : foreground,
+                              height: 1.55,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                    if (panel.chatStreamingReply.isNotEmpty)
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: Container(
+                          margin: const EdgeInsets.only(
+                            bottom: AppDesignTokens.space8,
+                          ),
+                          padding: const EdgeInsets.all(
+                            AppDesignTokens.space12,
+                          ),
+                          constraints: const BoxConstraints(maxWidth: 320),
+                          decoration: BoxDecoration(
+                            color: palette.elevated,
+                            borderRadius: AppDesignTokens.borderRadiusMedium,
+                            border: Border.all(
+                              color: palette.primary.withValues(alpha: 0.45),
+                            ),
+                          ),
+                          child: SelectableText(
+                            panel.chatStreamingReply,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: foreground,
+                              height: 1.55,
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (panel.isGeneratingAi)
+                      _AiWorkingStatusCard(
+                        status: panel.chatActivityStatus.isEmpty
+                            ? '正在思考…'
+                            : panel.chatActivityStatus,
+                        steps: panel.chatActivitySteps,
+                      ),
+                  ],
+                  if (panel.chatError case final error?) ...[
+                    const SizedBox(height: AppDesignTokens.space8),
+                    Container(
+                      padding: const EdgeInsets.all(AppDesignTokens.space12),
+                      decoration: BoxDecoration(
+                        color: palette.elevated,
+                        borderRadius: AppDesignTokens.borderRadiusMedium,
+                        border: Border.all(color: palette.danger),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '请求失败：$error',
+                            style: body?.copyWith(color: palette.danger),
+                          ),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 8,
+                            children: [
+                              if (panel.chatFailedPrompt
+                                  case final retryPrompt?)
+                                OutlinedButton(
+                                  onPressed: panel.isGeneratingAi
+                                      ? null
+                                      : () => panel.onSendChatMessage?.call(
+                                          retryPrompt,
+                                        ),
+                                  child: const Text('重试'),
+                                ),
+                              TextButton(
+                                onPressed: panel.onOpenSettings,
+                                child: const Text('检查 AI 配置'),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 ],
               ),
-            ),
-            if (panel.candidatePresentation.state !=
-                StoryGenerationCandidatePresentationState.none) ...[
-              const SizedBox(height: 12),
-              if (panel.storyRunSnapshot.hasRun) ...[
-                _RunStatusCard(
-                  snapshot: panel.storyRunSnapshot,
-                  onCancel: panel.onCancelRun,
-                  onRetry: panel.onRetryRun,
+              if (_showJumpToLatest)
+                Positioned(
+                  right: 4,
+                  bottom: 8,
+                  child: FilledButton.tonalIcon(
+                    onPressed: _scrollToBottom,
+                    icon: const Icon(Icons.arrow_downward, size: 14),
+                    label: const Text('最新'),
+                  ),
                 ),
-                const SizedBox(height: 12),
-              ],
-              WorkbenchCandidatePanel(
-                presentation: panel.candidatePresentation,
-                actionFeedback: panel.candidateActionFeedback,
-                onAccept: panel.onAcceptCandidate,
-                onReject: panel.onRejectCandidate,
-              ),
             ],
-            if (panel.canGenerateAi) ...[
-              const SizedBox(height: 12),
-              if (panel.selectionDrafts.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: SizedBox(
-                    height: 80,
-                    child: ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      itemCount: panel.selectionDrafts.length,
-                      separatorBuilder: (_, _) => const SizedBox(width: 8),
-                      itemBuilder: (context, index) {
-                        final draft = panel.selectionDrafts[index];
-                        return Container(
-                          width: 200,
-                          padding: const EdgeInsets.all(8),
-                          decoration: BoxDecoration(
-                            color: palette.surface,
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: palette.border),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      '片段 ${index + 1}',
-                                      style: theme.textTheme.labelSmall,
-                                    ),
-                                  ),
-                                  GestureDetector(
-                                    onTap: () => panel.onRemoveSelection(index),
-                                    child: Icon(
-                                      Icons.close,
-                                      size: 14,
-                                      color: palette.primary,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 2),
-                              Expanded(
-                                child: Text(
-                                  selectionPreviewForDraft(draft),
-                                  style: theme.textTheme.bodySmall,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                ),
-              if (panel.historyEntries.isEmpty)
-                Text(
-                  '暂无 AI 历史',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: const Color(0xFFC9D2C4),
-                  ),
-                ),
-              for (final entry in panel.historyEntries) ...[
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: Container(
-                    constraints: const BoxConstraints(maxWidth: 280),
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFFBFAF6),
-                      borderRadius: BorderRadius.circular(
-                        AppDesignTokens.radiusXLarge,
-                      ),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        GestureDetector(
-                          key: WorkbenchShellPage.aiHistoryPromptKey(
-                            entry.sequence,
-                          ),
-                          onTap: () {
-                            panel.aiPromptController.text = entry.prompt;
-                            panel.aiPromptController.selection =
-                                TextSelection.collapsed(
-                                  offset: entry.prompt.length,
-                                );
-                          },
-                          child: Text(
-                            entry.prompt,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: const Color(0xFF243226),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          entry.mode,
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: const Color(0xFF77736A),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: Container(
-                    constraints: const BoxConstraints(maxWidth: 280),
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: const Color(0x14FFFFFF),
-                      borderRadius: BorderRadius.circular(
-                        AppDesignTokens.radiusXLarge,
-                      ),
-                      border: Border.all(color: const Color(0x20FFFFFF)),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          entry.mode,
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: const Color(0xFFC9D2C4),
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          '第${entry.sequence}次 · ${identical(entry, panel.historyEntries.first) ? '刚刚生成' : '较早记录'}',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: Colors.white,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 4,
-                          children: [
-                            GestureDetector(
-                              key: WorkbenchShellPage.aiHistoryReplayButtonKey(
-                                entry.sequence,
-                              ),
-                              behavior: HitTestBehavior.translucent,
-                              onTap: () => panel.onReplayAiHistory(entry),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 2,
-                                ),
-                                child: Text(
-                                  '再次执行',
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: const Color(0xFFC9D2C4),
-                                  ),
-                                ),
-                              ),
-                            ),
-                            GestureDetector(
-                              key: WorkbenchShellPage.aiHistoryDeleteButtonKey(
-                                entry.sequence,
-                              ),
-                              behavior: HitTestBehavior.translucent,
-                              onTap: () => panel.onDeleteAiHistoryEntry(entry),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 2,
-                                ),
-                                child: Text(
-                                  '删除',
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: const Color(0xFFC9D2C4),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-              ],
-            ],
-          ],
+          ),
         ),
-      ),
-      if (panel.canGenerateAi)
-        Container(
-          padding: EdgeInsets.zero,
-          child: Column(
+        if (panel.canGenerateAi) ...[
+          if (panel.chatMessages.isNotEmpty && panel.onClearChat != null)
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: panel.isGeneratingAi ? null : panel.onClearChat,
+                child: const Text('清空对话'),
+              ),
+            ),
+          TextField(
+            key: WorkbenchShellPage.aiPromptFieldKey,
+            controller: panel.aiPromptController,
+            focusNode: panel.aiPromptFocusNode,
+            minLines: 2,
+            maxLines: 4,
+            textInputAction: TextInputAction.send,
+            onChanged: (_) => setState(() {}),
+            onSubmitted: (_) => send?.call(),
+            style: theme.textTheme.bodyMedium?.copyWith(color: foreground),
+            cursorColor: palette.primary,
+            decoration: InputDecoration(
+              hintText: '输入问题…',
+              hintStyle: theme.textTheme.bodySmall?.copyWith(color: muted),
+              border: controlBorder,
+              enabledBorder: controlBorder,
+              focusedBorder: controlBorder.copyWith(
+                borderSide: BorderSide(color: palette.primary, width: 1.5),
+              ),
+              filled: true,
+              fillColor: palette.elevated,
+              isDense: true,
+              contentPadding: const EdgeInsets.all(AppDesignTokens.space12),
+            ),
+          ),
+          const SizedBox(height: AppDesignTokens.space8),
+          Row(
             children: [
-              Container(
-                height: 48,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFFBFAF6),
-                  borderRadius: BorderRadius.circular(
-                    AppDesignTokens.radiusLarge,
+              FilterChip(
+                selected: _webSearchEnabled,
+                showCheckmark: false,
+                visualDensity: VisualDensity.compact,
+                avatar: Icon(
+                  Icons.public,
+                  size: 14,
+                  color: _webSearchEnabled
+                      ? palette.primary
+                      : palette.secondaryText,
+                ),
+                label: Text(
+                  '联网',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: _webSearchEnabled
+                        ? palette.primary
+                        : palette.secondaryText,
                   ),
                 ),
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        key: WorkbenchShellPage.aiPromptFieldKey,
-                        controller: panel.aiPromptController,
-                        decoration: InputDecoration(
-                          hintText:
-                              '当前：${panel.aiToolMode == AiToolMode.rewrite ? "改写" : "续写"}',
-                          hintStyle: theme.textTheme.bodySmall?.copyWith(
-                            color: const Color(0xFF8A867C),
-                          ),
-                          border: InputBorder.none,
-                          isDense: true,
-                          contentPadding: const EdgeInsets.symmetric(
-                            vertical: 12,
-                          ),
-                        ),
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: const Color(0xFF243226),
-                        ),
-                      ),
-                    ),
-                    GestureDetector(
-                      onTap: panel.isGeneratingAi
-                          ? null
-                          : panel.onGenerateAiSuggestion,
-                      child: const Icon(
-                        Icons.send,
-                        size: 18,
-                        color: Color(0xFF243226),
-                      ),
-                    ),
-                  ],
+                backgroundColor: palette.elevated,
+                selectedColor: palette.subtle,
+                side: BorderSide(
+                  color: _webSearchEnabled ? palette.primary : palette.border,
                 ),
+                onSelected: panel.isGeneratingAi
+                    ? null
+                    : (value) => setState(() => _webSearchEnabled = value),
               ),
-              const SizedBox(height: 10),
-              SizedBox(
-                width: double.infinity,
-                child: GestureDetector(
-                  key: WorkbenchShellPage.aiGenerateButtonKey,
-                  onTap: panel.isGeneratingAi
-                      ? null
-                      : panel.onGenerateAiSuggestion,
-                  child: Container(
-                    height: 40,
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(
-                        AppDesignTokens.radiusFull,
-                      ),
-                    ),
-                    alignment: Alignment.center,
-                    child: panel.isGeneratingAi
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Color(0xFF243226),
-                            ),
-                          )
-                        : Text(
-                            '生成候选稿',
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: const Color(0xFF243226),
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                  ),
+              const Spacer(),
+              FilledButton(
+                key: WorkbenchShellPage.aiGenerateButtonKey,
+                onPressed:
+                    panel.aiPromptController.text.trim().isEmpty &&
+                        !panel.isGeneratingAi
+                    ? null
+                    : send,
+                child: Text(
+                  panel.isGeneratingAi
+                      ? (panel.chatActivityStatus.isEmpty
+                            ? '处理中…'
+                            : panel.chatActivityStatus)
+                      : '发送',
                 ),
               ),
             ],
           ),
-        ),
-    ],
-  );
-}
-
-class _RunStatusCard extends StatefulWidget {
-  const _RunStatusCard({
-    required this.snapshot,
-    required this.onCancel,
-    required this.onRetry,
-  });
-
-  final StoryGenerationRunSnapshot snapshot;
-  final Future<bool> Function() onCancel;
-  final Future<void> Function() onRetry;
-
-  @override
-  State<_RunStatusCard> createState() => _RunStatusCardState();
-}
-
-class _RunStatusCardState extends State<_RunStatusCard> {
-  bool _busy = false;
-
-  bool get _canRetry => switch (widget.snapshot.status) {
-    StoryGenerationRunStatus.failed ||
-    StoryGenerationRunStatus.preliminaryReviewBlocked ||
-    StoryGenerationRunStatus.finalReviewBlocked ||
-    StoryGenerationRunStatus.qualityBlocked ||
-    StoryGenerationRunStatus.budgetBlocked ||
-    StoryGenerationRunStatus.conflict => true,
-    _ => false,
-  };
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final snapshot = widget.snapshot;
-    final isRunning = snapshot.status == StoryGenerationRunStatus.running;
-    final errorDetail =
-        AppEventLogPrivacy.sanitizeErrorDetail(snapshot.errorDetail.trim()) ??
-        '';
-    final lastError = snapshot.messages
-        .where((message) => message.kind == StoryGenerationRunMessageKind.error)
-        .lastOrNull
-        ?.body
-        .trim();
-    final detail = errorDetail.isNotEmpty
-        ? errorDetail
-        : AppEventLogPrivacy.sanitizeErrorDetail(lastError) ??
-              AppEventLogPrivacy.sanitizeErrorDetail(snapshot.summary.trim()) ??
-              '';
-
-    return Container(
-      key: WorkbenchShellPage.runSnapshotPanelKey,
-      width: double.infinity,
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: const Color(0x14FFFFFF),
-        borderRadius: BorderRadius.circular(AppDesignTokens.radiusLarge),
-        border: Border.all(
-          color: isRunning ? const Color(0x55C9D2C4) : const Color(0x30FFFFFF),
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            _runStatusHeadline(snapshot),
-            key: WorkbenchShellPage.runSnapshotHeadlineKey,
-            style: theme.textTheme.titleSmall?.copyWith(color: Colors.white),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            snapshot.stageSummary.trim().isEmpty
-                ? _runPhaseLabel(snapshot.phase)
-                : snapshot.stageSummary,
-            key: WorkbenchShellPage.runSnapshotStageKey,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: const Color(0xFFDDE5D8),
-            ),
-          ),
-          if (detail.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Text(
-              detail,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: snapshot.status == StoryGenerationRunStatus.failed
-                    ? const Color(0xFFFFB4AB)
-                    : const Color(0xFFC9D2C4),
-                height: 1.35,
-              ),
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ],
-          if (isRunning || _canRetry) ...[
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                if (isRunning)
-                  OutlinedButton(
-                    key: WorkbenchShellPage.cancelRunButtonKey,
-                    onPressed: _busy ? null : _cancel,
-                    child: Text(_busy ? '取消中…' : '取消运行'),
-                  ),
-                if (_canRetry)
-                  FilledButton(
-                    key: WorkbenchShellPage.runSimulationButtonKey,
-                    onPressed: _busy ? null : _retry,
-                    child: Text(_busy ? '重新生成中…' : '重新生成'),
-                  ),
-              ],
-            ),
-          ],
         ],
-      ),
+      ],
     );
   }
+}
 
-  Future<void> _cancel() async {
-    setState(() => _busy = true);
-    try {
-      await widget.onCancel();
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+class _AiWorkingStatusCard extends StatefulWidget {
+  const _AiWorkingStatusCard({required this.status, this.steps = const []});
+
+  final String status;
+  final List<String> steps;
+
+  @override
+  State<_AiWorkingStatusCard> createState() => _AiWorkingStatusCardState();
+}
+
+class _AiWorkingStatusCardState extends State<_AiWorkingStatusCard> {
+  Timer? _timer;
+  int _ticks = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(milliseconds: 500), (_) {
+      if (mounted) {
+        setState(() => _ticks++);
+      }
+    });
   }
 
-  Future<void> _retry() async {
-    setState(() => _busy = true);
-    try {
-      await widget.onRetry();
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
   }
-}
 
-String _runStatusHeadline(StoryGenerationRunSnapshot snapshot) {
-  final headline = snapshot.headline.trim();
-  if (headline.isNotEmpty) return headline;
-  return switch (snapshot.status) {
-    StoryGenerationRunStatus.running => 'AI 试写进行中',
-    StoryGenerationRunStatus.failed => 'AI 试写失败',
-    StoryGenerationRunStatus.cancelled => 'AI 试写已取消',
-    StoryGenerationRunStatus.completed => 'AI 试写已完成',
-    _ => 'AI 试写运行详情',
-  };
-}
-
-String _runPhaseLabel(StoryGenerationRunPhase phase) {
-  return switch (phase) {
-    StoryGenerationRunPhase.draft => '准备候选稿',
-    StoryGenerationRunPhase.candidate => '候选稿阶段',
-    StoryGenerationRunPhase.feedback => '等待作者反馈',
-    StoryGenerationRunPhase.check => '质量检查',
-    StoryGenerationRunPhase.commit => '提交采纳结果',
-    StoryGenerationRunPhase.fail => '失败',
-    StoryGenerationRunPhase.cancel => '已取消',
-    StoryGenerationRunPhase.resume => '恢复运行',
-    StoryGenerationRunPhase.preliminaryReviewBlocked => '初审阻断',
-    StoryGenerationRunPhase.finalReviewBlocked => '终审阻断',
-    StoryGenerationRunPhase.qualityBlocked => '质量阻断',
-    StoryGenerationRunPhase.budgetBlocked => '预算阻断',
-    StoryGenerationRunPhase.conflict => '资料冲突',
-  };
-}
-
-class _AiModeTab extends StatelessWidget {
-  const _AiModeTab({
-    super.key,
-    required this.label,
-    required this.isActive,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool isActive;
-  final VoidCallback onTap;
+  String _resolvedStatus() {
+    if (widget.status == '连接模型') return '等待模型响应…';
+    return widget.status;
+  }
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        height: 40,
-        decoration: BoxDecoration(
-          color: isActive ? const Color(0xFF24382F) : const Color(0xFFF6F1E8),
-          borderRadius: BorderRadius.circular(12),
-          border: isActive ? null : Border.all(color: const Color(0xFFD8D2C2)),
-        ),
-        alignment: Alignment.center,
-        child: Text(
-          label,
-          style: Theme.of(context).textTheme.labelSmall?.copyWith(
-            color: isActive ? Colors.white : const Color(0xFF243229),
-            fontWeight: FontWeight.w700,
+    final palette = desktopPalette(context);
+    final theme = Theme.of(context);
+    final elapsedSeconds = _ticks ~/ 2;
+    final pulse = _ticks.isEven ? 1.0 : 0.35;
+    final completedSteps = widget.steps.length > 1
+        ? widget.steps.sublist(0, widget.steps.length - 1)
+        : const <String>[];
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: AppDesignTokens.space8),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppDesignTokens.space12,
+        vertical: 10,
+      ),
+      decoration: BoxDecoration(
+        color: palette.elevated,
+        borderRadius: AppDesignTokens.borderRadiusMedium,
+        border: Border.all(color: appImpastoVermilion.withValues(alpha: 0.45)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final step in completedSteps)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Row(
+                children: [
+                  Icon(Icons.check, size: 12, color: palette.success),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      step,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: palette.tertiaryText,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          Row(
+            children: [
+              AnimatedOpacity(
+                opacity: pulse,
+                duration: const Duration(milliseconds: 350),
+                child: Container(
+                  width: 8,
+                  height: 8,
+                  decoration: const BoxDecoration(
+                    color: appImpastoVermilion,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  _resolvedStatus(),
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: palette.foregroundPrimary,
+                    fontWeight: AppDesignTokens.weightMedium,
+                  ),
+                ),
+              ),
+              Text(
+                '${elapsedSeconds}s',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: palette.tertiaryText,
+                ),
+              ),
+            ],
           ),
-        ),
+        ],
       ),
     );
   }

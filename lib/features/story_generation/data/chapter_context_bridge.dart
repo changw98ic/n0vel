@@ -380,7 +380,7 @@ class ChapterContextBridge implements ChapterContextBridgeService {
     final sources = updated
         .map(
           (s) => StoryMemorySource(
-            id: 'cs_${s.chapterId}',
+            id: 'cs_${projectId}_${s.chapterId}',
             projectId: projectId,
             scopeId: _chapterSummaryScopeId,
             kind: MemorySourceKind.sceneSummary,
@@ -397,13 +397,22 @@ class ChapterContextBridge implements ChapterContextBridgeService {
   @override
   Future<List<ChapterSummary>> loadChapterSummaries(String projectId) async {
     final sources = await storage.loadSources(projectId);
-    final summaries = <ChapterSummary>[];
+    final summaries = <String, ChapterSummary>{};
 
     for (final source in sources) {
-      if (!source.tags.contains(_chapterSummaryTag)) continue;
+      if (source.projectId != projectId ||
+          !source.tags.contains(_chapterSummaryTag)) {
+        continue;
+      }
       try {
         final json = jsonDecode(source.content) as Map<String, Object?>;
-        summaries.add(ChapterSummary.fromJson(json));
+        final summary = ChapterSummary.fromJson(json);
+        final chapterId = summary.chapterId;
+        if (source.id == 'cs_${projectId}_$chapterId') {
+          summaries[chapterId] = summary;
+        } else if (source.id == 'cs_$chapterId') {
+          summaries.putIfAbsent(chapterId, () => summary);
+        }
       } catch (error) {
         AppLog.w(
           'Skipped malformed chapter summary source ${source.id}: $error',
@@ -412,8 +421,8 @@ class ChapterContextBridge implements ChapterContextBridgeService {
       }
     }
 
-    summaries.sort((a, b) => a.createdAtMs.compareTo(b.createdAtMs));
-    return summaries;
+    return summaries.values.toList()
+      ..sort((a, b) => a.createdAtMs.compareTo(b.createdAtMs));
   }
 
   /// Appends an immutable authoritative revision and advances the chapter head
@@ -446,8 +455,9 @@ class ChapterContextBridge implements ChapterContextBridgeService {
       createdAtMs: nowMs ?? DateTime.now().millisecondsSinceEpoch,
     );
     final sources = await storage.loadSources(projectId);
-    final revisionId = 'csr_${summary.chapterId}_$sceneCommitSetHash';
-    final headId = 'csh_${summary.chapterId}';
+    final revisionId =
+        'csr_${projectId}_${summary.chapterId}_$sceneCommitSetHash';
+    final headId = 'csh_${projectId}_${summary.chapterId}';
     final kept = sources
         .where((source) => source.id != revisionId && source.id != headId)
         .toList();
@@ -483,7 +493,7 @@ class ChapterContextBridge implements ChapterContextBridgeService {
     if (db != null) {
       final rows = db.select(
         '''
-        SELECT r.payload_json FROM story_generation_summary_heads h
+        SELECT r.payload_json, r.created_at_ms FROM story_generation_summary_heads h
         JOIN story_generation_summary_revisions r ON r.revision_id = h.revision_id
         WHERE h.project_id = ? AND h.chapter_id = ?
       ''',
@@ -500,7 +510,7 @@ class ChapterContextBridge implements ChapterContextBridgeService {
               summary: ChapterSummary.fromJson(
                 Map<String, Object?>.from(summaryRaw),
               ),
-              createdAtMs: 0,
+              createdAtMs: rows.single['created_at_ms'] as int,
             );
           }
         } on Object {
@@ -510,7 +520,8 @@ class ChapterContextBridge implements ChapterContextBridgeService {
     }
     final sources = await storage.loadSources(projectId);
     for (final source in sources) {
-      if (source.id != 'csh_$chapterId' ||
+      if (source.projectId != projectId ||
+          source.id != 'csh_${projectId}_$chapterId' ||
           !source.tags.contains(_chapterSummaryHeadTag)) {
         continue;
       }
@@ -644,18 +655,20 @@ class ChapterContextBridge implements ChapterContextBridgeService {
       summaryEntries.add('[前章概要] ${s.chapterTitle}: ${s.plotProgress}');
       if (s.isLlmGenerated) {
         if (s.emotionalArcs.isNotEmpty) {
-          summaryEntries.add('[前章情感] $s.chapterTitle: ${s.emotionalArcs}');
+          summaryEntries.add('[前章情感] ${s.chapterTitle}: ${s.emotionalArcs}');
         }
         if (s.worldStateChanges.isNotEmpty) {
-          summaryEntries.add('[前章世界观] $s.chapterTitle: ${s.worldStateChanges}');
+          summaryEntries.add(
+            '[前章世界观] ${s.chapterTitle}: ${s.worldStateChanges}',
+          );
         }
         if (s.foreshadowingStatus.isNotEmpty) {
           summaryEntries.add(
-            '[前章伏笔] $s.chapterTitle: ${s.foreshadowingStatus}',
+            '[前章伏笔] ${s.chapterTitle}: ${s.foreshadowingStatus}',
           );
         }
         if (s.keyRevelations.isNotEmpty) {
-          summaryEntries.add('[前章揭示] $s.chapterTitle: ${s.keyRevelations}');
+          summaryEntries.add('[前章揭示] ${s.chapterTitle}: ${s.keyRevelations}');
         }
       }
     }

@@ -147,10 +147,12 @@ class GenerationCommitCoordinator {
 
       _writeDraft(request.sceneScopeId, finalProse, request.committedAtMs);
       _step(GenerationCommitStep.draftWritten);
+      final snapshotContentHash = VersionEntry.hashContent(finalProse);
       _insertNewestVersion(
         sceneScopeId: request.sceneScopeId,
         label: request.versionLabel,
         content: finalProse,
+        contentHash: snapshotContentHash,
         committedAtMs: request.committedAtMs,
       );
       _step(GenerationCommitStep.versionWritten);
@@ -184,7 +186,13 @@ class GenerationCommitCoordinator {
       _step(GenerationCommitStep.beforeCommit);
       db.execute('COMMIT');
       _step(GenerationCommitStep.afterCommit);
-      _refreshStores(request, receipt, finalProse, feedbackDocument);
+      _refreshStores(
+        request,
+        receipt,
+        finalProse,
+        snapshotContentHash: snapshotContentHash,
+        feedbackDocument: feedbackDocument,
+      );
       return GenerationCommitApplied(receipt);
     } catch (_) {
       // A fault may be deliberately injected immediately after COMMIT.  SQLite
@@ -808,22 +816,36 @@ class GenerationCommitCoordinator {
     required String sceneScopeId,
     required String label,
     required String content,
+    required String contentHash,
     required int committedAtMs,
   }) {
     db.execute(
-      'DELETE FROM version_entries WHERE project_id = ? AND sequence_no >= 4',
-      [sceneScopeId],
+      '''
+      DELETE FROM version_entries WHERE project_id = ? AND sequence_no IN (
+        SELECT sequence_no FROM version_entries WHERE project_id = ?
+        ORDER BY (kind = ?) ASC, sequence_no ASC
+        LIMIT -1 OFFSET ?
+      )
+      ''',
+      [
+        sceneScopeId,
+        sceneScopeId,
+        VersionSnapshotKind.auto.wireValue,
+        AppVersionStore.maxEntriesPerScene - 1,
+      ],
     );
+    // Stage at negative positions to avoid primary-key collisions when
+    // shifting the survivors, including when retention leaves gaps.
     db.execute(
       '''
-      UPDATE version_entries SET sequence_no = sequence_no + 100
+      UPDATE version_entries SET sequence_no = -sequence_no - 1
       WHERE project_id = ?
       ''',
       [sceneScopeId],
     );
     db.execute(
       '''
-      UPDATE version_entries SET sequence_no = sequence_no - 99
+      UPDATE version_entries SET sequence_no = -sequence_no
       WHERE project_id = ?
       ''',
       [sceneScopeId],
@@ -831,10 +853,17 @@ class GenerationCommitCoordinator {
     db.execute(
       '''
       INSERT INTO version_entries (
-        project_id, sequence_no, label, content, updated_at_ms
-      ) VALUES (?, 0, ?, ?, ?)
+        project_id, sequence_no, label, content, updated_at_ms, kind, content_hash
+      ) VALUES (?, 0, ?, ?, ?, ?, ?)
       ''',
-      [sceneScopeId, label, content, committedAtMs],
+      [
+        sceneScopeId,
+        label,
+        content,
+        committedAtMs,
+        VersionSnapshotKind.aiCommit.wireValue,
+        contentHash,
+      ],
     );
   }
 
@@ -1581,9 +1610,10 @@ class GenerationCommitCoordinator {
   void _refreshStores(
     GenerationCommitRequest request,
     CommitReceiptRecord receipt,
-    String finalProse, [
+    String finalProse, {
+    String? snapshotContentHash,
     Map<String, Object?>? feedbackDocument,
-  ]) {
+  }) {
     if (finalProse.isNotEmpty) {
       draftStore?.applyCommittedTextFromAuthoringTransaction(
         sceneScopeId: request.sceneScopeId,
@@ -1593,6 +1623,8 @@ class GenerationCommitCoordinator {
         sceneScopeId: request.sceneScopeId,
         label: request.versionLabel,
         content: finalProse,
+        createdAtMs: receipt.committedAtMs,
+        contentHash: snapshotContentHash,
       );
     }
     if (feedbackDocument != null) {

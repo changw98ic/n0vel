@@ -1,11 +1,18 @@
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
+import '../../features/account/data/account_session_store.dart';
+import '../../features/projects/data/book_discussion_store.dart';
+import '../../features/account/data/n0vel_managed_llm_client.dart';
 import '../events/app_event_bus.dart';
 import '../logging/app_event_log.dart';
+import '../llm/acp/acp_llm_client.dart';
+import 'acp_process_managers.dart';
 import '../llm/app_llm_client.dart';
+import '../llm/app_llm_connection_router.dart';
 import '../llm/app_llm_request_pool.dart';
 import '../state/app_authoring_storage_io_support.dart';
 import '../state/app_draft_store.dart';
+import '../state/app_settings_store.dart';
 import '../state/app_version_store.dart';
 import '../state/fulltext_search_service.dart';
 import '../state/sqlite_write_coordinator.dart';
@@ -25,12 +32,38 @@ import 'service_registry.dart';
 void registerInfrastructureServices(ServiceRegistry registry) {
   registry.registerFactory<AppEventBus>((_) => AppEventBus());
   registry.registerFactory<AppEventLog>((_) => AppEventLog());
-  registry.registerFactory<AppLlmClient>((_) => createCachedAppLlmClient());
+  registry.registerFactory<AccountSessionStore>((_) => AccountSessionStore());
+  registry.registerFactory<AcpProcessManagers>((_) => AcpProcessManagers());
+  registry.registerFactory<N0velManagedLlmClient>(
+    (r) =>
+        N0velManagedLlmClient(sessionStore: r.resolve<AccountSessionStore>()),
+  );
+  registry.registerFactory<AppLlmClient>(
+    (r) => AppLlmConnectionRouter(
+      byokClient: createCachedAppLlmClient(),
+      acpClients: {
+        for (final agent in AcpAgent.values)
+          agent: AcpLlmClient.withProcessManager(
+            r.resolve<AcpProcessManagers>()[agent],
+          ),
+      },
+      acpAgent: () => r.resolve<AppSettingsStore>().snapshot.acpAgent,
+      managedAccountClient: r.resolve<N0velManagedLlmClient>(),
+      connectionMode: () =>
+          r.resolve<AppSettingsStore>().snapshot.aiConnectionMode,
+      acpModel: () => r.resolve<AppSettingsStore>().snapshot.acpModel,
+      acpExecutablePath: () =>
+          r.resolve<AppSettingsStore>().snapshot.acpExecutablePath,
+    ),
+  );
   registry.registerFactory<AppLlmRequestPool>(
     (_) => AppLlmRequestPool(maxConcurrent: 3),
   );
   registry.registerFactory<sqlite3.Database>(
     (_) => openAuthoringDatabase(resolveAuthoringDbPath()),
+  );
+  registry.registerFactory<BookDiscussionStore>(
+    (r) => BookDiscussionStore(r.resolve<sqlite3.Database>()),
   );
   registry.registerFactory<SqliteWriteCoordinator>(
     (r) => SqliteWriteCoordinator.forDatabase(r.resolve<sqlite3.Database>()),

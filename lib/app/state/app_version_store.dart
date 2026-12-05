@@ -3,32 +3,13 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 
 import 'app_project_scoped_store.dart';
+import 'app_version_models.dart';
 import 'app_version_storage.dart';
 import 'persist_guard.dart';
 import 'project_storage.dart';
 
-class VersionEntry {
-  const VersionEntry({required this.label, required this.content});
+export 'app_version_models.dart';
 
-  final String label;
-  final String content;
-
-  Map<String, Object?> toJson() {
-    return {'label': label, 'content': content};
-  }
-
-  static VersionEntry fromJson(Map<Object?, Object?> json) {
-    final label = json['label']?.toString().trim() ?? '';
-    return VersionEntry(
-      label: label.isEmpty ? '自动保存版本' : label,
-      content: json['content']?.toString() ?? '',
-    );
-  }
-}
-
-const List<VersionEntry> _defaultVersionEntries = <VersionEntry>[
-  VersionEntry(label: '初始版本', content: ''),
-];
 const String _fallbackVersionProjectId =
     'project-yuechao::scene-05-witness-room';
 
@@ -46,6 +27,8 @@ class AppVersionStore extends AppProjectScopedStore {
   final AppVersionStorage _storage;
   List<VersionEntry> _entries;
 
+  static const maxEntriesPerScene = 50;
+
   @override
   ProjectStorage get persistenceStorage => _storage;
 
@@ -57,33 +40,59 @@ class AppVersionStore extends AppProjectScopedStore {
     };
   }
 
-  void captureSnapshot({required String label, required String content}) {
-    markMutated();
-    _entries = [
-      VersionEntry(label: label, content: content),
-      ..._entriesForNewSnapshot(),
-    ].take(5).toList();
-    unawaited(safePersist(_persist, eventBus: eventBus));
-    notifyListeners();
-  }
-
-  Future<void> captureSnapshotAndPersist({
+  bool captureSnapshot({
     required String label,
     required String content,
+    VersionSnapshotKind kind = VersionSnapshotKind.auto,
+    bool force = false,
+  }) {
+    if (!_captureSnapshot(label, content, kind, force: force)) return false;
+    unawaited(safePersist(_persist, eventBus: eventBus));
+    notifyListeners();
+    return true;
+  }
+
+  Future<bool> captureSnapshotAndPersist({
+    required String label,
+    required String content,
+    VersionSnapshotKind kind = VersionSnapshotKind.auto,
+    bool force = false,
   }) async {
-    final previousEntries = List<VersionEntry>.from(_entries);
-    markMutated();
-    _entries = [
-      VersionEntry(label: label, content: content),
-      ..._entriesForNewSnapshot(),
-    ].take(5).toList();
+    final previousEntries = _entries;
+    if (!_captureSnapshot(label, content, kind, force: force)) return false;
+    final capturedEntries = _entries;
     try {
       await _persist();
       notifyListeners();
     } catch (_) {
-      _entries = previousEntries;
+      if (identical(_entries, capturedEntries)) _entries = previousEntries;
       rethrow;
     }
+    return true;
+  }
+
+  bool _captureSnapshot(
+    String label,
+    String content,
+    VersionSnapshotKind kind, {
+    required bool force,
+  }) {
+    final hash = VersionEntry.hashContent(content);
+    if (!force && _entries.isNotEmpty && _entries.first.contentHash == hash) {
+      return false;
+    }
+    final entry = VersionEntry(
+      label: label,
+      content: content,
+      createdAtMs: DateTime.now().millisecondsSinceEpoch,
+      kind: kind,
+      contentHash: hash,
+    );
+    final entries = _trimEntries([entry, ..._entries]);
+    if (!identical(entries.first, entry)) return false;
+    markMutated();
+    _entries = entries;
+    return true;
   }
 
   /// Mirrors a version already committed by the shared authoring-db
@@ -93,24 +102,48 @@ class AppVersionStore extends AppProjectScopedStore {
     required String sceneScopeId,
     required String label,
     required String content,
+    int createdAtMs = 0,
+    String? contentHash,
   }) {
     if (sceneScopeId != activeProjectId) {
       return;
     }
+    final hash = contentHash ?? VersionEntry.hashContent(content);
+    if (_entries.isNotEmpty) {
+      final newest = _entries.first;
+      if (newest.kind == VersionSnapshotKind.aiCommit &&
+          newest.createdAtMs == createdAtMs &&
+          newest.label == label &&
+          newest.contentHash == hash) {
+        return;
+      }
+    }
     markMutated();
-    _entries = [
-      VersionEntry(label: label, content: content),
+    _entries = _trimEntries([
+      VersionEntry(
+        label: label,
+        content: content,
+        createdAtMs: createdAtMs,
+        kind: VersionSnapshotKind.aiCommit,
+        contentHash: hash,
+      ),
       ..._entries,
-    ].take(5).toList();
+    ]);
     notifyListeners();
   }
 
   void restoreEntry(VersionEntry entry) {
     markMutated();
-    _entries = [
-      VersionEntry(label: '恢复版本', content: entry.content),
+    _entries = _trimEntries([
+      VersionEntry(
+        label: '恢复版本',
+        content: entry.content,
+        createdAtMs: DateTime.now().millisecondsSinceEpoch,
+        kind: VersionSnapshotKind.restore,
+        contentHash: entry.contentHash,
+      ),
       ..._entries,
-    ].take(5).toList();
+    ]);
     unawaited(safePersist(_persist, eventBus: eventBus));
     notifyListeners();
   }
@@ -125,16 +158,14 @@ class AppVersionStore extends AppProjectScopedStore {
         if (item is Map<Object?, Object?>) VersionEntry.fromJson(item),
     ];
     markMutated();
-    _entries = decoded.isEmpty
-        ? List<VersionEntry>.from(_defaultVersionEntries)
-        : decoded;
+    _entries = _trimEntries(decoded);
     unawaited(safePersist(_persist, eventBus: eventBus));
     notifyListeners();
   }
 
   @override
   void onProjectScopeChanged(String previousProjectId, String nextProjectId) {
-    _entries = List<VersionEntry>.from(_defaultVersionEntries);
+    _entries = const [];
   }
 
   @override
@@ -151,9 +182,7 @@ class AppVersionStore extends AppProjectScopedStore {
         for (final item in entries)
           if (item is Map<Object?, Object?>) VersionEntry.fromJson(item),
       ];
-      if (decoded.isNotEmpty) {
-        _entries = decoded;
-      }
+      _entries = _trimEntries(decoded);
     }
     notifyListeners();
   }
@@ -162,10 +191,18 @@ class AppVersionStore extends AppProjectScopedStore {
     await _storage.save(exportJson(), projectId: activeProjectId);
   }
 
-  List<VersionEntry> _entriesForNewSnapshot() {
-    return _entries.isEmpty
-        ? List<VersionEntry>.from(_defaultVersionEntries)
-        : _entries;
+  List<VersionEntry> _trimEntries(List<VersionEntry> entries) {
+    if (entries.length <= maxEntriesPerScene) return entries;
+    final protectedCount = entries
+        .where((entry) => entry.kind != VersionSnapshotKind.auto)
+        .length;
+    var autoSlots = maxEntriesPerScene - protectedCount;
+    return entries
+        .where(
+          (entry) => entry.kind != VersionSnapshotKind.auto || autoSlots-- > 0,
+        )
+        .take(maxEntriesPerScene)
+        .toList();
   }
 
   @override

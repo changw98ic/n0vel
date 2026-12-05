@@ -12,11 +12,125 @@ import 'package:novel_writer/app/logging/app_event_log_storage.dart';
 import 'package:novel_writer/app/state/app_settings_storage.dart';
 import 'package:novel_writer/app/state/app_settings_store.dart';
 import 'package:novel_writer/domain/prompt_language.dart';
+import 'package:novel_writer/features/account/data/account_session_store.dart';
+import 'package:novel_writer/features/account/data/account_token_storage.dart';
+import 'package:novel_writer/features/account/domain/account_models.dart';
 import 'package:novel_writer/features/story_generation/data/story_prompt_templates.dart';
 import 'test_support/app_llm_authorized_request.dart';
 import 'test_support/app_settings_fake_storages.dart';
 
 void main() {
+  test('restores settings with an invalid account gateway URL', () async {
+    final storage = InMemoryAppSettingsStorage();
+    await storage.save({
+      'accountGatewayUrl': 'http://insecure.example.test',
+      'aiConnectionMode': 'agyAcp',
+      'agyAcpExecutablePath': '  /opt/bin/agy  ',
+      'agyAcpModel': '  agy-model  ',
+    });
+    final account = AccountSessionStore(storage: InMemoryAccountTokenStorage());
+    final store = AppSettingsStore(
+      storage: storage,
+      accountSessionStore: account,
+    );
+    addTearDown(account.dispose);
+    addTearDown(store.dispose);
+
+    await store.setHoverCardRequiresAlt(true);
+    expect(store.isReady, isTrue);
+    expect(store.snapshot.accountGatewayUrl, defaultAccountGatewayBaseUrl);
+    expect(store.snapshot.aiConnectionMode, AiConnectionMode.acp);
+    expect(store.snapshot.acpAgent, AcpAgent.agy);
+    expect((await storage.load())!.containsKey('agyAcpModel'), isFalse);
+    expect(store.snapshot.acpExecutablePath, '/opt/bin/agy');
+    expect(store.snapshot.acpModel, 'agy-model');
+    await store.updateAcpSettings(
+      executablePath: '  /bin/agy  ',
+      model: '  new-model  ',
+    );
+    expect(store.snapshot.acpExecutablePath, '/bin/agy');
+    expect(store.snapshot.acpModel, 'new-model');
+    await store.updateAcpSettings(agent: AcpAgent.codex);
+    expect(store.snapshot.acpModel, isEmpty);
+    expect(store.snapshot.acpExecutablePath, isEmpty);
+  });
+
+  test(
+    'serializes provider saves with in-flight workspace preferences',
+    () async {
+      final storage = _ControllableSettingsStorage();
+      final store = AppSettingsStore(storage: storage);
+      addTearDown(store.dispose);
+
+      final connectionMode = store.setAiConnectionMode(AiConnectionMode.acp);
+      await storage.saveStarted.future;
+      final provider = store.save(
+        providerName: 'BYOK',
+        baseUrl: 'https://byok.example.test/v1',
+        model: 'test-model',
+        apiKey: 'test-key',
+      );
+      storage.completeSave(const AppSettingsSaveResult());
+      expect((await connectionMode).succeededWithoutWarnings, isTrue);
+      expect((await provider).succeededWithoutWarnings, isTrue);
+      expect(store.snapshot.aiConnectionMode, AiConnectionMode.acp);
+      expect(store.snapshot.model, 'test-model');
+      expect(storage.savedData, store.snapshot.toJson());
+    },
+  );
+
+  test('theme and prompt language changes wait for saved settings', () async {
+    final storage = InMemoryAppSettingsStorage();
+    await storage.save({
+      'model': 'saved-model',
+      'editorFontSize': 26,
+      'disabledPluginIds': ['saved-disabled-plugin'],
+    });
+    final store = AppSettingsStore(storage: storage);
+    addTearDown(store.dispose);
+
+    final theme = store.setThemePreference(AppThemePreference.dark);
+    final language = store.setPromptLanguage(PromptLanguage.en);
+    expect((await theme).succeededWithoutWarnings, isTrue);
+    expect((await language).succeededWithoutWarnings, isTrue);
+
+    final saved = AppSettingsSnapshot.fromJson((await storage.load())!);
+    expect(saved.themePreference, AppThemePreference.dark);
+    expect(saved.promptLanguage, PromptLanguage.en);
+    expect(saved.model, 'saved-model');
+    expect(saved.editorFontSize, 26);
+    expect(saved.disabledPluginIds, {'saved-disabled-plugin'});
+  });
+
+  test('a failed preference write rolls back before the next write', () async {
+    final storage = _ControllableSettingsStorage();
+    final store = AppSettingsStore(storage: storage);
+    addTearDown(store.dispose);
+    final themes = <AppThemePreference>[];
+    store.addListener(() => themes.add(store.snapshot.themePreference));
+
+    final theme = store.setThemePreference(AppThemePreference.dark);
+    await storage.saveStarted.future;
+    final language = store.setPromptLanguage(PromptLanguage.en);
+    storage.completeSave(
+      const AppSettingsSaveResult(
+        issue: AppSettingsPersistenceIssue.fileWriteFailed,
+      ),
+    );
+
+    expect((await theme).issue, AppSettingsPersistenceIssue.fileWriteFailed);
+    expect((await language).succeededWithoutWarnings, isTrue);
+    expect(themes, [
+      AppThemePreference.light,
+      AppThemePreference.dark,
+      AppThemePreference.light,
+      AppThemePreference.light,
+    ]);
+    expect(store.snapshot.themePreference, AppThemePreference.light);
+    expect(store.snapshot.promptLanguage, PromptLanguage.en);
+    expect(storage.savedData, store.snapshot.toJson());
+  });
+
   test(
     'local CCR-compatible endpoints can be saved without placeholder token',
     () async {
@@ -1285,12 +1399,16 @@ class _ControllableSettingsStorage implements AppSettingsStorage {
       saveStarted.complete();
     }
     final result = await _saveCompleter!.future;
-    savedData = Map<String, Object?>.from(data);
+    if (result.succeededWithoutWarnings) {
+      savedData = Map<String, Object?>.from(data);
+    }
     return result;
   }
 
-  void completeSave() {
-    _saveCompleter?.complete(const AppSettingsSaveResult());
+  void completeSave([
+    AppSettingsSaveResult result = const AppSettingsSaveResult(),
+  ]) {
+    _saveCompleter?.complete(result);
     _controlNextSave = false;
   }
 }

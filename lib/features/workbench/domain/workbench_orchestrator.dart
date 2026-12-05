@@ -1,3 +1,7 @@
+import 'dart:async';
+
+import '../../../app/llm/pi/learning_loop_store.dart';
+import '../../../app/llm/pi/pi_sidecar_client.dart';
 import '../../../app/logging/app_event_log.dart';
 import '../../../app/logging/app_event_log_privacy.dart';
 import '../../../app/state/app_ai_history_store.dart';
@@ -11,29 +15,15 @@ import '../../../app/state/app_workspace_store.dart';
 import '../../../app/state/story_generation_run_store.dart';
 import '../../author_feedback/data/author_feedback_store.dart';
 import '../../author_feedback/domain/author_feedback_models.dart';
-import '../../review_tasks/data/review_task_store.dart';
-import '../../story_generation/data/generation_ledger_models.dart';
 import '../data/workbench_ai_controller.dart';
 import '../presentation/workbench_ai_revision_helpers.dart';
-import '../presentation/workbench_editor_helpers.dart';
 import '../presentation/workbench_types.dart';
-
-// --- AI flow command results ---
 
 sealed class AiGenerationCommand {}
 
 class ShowAiNotReady extends AiGenerationCommand {}
 
 class ShowAiOverlappingSelections extends AiGenerationCommand {}
-
-/// The normal workbench action has started (and finished) a scene pipeline
-/// run. Its candidate is rendered from [StoryGenerationRunStore], rather than
-/// from a one-off chat completion review dialog.
-class ShowAiSceneRunResult extends AiGenerationCommand {
-  ShowAiSceneRunResult({required this.snapshot});
-
-  final StoryGenerationRunSnapshot snapshot;
-}
 
 enum WorkbenchCandidateActionState {
   idle,
@@ -107,8 +97,6 @@ class ShowAiReplayReview extends AiReplayCommand {
   final String correlationId;
 }
 
-// --- Orchestrator ---
-
 class WorkbenchOrchestrator extends AppStoreListenable {
   WorkbenchOrchestrator({
     required this.draftStore,
@@ -117,12 +105,15 @@ class WorkbenchOrchestrator extends AppStoreListenable {
     required this.workspaceStore,
     required this.historyStore,
     required this.sceneContextStore,
-    required this.simulationStore,
+    this.simulationStore,
     required this.authorFeedbackStore,
-    required this.reviewTaskStore,
-    required this.storyRunStore,
+    this.storyRunStore,
+    this.piSidecarClient,
+    this.learningLoopStore,
     required this.eventLog,
-  });
+  }) {
+    _bootstrapPiSidecar();
+  }
 
   // Data layer
   final AppDraftStore draftStore;
@@ -131,55 +122,255 @@ class WorkbenchOrchestrator extends AppStoreListenable {
   final AppWorkspaceStore workspaceStore;
   final AppAiHistoryStore historyStore;
   final AppSceneContextStore sceneContextStore;
-  final AppSimulationStore simulationStore;
+  final AppSimulationStore? simulationStore;
   final AuthorFeedbackStore authorFeedbackStore;
-  final ReviewTaskStore reviewTaskStore;
-  final StoryGenerationRunStore storyRunStore;
+  final StoryGenerationRunStore? storyRunStore;
+  final PiSidecarClient? piSidecarClient;
+  final LearningLoopStore? learningLoopStore;
   final AppEventLog eventLog;
 
   late final WorkbenchAiController aiController = WorkbenchAiController(
     settingsStore: settingsStore,
     workspaceStore: workspaceStore,
     eventLog: eventLog,
+    piSidecarClient: piSidecarClient,
+    learningLoopStore: learningLoopStore,
   );
 
-  // --- UI State ---
-
-  WorkbenchToolPanel? _activeToolPanel;
+  late WorkbenchToolPanel? _activeToolPanel = settingsStore.hasConfiguredAi
+      ? WorkbenchToolPanel.ai
+      : null;
   AiToolMode _aiToolMode = AiToolMode.rewrite;
   bool _isGeneratingAi = false;
-  bool _showContextSyncedBanner = false;
   final List<WorkbenchAiSelectionDraft> _aiSelections = [];
-  bool _isChapterListOpen = true;
-  WorkbenchCandidateActionFeedback _candidateActionFeedback =
-      const WorkbenchCandidateActionFeedback(
-        state: WorkbenchCandidateActionState.idle,
-      );
+  final Map<String, List<EditorialChatMessage>> _chatMessagesByScope = {};
+  final Map<String, String?> _chatErrorByScope = {};
+  final Map<String, String?> _chatFailedPromptByScope = {};
+  final Map<String, String> _chatDraftInputByScope = {};
+  final Map<String, String> _chatStreamingByScope = {};
+  final Map<String, String> _chatStatusByScope = {};
+  final Map<String, List<String>> _chatStepsByScope = {};
+  final Set<String> _chatBusyScopes = {};
+  List<String> _piAvailableModels = const [];
+
+  void _bootstrapPiSidecar() {
+    final client = piSidecarClient;
+    if (client == null || !client.isSupported) return;
+    final projectId = workspaceStore.currentProjectId;
+    unawaited(
+      client.health(projectId: projectId.isEmpty ? null : projectId).then((h) {
+        if (!h.available) return;
+        _piAvailableModels = List.unmodifiable(h.availableModels);
+        if (projectId.isNotEmpty) {
+          learningLoopStore?.setRules(projectId, h.learnedRules);
+        }
+        notifyListeners();
+      }),
+    );
+  }
+
+  bool _isChapterDrawerOpen = false;
+  late FocusTier _focusTier = settingsStore.snapshot.defaultFocusTier == 'deep'
+      ? FocusTier.deep
+      : FocusTier.standard;
+  bool _isFindBarOpen = false;
+  bool _isReplaceMode = false;
+  bool _isSnapshotDrawerOpen = false;
+  String? _activePluginPanelId;
 
   WorkbenchToolPanel? get activeToolPanel => _activeToolPanel;
+  bool get isDialogueModeActive =>
+      _activeToolPanel == WorkbenchToolPanel.dialogue;
   AiToolMode get aiToolMode => _aiToolMode;
-  bool get isGeneratingAi => _isGeneratingAi;
-  bool get showContextSyncedBanner => _showContextSyncedBanner;
+  bool get isGeneratingAi =>
+      _isGeneratingAi || _chatBusyScopes.contains(draftStore.activeProjectId);
   List<WorkbenchAiSelectionDraft> get aiSelections =>
       List.unmodifiable(_aiSelections);
-  bool get isChapterListOpen => _isChapterListOpen;
-  WorkbenchCandidateActionFeedback get candidateActionFeedback =>
-      _candidateActionFeedback;
+  List<EditorialChatMessage> get chatMessages => List.unmodifiable(
+    _chatMessagesByScope[draftStore.activeProjectId] ?? const [],
+  );
+  String? get chatError => _chatErrorByScope[draftStore.activeProjectId];
+  String? get chatFailedPrompt =>
+      _chatFailedPromptByScope[draftStore.activeProjectId];
+  String get chatStreamingReply =>
+      _chatStreamingByScope[draftStore.activeProjectId] ?? '';
+  String get chatActivityStatus =>
+      _chatStatusByScope[draftStore.activeProjectId] ?? '';
+  List<String> get chatActivitySteps => List.unmodifiable(
+    _chatStepsByScope[draftStore.activeProjectId] ?? const [],
+  );
+  bool get isPiSidecarActive => aiController.isPiSidecarActive;
+  bool get hasPiAuthModels => _piAvailableModels.isNotEmpty;
+  bool get isPiAuthorizedForCurrentMode =>
+      aiController.isPiAuthorized(hasPiAuthModels: hasPiAuthModels);
+  List<String> get piAvailableModels => _piAvailableModels;
+  List<String> get learnedRules =>
+      learningLoopStore?.rulesForProject(workspaceStore.currentProjectId) ??
+      const [];
+  int get pendingLearningSampleCount =>
+      learningLoopStore
+          ?.pendingSamplesForProject(workspaceStore.currentProjectId)
+          .length ??
+      0;
+  bool get isLearningDistilling => learningLoopStore?.isDistilling ?? false;
 
-  bool get canGenerateAi =>
-      settingsStore.hasAnyReadyConfiguration &&
-      !settingsStore.hasPersistenceIssue;
-  String get draftText => draftStore.snapshot.text;
-  bool get canDeleteCurrentScene => workspaceStore.canDeleteCurrentScene;
-
-  // --- Simple actions ---
-
-  void toggleToolPanel(WorkbenchToolPanel panel) {
-    _activeToolPanel = _activeToolPanel == panel ? null : panel;
+  Future<void> triggerLearningDistillation() async {
+    final store = learningLoopStore;
+    if (store == null || !isPiAuthorizedForCurrentMode) return;
+    await store.distillNow(
+      projectId: workspaceStore.currentProjectId,
+      providerConfig: aiController.buildPiProviderConfig(
+        hasPiAuthModels: hasPiAuthModels,
+      ),
+    );
     notifyListeners();
   }
 
+  Future<void> addManualLearnedRule(String rule) async {
+    await learningLoopStore?.addManualRule(
+      workspaceStore.currentProjectId,
+      rule,
+    );
+    notifyListeners();
+  }
+
+  Future<void> removeLearnedRule(String rule) async {
+    await learningLoopStore?.removeRule(workspaceStore.currentProjectId, rule);
+    notifyListeners();
+  }
+
+  void saveChatDraftInput(String scope, String text) {
+    if (scope.isEmpty) return;
+    _chatDraftInputByScope[scope] = text;
+  }
+
+  String chatDraftInputFor(String scope) => _chatDraftInputByScope[scope] ?? '';
+  bool get isChapterDrawerOpen => _isChapterDrawerOpen;
+  FocusTier get focusTier => _focusTier;
+  bool get isFindBarOpen => _isFindBarOpen;
+  bool get isReplaceMode => _isReplaceMode;
+  bool get isSnapshotDrawerOpen => _isSnapshotDrawerOpen;
+  String? get activePluginPanelId => _activePluginPanelId;
+
+  bool get canGenerateAi =>
+      (settingsStore.hasAnyReadyConfiguration &&
+          !settingsStore.hasPersistenceIssue) ||
+      isPiAuthorizedForCurrentMode;
+  String get draftText => draftStore.snapshot.text;
+  bool get canDeleteCurrentScene => workspaceStore.canDeleteCurrentScene;
+
+  void clearChatMessages() {
+    final scope = draftStore.activeProjectId;
+    final list = _chatMessagesByScope[scope];
+    if ((list == null || list.isEmpty) &&
+        _chatErrorByScope[scope] == null &&
+        _chatFailedPromptByScope[scope] == null) {
+      return;
+    }
+    _chatMessagesByScope.remove(scope);
+    _chatErrorByScope.remove(scope);
+    _chatFailedPromptByScope.remove(scope);
+    _chatStreamingByScope.remove(scope);
+    _chatStatusByScope.remove(scope);
+    _chatStepsByScope.remove(scope);
+    if (piSidecarClient != null && piSidecarClient!.isSupported) {
+      unawaited(piSidecarClient!.resetSession(scope));
+    }
+    notifyListeners();
+  }
+
+  Future<bool> sendEditorialChatMessage(
+    String input, {
+    required int openMarkCount,
+    bool enableWebSearch = false,
+  }) async {
+    final trimmed = input.trim();
+    final scope = draftStore.activeProjectId;
+    if (trimmed.isEmpty || _chatBusyScopes.contains(scope) || !canGenerateAi) {
+      return false;
+    }
+    final messages = _chatMessagesByScope.putIfAbsent(scope, () => []);
+    final pendingMessage = EditorialChatMessage(isUser: true, text: trimmed);
+    messages.add(pendingMessage);
+    _chatErrorByScope.remove(scope);
+    _chatFailedPromptByScope.remove(scope);
+    _chatBusyScopes.add(scope);
+    final snapshotText = draftStore.snapshot.text;
+    final snapshotMetadata = buildRequestMetadata();
+    final requestHistory = List<EditorialChatMessage>.unmodifiable(messages);
+    notifyListeners();
+    void recordStep(String label) {
+      _chatStatusByScope[scope] = label;
+      final steps = _chatStepsByScope.putIfAbsent(scope, () => []);
+      if (steps.isEmpty || steps.last != label) {
+        steps.add(label);
+      }
+      notifyListeners();
+    }
+
+    try {
+      _chatStreamingByScope[scope] = '';
+      _chatStepsByScope[scope] = [];
+      recordStep('连接模型');
+      final reply = await aiController.requestEditorialChatReply(
+        history: requestHistory,
+        metadata: snapshotMetadata,
+        draftText: snapshotText,
+        openMarkCount: openMarkCount,
+        hasPiAuthModels: hasPiAuthModels,
+        enableWebSearch: enableWebSearch,
+        sessionKey: scope,
+        onStatus: recordStep,
+        onDelta: (delta) {
+          recordStep('正在生成回复…');
+          _chatStreamingByScope[scope] =
+              '${_chatStreamingByScope[scope] ?? ''}$delta';
+          notifyListeners();
+        },
+        correlationId: eventLog.newCorrelationId('ai-chat'),
+      );
+      _chatStreamingByScope.remove(scope);
+      _chatStatusByScope.remove(scope);
+      _chatStepsByScope.remove(scope);
+      _chatMessagesByScope
+          .putIfAbsent(scope, () => [])
+          .add(EditorialChatMessage(isUser: false, text: reply));
+      return true;
+    } on AiRequestException catch (error) {
+      _chatStreamingByScope.remove(scope);
+      _chatStatusByScope.remove(scope);
+      _chatStepsByScope.remove(scope);
+      _chatMessagesByScope[scope]?.remove(pendingMessage);
+      _chatErrorByScope[scope] = error.message;
+      _chatFailedPromptByScope[scope] = trimmed;
+      return false;
+    } catch (error) {
+      _chatStreamingByScope.remove(scope);
+      _chatStatusByScope.remove(scope);
+      _chatStepsByScope.remove(scope);
+      _chatMessagesByScope[scope]?.remove(pendingMessage);
+      _chatErrorByScope[scope] = error.toString();
+      _chatFailedPromptByScope[scope] = trimmed;
+      return false;
+    } finally {
+      _chatBusyScopes.remove(scope);
+      _chatStatusByScope.remove(scope);
+      _chatStepsByScope.remove(scope);
+      notifyListeners();
+    }
+  }
+
+  void toggleToolPanel(WorkbenchToolPanel panel) {
+    _activeToolPanel = _activeToolPanel == panel ? null : panel;
+    _activePluginPanelId = null;
+    _isSnapshotDrawerOpen = false;
+    notifyListeners();
+  }
+
+  void toggleDialogueMode() => toggleToolPanel(WorkbenchToolPanel.dialogue);
+
   void closeToolPanel() {
+    if (_activeToolPanel == null) return;
     _activeToolPanel = null;
     notifyListeners();
   }
@@ -189,31 +380,62 @@ class WorkbenchOrchestrator extends AppStoreListenable {
     notifyListeners();
   }
 
-  void toggleChapterList() {
-    _isChapterListOpen = !_isChapterListOpen;
+  void toggleChapterDrawer() {
+    _isChapterDrawerOpen = !_isChapterDrawerOpen;
     notifyListeners();
   }
 
-  // --- Context sync ---
+  void toggleDeepFocus() => setFocusTier(
+    _focusTier == FocusTier.deep ? FocusTier.standard : FocusTier.deep,
+  );
+
+  void setFocusTier(FocusTier tier) {
+    if (_focusTier == tier) return;
+    _focusTier = tier;
+    notifyListeners();
+  }
+
+  void openFindBar({bool replace = false}) {
+    if (_isFindBarOpen && _isReplaceMode == replace) return;
+    _isFindBarOpen = true;
+    _isReplaceMode = replace;
+    notifyListeners();
+  }
+
+  void closeFindBar() {
+    if (!_isFindBarOpen) return;
+    _isFindBarOpen = false;
+    _isReplaceMode = false;
+    notifyListeners();
+  }
+
+  void toggleSnapshotDrawer() {
+    _isSnapshotDrawerOpen = !_isSnapshotDrawerOpen;
+    _activeToolPanel = null;
+    _activePluginPanelId = null;
+    notifyListeners();
+  }
+
+  void closeSnapshotDrawer() {
+    if (!_isSnapshotDrawerOpen) return;
+    _isSnapshotDrawerOpen = false;
+    notifyListeners();
+  }
+
+  void togglePluginPanel(String panelId) {
+    _activePluginPanelId = _activePluginPanelId == panelId ? null : panelId;
+    _activeToolPanel = null;
+    _isSnapshotDrawerOpen = false;
+    notifyListeners();
+  }
 
   void syncContext() {
     sceneContextStore.syncContext();
-    _showContextSyncedBanner = true;
-    notifyListeners();
   }
-
-  // --- Selection management ---
 
   void addSelection(WorkbenchAiSelectionDraft selection) {
     _aiSelections.add(selection);
     notifyListeners();
-  }
-
-  void updateSelectionPrompt(int index, String prompt) {
-    if (index >= 0 && index < _aiSelections.length) {
-      _aiSelections[index] = _aiSelections[index].copyWith(prompt: prompt);
-      notifyListeners();
-    }
   }
 
   void removeSelection(int index) {
@@ -224,72 +446,64 @@ class WorkbenchOrchestrator extends AppStoreListenable {
   }
 
   void clearSelections() {
+    if (_aiSelections.isEmpty) return;
     _aiSelections.clear();
     notifyListeners();
-  }
-
-  void clearSelectionsIfNotEmpty() {
-    if (_aiSelections.isNotEmpty) {
-      _aiSelections.clear();
-      notifyListeners();
-    }
   }
 
   bool hasOverlappingSelections() =>
       _aiSelections.isNotEmpty &&
       WorkbenchAiRevisionHelpers.hasOverlappingSelections(_aiSelections);
 
-  // --- AI generation flow ---
-
   AiRequestMetadata buildRequestMetadata() => aiController.buildRequestMetadata(
     settings: settingsStore.snapshot,
     sceneContext: sceneContextStore.snapshot,
-    simulation: simulationStore.snapshot,
+    simulation: simulationStore?.snapshot,
   );
 
   Future<AiGenerationCommand?> prepareAiGeneration(String prompt) async {
-    if (!settingsStore.hasReadyConfiguration ||
-        settingsStore.hasPersistenceIssue) {
+    if (!canGenerateAi) {
       return ShowAiNotReady();
     }
 
-    final metadata = buildRequestMetadata();
-    final correlationId = eventLog.newCorrelationId('ai-generate');
-
-    if (_aiToolMode == AiToolMode.rewrite && hasOverlappingSelections()) {
+    if (_isGeneratingAi) return null;
+    final mode = _aiToolMode;
+    if (mode == AiToolMode.rewrite && hasOverlappingSelections()) {
       return ShowAiOverlappingSelections();
     }
 
-    await aiController.logEvent(
-      category: AppEventLogCategory.ui,
-      action: 'ui.ai.generate.started',
-      status: AppEventLogStatus.started,
-      message: 'Started AI generate flow.',
-      correlationId: correlationId,
-      metadata: {
-        'mode': _aiToolMode.name,
-        'selectionCount': _aiSelections.length,
-        ...AppEventLogPrivacy.textMetadata(
-          field: 'prompt',
-          value: prompt.isEmpty
-              ? WorkbenchAiRevisionHelpers.defaultIntent(
-                  continueMode: _aiToolMode == AiToolMode.continueWriting,
-                )
-              : prompt,
-        ),
-      },
-    );
-
+    final original = draftStore.snapshot.text;
+    final selections = aiSelections;
+    final continueMode = mode == AiToolMode.continueWriting;
+    final effectivePrompt = prompt.isEmpty
+        ? WorkbenchAiRevisionHelpers.defaultIntent(continueMode: continueMode)
+        : prompt;
+    final metadata = buildRequestMetadata();
+    final correlationId = eventLog.newCorrelationId('ai-generate');
     _isGeneratingAi = true;
     notifyListeners();
 
     try {
-      if (_aiToolMode == AiToolMode.rewrite && _aiSelections.isNotEmpty) {
-        final original = draftStore.snapshot.text;
-        final selectionPrompt = '多选区改写（${_aiSelections.length}段）';
+      await aiController.logEvent(
+        category: AppEventLogCategory.ui,
+        action: 'ui.ai.generate.started',
+        status: AppEventLogStatus.started,
+        message: 'Started AI generate flow.',
+        correlationId: correlationId,
+        metadata: {
+          'mode': mode.name,
+          'selectionCount': selections.length,
+          ...AppEventLogPrivacy.textMetadata(
+            field: 'prompt',
+            value: effectivePrompt,
+          ),
+        },
+      );
+      if (mode == AiToolMode.rewrite && selections.isNotEmpty) {
+        final selectionPrompt = '多选区改写（${selections.length}段）';
         final blocks = await aiController.requestSelectionReviewBlocks(
           original,
-          _aiSelections,
+          selections,
           metadata,
           correlationId,
         );
@@ -304,16 +518,28 @@ class WorkbenchOrchestrator extends AppStoreListenable {
         );
       }
 
-      // No selection means the author asked to write the current scene, not
-      // to perform an inline edit. Keep that action on the single durable
-      // StoryPipeline path so it receives context, review, and persistence.
-      final effectivePrompt = prompt.isEmpty
-          ? WorkbenchAiRevisionHelpers.defaultIntent(
-              continueMode: _aiToolMode == AiToolMode.continueWriting,
-            )
-          : prompt;
-      await storyRunStore.runCurrentScene(rulesOverride: effectivePrompt);
-      final snapshot = storyRunStore.snapshot;
+      final runStore = storyRunStore;
+      if (runStore == null) {
+        final blocks = await aiController.requestFallbackReviewBlocks(
+          original: original,
+          effectivePrompt: effectivePrompt,
+          continueMode: continueMode,
+          metadata: metadata,
+          correlationId: correlationId,
+        );
+        return ShowAiReview(
+          reviewTitle: continueMode ? 'AI 续写确认' : 'AI 修改确认',
+          historyPrompt: effectivePrompt,
+          blocks: blocks,
+          metadata: metadata,
+          continueMode: continueMode,
+          clearSelectionsOnAccept: false,
+          correlationId: correlationId,
+        );
+      }
+
+      await runStore.runCurrentScene(rulesOverride: effectivePrompt);
+      final snapshot = runStore.snapshot;
       await aiController.logEvent(
         category: AppEventLogCategory.ai,
         action: 'ai.scene_pipeline.completed',
@@ -329,139 +555,45 @@ class WorkbenchOrchestrator extends AppStoreListenable {
           'candidatePresentation': snapshot.candidatePresentation.state.name,
         },
       );
-      return ShowAiSceneRunResult(snapshot: snapshot);
+      return null;
     } finally {
       _isGeneratingAi = false;
       notifyListeners();
     }
   }
 
-  /// Requests one author acceptance through the run-store transaction entry
-  /// point.  The UI never writes draft text from its cached prose preview.
-  Future<void> acceptCurrentCandidate() async {
-    if (_candidateActionFeedback.isBusy) return;
-    if (!storyRunStore.snapshot.candidatePresentation.canAccept) {
-      _candidateActionFeedback = const WorkbenchCandidateActionFeedback(
-        state: WorkbenchCandidateActionState.unavailable,
-        message: '候选 proof 或正文载荷不可用，不能采纳；系统没有自动恢复。',
-      );
-      notifyListeners();
-      return;
-    }
-    _candidateActionFeedback = const WorkbenchCandidateActionFeedback(
-      state: WorkbenchCandidateActionState.accepting,
-      message: '正在以候选证明提交作者采纳…',
-    );
-    notifyListeners();
-    try {
-      final result = await storyRunStore.acceptCurrentCandidate();
-      _candidateActionFeedback = WorkbenchCandidateActionFeedback(
-        state: WorkbenchCandidateActionState.accepted,
-        message: result is GenerationCommitAlreadyApplied
-            ? '该候选此前已经采纳；已返回原提交记录。'
-            : '候选稿已采纳并完成事务提交。',
-      );
-    } on GenerationDraftConflict {
-      _candidateActionFeedback = const WorkbenchCandidateActionFeedback(
-        state: WorkbenchCandidateActionState.conflict,
-        message: '正文在候选生成后已变更，候选未提交。请比较后重新生成；系统没有自动覆盖。',
-      );
-    } on GenerationMaterialConflict {
-      _candidateActionFeedback = const WorkbenchCandidateActionFeedback(
-        state: WorkbenchCandidateActionState.conflict,
-        message: '项目资料在候选生成后已变更，候选未提交。请确认资料后重新生成；系统没有自动恢复。',
-      );
-    } on GenerationCandidateEvidenceConflict {
-      _candidateActionFeedback = const WorkbenchCandidateActionFeedback(
-        state: WorkbenchCandidateActionState.unavailable,
-        message: '候选 proof 或正文载荷校验失败，候选未提交。请重新生成；系统没有自动恢复。',
-      );
-    } on GenerationCancelWonConflict {
-      _candidateActionFeedback = const WorkbenchCandidateActionFeedback(
-        state: WorkbenchCandidateActionState.cancelled,
-        message: '取消操作先于采纳生效，候选没有提交。请创建新的运行。',
-      );
-    } on GenerationCommitConflict {
-      _candidateActionFeedback = const WorkbenchCandidateActionFeedback(
-        state: WorkbenchCandidateActionState.conflict,
-        message: '候选提交发生冲突，未写入正文或长期记忆。请检查后重新生成。',
-      );
-    } catch (_) {
-      _candidateActionFeedback = const WorkbenchCandidateActionFeedback(
-        state: WorkbenchCandidateActionState.failed,
-        message: '候选采纳未完成，未将缓存正文写入编辑器。请查看运行记录后重试。',
-      );
-    }
-    notifyListeners();
-  }
-
-  /// Rejects only the staged candidate namespace.  Rejection never routes the
-  /// cached prose through draft/version stores.
-  Future<void> rejectCurrentCandidate() async {
-    if (_candidateActionFeedback.isBusy) return;
-    if (!storyRunStore.snapshot.candidatePresentation.canReject) {
-      _candidateActionFeedback = const WorkbenchCandidateActionFeedback(
-        state: WorkbenchCandidateActionState.unavailable,
-        message: '候选 proof 或正文载荷不可用，不能拒绝；没有任何正文会被提交。',
-      );
-      notifyListeners();
-      return;
-    }
-    _candidateActionFeedback = const WorkbenchCandidateActionFeedback(
-      state: WorkbenchCandidateActionState.rejecting,
-      message: '正在丢弃未采纳候选…',
-    );
-    notifyListeners();
-    try {
-      final rejected = await storyRunStore.rejectCurrentCandidate();
-      _candidateActionFeedback = rejected
-          ? const WorkbenchCandidateActionFeedback(
-              state: WorkbenchCandidateActionState.rejected,
-              message: '候选稿已拒绝；正文、版本和长期记忆均未提交。',
-            )
-          : const WorkbenchCandidateActionFeedback(
-              state: WorkbenchCandidateActionState.unavailable,
-              message: '候选 proof 已不可用，无法拒绝；没有任何正文会被提交。',
-            );
-    } catch (_) {
-      _candidateActionFeedback = const WorkbenchCandidateActionFeedback(
-        state: WorkbenchCandidateActionState.failed,
-        message: '拒绝候选未完成；没有将缓存正文写入编辑器。请刷新运行记录后重试。',
-      );
-    }
-    notifyListeners();
-  }
-
-  // --- AI replay flow ---
-
   Future<AiReplayCommand?> prepareAiReplay(AiHistoryEntry entry) async {
+    if (_isGeneratingAi) return null;
     final original = draftStore.snapshot.text;
     final continueMode = entry.mode == '续写';
     final metadata = buildRequestMetadata();
     final correlationId = eventLog.newCorrelationId('ai-replay');
 
-    await aiController.logEvent(
-      category: AppEventLogCategory.ui,
-      action: 'ui.ai.replay.started',
-      status: AppEventLogStatus.started,
-      message: 'Started AI history replay.',
-      correlationId: correlationId,
-      metadata: {
-        'mode': entry.mode,
-        ...AppEventLogPrivacy.textMetadata(
-          field: 'prompt',
-          value: entry.prompt,
-        ),
-      },
-    );
-
     _isGeneratingAi = true;
     notifyListeners();
 
     try {
+      await aiController.logEvent(
+        category: AppEventLogCategory.ui,
+        action: 'ui.ai.replay.started',
+        status: AppEventLogStatus.started,
+        message: 'Started AI history replay.',
+        correlationId: correlationId,
+        metadata: {
+          'mode': entry.mode,
+          ...AppEventLogPrivacy.textMetadata(
+            field: 'prompt',
+            value: entry.prompt,
+          ),
+        },
+      );
       final blocks = await aiController.requestFallbackReviewBlocks(
         original: original,
-        prompt: entry.prompt,
+        effectivePrompt: entry.prompt.isEmpty
+            ? WorkbenchAiRevisionHelpers.defaultIntent(
+                continueMode: continueMode,
+              )
+            : entry.prompt,
         continueMode: continueMode,
         metadata: metadata,
         correlationId: correlationId,
@@ -480,15 +612,13 @@ class WorkbenchOrchestrator extends AppStoreListenable {
     }
   }
 
-  // --- Feedback recording ---
-
   void recordAiReviewDecision({
     required AuthorFeedbackStatus status,
     required String historyPrompt,
     String? correlationId,
   }) {
     final workspace = workspaceStore;
-    final runSnapshot = storyRunStore.snapshot;
+    final runSnapshot = storyRunStore?.snapshot;
     final promptText = historyPrompt.trim().isEmpty
         ? WorkbenchAiRevisionHelpers.defaultIntent(continueMode: false)
         : historyPrompt;
@@ -511,8 +641,6 @@ class WorkbenchOrchestrator extends AppStoreListenable {
     );
   }
 
-  // --- Scene management ---
-
   void selectScene(String sceneId, String recentLocation) {
     workspaceStore.updateCurrentScene(
       sceneId: sceneId,
@@ -527,157 +655,24 @@ class WorkbenchOrchestrator extends AppStoreListenable {
 
   void deleteCurrentScene() => workspaceStore.deleteCurrentScene();
 
-  // --- History ---
-
   void addHistoryEntry({required String mode, required String prompt}) {
     historyStore.addEntry(mode: mode, prompt: prompt);
   }
 
   void removeHistoryEntry(int sequence) => historyStore.removeEntry(sequence);
 
-  void clearHistory() => historyStore.clear();
-
-  // --- Computed state for build() ---
-
-  String? sourceRunId(String projectId) =>
-      _sourceRunId(projectId, storyRunStore.snapshot);
-
-  String? sourceRunLabel() => _sourceRunLabel(storyRunStore.snapshot);
-
-  int get creativeGuideStageIndex => _creativeGuideStageIndex(
-    hasCharacters: workspaceStore.characters.isNotEmpty,
-    hasWorldNodes: workspaceStore.worldNodes.isNotEmpty,
-    hasSceneSummary: workspaceStore.currentScene.summary.trim().isNotEmpty,
-    hasDraft: draftStore.snapshot.text.trim().isNotEmpty,
-    hasSceneCharacterBinding: sceneCharacterBinding,
-    hasSceneWorldReference: sceneWorldReference,
-    hasRun: storyRunStore.snapshot.hasRun,
-  );
-
-  bool get sceneCharacterBinding {
-    final sceneContext = sceneContextStore.snapshot;
-    final currentSceneId = workspaceStore.currentScene.id;
-    final hasSynced = hasUsableWorkbenchSceneContext(
-      sceneContext.characterSummary,
-      '角色摘要',
-    );
-    final hasLinked = workspaceStore.characters.any(
-      (c) => resourceBelongsToWorkbenchScene(
-        linkedSceneIds: c.linkedSceneIds,
-        currentSceneId: currentSceneId,
-        resourceName: c.name,
-        syncedSummary: sceneContext.characterSummary,
-      ),
-    );
-    return hasLinked || (workspaceStore.characters.isNotEmpty && hasSynced);
-  }
-
-  bool get sceneWorldReference {
-    final sceneContext = sceneContextStore.snapshot;
-    final currentSceneId = workspaceStore.currentScene.id;
-    final hasSynced = hasUsableWorkbenchSceneContext(
-      sceneContext.worldSummary,
-      '世界观摘要',
-    );
-    final hasLinked = workspaceStore.worldNodes.any(
-      (n) => resourceBelongsToWorkbenchScene(
-        linkedSceneIds: n.linkedSceneIds,
-        currentSceneId: currentSceneId,
-        resourceName: n.title,
-        syncedSummary: sceneContext.worldSummary,
-      ),
-    );
-    return hasLinked || (workspaceStore.worldNodes.isNotEmpty && hasSynced);
-  }
-
-  // --- Run recovery ---
-
-  static const _restorableStatusNames = {
-    'running',
-    'draft',
-    'candidate',
-    'feedback',
-    'check',
-    'resume',
-  };
-
-  bool shouldPromptForRunRecovery(StoryGenerationRunSnapshot snapshot) {
-    return snapshot.hasRun &&
-        _restorableStatusNames.contains(snapshot.status.name);
-  }
-
-  Future<void> retryRecoveredRun() async {
-    await storyRunStore.runCurrentScene();
-  }
-
-  /// Cancels the single active chapter run and persists the terminal state.
-  ///
-  /// The run store owns the cancellation token and ledger transition; the
-  /// orchestrator only bridges that result to the Workbench listener so the
-  /// status panel updates immediately.
-  Future<bool> cancelCurrentRun() async {
-    final cancelled = await storyRunStore.cancelCurrentRun();
-    if (cancelled) notifyListeners();
-    return cancelled;
-  }
-
-  /// Retries a failed or recoverable chapter run through the existing run
-  /// store. No candidate or draft is written until the normal proof-gated
-  /// pipeline completes.
-  Future<void> retryCurrentRun() async {
-    await storyRunStore.runCurrentScene();
-    notifyListeners();
-  }
-
-  Future<void> discardRecoveredRun() async {
-    final exported = await storyRunStore.exportProjectJson();
-    final rawRunsByScope = exported['sceneRunsByScope'];
-    final sceneRunsByScope = <String, Object?>{};
-    if (rawRunsByScope is Map) {
-      for (final entry in rawRunsByScope.entries) {
-        final sceneScopeId = entry.key.toString();
-        if (sceneScopeId != storyRunStore.activeSceneScopeId) {
-          sceneRunsByScope[sceneScopeId] = entry.value;
-        }
-      }
-    }
-    await storyRunStore.importProjectJson({
-      'projectId': exported['projectId'],
-      'sceneRunsByScope': sceneRunsByScope,
-    });
-  }
-
-  // --- Private helpers ---
-
   static String? _sourceRunId(
     String projectId,
-    StoryGenerationRunSnapshot snapshot,
+    StoryGenerationRunSnapshot? snapshot,
   ) {
-    if (!snapshot.hasRun) return null;
+    if (snapshot == null || !snapshot.hasRun) return null;
     return '$projectId::${snapshot.sceneId}::${snapshot.status.name}';
   }
 
-  static String? _sourceRunLabel(StoryGenerationRunSnapshot snapshot) {
-    if (!snapshot.hasRun) return null;
+  static String? _sourceRunLabel(StoryGenerationRunSnapshot? snapshot) {
+    if (snapshot == null || !snapshot.hasRun) return null;
     final stage = snapshot.stageSummary.trim();
     if (stage.isEmpty) return snapshot.headline;
     return '${snapshot.headline} · $stage';
-  }
-
-  static int _creativeGuideStageIndex({
-    required bool hasCharacters,
-    required bool hasWorldNodes,
-    required bool hasSceneSummary,
-    required bool hasDraft,
-    required bool hasSceneCharacterBinding,
-    required bool hasSceneWorldReference,
-    required bool hasRun,
-  }) {
-    if (!hasCharacters || !hasWorldNodes) return 1;
-    if (!hasSceneSummary) return 2;
-    if (!hasSceneCharacterBinding || !hasSceneWorldReference) return 3;
-    if (!hasDraft && !hasRun) return 4;
-    if (hasRun) return 5;
-    return 4;
   }
 }

@@ -91,6 +91,17 @@ final class AppProductPromptRegistry {
           ),
         ),
         AppProductPromptRegistration(
+          stageId: 'workbench',
+          callSiteId: 'editorial-chat',
+          variantId: 'zh',
+          release: _release(
+            templateId: 'workbench_editorial_chat',
+            systemTemplate: workbenchEditorialChatSystemTemplate,
+            userTemplate: workbenchEditorialChatUserTemplate,
+            variablesSchema: workbenchEditorialChatVariablesSchema,
+          ),
+        ),
+        AppProductPromptRegistration(
           stageId: 'simulation',
           callSiteId: 'real-agent-turn',
           variantId: 'zh',
@@ -133,6 +144,12 @@ const String workbenchRewriteSystemTemplate =
     '你是中文小说改写助手。只输出最终改写结果，不要解释，不要使用 Markdown、标题、编号或引号。';
 const String workbenchContinueSystemTemplate =
     '你是中文小说续写助手。只输出需要追加的新内容，不要解释，不要重复原文，不要使用 Markdown、标题、编号或引号。';
+const String workbenchEditorialChatSystemTemplate =
+    '你是专注中文长篇小说的写作编辑搭档。不要主动代笔续写或整段改写正文；你的职责是随时与作者互动，核查角色、世界观、伏笔和剧情逻辑，指出节奏与表达问题，并给出具体可执行的修改建议。如果作者需要批量修改正文，提醒其可以在左侧正文打标注后使用「标注与批量修改」统一处理。';
+const String workbenchEditorialChatUserTemplate =
+    '场景与设定上下文：\n{{storyContext}}\n\n当前正文：\n{{draftExcerpt}}\n\n'
+    '待处理标注数：{{openMarkCount}}\n\n此前对话：\n{{conversationHistory}}\n\n'
+    '作者消息：\n{{userMessage}}';
 const String workbenchUserTemplate =
     '任务类型：{{taskType}}\n\n作者意图：{{effectivePrompt}}\n\n'
     '请求配置：{{providerSummary}}\n\n接口：{{endpointLabel}}\n\n'
@@ -181,6 +198,26 @@ const Map<String, Object?> workbenchVariablesSchema = <String, Object?>{
     'nextText': <String, Object?>{'type': 'string'},
   },
 };
+
+const Map<String, Object?> workbenchEditorialChatVariablesSchema =
+    <String, Object?>{
+      'type': 'object',
+      'additionalProperties': false,
+      'required': <String>[
+        'storyContext',
+        'draftExcerpt',
+        'openMarkCount',
+        'conversationHistory',
+        'userMessage',
+      ],
+      'properties': <String, Object?>{
+        'storyContext': <String, Object?>{'type': 'string'},
+        'draftExcerpt': <String, Object?>{'type': 'string'},
+        'openMarkCount': <String, Object?>{'type': 'string'},
+        'conversationHistory': <String, Object?>{'type': 'string'},
+        'userMessage': <String, Object?>{'type': 'string'},
+      },
+    };
 
 const Map<String, Object?> simulationRealAgentVariablesSchema =
     <String, Object?>{

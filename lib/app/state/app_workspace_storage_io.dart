@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
+import '../../domain/workspace_models.dart';
 import '../../features/story_generation/data/generation_material_manifest_repository.dart';
 
 import 'app_authoring_storage_io_support.dart';
@@ -95,7 +96,8 @@ class SqliteAppWorkspaceStorage implements AppWorkspaceStorage {
       );
       final scenes = database.select(
         '''
-        SELECT project_id, position_no, id, chapter_label, title, summary
+        SELECT project_id, position_no, id, chapter_label, title, summary,
+          writing_status
         FROM workspace_scenes
         WHERE scope_key = ?
         ORDER BY project_id ASC, position_no ASC
@@ -185,6 +187,7 @@ class SqliteAppWorkspaceStorage implements AppWorkspaceStorage {
             'chapterLabel': row['chapter_label'] as String,
             'title': row['title'] as String,
             'summary': row['summary'] as String,
+            'writingStatus': row['writing_status'] as String,
           },
         ),
         'worldNodesByProject': WorkspaceStorageHelpers.groupRowsByProject(
@@ -251,10 +254,6 @@ class SqliteAppWorkspaceStorage implements AppWorkspaceStorage {
   Future<void> save(Map<String, Object?> data) =>
       StorageLock().synchronized(_dbPath, () => _writeToDatabase(data));
 
-  /// Writes [data] to the database without verification.
-  ///
-  /// Extracted as a separate method so [save] can wrap it with
-  /// write-after-verification.
   Future<void> _writeToDatabase(Map<String, Object?> data) async {
     final fingerprint = _fingerprint(data);
     if (_lastPersistedFingerprint == fingerprint) {
@@ -348,12 +347,19 @@ class SqliteAppWorkspaceStorage implements AppWorkspaceStorage {
           scopeKey: _scopeKey,
           tableName: 'workspace_scenes',
           rowsByProject: scenesByProject,
-          columnNames: const ['id', 'chapter_label', 'title', 'summary'],
+          columnNames: const [
+            'id',
+            'chapter_label',
+            'title',
+            'summary',
+            'writing_status',
+          ],
           valuesBuilder: (row) => [
             row['id']?.toString() ?? '',
             row['chapterLabel']?.toString() ?? '',
             row['title']?.toString() ?? '',
             row['summary']?.toString() ?? '',
+            SceneWritingStatus.fromWireValue(row['writingStatus']).wireValue,
           ],
         );
         WorkspaceStorageHelpers.insertProjectScopedRows(

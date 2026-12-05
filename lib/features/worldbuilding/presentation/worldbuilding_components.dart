@@ -243,7 +243,7 @@ class WorldbuildingDeleteOverlay extends StatelessWidget {
               Text('删除关联节点？', style: Theme.of(context).textTheme.titleLarge),
               const SizedBox(height: 16),
               Text(
-                '节点"$nodeTitle"仍被场景引用。删除该节点会导致相关场景失去世界观绑定。\n\n请选择先取消、或在未来版本中进入连带删除流程。',
+                '节点"$nodeTitle"仍被场景引用。确认删除后，该节点将被移除并自动解除与相关场景的绑定。',
                 style: Theme.of(context).textTheme.bodyMedium,
               ),
               const SizedBox(height: 16),

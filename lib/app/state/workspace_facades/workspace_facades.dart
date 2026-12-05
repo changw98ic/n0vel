@@ -29,6 +29,10 @@ abstract interface class WorkspaceProjectSceneFacade {
   void renameCurrentScene(String title);
   void updateCurrentSceneChapterLabel(String chapterLabel);
   void updateCurrentSceneSummary(String summary);
+  void updateSceneWritingStatus({
+    required String sceneId,
+    required SceneWritingStatus status,
+  });
   void moveCurrentSceneUp();
   void moveCurrentSceneDown();
   void deleteCurrentScene();
@@ -91,6 +95,10 @@ abstract interface class WorkspaceStyleFacade {
   void toggleStyleQuestionnaireTag(String fieldId, String value);
   void setStyleJsonDraft(String value);
   void selectStyleProfile(String profileId);
+  void saveCustomStyleProfile(
+    StyleProfileRecord profile, {
+    String? workflowMessage,
+  });
   void generateStyleProfileFromQuestionnaire();
   void importStyleFromJsonDraft();
   void increaseStyleIntensity();
@@ -202,6 +210,12 @@ final class _AppWorkspaceProjectSceneFacade
   @override
   void updateCurrentSceneSummary(String summary) =>
       _store.updateCurrentSceneSummary(summary);
+
+  @override
+  void updateSceneWritingStatus({
+    required String sceneId,
+    required SceneWritingStatus status,
+  }) => _store.updateSceneWritingStatus(sceneId: sceneId, status: status);
 
   @override
   void moveCurrentSceneUp() => _store.moveCurrentSceneUp();
@@ -357,6 +371,13 @@ final class _AppWorkspaceStyleFacade implements WorkspaceStyleFacade {
   @override
   void selectStyleProfile(String profileId) =>
       _store.selectStyleProfile(profileId);
+
+  @override
+  void saveCustomStyleProfile(
+    StyleProfileRecord profile, {
+    String? workflowMessage,
+  }) =>
+      _store.saveCustomStyleProfile(profile, workflowMessage: workflowMessage);
 
   @override
   void generateStyleProfileFromQuestionnaire() =>

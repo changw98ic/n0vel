@@ -42,6 +42,7 @@ class WorkspaceSchema {
         chapter_label TEXT NOT NULL,
         title TEXT NOT NULL,
         summary TEXT NOT NULL,
+        writing_status TEXT NOT NULL DEFAULT 'drafting',
         PRIMARY KEY (scope_key, project_id, position_no)
       )
       ''');
@@ -152,6 +153,12 @@ class WorkspaceSchema {
       tableName: 'workspace_audit_issues',
       columnName: 'last_action',
       definition: "TEXT NOT NULL DEFAULT ''",
+    );
+    _ensureColumn(
+      database,
+      tableName: 'workspace_scenes',
+      columnName: 'writing_status',
+      definition: "TEXT NOT NULL DEFAULT 'drafting'",
     );
     _ensureIndexes(database);
   }
@@ -316,6 +323,7 @@ class WorkspaceSchema {
           chapter_label TEXT NOT NULL,
           title TEXT NOT NULL,
           summary TEXT NOT NULL,
+          writing_status TEXT NOT NULL DEFAULT 'drafting',
           PRIMARY KEY (scope_key, project_id, position_no)
         )
       ''',

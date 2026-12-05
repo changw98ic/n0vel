@@ -24,14 +24,21 @@ mixin _ProjectSceneOps on _WorkspaceFields {
   // Project CRUD
   // ---------------------------------------------------------------------------
 
-  ProjectRecord createProject({String? projectName}) {
+  ProjectRecord createProject({
+    String? projectId,
+    String? projectName,
+    String? genre,
+    String? summary,
+  }) {
     final nextIndex = _nextNewProjectIndex();
+    final trimmedGenre = genre?.trim() ?? '';
+    final trimmedSummary = summary?.trim() ?? '';
     final project = ProjectRecord(
-      id: generateProjectId(),
+      id: projectId ?? generateProjectId(),
       sceneId: generateSceneId(),
       title: projectName ?? '新建项目 $nextIndex',
-      genre: '悬疑 / 草稿',
-      summary: '从空白书架里直接开始，先搭设定，还是先落正文都可以。',
+      genre: trimmedGenre.isEmpty ? '长篇' : trimmedGenre,
+      summary: trimmedSummary,
       recentLocation: '第 1 章 / 场景 01 · 等待命名',
       lastOpenedAtMs: DateTime.now().millisecondsSinceEpoch,
     );
@@ -48,6 +55,45 @@ mixin _ProjectSceneOps on _WorkspaceFields {
       ),
     );
     return project;
+  }
+
+  ProjectRecord loadSampleProject() {
+    final existing = _projects
+        .where((project) => project.id == 'project-yuechao')
+        .firstOrNull;
+    if (existing != null) {
+      openProject(existing.id);
+      return existing;
+    }
+    final sample = buildSampleProject();
+    _projects = sortProjects([sample, ..._projects]);
+    _currentProjectId = sample.id;
+    _scenesByProjectId[sample.id] = defaultScenesForProject(sample);
+    _charactersByProjectId[sample.id] = List<CharacterRecord>.from(
+      defaultCharacters,
+    );
+    _worldNodesByProjectId[sample.id] = List<WorldNodeRecord>.from(
+      defaultWorldNodes,
+    );
+    _auditIssuesByProjectId[sample.id] = List<AuditIssueRecord>.from(
+      defaultAuditIssues,
+    );
+    _styleByProjectId[sample.id] = defaultStyleState();
+    _auditUiByProjectId[sample.id] = const ProjectAuditUiState(
+      selectedIssueId: '',
+      selectedIssueIndex: 0,
+      filter: AuditIssueFilter.all,
+      actionFeedback: defaultAuditActionFeedback,
+    );
+    _commitMutation();
+    _publishWorkspaceEvent(ProjectCreatedEvent(projectId: sample.id));
+    _publishWorkspaceEvent(
+      ProjectScopeChangedEvent(
+        projectId: sample.id,
+        sceneScopeId: currentSceneScopeId,
+      ),
+    );
+    return sample;
   }
 
   void deleteProject(ProjectRecord project) {
@@ -266,18 +312,9 @@ mixin _ProjectSceneOps on _WorkspaceFields {
               id: sceneId,
               chapterLabel: chapterLabelFromRecentLocation(recentLocation),
               title: sceneTitleFromRecentLocation(recentLocation),
-              summary: '等待补充目标、冲突和收束条件。',
+              summary: '',
             ),
-          for (final scene in scenes)
-            if (scene.id == sceneId)
-              SceneRecord(
-                id: scene.id,
-                chapterLabel: chapterLabelFromRecentLocation(recentLocation),
-                title: sceneTitleFromRecentLocation(recentLocation),
-                summary: scene.summary,
-              )
-            else
-              scene,
+          for (final scene in scenes) scene,
         ];
         nextProjects.add(
           project.copyWith(sceneId: sceneId, recentLocation: recentLocation),
@@ -300,7 +337,12 @@ mixin _ProjectSceneOps on _WorkspaceFields {
     );
   }
 
-  void createScene(String title) {
+  void createScene(
+    String title, {
+    String? chapterLabel,
+    String summary = '',
+    bool selectNewScene = true,
+  }) {
     if (_currentProjectId.isEmpty) {
       return;
     }
@@ -308,39 +350,50 @@ mixin _ProjectSceneOps on _WorkspaceFields {
     if (trimmedTitle.isEmpty) {
       return;
     }
+    final trimmedChapter = chapterLabel?.trim() ?? '';
+    final trimmedSummary = summary.trim();
     final currentScenes = _scenesForCurrentProject();
     if (currentScenes.length == 1 &&
         (currentScenes.single.id != currentProject.sceneId ||
             currentScenes.single.title.trim() == '等待命名')) {
       final currentScene = currentScenes.single;
-      final renamedScene = SceneRecord(
-        id: currentScene.id,
-        chapterLabel: currentScene.chapterLabel,
+      final renamedScene = currentScene.copyWith(
+        chapterLabel: trimmedChapter.isEmpty
+            ? currentScene.chapterLabel
+            : trimmedChapter,
         title: trimmedTitle,
-        summary: currentScene.summary.trim().isEmpty
-            ? '等待补充目标、冲突和收束条件。'
-            : currentScene.summary,
+        summary: trimmedSummary.isEmpty ? currentScene.summary : trimmedSummary,
       );
       _scenesByProjectId[_currentProjectId] = [renamedScene];
-      updateCurrentScene(
-        sceneId: renamedScene.id,
-        recentLocation: renamedScene.displayLocation,
-      );
+      if (selectNewScene) {
+        updateCurrentScene(
+          sceneId: renamedScene.id,
+          recentLocation: renamedScene.displayLocation,
+        );
+      } else {
+        _commitMutation();
+      }
       notifyListeners();
       return;
     }
     final sceneId = generateSceneId();
     final scene = SceneRecord(
       id: sceneId,
-      chapterLabel: nextSceneChapterLabel(currentScenes),
+      chapterLabel: trimmedChapter.isEmpty
+          ? nextSceneChapterLabel(currentScenes)
+          : trimmedChapter,
       title: trimmedTitle,
-      summary: '等待补充目标、冲突和收束条件。',
+      summary: trimmedSummary,
     );
     _scenesByProjectId[_currentProjectId] = [...currentScenes, scene];
-    updateCurrentScene(
-      sceneId: scene.id,
-      recentLocation: scene.displayLocation,
-    );
+    if (selectNewScene) {
+      updateCurrentScene(
+        sceneId: scene.id,
+        recentLocation: scene.displayLocation,
+      );
+    } else {
+      _commitMutation();
+    }
     notifyListeners();
   }
 
@@ -356,12 +409,7 @@ mixin _ProjectSceneOps on _WorkspaceFields {
     _scenesByProjectId[_currentProjectId] = [
       for (final scene in _scenesForCurrentProject())
         if (scene.id == currentSceneId)
-          SceneRecord(
-            id: scene.id,
-            chapterLabel: scene.chapterLabel,
-            title: trimmedTitle,
-            summary: scene.summary,
-          )
+          scene.copyWith(title: trimmedTitle)
         else
           scene,
     ];
@@ -396,12 +444,7 @@ mixin _ProjectSceneOps on _WorkspaceFields {
     _scenesByProjectId[_currentProjectId] = [
       for (final scene in _scenesForCurrentProject())
         if (scene.id == currentSceneId)
-          SceneRecord(
-            id: scene.id,
-            chapterLabel: nextLabel,
-            title: scene.title,
-            summary: scene.summary,
-          )
+          scene.copyWith(chapterLabel: nextLabel)
         else
           scene,
     ];
@@ -423,12 +466,7 @@ mixin _ProjectSceneOps on _WorkspaceFields {
     _scenesByProjectId[_currentProjectId] = [
       for (final scene in _scenesForCurrentProject())
         if (scene.id == currentSceneId)
-          SceneRecord(
-            id: scene.id,
-            chapterLabel: scene.chapterLabel,
-            title: scene.title,
-            summary: nextSummary,
-          )
+          scene.copyWith(summary: nextSummary)
         else
           scene,
     ];
@@ -514,18 +552,12 @@ mixin _ProjectSceneOps on _WorkspaceFields {
   // ---------------------------------------------------------------------------
 
   void _initializeProjectResources(String targetProjectId) {
-    _charactersByProjectId[targetProjectId] = List<CharacterRecord>.from(
-      defaultCharacters,
-    );
+    _charactersByProjectId[targetProjectId] = <CharacterRecord>[];
     _scenesByProjectId[targetProjectId] = defaultScenesForProject(
       projectById(targetProjectId) ?? currentProject,
     );
-    _worldNodesByProjectId[targetProjectId] = List<WorldNodeRecord>.from(
-      defaultWorldNodes,
-    );
-    _auditIssuesByProjectId[targetProjectId] = _auditIssuesForProject(
-      targetProjectId,
-    );
+    _worldNodesByProjectId[targetProjectId] = <WorldNodeRecord>[];
+    _auditIssuesByProjectId[targetProjectId] = <AuditIssueRecord>[];
     _styleByProjectId[targetProjectId] = _styleStateForProject(targetProjectId);
     _auditUiByProjectId[targetProjectId] = _auditUiStateForProject(
       targetProjectId,

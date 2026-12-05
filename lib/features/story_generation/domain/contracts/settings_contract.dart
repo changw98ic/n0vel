@@ -17,6 +17,7 @@ abstract interface class StoryGenerationSettingsContract {
   Future<AppLlmChatResult> requestAiCompletion({
     required List<AppLlmChatMessage> messages,
     int? maxTokens,
+    void Function(String chunk)? onPartialText,
     String? traceName,
     Map<String, Object?> traceMetadata = const {},
     PromptReleaseRef? promptReleaseRef,
