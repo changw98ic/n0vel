@@ -10,6 +10,7 @@ import 'entity_creation_service.dart';
 import 'ai/ai_service.dart';
 import 'ai/context/context_manager.dart' as cm;
 import 'ai/models/model_tier.dart';
+import 'ai/tools/tool_definition.dart';
 import 'writer_runtime_hooks.dart';
 part 'chat_prompt_helpers.dart';
 part 'chat_stream_helpers.dart';
@@ -115,10 +116,7 @@ class ChatBatchChapterDone extends ChatStreamEvent {
 class ChatBatchComplete extends ChatStreamEvent {
   final int totalWords;
   final List<String> chapters;
-  ChatBatchComplete({
-    required this.totalWords,
-    required this.chapters,
-  });
+  ChatBatchComplete({required this.totalWords, required this.chapters});
 }
 
 // ---------------------------------------------------------------------------
@@ -143,12 +141,11 @@ class ChatService extends GetxService {
     required ChatRepository chatRepository,
     AgentService? agentService,
     WriterRuntimeHooks? writerRuntimeHooks,
-  })  : _aiService = aiService,
-        _contextManager = contextManager,
-        _chatRepository = chatRepository,
-        _agentService = agentService,
-        _writerRuntimeHooks =
-            writerRuntimeHooks ?? WriterRuntimeHooks();
+  }) : _aiService = aiService,
+       _contextManager = contextManager,
+       _chatRepository = chatRepository,
+       _agentService = agentService,
+       _writerRuntimeHooks = writerRuntimeHooks ?? WriterRuntimeHooks();
 
   // ---------------------------------------------------------------------------
   // Conversation CRUD
@@ -159,7 +156,9 @@ class ChatService extends GetxService {
     String? workId,
     int limit = 50,
   }) async {
-    final conversations = await _chatRepository.getConversations(workId: workId);
+    final conversations = await _chatRepository.getConversations(
+      workId: workId,
+    );
     return conversations.take(limit).toList();
   }
 
@@ -198,8 +197,9 @@ class ChatService extends GetxService {
     final messages = await _chatRepository.getMessages(conversationId);
 
     // 同步到内存缓存
-    _contextCache[conversationId] =
-        messages.map((m) => m.toContextMessage()).toList();
+    _contextCache[conversationId] = messages
+        .map((m) => m.toContextMessage())
+        .toList();
 
     return messages;
   }
@@ -215,8 +215,9 @@ class ChatService extends GetxService {
     String? systemPrompt,
     String? contextContent,
   }) async {
-    final conversation =
-        await _chatRepository.getConversationById(conversationId);
+    final conversation = await _chatRepository.getConversationById(
+      conversationId,
+    );
     final scopedWorkId = conversation?.workId ?? '';
 
     // 持久化用户消息
@@ -262,10 +263,7 @@ class ChatService extends GetxService {
     );
     final finalContent = postflight.shouldBlock
         ? _buildBlockedResponse(postflight)
-        : _appendPostflightWarnings(
-            response.content,
-            postflight.warnMessages,
-          );
+        : _appendPostflightWarnings(response.content, postflight.warnMessages);
 
     // 持久化助手消息
     final assistantMsg = await _chatRepository.addMessage(
@@ -317,8 +315,9 @@ class ChatService extends GetxService {
   }) async {
     try {
       debugPrint('[ChatService] 普通流式模式开始 (convId: $conversationId)');
-      final conversation =
-          await _chatRepository.getConversationById(conversationId);
+      final conversation = await _chatRepository.getConversationById(
+        conversationId,
+      );
       final scopedWorkId = conversation?.workId ?? '';
 
       // 持久化用户消息
@@ -403,21 +402,26 @@ class ChatService extends GetxService {
       cache.add(cm.ChatMessage(role: 'assistant', content: finalContent));
       _contextCache[conversationId] = cache;
 
-      controller.add(ChatComplete(
-        fullContent: finalContent,
-        inputTokens: inputTokens,
-        outputTokens: outputTokens,
-      ));
+      controller.add(
+        ChatComplete(
+          fullContent: finalContent,
+          inputTokens: inputTokens,
+          outputTokens: outputTokens,
+        ),
+      );
 
       // 检测实体创建意图
-      final entityResult =
-          EntityCreationService.detectEntityInResponse(finalContent);
+      final entityResult = EntityCreationService.detectEntityInResponse(
+        finalContent,
+      );
       if (entityResult != null) {
-        controller.add(ChatEntityProposal(
-          entityType: entityResult.type.name,
-          name: entityResult.name,
-          fields: entityResult.fields,
-        ));
+        controller.add(
+          ChatEntityProposal(
+            entityType: entityResult.type.name,
+            name: entityResult.name,
+            fields: entityResult.fields,
+          ),
+        );
       }
     } catch (e) {
       controller.add(ChatError(e.toString()));
@@ -459,8 +463,9 @@ class ChatService extends GetxService {
     String? systemPrompt,
   }) async {
     try {
-      final conversation =
-          await _chatRepository.getConversationById(conversationId);
+      final conversation = await _chatRepository.getConversationById(
+        conversationId,
+      );
       final scopedWorkId = conversation?.workId ?? workId;
 
       // 持久化用户消息
@@ -471,8 +476,7 @@ class ChatService extends GetxService {
       );
 
       // 构建对话历史（用于 Agent 上下文）
-      final dbMessages =
-          await _chatRepository.getMessages(conversationId);
+      final dbMessages = await _chatRepository.getMessages(conversationId);
       final history = dbMessages.map((m) => m.toContextMessage()).toList();
       final preflight = await _writerRuntimeHooks.runPreRequestChecks(
         prompt: userMessage,
@@ -518,38 +522,70 @@ class ChatService extends GetxService {
           case AgentPlan(:final steps):
             debugPrint('[ChatService] 计划生成: ${steps.length} 步');
             controller.add(ChatThinking(_formatAgentPlanThinking(steps)));
-          case AgentPlanStepStart(:final stepIndex, :final totalSteps, :final description):
-            controller.add(ChatThinking('步骤 ${stepIndex + 1}/$totalSteps: $description'));
-          case AgentPlanStepComplete(:final stepIndex, :final success, :final summary):
-            debugPrint('[ChatService] 步骤 ${stepIndex + 1} ${success ? "完成" : "失败"}: ${summary.substring(0, summary.length.clamp(0, 80))}');
-          case AgentReflection(:final target, :final passed, :final evaluation, :final feedback):
+          case AgentPlanStepStart(
+            :final stepIndex,
+            :final totalSteps,
+            :final description,
+          ):
+            controller.add(
+              ChatThinking('步骤 ${stepIndex + 1}/$totalSteps: $description'),
+            );
+          case AgentPlanStepComplete(
+            :final stepIndex,
+            :final success,
+            :final summary,
+          ):
+            debugPrint(
+              '[ChatService] 步骤 ${stepIndex + 1} ${success ? "完成" : "失败"}: ${summary.substring(0, summary.length.clamp(0, 80))}',
+            );
+          case AgentReflection(
+            :final target,
+            :final passed,
+            :final evaluation,
+            :final feedback,
+          ):
             final status = passed ? '✓ 通过' : '✗ 需改进';
             controller.add(ChatThinking('反思 [$target]: $status — $evaluation'));
             if (!passed && feedback != null) {
               controller.add(ChatThinking('改进建议: $feedback'));
             }
-          case AgentRetry(:final stepIndex, :final retryCount, :final maxRetries, :final reason):
-            controller.add(ChatThinking('重试步骤 ${stepIndex + 1} ($retryCount/$maxRetries): $reason'));
+          case AgentRetry(
+            :final stepIndex,
+            :final retryCount,
+            :final maxRetries,
+            :final reason,
+          ):
+            controller.add(
+              ChatThinking(
+                '重试步骤 ${stepIndex + 1} ($retryCount/$maxRetries): $reason',
+              ),
+            );
           case AgentThinking(:final thought):
             controller.add(ChatThinking(thought));
           case AgentAction(:final toolName):
             lastToolName = toolName;
-            controller.add(ChatToolStatus(
-              toolName: toolName,
-              statusMessage: _buildToolStatusMessage(toolName),
-              isCompleted: false,
-            ));
+            controller.add(
+              ChatToolStatus(
+                toolName: toolName,
+                statusMessage: _buildToolStatusMessage(toolName),
+                isCompleted: false,
+              ),
+            );
           case AgentObservation(:final result):
-            controller.add(ChatToolResult(
-              toolName: lastToolName,
-              summary: _summarizeToolResult(result),
-              success: result.success,
-            ));
-            controller.add(ChatToolStatus(
-              toolName: lastToolName,
-              statusMessage: _buildToolCompletedMessage(lastToolName),
-              isCompleted: true,
-            ));
+            controller.add(
+              ChatToolResult(
+                toolName: lastToolName,
+                summary: _summarizeToolResult(result),
+                success: result.success,
+              ),
+            );
+            controller.add(
+              ChatToolStatus(
+                toolName: lastToolName,
+                statusMessage: _buildToolCompletedMessage(lastToolName),
+                isCompleted: true,
+              ),
+            );
             // Hook: create_work 成功后，将 work_id 写回 conversation
             if (lastToolName == 'create_work' &&
                 result.success &&
@@ -557,10 +593,10 @@ class ChatService extends GetxService {
               final createdId = result.data!['id'] as String?;
               if (createdId != null && createdId.isNotEmpty) {
                 effectiveWorkId = createdId;
-                await _chatRepository.updateWorkId(
-                    conversationId, createdId);
+                await _chatRepository.updateWorkId(conversationId, createdId);
                 debugPrint(
-                    '[ChatService] create_work → hook work_id=$createdId into conversation $conversationId');
+                  '[ChatService] create_work → hook work_id=$createdId into conversation $conversationId',
+                );
               }
             }
           case AgentResponseChunk():
@@ -609,21 +645,26 @@ class ChatService extends GetxService {
         cache.add(cm.ChatMessage(role: 'assistant', content: finalContent));
         _contextCache[conversationId] = cache;
 
-        controller.add(ChatComplete(
-          fullContent: finalContent,
-          inputTokens: totalInputTokens,
-          outputTokens: totalOutputTokens,
-        ));
+        controller.add(
+          ChatComplete(
+            fullContent: finalContent,
+            inputTokens: totalInputTokens,
+            outputTokens: totalOutputTokens,
+          ),
+        );
 
         // 检测实体创建意图
-        final entityResult =
-            EntityCreationService.detectEntityInResponse(finalContent);
+        final entityResult = EntityCreationService.detectEntityInResponse(
+          finalContent,
+        );
         if (entityResult != null) {
-          controller.add(ChatEntityProposal(
-            entityType: entityResult.type.name,
-            name: entityResult.name,
-            fields: entityResult.fields,
-          ));
+          controller.add(
+            ChatEntityProposal(
+              entityType: entityResult.type.name,
+              name: entityResult.name,
+              fields: entityResult.fields,
+            ),
+          );
         }
       }
     } catch (e, stackTrace) {
@@ -705,18 +746,15 @@ class ChatService extends GetxService {
     String? contextContent,
   }) async {
     // 从 DB 加载消息
-    final dbMessages =
-        await _chatRepository.getMessages(conversationId);
-    var contextMessages =
-        dbMessages.map((m) => m.toContextMessage()).toList();
+    final dbMessages = await _chatRepository.getMessages(conversationId);
+    var contextMessages = dbMessages.map((m) => m.toContextMessage()).toList();
 
     // 同步到缓存
     _contextCache[conversationId] = contextMessages;
 
     // 上下文压缩检查
     if (contextMessages.length > 6) {
-      final needsCompact =
-          _contextManager.needsCompact(contextMessages, '');
+      final needsCompact = _contextManager.needsCompact(contextMessages, '');
       if (needsCompact) {
         final compacted = await _contextManager.compact(
           messages: contextMessages,

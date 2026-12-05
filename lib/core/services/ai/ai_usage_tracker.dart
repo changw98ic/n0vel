@@ -4,7 +4,7 @@ import 'package:uuid/uuid.dart';
 import '../../database/database.dart';
 
 class AIUsageTracker {
-  final AppDatabase _db;
+  final AppDatabase? _db;
   final Uuid _uuid;
 
   AIUsageTracker(this._db, {Uuid? uuid}) : _uuid = uuid ?? const Uuid();
@@ -23,11 +23,17 @@ class AIUsageTracker {
     String? workId,
     Map<String, dynamic>? metadata,
   }) async {
+    final db = _db;
+    if (db == null) {
+      return;
+    }
+
     if (requestId != null && requestId.isNotEmpty) {
-      final existing = await (_db.select(_db.aIUsageRecords)
-            ..where((table) => table.requestId.equals(requestId))
-            ..limit(1))
-          .getSingleOrNull();
+      final existing =
+          await (db.select(db.aIUsageRecords)
+                ..where((table) => table.requestId.equals(requestId))
+                ..limit(1))
+              .getSingleOrNull();
       if (existing != null) {
         return;
       }
@@ -51,7 +57,7 @@ class AIUsageTracker {
       createdAt: DateTime.now(),
     );
 
-    await _db.into(_db.aIUsageRecords).insertOnConflictUpdate(record);
+    await db.into(db.aIUsageRecords).insertOnConflictUpdate(record);
 
     await _updateDailySummary(
       functionType: functionType,
@@ -73,7 +79,12 @@ class AIUsageTracker {
     String? functionType,
     int limit = 100,
   }) async {
-    final query = _db.select(_db.aIUsageRecords);
+    final db = _db;
+    if (db == null) {
+      return [];
+    }
+
+    final query = db.select(db.aIUsageRecords);
 
     if (workId != null) {
       query.where((table) => table.workId.equals(workId));
@@ -101,7 +112,12 @@ class AIUsageTracker {
     DateTime? endDate,
     String? modelId,
   }) async {
-    final query = _db.select(_db.aIUsageSummaries);
+    final db = _db;
+    if (db == null) {
+      return [];
+    }
+
+    final query = db.select(db.aIUsageSummaries);
 
     if (workId != null) {
       query.where((table) => table.workId.equals(workId));
@@ -125,6 +141,10 @@ class AIUsageTracker {
     DateTime? startDate,
     DateTime? endDate,
   }) async {
+    if (_db == null) {
+      return <String, dynamic>{};
+    }
+
     final summaries = await getUsageSummaries(
       workId: workId,
       startDate: startDate,
@@ -165,6 +185,11 @@ class AIUsageTracker {
     required bool fromCache,
     String? workId,
   }) async {
+    final db = _db;
+    if (db == null) {
+      return;
+    }
+
     final today = DateTime(
       DateTime.now().year,
       DateTime.now().month,
@@ -172,7 +197,7 @@ class AIUsageTracker {
     );
 
     final existing =
-        await (_db.select(_db.aIUsageSummaries)
+        await (db.select(db.aIUsageSummaries)
               ..where(
                 (table) =>
                     table.workId.equalsNullable(workId) &
@@ -185,8 +210,8 @@ class AIUsageTracker {
 
     if (existing.isNotEmpty) {
       final summary = existing.first;
-      await (_db.update(
-        _db.aIUsageSummaries,
+      await (db.update(
+        db.aIUsageSummaries,
       )..where((table) => table.id.equals(summary.id))).write(
         AIUsageSummariesCompanion(
           requestCount: Value(summary.requestCount + 1),
@@ -217,8 +242,8 @@ class AIUsageTracker {
       return;
     }
 
-    await _db
-        .into(_db.aIUsageSummaries)
+    await db
+        .into(db.aIUsageSummaries)
         .insert(
           AIUsageSummariesCompanion.insert(
             id: _uuid.v4(),

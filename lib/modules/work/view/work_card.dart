@@ -1,11 +1,10 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:writing_assistant/l10n/app_localizations.dart';
 
 import '../../../app/theme.dart';
 import '../../../app/widgets/app_shell.dart';
+import '../../../core/platform/platform_path_image.dart';
 import '../../../features/work/domain/work.dart';
 
 class WorkCard extends StatelessWidget {
@@ -13,12 +12,7 @@ class WorkCard extends StatelessWidget {
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
 
-  const WorkCard({
-    super.key,
-    required this.work,
-    this.onTap,
-    this.onLongPress,
-  });
+  const WorkCard({super.key, required this.work, this.onTap, this.onLongPress});
 
   @override
   Widget build(BuildContext context) {
@@ -54,10 +48,11 @@ class WorkCard extends StatelessWidget {
               children: [
                 // ── background ──
                 if (hasCover)
-                  Image.file(
-                    File(work.coverPath!),
+                  buildPathImage(
+                    work.coverPath!,
                     fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) => _fallbackGradient(colorScheme),
+                    errorBuilder: (_, __, ___) =>
+                        _fallbackGradient(colorScheme),
                   )
                 else
                   _fallbackGradient(colorScheme),

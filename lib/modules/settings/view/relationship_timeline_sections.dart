@@ -1,9 +1,8 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
 
+import '../../../core/platform/platform_path_image.dart';
 import '../../../core/models/value_objects/emotion_dimensions.dart';
 import '../../../features/settings/data/character_repository.dart';
 import '../../../features/settings/domain/character.dart';
@@ -93,7 +92,8 @@ class _RelationshipTimelineCardState extends State<RelationshipTimelineCard> {
   }
 
   Future<void> _loadOtherCharacter() async {
-    final otherId = widget.relationship.characterAId == widget.currentCharacterId
+    final otherId =
+        widget.relationship.characterAId == widget.currentCharacterId
         ? widget.relationship.characterBId
         : widget.relationship.characterAId;
     final repo = Get.find<CharacterRepository>();
@@ -109,8 +109,8 @@ class _RelationshipTimelineCardState extends State<RelationshipTimelineCard> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final relColor = relationshipTimelineRelationColors[
-            widget.relationship.relationType] ??
+    final relColor =
+        relationshipTimelineRelationColors[widget.relationship.relationType] ??
         Colors.grey;
 
     return Card(
@@ -140,7 +140,8 @@ class _RelationshipTimelineCardState extends State<RelationshipTimelineCard> {
                         ? RelationshipTimelineCharacterSkeleton(theme: theme)
                         : RelationshipTimelineCharacterInfo(
                             name: _otherCharacter?.name ?? '鏈煡瑙掕壊',
-                            relationLabel: widget.relationship.relationType.label,
+                            relationLabel:
+                                widget.relationship.relationType.label,
                             relationColor: relColor,
                           ),
                   ),
@@ -204,7 +205,7 @@ class _RelationshipAvatar extends StatelessWidget {
     if (otherCharacter?.avatarPath != null &&
         otherCharacter!.avatarPath!.isNotEmpty) {
       return CircleAvatar(
-        backgroundImage: FileImage(File(otherCharacter!.avatarPath!)),
+        backgroundImage: buildPathImageProvider(otherCharacter!.avatarPath!),
       );
     }
     return CircleAvatar(
@@ -219,10 +220,7 @@ class _RelationshipAvatar extends StatelessWidget {
 class RelationshipTimelineCharacterSkeleton extends StatelessWidget {
   final ThemeData theme;
 
-  const RelationshipTimelineCharacterSkeleton({
-    super.key,
-    required this.theme,
-  });
+  const RelationshipTimelineCharacterSkeleton({super.key, required this.theme});
 
   @override
   Widget build(BuildContext context) {
@@ -282,10 +280,7 @@ class RelationshipTimelineCharacterInfo extends StatelessWidget {
 class RelationshipTimelineEventCountBadge extends StatelessWidget {
   final int count;
 
-  const RelationshipTimelineEventCountBadge({
-    super.key,
-    required this.count,
-  });
+  const RelationshipTimelineEventCountBadge({super.key, required this.count});
 
   @override
   Widget build(BuildContext context) {
@@ -307,10 +302,7 @@ class RelationshipTimelineEventCountBadge extends StatelessWidget {
 class RelationshipTimelineEmotionBar extends StatelessWidget {
   final EmotionDimensions dimensions;
 
-  const RelationshipTimelineEmotionBar({
-    super.key,
-    required this.dimensions,
-  });
+  const RelationshipTimelineEmotionBar({super.key, required this.dimensions});
 
   @override
   Widget build(BuildContext context) {
@@ -427,7 +419,10 @@ class RelationshipTimelineItem extends StatelessWidget {
               children: [
                 if (!isFirst)
                   Expanded(
-                    child: Container(width: 2, color: theme.colorScheme.outline),
+                    child: Container(
+                      width: 2,
+                      color: theme.colorScheme.outline,
+                    ),
                   ),
                 Container(
                   width: 12,
@@ -441,7 +436,10 @@ class RelationshipTimelineItem extends StatelessWidget {
                 ),
                 if (!isLast)
                   Expanded(
-                    child: Container(width: 2, color: theme.colorScheme.outline),
+                    child: Container(
+                      width: 2,
+                      color: theme.colorScheme.outline,
+                    ),
                   ),
               ],
             ),

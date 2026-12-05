@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math';
+import 'dart:ui' show Locale;
 
 import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:get/get.dart' as getx;
@@ -36,7 +37,8 @@ extension StringToAIProviderType on String {
   }
 }
 
-/// AI 鐠囬攱鐪扮拫鍐暏閻ㄥ嫬浼愰崗?class ToolCall {
+/// AI tool call returned by a provider response.
+class ToolCall {
   final String id;
   final String name;
   final Map<String, dynamic> arguments;
@@ -48,16 +50,16 @@ extension StringToAIProviderType on String {
   });
 
   factory ToolCall.fromJson(Map<String, dynamic> json) => ToolCall(
-        id: json['id'] as String,
-        name: json['name'] as String,
-        arguments: json['arguments'] as Map<String, dynamic>,
-      );
+    id: json['id'] as String,
+    name: json['name'] as String,
+    arguments: json['arguments'] as Map<String, dynamic>,
+  );
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'name': name,
-        'arguments': arguments,
-      };
+    'id': id,
+    'name': name,
+    'arguments': arguments,
+  };
 }
 
 @freezed
@@ -147,7 +149,11 @@ class AIService extends getx.GetxController {
     : _cacheManager = PromptCacheManager(),
       _providerRegistry = AIProviderRegistry(),
       _promptBuilder = const AIPromptBuilder(),
-      _usageTracker = AIUsageTracker(getx.Get.find<AppDatabase>()) {
+      _usageTracker = AIUsageTracker(
+        getx.Get.isRegistered<AppDatabase>()
+            ? getx.Get.find<AppDatabase>()
+            : null,
+      ) {
     _registerDefaultProviders();
   }
 
@@ -318,24 +324,24 @@ class AIService extends getx.GetxController {
 
     unawaited(
       _retryWithBackoff(
-        () => provider.complete(
-          config: providerConfig,
-          model: modelConfig,
-          systemPrompt: promptBundle.systemPrompt,
-          userPrompt: promptBundle.userPrompt,
-          temperature: config.temperature,
-          maxTokens: config.maxTokens,
-          stream: true,
-          onStreamChunk: (chunk) {
-            buffer.write(chunk);
-            config.onStreamChunk?.call(chunk);
-            if (!controllerClosed) {
-              controller.add(chunk);
-            }
-          },
-        ),
-        maxRetries: providerConfig.maxRetries,
-      )
+            () => provider.complete(
+              config: providerConfig,
+              model: modelConfig,
+              systemPrompt: promptBundle.systemPrompt,
+              userPrompt: promptBundle.userPrompt,
+              temperature: config.temperature,
+              maxTokens: config.maxTokens,
+              stream: true,
+              onStreamChunk: (chunk) {
+                buffer.write(chunk);
+                config.onStreamChunk?.call(chunk);
+                if (!controllerClosed) {
+                  controller.add(chunk);
+                }
+              },
+            ),
+            maxRetries: providerConfig.maxRetries,
+          )
           .then((_) async {
             stopwatch.stop();
             final inputTokens = await provider.countTokens(
@@ -400,8 +406,11 @@ class AIService extends getx.GetxController {
     }
 
     // Check function-specific tier override from config layer
-    final functionTier = await repo.getFunctionOverrideTier(config.function.key);
-    final featureTier = functionTier ?? _toFeatureTier(config.function.defaultTier);
+    final functionTier = await repo.getFunctionOverrideTier(
+      config.function.key,
+    );
+    final featureTier =
+        functionTier ?? _toFeatureTier(config.function.defaultTier);
 
     return repo.getCoreModelConfig(featureTier);
   }
@@ -424,17 +433,13 @@ class AIService extends getx.GetxController {
         return await fn();
       } on AIException catch (e) {
         final statusCode = e.statusCode;
-        if (statusCode != null &&
-            !_retryableStatusCodes.contains(statusCode)) {
+        if (statusCode != null && !_retryableStatusCodes.contains(statusCode)) {
           rethrow;
         }
         attempt++;
         if (attempt > maxRetries) rethrow;
         final delay = Duration(
-          milliseconds: buildAIRetryDelayMs(
-            attempt: attempt,
-            random: Random(),
-          ),
+          milliseconds: buildAIRetryDelayMs(attempt: attempt, random: Random()),
         );
         await Future.delayed(delay);
       }
@@ -531,7 +536,7 @@ class AIService extends getx.GetxController {
 
   /// 鐟欙絾鐎芥笟娑樼安閸熷棝鍘ょ純顕嗙礄娓?AgentService 缁涘绗傜仦鍌涙箛閸斺€插▏閻㈩煉绱?  /// 鏉╂柨娲栫憴锝嗙€介崥搴ｆ畱 ModelConfig閵嗕赋roviderConfig 閸?AIProvider
   Future<({ModelConfig model, ProviderConfig config, AIProvider provider})>
-      resolveProvider(AIRequestConfig config) async {
+  resolveProvider(AIRequestConfig config) async {
     final modelConfig = await _getModelConfig(config);
     if (modelConfig == null) {
       throw AIException('No model configured for ${config.function.key}');
@@ -553,11 +558,7 @@ class AIService extends getx.GetxController {
       );
     }
 
-    return (
-      model: modelConfig,
-      config: providerConfig,
-      provider: provider,
-    );
+    return (model: modelConfig, config: providerConfig, provider: provider);
   }
 
   Future<List<AIUsageRecord>> getAIUsageStatistics({

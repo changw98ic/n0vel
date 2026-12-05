@@ -1,12 +1,11 @@
-import 'dart:io';
 import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
-import 'package:window_manager/window_manager.dart';
 
 import 'package:get/get.dart';
+import '../../core/platform/platform_window.dart';
 import '../theme.dart';
 import '../../modules/dashboard/dashboard_logic.dart';
 import '../../modules/dashboard/dashboard_view.dart';
@@ -72,7 +71,12 @@ class _MainShellPageState extends State<MainShellPage> {
   }
 
   bool get _isDesktop =>
-      !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
+      !kIsWeb &&
+      {
+        TargetPlatform.windows,
+        TargetPlatform.macOS,
+        TargetPlatform.linux,
+      }.contains(defaultTargetPlatform);
 
   @override
   Widget build(BuildContext context) {
@@ -99,11 +103,7 @@ class _MainShellPageState extends State<MainShellPage> {
             // Custom Windows title bar
             SizedBox(
               height: 32,
-              child: WindowCaption(
-                brightness: theme.brightness,
-                backgroundColor: Colors.transparent,
-                title: const SizedBox.shrink(),
-              ),
+              child: buildPlatformWindowCaption(brightness: theme.brightness),
             ),
 
             // Main row: rail + content
@@ -141,10 +141,18 @@ class _MainShellPageState extends State<MainShellPage> {
           selectedIndex: _currentIndex,
           onDestinationSelected: _onTabSelected,
           labelType: NavigationRailLabelType.all,
-          backgroundColor: colorScheme.surfaceContainerLowest.withValues(alpha: 0.6),
+          backgroundColor: colorScheme.surfaceContainerLowest.withValues(
+            alpha: 0.6,
+          ),
           indicatorColor: colorScheme.secondaryContainer.withValues(alpha: 0.7),
-          selectedIconTheme: IconThemeData(color: colorScheme.primary, size: 24.sp),
-          unselectedIconTheme: IconThemeData(color: colorScheme.onSurfaceVariant, size: 22.sp),
+          selectedIconTheme: IconThemeData(
+            color: colorScheme.primary,
+            size: 24.sp,
+          ),
+          unselectedIconTheme: IconThemeData(
+            color: colorScheme.onSurfaceVariant,
+            size: 22.sp,
+          ),
           selectedLabelTextStyle: TextStyle(
             color: colorScheme.primary,
             fontSize: 11.sp,
@@ -202,8 +210,8 @@ class _MainShellPageState extends State<MainShellPage> {
               child: BackdropFilter(
                 filter: ImageFilter.blur(sigmaX: 40, sigmaY: 40),
                 child: BottomNavigationBar(
-                  backgroundColor:
-                      colorScheme.surfaceContainerLowest.withValues(alpha: 0.7),
+                  backgroundColor: colorScheme.surfaceContainerLowest
+                      .withValues(alpha: 0.7),
                   currentIndex: _currentIndex,
                   onTap: _onTabSelected,
                   type: BottomNavigationBarType.fixed,
@@ -274,9 +282,7 @@ class _ShellBackgroundState extends State<_ShellBackground>
           children: [
             // Base gradient
             DecoratedBox(
-              decoration: BoxDecoration(
-                color: widget.colorScheme.surface,
-              ),
+              decoration: BoxDecoration(color: widget.colorScheme.surface),
             ),
 
             // Orb 1 — soft blue, top-left drift
@@ -317,9 +323,8 @@ class _ShellBackgroundState extends State<_ShellBackground>
     );
   }
 
-  static double _sin(double v) => (v * 2 * 3.14159265).abs() > 0.001
-      ? _fastSin(v * 2 * 3.14159265)
-      : 0.0;
+  static double _sin(double v) =>
+      (v * 2 * 3.14159265).abs() > 0.001 ? _fastSin(v * 2 * 3.14159265) : 0.0;
 
   static double _cos(double v) => _fastCos(v * 2 * 3.14159265);
 }
@@ -358,10 +363,7 @@ class _AuroraOrb extends StatelessWidget {
             decoration: BoxDecoration(
               shape: BoxShape.circle,
               gradient: RadialGradient(
-                colors: [
-                  color,
-                  color.withValues(alpha: 0),
-                ],
+                colors: [color, color.withValues(alpha: 0)],
               ),
             ),
           ),

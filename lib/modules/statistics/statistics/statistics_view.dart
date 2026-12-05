@@ -1,12 +1,10 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:writing_assistant/l10n/app_localizations.dart';
 
 import '../../../app/widgets/app_shell.dart';
+import '../../../core/platform/platform_file_actions.dart';
 import '../../../features/statistics/data/statistics_service.dart';
 import '../../../features/statistics/domain/statistics_models.dart';
 import '../../../shared/data/base_business/base_page.dart';
@@ -41,10 +39,7 @@ class StatisticsView extends GetView<StatisticsLogic> with BasePage {
             initialValue: controller.state.selectedPeriod.value,
             onSelected: controller.setSelectedPeriod,
             itemBuilder: (context) => TrendPeriod.values.map((period) {
-              return PopupMenuItem(
-                value: period,
-                child: Text(period.label),
-              );
+              return PopupMenuItem(value: period, child: Text(period.label));
             }).toList(),
             icon: const Icon(Icons.calendar_today),
           ),
@@ -127,13 +122,15 @@ class StatisticsView extends GetView<StatisticsLogic> with BasePage {
           fileName = 'statistics_${controller.workId}_$date.csv';
       }
 
-      final directory = await getApplicationDocumentsDirectory();
-      final file = File('${directory.path}/$fileName');
-      await file.writeAsString(content);
+      final savedPath = await saveTextFile(
+        fileName: fileName,
+        content: content,
+        subdirectory: 'statistics_exports',
+      );
 
       final prefs = await SharedPreferences.getInstance();
       final recentExports = prefs.getStringList('recent_exports') ?? [];
-      recentExports.add('${file.path}|${DateTime.now().toIso8601String()}');
+      recentExports.add('$savedPath|${DateTime.now().toIso8601String()}');
       if (recentExports.length > 10) {
         recentExports.removeAt(0);
       }
@@ -142,7 +139,7 @@ class StatisticsView extends GetView<StatisticsLogic> with BasePage {
       if (!context.mounted) return;
       Get.snackbar(
         '鎴愬姛',
-        s.statistics_reportExported(file.path),
+        s.statistics_reportExported(savedPath),
         snackPosition: SnackPosition.BOTTOM,
       );
     } catch (error) {
@@ -175,10 +172,7 @@ class _TrendTab extends StatefulWidget {
   final String workId;
   final TrendPeriod period;
 
-  const _TrendTab({
-    required this.workId,
-    required this.period,
-  });
+  const _TrendTab({required this.workId, required this.period});
 
   @override
   State<_TrendTab> createState() => _TrendTabState();
@@ -260,8 +254,7 @@ class _GoalsTab extends StatelessWidget {
 /// 瀵煎嚭鏍煎紡
 enum ExportFormat {
   json,
-  csv,
-  ;
+  csv;
 
   String get label => switch (this) {
     json => 'JSON',

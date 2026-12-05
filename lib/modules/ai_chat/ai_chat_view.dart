@@ -6,6 +6,7 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
 
 import '../../../app/theme.dart';
+import '../../../core/services/chat_service.dart';
 import '../../../features/chat/domain/chat_message_entity.dart';
 import '../../../features/work/domain/work.dart';
 import '../../../features/workflow/data/workflow_task_runner.dart';
@@ -71,9 +72,7 @@ class _Sidebar extends StatelessWidget {
             height: 1,
             color: colorScheme.outlineVariant.withValues(alpha: 0.3),
           ),
-          Expanded(
-            child: _ConversationList(logic: logic),
-          ),
+          Expanded(child: _ConversationList(logic: logic)),
         ],
       ),
     );
@@ -150,7 +149,8 @@ class _ConversationList extends StatelessWidget {
         itemCount: conversations.length,
         itemBuilder: (context, index) {
           final conv = conversations[index];
-          final isSelected = logic.state.currentConversation.value?.id == conv.id;
+          final isSelected =
+              logic.state.currentConversation.value?.id == conv.id;
 
           return _ConversationTile(
             title: conv.title,
@@ -211,8 +211,9 @@ class _ConversationTile extends StatelessWidget {
                     Text(
                       title,
                       style: theme.textTheme.bodySmall?.copyWith(
-                        fontWeight:
-                            isSelected ? FontWeight.w600 : FontWeight.normal,
+                        fontWeight: isSelected
+                            ? FontWeight.w600
+                            : FontWeight.normal,
                         color: isSelected
                             ? colorScheme.primary
                             : colorScheme.onSurface,
@@ -231,8 +232,11 @@ class _ConversationTile extends StatelessWidget {
               ),
               if (isSelected)
                 IconButton(
-                  icon: Icon(Icons.delete_outline_rounded,
-                      size: 16.sp, color: colorScheme.error),
+                  icon: Icon(
+                    Icons.delete_outline_rounded,
+                    size: 16.sp,
+                    color: colorScheme.error,
+                  ),
                   onPressed: onDelete,
                   visualDensity: VisualDensity.compact,
                   tooltip: '删除对话',
@@ -347,7 +351,8 @@ class _ChatHeader extends StatelessWidget {
             ),
           Expanded(
             child: Obx(() {
-              final title = logic.state.currentConversation.value?.title ?? 'AI 助手';
+              final title =
+                  logic.state.currentConversation.value?.title ?? 'AI 助手';
               return Text(
                 title,
                 style: theme.textTheme.titleSmall?.copyWith(
@@ -367,7 +372,8 @@ class _ChatHeader extends StatelessWidget {
             );
           }),
           Obx(() {
-            final workId = logic.state.selectedWorkId.value ??
+            final workId =
+                logic.state.selectedWorkId.value ??
                 logic.state.currentConversation.value?.workId;
             if (workId == null || workId.isEmpty) {
               return const SizedBox.shrink();
@@ -375,9 +381,8 @@ class _ChatHeader extends StatelessWidget {
             return IconButton(
               icon: const Icon(Icons.list_alt_rounded, size: 20),
               tooltip: '查看任务',
-              onPressed: () => Get.to(
-                () => WorkflowTaskListPage(workId: workId),
-              ),
+              onPressed: () =>
+                  Get.to(() => WorkflowTaskListPage(workId: workId)),
               visualDensity: VisualDensity.compact,
             );
           }),
@@ -397,10 +402,7 @@ class _ChatMessagePane extends StatelessWidget {
   final AIChatLogic logic;
   final ScrollController scrollController;
 
-  const _ChatMessagePane({
-    required this.logic,
-    required this.scrollController,
-  });
+  const _ChatMessagePane({required this.logic, required this.scrollController});
 
   @override
   Widget build(BuildContext context) {
@@ -429,7 +431,8 @@ class _ChatMessagePane extends StatelessWidget {
 
   int _itemCount(int messageCount, String streaming) {
     return messageCount +
-        (logic.state.toolStatus.value != null || logic.state.toolResults.isNotEmpty
+        (logic.state.toolStatus.value != null ||
+                logic.state.toolResults.isNotEmpty
             ? 1
             : 0) +
         (logic.state.thinkingContent.value.isNotEmpty ? 1 : 0) +
@@ -444,10 +447,7 @@ class _ChatMessagePane extends StatelessWidget {
     required String streaming,
   }) {
     if (index < messages.length) {
-      return _ChatBubble(
-        message: messages[index],
-        onInsert: (_) {},
-      );
+      return _ChatBubble(message: messages[index], onInsert: (_) {});
     }
 
     var extraIndex = index - messages.length;
@@ -455,7 +455,8 @@ class _ChatMessagePane extends StatelessWidget {
     if (toolItem != null) {
       return toolItem;
     }
-    if (logic.state.toolStatus.value != null || logic.state.toolResults.isNotEmpty) {
+    if (logic.state.toolStatus.value != null ||
+        logic.state.toolResults.isNotEmpty) {
       extraIndex--;
     }
 
@@ -515,7 +516,8 @@ class _ChatMessagePane extends StatelessWidget {
       return null;
     }
 
-    final workId = logic.state.selectedWorkId.value ??
+    final workId =
+        logic.state.selectedWorkId.value ??
         logic.state.currentConversation.value?.workId ??
         '';
     return EntityPreviewCard(
@@ -600,15 +602,13 @@ class _ChatBubble extends StatelessWidget {
           border: isUser
               ? null
               : Border.all(
-                  color: colorScheme.outlineVariant.withValues(alpha: 0.3)),
+                  color: colorScheme.outlineVariant.withValues(alpha: 0.3),
+                ),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            SelectableText(
-              message.content,
-              style: theme.textTheme.bodyMedium,
-            ),
+            SelectableText(message.content, style: theme.textTheme.bodyMedium),
             if (!isUser) ...[
               SizedBox(height: 6.h),
               Row(
@@ -663,12 +663,7 @@ class _StreamingBubble extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            Expanded(
-              child: Text(
-                content,
-                style: theme.textTheme.bodyMedium,
-              ),
-            ),
+            Expanded(child: Text(content, style: theme.textTheme.bodyMedium)),
             SizedBox(width: 8.w),
             _TypingIndicator(colorScheme: colorScheme),
           ],
@@ -837,15 +832,11 @@ class _WorkSelector extends StatelessWidget {
       initialValue: selectedWorkId,
       onSelected: onSelected,
       itemBuilder: (context) => [
-        const PopupMenuItem<String?>(
-          value: null,
-          child: Text('不关联作品'),
-        ),
+        const PopupMenuItem<String?>(value: null, child: Text('不关联作品')),
         const PopupMenuDivider(),
-        ...works.map((w) => PopupMenuItem<String?>(
-              value: w.id,
-              child: Text(w.name),
-            )),
+        ...works.map(
+          (w) => PopupMenuItem<String?>(value: w.id, child: Text(w.name)),
+        ),
       ],
       child: Container(
         padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 4.h),
@@ -899,10 +890,7 @@ class _ToolStatusIndicator extends StatelessWidget {
   final ChatToolStatus? status;
   final List<ChatToolResult> results;
 
-  const _ToolStatusIndicator({
-    required this.status,
-    required this.results,
-  });
+  const _ToolStatusIndicator({required this.status, required this.results});
 
   @override
   Widget build(BuildContext context) {
@@ -1009,8 +997,7 @@ class _ChatInputBarState extends State<_ChatInputBar> {
   }
 
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
-    if (event is KeyDownEvent &&
-        event.logicalKey == LogicalKeyboardKey.enter) {
+    if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.enter) {
       final isShift = HardwareKeyboard.instance.isShiftPressed;
       if (!isShift) {
         _handleSend();
@@ -1086,7 +1073,8 @@ class _ChatInputBarState extends State<_ChatInputBar> {
         return;
       }
       await widget.logic.syncWorkflowTaskMessage(dispatch.taskId);
-      status = (await runner.getStatus(dispatch.taskId))?.status ??
+      status =
+          (await runner.getStatus(dispatch.taskId))?.status ??
           WorkflowTaskStatus.pending;
     }
 
@@ -1103,10 +1091,7 @@ class _ChatTextField extends StatelessWidget {
   final TextEditingController controller;
   final FocusNode focusNode;
 
-  const _ChatTextField({
-    required this.controller,
-    required this.focusNode,
-  });
+  const _ChatTextField({required this.controller, required this.focusNode});
 
   @override
   Widget build(BuildContext context) {

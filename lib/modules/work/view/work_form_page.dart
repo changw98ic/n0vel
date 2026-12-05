@@ -1,11 +1,11 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:writing_assistant/l10n/app_localizations.dart';
 
+import '../../../core/platform/platform_image_reference.dart';
+import '../../../core/platform/platform_path_image.dart';
 import '../../../features/work/data/work_repository.dart';
 import '../../../features/work/domain/work.dart';
 
@@ -147,8 +147,8 @@ class _WorkFormDialogState extends State<WorkFormDialog> {
                       child: hasCustomCover
                           ? ClipRRect(
                               borderRadius: BorderRadius.circular(8.r),
-                              child: Image.file(
-                                File(_coverPath!),
+                              child: buildPathImage(
+                                _coverPath!,
                                 fit: BoxFit.cover,
                                 errorBuilder: (_, __, ___) =>
                                     _buildCoverPlaceholder(),
@@ -323,7 +323,12 @@ class _WorkFormDialogState extends State<WorkFormDialog> {
       );
 
       if (image != null && mounted) {
-        setState(() => _coverPath = image.path);
+        final persisted = await makePersistableImageReference(
+          path: image.path,
+          readBytes: image.readAsBytes,
+          fileName: image.name,
+        );
+        setState(() => _coverPath = persisted);
       }
     } catch (e) {
       if (mounted) {

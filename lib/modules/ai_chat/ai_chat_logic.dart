@@ -147,7 +147,7 @@ class AIChatLogic extends BaseController {
   // ---------------------------------------------------------------------------
 
   Future<AIChatWorkflowDispatch?> sendMessage(String text) async {
-    if (text.trim().isEmpty || state.isGenerating.value) return;
+    if (text.trim().isEmpty || state.isGenerating.value) return null;
 
     // 如果没有当前对话，先创建一个
     if (!await _ensureConversation()) {
@@ -174,14 +174,16 @@ class AIChatLogic extends BaseController {
     state.isThinkingExpanded.value = false;
 
     // 立即显示用户消息
-    state.messages.add(ChatMessageEntity(
-      id: 'pending_${DateTime.now().millisecondsSinceEpoch}',
-      conversationId: convId,
-      role: 'user',
-      content: text,
-      sortOrder: state.messages.length,
-      createdAt: DateTime.now(),
-    ));
+    state.messages.add(
+      ChatMessageEntity(
+        id: 'pending_${DateTime.now().millisecondsSinceEpoch}',
+        conversationId: convId,
+        role: 'user',
+        content: text,
+        sortOrder: state.messages.length,
+        createdAt: DateTime.now(),
+      ),
+    );
 
     try {
       // 始终使用 Agent 工具模式，让 AI 自主判断是否需要调用工具
@@ -389,9 +391,7 @@ class AIChatLogic extends BaseController {
           return _WorkflowTaskSpec(
             name: 'AI 对话设定提取',
             type: 'extract',
-            config: <String, dynamic>{
-              'textContent': snapshotContent,
-            },
+            config: <String, dynamic>{'textContent': snapshotContent},
             assistantPrompt: '已创建设定提取任务，正在生成结果。',
           );
         }
@@ -409,9 +409,7 @@ class AIChatLogic extends BaseController {
         return _WorkflowTaskSpec(
           name: 'AI 对话审查任务',
           type: 'review',
-          config: <String, dynamic>{
-            'chapterContent': snapshotContent,
-          },
+          config: <String, dynamic>{'chapterContent': snapshotContent},
           assistantPrompt: '已创建审查任务，正在生成结果。',
         );
       case WriterIntent.worldbuilding:

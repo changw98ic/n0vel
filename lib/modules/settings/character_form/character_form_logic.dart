@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:image_cropper/image_cropper.dart';
+import '../../../core/platform/platform_image_reference.dart';
 import '../../../shared/data/base_business/base_controller.dart';
 import '../../../features/settings/domain/character.dart';
 import '../../../features/settings/data/character_repository.dart';
@@ -105,7 +107,11 @@ class CharacterFormLogic extends BaseController {
       );
 
       if (cropped != null) {
-        state.avatarPath.value = cropped.path;
+        state.avatarPath.value = await makePersistableImageReference(
+          path: cropped.path,
+          readBytes: cropped.readAsBytes,
+          fileName: kIsWeb ? image.name : cropped.path,
+        );
       }
     }
   }

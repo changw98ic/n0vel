@@ -29,7 +29,6 @@ import '../services/ai/tools/tool_registry.dart';
 import '../services/chapter_version_service.dart';
 import '../services/chat_service.dart';
 import '../services/character_simulation_service.dart';
-import '../services/enhanced_export_service.dart';
 import '../services/entity_creation_service.dart';
 import '../services/export_service.dart';
 import '../services/extraction_service.dart';
@@ -48,12 +47,18 @@ void registerInitialRepositories(AppDatabase db) {
   Get.lazyPut<ItemRepository>(() => ItemRepository(db), fenix: true);
   Get.lazyPut<LocationRepository>(() => LocationRepository(db), fenix: true);
   Get.lazyPut<FactionRepository>(() => FactionRepository(db), fenix: true);
-  Get.lazyPut<RelationshipRepository>(() => RelationshipRepository(db), fenix: true);
+  Get.lazyPut<RelationshipRepository>(
+    () => RelationshipRepository(db),
+    fenix: true,
+  );
   Get.lazyPut<WorkflowRepository>(() => WorkflowRepository(db), fenix: true);
   Get.lazyPut<POVRepository>(() => POVRepository(db), fenix: true);
   Get.lazyPut<StoryArcRepository>(() => StoryArcRepository(db), fenix: true);
   Get.lazyPut<ChatRepository>(() => ChatRepository(db), fenix: true);
-  Get.lazyPut<InspirationRepository>(() => InspirationRepository(db), fenix: true);
+  Get.lazyPut<InspirationRepository>(
+    () => InspirationRepository(db),
+    fenix: true,
+  );
   Get.lazyPut<TimelineRepository>(() => TimelineRepository(db), fenix: true);
 }
 
@@ -71,10 +76,8 @@ void registerInitialServices(AppDatabase db) {
   );
 
   Get.lazyPut<StatsService>(
-    () => StatsService(
-      workRepository: Get.find(),
-      chapterRepository: Get.find(),
-    ),
+    () =>
+        StatsService(workRepository: Get.find(), chapterRepository: Get.find()),
     fenix: true,
   );
 
@@ -184,10 +187,19 @@ void registerInitialServices(AppDatabase db) {
     fenix: true,
   );
 
-  Get.lazyPut<POVGenerationService>(() => POVGenerationService(Get.find()), fenix: true);
+  Get.lazyPut<POVGenerationService>(
+    () => POVGenerationService(Get.find()),
+    fenix: true,
+  );
   Get.lazyPut<ReadingService>(() => ReadingService(Get.find()), fenix: true);
-  Get.lazyPut<StatisticsService>(() => StatisticsService(Get.find()), fenix: true);
-  Get.lazyPut<ContextManager>(() => ContextManager(aiService: Get.find()), fenix: true);
+  Get.lazyPut<StatisticsService>(
+    () => StatisticsService(Get.find()),
+    fenix: true,
+  );
+  Get.lazyPut<ContextManager>(
+    () => ContextManager(aiService: Get.find()),
+    fenix: true,
+  );
   Get.lazyPut<ToolRegistry>(() => createInitialToolRegistry(), fenix: true);
 
   Get.lazyPut<AgentService>(
@@ -241,8 +253,10 @@ void registerInitialServices(AppDatabase db) {
   );
 
   Get.lazyPut<WritingStatsService>(() => WritingStatsService(db), fenix: true);
-  Get.lazyPut<ChapterVersionService>(() => ChapterVersionService(db), fenix: true);
-  Get.lazyPut<EnhancedExportService>(() => EnhancedExportService(), fenix: true);
+  Get.lazyPut<ChapterVersionService>(
+    () => ChapterVersionService(db),
+    fenix: true,
+  );
   Get.lazyPut<AIConfigLogic>(() => AIConfigLogic(), fenix: true);
 }
 

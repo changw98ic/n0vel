@@ -52,12 +52,25 @@ const _volumeName = '第一卷 灰烬新生';
 const _dbPath = r'C:\Users\changw98\Documents\writing_assistant.db';
 const _sourceRoot = r'C:\Users\changw98\wuchang';
 
-String get _apiKey =>
-    AppEnv.testAiApiKey;
+String get _apiKey => AppEnv.testAiApiKey;
 String get _endpoint => AppEnv.testAiEndpoint;
 String get _modelName => AppEnv.testAiModel;
 int get _startChapter => AppEnv.wuchangStartChapter;
 int get _endChapter => AppEnv.wuchangEndChapter;
+bool get _runLiveAiTests => Platform.environment['RUN_LIVE_AI_TESTS'] == '1';
+
+Object _liveAiSkipReason() {
+  if (!_runLiveAiTests) {
+    return 'Set RUN_LIVE_AI_TESTS=1 to run live AI integration tests';
+  }
+  if (!Platform.isWindows) {
+    return 'Requires Windows test environment';
+  }
+  if (_apiKey.isEmpty || _endpoint.isEmpty || _modelName.isEmpty) {
+    return '需要设置 TEST_AI_API_KEY / TEST_AI_ENDPOINT / TEST_AI_MODEL';
+  }
+  return false;
+}
 
 void _loadSqlite3WithFts5() {
   if (!Platform.isWindows) return;
@@ -416,29 +429,51 @@ $chapterList
 }
 
 Future<void> _cleanupWuchangData(AppDatabase db) async {
-  final workRows = await db.customSelect(
-    'SELECT id FROM works WHERE name = ?',
-    variables: [const Variable<String>(_workName)],
-    readsFrom: {db.works},
-  ).get();
+  final workRows = await db
+      .customSelect(
+        'SELECT id FROM works WHERE name = ?',
+        variables: [const Variable<String>(_workName)],
+        readsFrom: {db.works},
+      )
+      .get();
 
   final workIds = workRows.map((row) => row.read<String>('id')).toList();
   if (workIds.isEmpty) return;
 
   for (final workId in workIds) {
     await db.transaction(() async {
-      await (db.delete(db.inspirations)..where((t) => t.workId.equals(workId))).go();
-      await (db.delete(db.chatConversations)..where((t) => t.workId.equals(workId))).go();
+      await (db.delete(
+        db.inspirations,
+      )..where((t) => t.workId.equals(workId))).go();
+      await (db.delete(
+        db.chatConversations,
+      )..where((t) => t.workId.equals(workId))).go();
       await (db.delete(db.works)..where((t) => t.id.equals(workId))).go();
     });
   }
 }
 
 void main() {
-  setUpAll(_loadSqlite3WithFts5);
+  setUpAll(() {
+    if (!_runLiveAiTests) {
+      markTestSkipped(
+        'Set RUN_LIVE_AI_TESTS=1 to run live AI integration tests',
+      );
+    }
+    if (!Platform.isWindows) {
+      markTestSkipped('Requires Windows test environment');
+    }
+    if (_apiKey.isEmpty || _endpoint.isEmpty || _modelName.isEmpty) {
+      markTestSkipped(
+        '需要设置 TEST_AI_API_KEY / TEST_AI_ENDPOINT / TEST_AI_MODEL',
+      );
+    }
+    _loadSqlite3WithFts5();
+  });
 
   test(
     'assistant imports wuchang volume one into the main database',
+    skip: _liveAiSkipReason(),
     () async {
       Get.reset();
       final dbFile = File(_dbPath);

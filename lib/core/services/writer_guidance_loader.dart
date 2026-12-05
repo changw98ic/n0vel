@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart' show FlutterError, debugPrint;
+import 'package:flutter/foundation.dart' show FlutterError, debugPrint, kIsWeb;
 import 'package:flutter/services.dart' show rootBundle;
 
 import 'writer_guidance_index.dart';
@@ -31,6 +31,7 @@ class WriterGuidanceValidationResult {
 
 class WriterGuidanceLoader {
   static const String _indexAsset = '.writer/memory/index.yaml';
+  static const String _mirroredIndexAsset = 'assets/writer/memory/index.yaml';
 
   String? _cachedCharter;
   WriterGuidanceIndex? _cachedIndex;
@@ -88,19 +89,24 @@ class WriterGuidanceLoader {
   }
 
   Future<bool> _assetExists(String path) async {
-    try {
-      await rootBundle.loadString(path);
-      return true;
-    } on FlutterError {
-      return false;
+    for (final candidate in _assetCandidates(path)) {
+      try {
+        await rootBundle.loadString(candidate);
+        return true;
+      } on FlutterError {
+        continue;
+      }
     }
+    return false;
   }
 
   Future<WriterGuidanceIndex> loadIndex() async {
     if (_cachedIndex != null) {
       return _cachedIndex!;
     }
-    final indexText = await _loadAsset(_indexAsset);
+    final indexText = await _loadAsset(
+      kIsWeb ? _mirroredIndexAsset : _indexAsset,
+    );
     _cachedIndex = WriterGuidanceIndex.parse(indexText);
     return _cachedIndex!;
   }
@@ -230,14 +236,32 @@ class WriterGuidanceLoader {
     if (cached != null) {
       return cached;
     }
-    try {
-      final content = await rootBundle.loadString(assetPath);
-      _assetCache[assetPath] = content;
-      return content;
-    } on FlutterError {
-      _assetCache[assetPath] = '';
-      return '';
+    for (final candidate in _assetCandidates(assetPath)) {
+      try {
+        final content = await rootBundle.loadString(candidate);
+        _assetCache[assetPath] = content;
+        return content;
+      } on FlutterError {
+        continue;
+      }
     }
+    _assetCache[assetPath] = '';
+    return '';
+  }
+
+  Iterable<String> _assetCandidates(String assetPath) sync* {
+    if (assetPath.startsWith('.writer/')) {
+      final mirrored =
+          'assets/writer/${assetPath.substring('.writer/'.length)}';
+      if (kIsWeb) {
+        yield mirrored;
+        return;
+      }
+      yield assetPath;
+      yield mirrored;
+      return;
+    }
+    yield assetPath;
   }
 
   void clearCache() {

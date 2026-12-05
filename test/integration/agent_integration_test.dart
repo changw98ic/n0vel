@@ -37,50 +37,55 @@ import 'package:writing_assistant/features/work/data/work_repository.dart';
 
 // ─── 环境变量配置 ───
 
-String get _apiKey =>
-    AppEnv.testAiApiKey;
+String get _apiKey => AppEnv.testAiApiKey;
 String get _endpoint => AppEnv.testAiEndpoint;
 String get _modelName => AppEnv.testAiModel;
-bool get _hasApiConfig => true; // LM Studio 默认可用
+bool get _runLiveAiTests => Platform.environment['RUN_LIVE_AI_TESTS'] == '1';
+bool get _hasApiConfig =>
+    _runLiveAiTests &&
+    _apiKey.isNotEmpty &&
+    _endpoint.isNotEmpty &&
+    _modelName.isNotEmpty;
 
 /// 加载 sqlite3_flutter_libs 提供的 sqlite3（含 FTS5）
 void _loadSqlite3WithFts5() {
   if (Platform.isWindows) {
-    final dllPath = '${Directory.current.path}/build/windows/x64/runner/Debug/sqlite3.dll';
+    final dllPath =
+        '${Directory.current.path}/build/windows/x64/runner/Debug/sqlite3.dll';
     if (File(dllPath).existsSync()) {
-      open.overrideFor(OperatingSystem.windows, () => DynamicLibrary.open(dllPath));
+      open.overrideFor(
+        OperatingSystem.windows,
+        () => DynamicLibrary.open(dllPath),
+      );
     }
   }
 }
 
 /// 真实数据库文件路径（客户端使用的同一个 db）
-String get _realDbPath =>
-    AppEnv.testDbPath;
+String get _realDbPath => AppEnv.testDbPath;
 
 AppDatabase _createTestDb() {
   final file = File(_realDbPath);
-  return AppDatabase.connect(
-    DatabaseConnection(NativeDatabase(file)),
-  );
+  return AppDatabase.connect(DatabaseConnection(NativeDatabase(file)));
 }
 
 ProviderConfig _makeProviderConfig() => ProviderConfig(
-      id: 'test_provider',
-      type: AIProviderType.openai,
-      name: 'Test Provider',
-      apiKey: _apiKey,
-      apiEndpoint: _endpoint,
-    );
+  id: 'test_provider',
+  type: AIProviderType.openai,
+  name: 'Test Provider',
+  apiKey: _apiKey,
+  apiEndpoint: _endpoint,
+);
 
 ModelConfig _makeModelConfig() => ModelConfig(
-      id: 'test_model',
-      tier: ModelTier.fast,
-      displayName: 'Test Model',
-      providerType: 'openai',
-      modelName: _modelName,
-      temperature: 0.1,
-      maxOutputTokens: 500,
-    );
+  id: 'test_model',
+  tier: ModelTier.fast,
+  displayName: 'Test Model',
+  providerType: 'openai',
+  modelName: _modelName,
+  temperature: 0.1,
+  maxOutputTokens: 500,
+);
 
 // ─── Mock ───
 
@@ -117,7 +122,14 @@ final _searchSchema = {
         'query': {'type': 'string', 'description': '搜索关键词'},
         'type': {
           'type': 'string',
-          'enum': ['character', 'location', 'item', 'faction', 'chapter', 'all'],
+          'enum': [
+            'character',
+            'location',
+            'item',
+            'faction',
+            'chapter',
+            'all',
+          ],
         },
       },
       'required': ['work_id', 'query'],
@@ -137,7 +149,13 @@ final _createCharacterSchema = {
         'name': {'type': 'string', 'description': '角色名称'},
         'tier': {
           'type': 'string',
-          'enum': ['protagonist', 'major_antagonist', 'antagonist', 'supporting', 'minor'],
+          'enum': [
+            'protagonist',
+            'major_antagonist',
+            'antagonist',
+            'supporting',
+            'minor',
+          ],
           'description': '角色等级',
         },
         'gender': {'type': 'string', 'description': '性别'},
@@ -165,60 +183,72 @@ void main() {
       provider = OpenAIProvider();
     });
 
-    test('AI 收到「创建作品」指令后返回 create_work tool_call', () async {
-      if (!_hasApiConfig) {
-        markTestSkipped('需要设置 TEST_AI_API_KEY');
-        return;
-      }
+    test(
+      'AI 收到「创建作品」指令后返回 create_work tool_call',
+      () async {
+        if (!_hasApiConfig) {
+          markTestSkipped('需要设置 TEST_AI_API_KEY');
+          return;
+        }
 
-      final response = await provider.completeWithTools(
-        config: _makeProviderConfig(),
-        model: _makeModelConfig(),
-        systemPrompt: '你是一位小说写作助手。当用户要求创建作品时，请调用 create_work 工具。',
-        userPrompt: '请帮我创建一部叫"星辰变"的玄幻小说',
-        tools: [_createWorkSchema],
-        temperature: 0.1,
-        maxTokens: 500,
-      );
+        final response = await provider.completeWithTools(
+          config: _makeProviderConfig(),
+          model: _makeModelConfig(),
+          systemPrompt: '你是一位小说写作助手。当用户要求创建作品时，请调用 create_work 工具。',
+          userPrompt: '请帮我创建一部叫"星辰变"的玄幻小说',
+          tools: [_createWorkSchema],
+          temperature: 0.1,
+          maxTokens: 500,
+        );
 
-      // 验证：AI 必须返回 tool_calls
-      expect(response.toolCalls, isNotEmpty, reason: 'AI 应返回 tool_calls');
-      final call = response.toolCalls.first;
-      expect(call.name, 'create_work', reason: '应调用 create_work');
-      expect(call.arguments['name'], isNotNull, reason: '参数必须包含 name');
-      expect(
-        call.arguments['name'].toString(),
-        contains('星辰变'),
-        reason: 'name 参数应包含"星辰变"',
-      );
+        // 验证：AI 必须返回 tool_calls
+        expect(response.toolCalls, isNotEmpty, reason: 'AI 应返回 tool_calls');
+        final call = response.toolCalls.first;
+        expect(call.name, 'create_work', reason: '应调用 create_work');
+        expect(call.arguments['name'], isNotNull, reason: '参数必须包含 name');
+        expect(
+          call.arguments['name'].toString(),
+          contains('星辰变'),
+          reason: 'name 参数应包含"星辰变"',
+        );
 
-      // 验证：token 统计有值
-      expect(response.inputTokens, greaterThan(0), reason: '应记录 inputTokens');
-      expect(response.outputTokens, greaterThan(0), reason: '应记录 outputTokens');
-    }, timeout: const Timeout(Duration(seconds: 60)));
+        // 验证：token 统计有值
+        expect(response.inputTokens, greaterThan(0), reason: '应记录 inputTokens');
+        expect(
+          response.outputTokens,
+          greaterThan(0),
+          reason: '应记录 outputTokens',
+        );
+      },
+      timeout: const Timeout(Duration(seconds: 60)),
+    );
 
-    test('AI 收到「搜索角色」指令后返回 search_content tool_call', () async {
-      if (!_hasApiConfig) {
-        markTestSkipped('需要设置 TEST_AI_API_KEY');
-        return;
-      }
+    test(
+      'AI 收到「搜索角色」指令后返回 search_content tool_call',
+      () async {
+        if (!_hasApiConfig) {
+          markTestSkipped('需要设置 TEST_AI_API_KEY');
+          return;
+        }
 
-      final response = await provider.completeWithTools(
-        config: _makeProviderConfig(),
-        model: _makeModelConfig(),
-        systemPrompt: '你是一位小说写作助手。用户想查找角色信息，请调用搜索工具。',
-        userPrompt: '帮我查一下作品 w1 中有没有叫"林峰"的角色',
-        tools: [_searchSchema],
-        temperature: 0.1,
-        maxTokens: 500,
-      );
+        final response = await provider.completeWithTools(
+          config: _makeProviderConfig(),
+          model: _makeModelConfig(),
+          systemPrompt: '你是一位小说写作助手。用户想查找角色信息，请调用搜索工具。',
+          userPrompt: '帮我查一下作品 w1 中有没有叫"林峰"的角色',
+          tools: [_searchSchema],
+          temperature: 0.1,
+          maxTokens: 500,
+        );
 
-      expect(response.toolCalls, isNotEmpty, reason: 'AI 应返回 tool_calls');
-      final call = response.toolCalls.first;
-      expect(call.name, 'search_content');
-      expect(call.arguments['work_id'], isNotNull);
-      expect(call.arguments['query'].toString(), contains('林峰'));
-    }, timeout: const Timeout(Duration(seconds: 60)));
+        expect(response.toolCalls, isNotEmpty, reason: 'AI 应返回 tool_calls');
+        final call = response.toolCalls.first;
+        expect(call.name, 'search_content');
+        expect(call.arguments['work_id'], isNotNull);
+        expect(call.arguments['query'].toString(), contains('林峰'));
+      },
+      timeout: const Timeout(Duration(seconds: 60)),
+    );
 
     test('AI 收到多个工具 schema 时选择正确的工具', () async {
       if (!_hasApiConfig) {
@@ -238,7 +268,11 @@ void main() {
 
       expect(response.toolCalls, isNotEmpty);
       final call = response.toolCalls.first;
-      expect(call.name, 'create_character', reason: '应选择 create_character 而非其他工具');
+      expect(
+        call.name,
+        'create_character',
+        reason: '应选择 create_character 而非其他工具',
+      );
       expect(call.arguments['name'], contains('林峰'));
       expect(call.arguments['work_id'], isNotNull);
     }, timeout: const Timeout(Duration(seconds: 60)));
@@ -291,17 +325,23 @@ void main() {
 
     test('CreateWorkTool 写入 SQLite，数据可查回', () async {
       final tool = CreateWorkTool(
-        createFn: (String name, {String? type, String? description, int? targetWords}) async {
-          final work = await workRepo.createWork(
-            CreateWorkParams(
-              name: name,
-              type: type,
-              description: description,
-              targetWords: targetWords,
-            ),
-          );
-          return (id: work.id, name: work.name);
-        },
+        createFn:
+            (
+              String name, {
+              String? type,
+              String? description,
+              int? targetWords,
+            }) async {
+              final work = await workRepo.createWork(
+                CreateWorkParams(
+                  name: name,
+                  type: type,
+                  description: description,
+                  targetWords: targetWords,
+                ),
+              );
+              return (id: work.id, name: work.name);
+            },
       );
 
       final result = await tool.execute({
@@ -323,17 +363,24 @@ void main() {
     test('连续创建 作品→卷→章节，完整层级写入数据库', () async {
       // 创建作品
       final workTool = CreateWorkTool(
-        createFn: (String name, {String? type, String? description, int? targetWords}) async {
-          final work = await workRepo.createWork(
-            CreateWorkParams(name: name, type: type, description: description),
-          );
-          return (id: work.id, name: work.name);
-        },
+        createFn:
+            (
+              String name, {
+              String? type,
+              String? description,
+              int? targetWords,
+            }) async {
+              final work = await workRepo.createWork(
+                CreateWorkParams(
+                  name: name,
+                  type: type,
+                  description: description,
+                ),
+              );
+              return (id: work.id, name: work.name);
+            },
       );
-      final workResult = await workTool.execute({
-        'name': '盘龙',
-        'type': '玄幻',
-      });
+      final workResult = await workTool.execute({'name': '盘龙', 'type': '玄幻'});
       expect(workResult.success, isTrue);
       final workId = workResult.data!['id'] as String;
 
@@ -357,24 +404,36 @@ void main() {
 
       // 创建章节
       final chapterTool = CreateChapterTool(
-        createFn: (String wId, String vId, String title, {int sortOrder = 0, String? content}) async {
-          final ch = await chapterRepo.createChapter(
-            workId: wId,
-            volumeId: vId,
-            title: title,
-            sortOrder: sortOrder,
-          );
-          if (content != null && content.trim().isNotEmpty) {
-            await chapterRepo.updateContent(ch.id, content.trim(), content.trim().length);
-          }
-          return (id: ch.id, title: ch.title);
-        },
+        createFn:
+            (
+              String wId,
+              String vId,
+              String title, {
+              int sortOrder = 0,
+              String? content,
+            }) async {
+              final ch = await chapterRepo.createChapter(
+                workId: wId,
+                volumeId: vId,
+                title: title,
+                sortOrder: sortOrder,
+              );
+              if (content != null && content.trim().isNotEmpty) {
+                await chapterRepo.updateContent(
+                  ch.id,
+                  content.trim(),
+                  content.trim().length,
+                );
+              }
+              return (id: ch.id, title: ch.title);
+            },
       );
       final chResult = await chapterTool.execute({
         'work_id': workId,
         'volume_id': volId,
         'title': '第一章 少年林雷',
-        'content': 'Lin Lei senses an unusual spiritual surge in the mountains.',
+        'content':
+            'Lin Lei senses an unusual spiritual surge in the mountains.',
       });
       expect(chResult.success, isTrue);
 
@@ -385,32 +444,39 @@ void main() {
 
     test('CreateCharacterTool 写入数据库，tier 正确转换', () async {
       // 先创建作品
-      final work = await workRepo.createWork(
-        CreateWorkParams(name: '测试作品'),
-      );
+      final work = await workRepo.createWork(CreateWorkParams(name: '测试作品'));
 
       final tool = CreateCharacterTool(
-        createFn: (String workId, String name, String tier,
-            {List<String>? aliases, String? gender, String? age, String? identity, String? bio}) async {
-          final character = await charRepo.createCharacter(
-            character_domain.CreateCharacterParams(
-              workId: workId,
-              name: name,
-              tier: character_domain.CharacterTier.values.firstWhere(
-                (t) => t.name == tier,
-                orElse: () => character_domain.CharacterTier.supporting,
-              ),
-              aliases: aliases,
-              gender: gender,
-              bio: bio,
-            ),
-          );
-          return (
-            id: character.id,
-            name: character.name,
-            tier: character.tier.name
-          );
-        },
+        createFn:
+            (
+              String workId,
+              String name,
+              String tier, {
+              List<String>? aliases,
+              String? gender,
+              String? age,
+              String? identity,
+              String? bio,
+            }) async {
+              final character = await charRepo.createCharacter(
+                character_domain.CreateCharacterParams(
+                  workId: workId,
+                  name: name,
+                  tier: character_domain.CharacterTier.values.firstWhere(
+                    (t) => t.name == tier,
+                    orElse: () => character_domain.CharacterTier.supporting,
+                  ),
+                  aliases: aliases,
+                  gender: gender,
+                  bio: bio,
+                ),
+              );
+              return (
+                id: character.id,
+                name: character.name,
+                tier: character.tier.name,
+              );
+            },
       );
 
       final result = await tool.execute({
@@ -431,12 +497,18 @@ void main() {
 
     test('工具参数校验：缺少必填字段时返回失败', () async {
       final tool = CreateWorkTool(
-        createFn: (String name, {String? type, String? description, int? targetWords}) async {
-          final work = await workRepo.createWork(
-            CreateWorkParams(name: name, type: type),
-          );
-          return (id: work.id, name: work.name);
-        },
+        createFn:
+            (
+              String name, {
+              String? type,
+              String? description,
+              int? targetWords,
+            }) async {
+              final work = await workRepo.createWork(
+                CreateWorkParams(name: name, type: type),
+              );
+              return (id: work.id, name: work.name);
+            },
       );
 
       final result = await tool.execute({}); // 缺少 name
@@ -465,12 +537,15 @@ void main() {
 
       // 2. Mock AI 配置仓库（绕过 FlutterSecureStorage）
       mockConfigRepo = MockAIConfigRepository();
-      when(() => mockConfigRepo.getCoreModelConfig(any()))
-          .thenAnswer((_) async => _makeModelConfig());
-      when(() => mockConfigRepo.getCoreProviderConfig(any()))
-          .thenAnswer((_) async => _makeProviderConfig());
-      when(() => mockConfigRepo.getFunctionOverrideTier(any()))
-          .thenAnswer((_) async => null);
+      when(
+        () => mockConfigRepo.getCoreModelConfig(any()),
+      ).thenAnswer((_) async => _makeModelConfig());
+      when(
+        () => mockConfigRepo.getCoreProviderConfig(any()),
+      ).thenAnswer((_) async => _makeProviderConfig());
+      when(
+        () => mockConfigRepo.getFunctionOverrideTier(any()),
+      ).thenAnswer((_) async => null);
       Get.put<AIConfigRepository>(mockConfigRepo);
 
       // 3. AIService（依赖 DB + AIConfigRepository）
@@ -491,63 +566,98 @@ void main() {
       registry = ToolRegistry();
       registry.clear();
 
-      registry.register(CreateWorkTool(
-        createFn: (String name, {String? type, String? description, int? targetWords}) async {
-          final work = await Get.find<WorkRepository>().createWork(
-            CreateWorkParams(
-              name: name,
-              type: type,
-              description: description,
-              targetWords: targetWords,
-            ),
-          );
-          return (id: work.id, name: work.name);
-        },
-      ));
+      registry.register(
+        CreateWorkTool(
+          createFn:
+              (
+                String name, {
+                String? type,
+                String? description,
+                int? targetWords,
+              }) async {
+                final work = await Get.find<WorkRepository>().createWork(
+                  CreateWorkParams(
+                    name: name,
+                    type: type,
+                    description: description,
+                    targetWords: targetWords,
+                  ),
+                );
+                return (id: work.id, name: work.name);
+              },
+        ),
+      );
 
-      registry.register(CreateVolumeTool(
-        createFn: (String workId, String name, {int sortOrder = 0}) async {
-          final vol = await Get.find<VolumeRepository>().createVolume(
-            workId: workId,
-            name: name,
-            sortOrder: sortOrder,
-          );
-          return (id: vol.id, name: vol.name);
-        },
-      ));
-
-      registry.register(CreateChapterTool(
-        createFn: (String workId, String volumeId, String title, {int sortOrder = 0, String? content}) async {
-          final ch = await Get.find<ChapterRepository>().createChapter(
-            workId: workId,
-            volumeId: volumeId,
-            title: title,
-            sortOrder: sortOrder,
-          );
-          return (id: ch.id, title: ch.title);
-        },
-      ));
-
-      registry.register(CreateCharacterTool(
-        createFn: (String workId, String name, String tier,
-            {List<String>? aliases, String? gender, String? age, String? identity, String? bio}) async {
-          final character =
-              await Get.find<CharacterRepository>().createCharacter(
-            character_domain.CreateCharacterParams(
+      registry.register(
+        CreateVolumeTool(
+          createFn: (String workId, String name, {int sortOrder = 0}) async {
+            final vol = await Get.find<VolumeRepository>().createVolume(
               workId: workId,
               name: name,
-              tier: character_domain.CharacterTier.values.firstWhere(
-                (t) => t.name == tier,
-                orElse: () => character_domain.CharacterTier.supporting,
-              ),
-              aliases: aliases,
-              gender: gender,
-              bio: bio,
-            ),
-          );
-          return (id: character.id, name: character.name, tier: character.tier.name);
-        },
-      ));
+              sortOrder: sortOrder,
+            );
+            return (id: vol.id, name: vol.name);
+          },
+        ),
+      );
+
+      registry.register(
+        CreateChapterTool(
+          createFn:
+              (
+                String workId,
+                String volumeId,
+                String title, {
+                int sortOrder = 0,
+                String? content,
+              }) async {
+                final ch = await Get.find<ChapterRepository>().createChapter(
+                  workId: workId,
+                  volumeId: volumeId,
+                  title: title,
+                  sortOrder: sortOrder,
+                );
+                return (id: ch.id, title: ch.title);
+              },
+        ),
+      );
+
+      registry.register(
+        CreateCharacterTool(
+          createFn:
+              (
+                String workId,
+                String name,
+                String tier, {
+                List<String>? aliases,
+                String? gender,
+                String? age,
+                String? identity,
+                String? bio,
+              }) async {
+                final character = await Get.find<CharacterRepository>()
+                    .createCharacter(
+                      character_domain.CreateCharacterParams(
+                        workId: workId,
+                        name: name,
+                        tier: character_domain.CharacterTier.values.firstWhere(
+                          (t) => t.name == tier,
+                          orElse: () =>
+                              character_domain.CharacterTier.supporting,
+                        ),
+                        aliases: aliases,
+                        gender: gender,
+                        bio: bio,
+                      ),
+                    );
+                return (
+                  id: character.id,
+                  name: character.name,
+                  tier: character.tier.name,
+                );
+              },
+        ),
+      );
 
       // 6. ContextManager + AgentService
       final contextManager = ContextManager(aiService: aiService);
@@ -565,41 +675,51 @@ void main() {
       await db.close();
     });
 
-    test('Agent 收到创建作品请求→调大模型→返回tool_call→执行工具→写入DB', () async {
-      if (!_hasApiConfig) {
-        markTestSkipped('需要设置 TEST_AI_API_KEY');
-        return;
-      }
+    test(
+      'Agent 收到创建作品请求→调大模型→返回tool_call→执行工具→写入DB',
+      () async {
+        if (!_hasApiConfig) {
+          markTestSkipped('需要设置 TEST_AI_API_KEY');
+          return;
+        }
 
-      final events = await agentService
-          .run(task: '请帮我创建一部叫"星辰变"的玄幻小说', workId: 'w1')
-          .toList();
+        final events = await agentService
+            .run(task: '请帮我创建一部叫"星辰变"的玄幻小说', workId: 'w1')
+            .toList();
 
-      // 应有: AgentAction + AgentThinking + AgentObservation + AgentResponse
-      expect(events, isNotEmpty, reason: 'Agent 应产生事件');
+        // 应有: AgentAction + AgentThinking + AgentObservation + AgentResponse
+        expect(events, isNotEmpty, reason: 'Agent 应产生事件');
 
-      // 验证工具被调用
-      final actions = events.whereType<AgentAction>().toList();
-      expect(actions, isNotEmpty, reason: 'Agent 应调用工具');
-      expect(actions.first.toolName, 'create_work',
-          reason: '应调用 create_work');
+        // 验证工具被调用
+        final actions = events.whereType<AgentAction>().toList();
+        expect(actions, isNotEmpty, reason: 'Agent 应调用工具');
+        expect(
+          actions.first.toolName,
+          'create_work',
+          reason: '应调用 create_work',
+        );
 
-      // 验证工具执行成功
-      final observations = events.whereType<AgentObservation>().toList();
-      expect(observations, isNotEmpty, reason: '应有工具执行结果');
-      expect(observations.first.result.success, isTrue,
-          reason: '工具执行应成功');
+        // 验证工具执行成功
+        final observations = events.whereType<AgentObservation>().toList();
+        expect(observations, isNotEmpty, reason: '应有工具执行结果');
+        expect(observations.first.result.success, isTrue, reason: '工具执行应成功');
 
-      // 验证数据库写入
-      final works = await Get.find<WorkRepository>().getAllWorks();
-      expect(works.any((w) => w.name == '星辰变'), isTrue, reason: '数据库应包含「星辰变」');
+        // 验证数据库写入
+        final works = await Get.find<WorkRepository>().getAllWorks();
+        expect(
+          works.any((w) => w.name == '星辰变'),
+          isTrue,
+          reason: '数据库应包含「星辰变」',
+        );
 
-      // 验证最终响应
-      final responses = events.whereType<AgentResponse>().toList();
-      expect(responses, isNotEmpty, reason: 'Agent 应有最终响应');
-      // content 可能为空（小模型行为），但迭代次数应 > 0
-      expect(responses.first.iterations, greaterThan(0));
-    }, timeout: const Timeout(Duration(seconds: 120)));
+        // 验证最终响应
+        final responses = events.whereType<AgentResponse>().toList();
+        expect(responses, isNotEmpty, reason: 'Agent 应有最终响应');
+        // content 可能为空（小模型行为），但迭代次数应 > 0
+        expect(responses.first.iterations, greaterThan(0));
+      },
+      timeout: const Timeout(Duration(seconds: 120)),
+    );
 
     test('Agent 连续创建角色→验证DB写入', () async {
       if (!_hasApiConfig) {
@@ -623,12 +743,15 @@ void main() {
       final actions = events.whereType<AgentAction>().toList();
       expect(actions, isNotEmpty);
 
-      final createActions =
-          actions.where((a) => a.toolName == 'create_character').toList();
+      final createActions = actions
+          .where((a) => a.toolName == 'create_character')
+          .toList();
       expect(createActions, isNotEmpty, reason: '应调用 create_character');
 
       // 验证数据库
-      final chars = await Get.find<CharacterRepository>().getCharactersByWorkId(work.id);
+      final chars = await Get.find<CharacterRepository>().getCharactersByWorkId(
+        work.id,
+      );
       expect(chars, isNotEmpty, reason: '数据库应至少有一条角色记录');
       expect(chars.first.name, '林峰');
     }, timeout: const Timeout(Duration(seconds: 120)));

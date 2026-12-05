@@ -1,9 +1,7 @@
-import 'dart:io';
-
 import 'package:archive/archive.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 
+import '../platform/platform_file_actions.dart';
 import '../../features/editor/data/chapter_repository.dart';
 import '../../features/editor/domain/chapter.dart';
 import '../../features/work/data/volume_repository.dart';
@@ -25,10 +23,7 @@ class ExportResult {
   final String path;
   final int chapterCount;
 
-  const ExportResult({
-    required this.path,
-    required this.chapterCount,
-  });
+  const ExportResult({required this.path, required this.chapterCount});
 }
 
 class ExportService {
@@ -40,9 +35,9 @@ class ExportService {
     required WorkRepository workRepository,
     required VolumeRepository volumeRepository,
     required ChapterRepository chapterRepository,
-  })  : _workRepository = workRepository,
-        _volumeRepository = volumeRepository,
-        _chapterRepository = chapterRepository;
+  }) : _workRepository = workRepository,
+       _volumeRepository = volumeRepository,
+       _chapterRepository = chapterRepository;
 
   Future<ExportResult> exportWork({
     required String workId,
@@ -58,9 +53,18 @@ class ExportService {
 
     return switch (format) {
       WorkExportFormat.zip => _exportZip(work, volumes, chapters),
-      WorkExportFormat.txt => _exportSingleFile(work, volumes, chapters, format),
-      WorkExportFormat.markdown =>
-        _exportSingleFile(work, volumes, chapters, format),
+      WorkExportFormat.txt => _exportSingleFile(
+        work,
+        volumes,
+        chapters,
+        format,
+      ),
+      WorkExportFormat.markdown => _exportSingleFile(
+        work,
+        volumes,
+        chapters,
+        format,
+      ),
     };
   }
 
@@ -70,17 +74,16 @@ class ExportService {
     List<Chapter> chapters,
     WorkExportFormat format,
   ) async {
-    final exportDir = await _ensureExportDirectory();
     final fileName =
         '${_sanitizeFileName(work.name)}_${_timestamp()}.${format.fileExtension}';
-    final file = File(p.join(exportDir.path, fileName));
     final content = _buildCombinedContent(work, volumes, chapters, format);
-    await file.writeAsString(content);
-
-    return ExportResult(
-      path: file.path,
-      chapterCount: chapters.length,
+    final savedPath = await saveTextFile(
+      fileName: fileName,
+      content: content,
+      subdirectory: 'writing_assistant/exports',
     );
+
+    return ExportResult(path: savedPath, chapterCount: chapters.length);
   }
 
   Future<ExportResult> _exportZip(
@@ -88,9 +91,7 @@ class ExportService {
     List<Volume> volumes,
     List<Chapter> chapters,
   ) async {
-    final exportDir = await _ensureExportDirectory();
     final fileName = '${_sanitizeFileName(work.name)}_${_timestamp()}.zip';
-    final file = File(p.join(exportDir.path, fileName));
 
     final archive = Archive();
     archive.addFile(
@@ -101,12 +102,11 @@ class ExportService {
     );
 
     if (work.coverPath != null && work.coverPath!.isNotEmpty) {
-      final coverFile = File(work.coverPath!);
-      if (await coverFile.exists()) {
-        final bytes = await coverFile.readAsBytes();
+      final bytes = await readBytesFromPath(work.coverPath!);
+      if (bytes != null) {
         archive.addFile(
           ArchiveFile(
-            'cover${p.extension(coverFile.path)}',
+            'cover${p.extension(work.coverPath!)}',
             bytes.length,
             bytes,
           ),
@@ -125,10 +125,9 @@ class ExportService {
       }
     } else {
       for (final volume in volumes) {
-        final volumeChapters = chapters
-            .where((chapter) => chapter.volumeId == volume.id)
-            .toList()
-          ..sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
+        final volumeChapters =
+            chapters.where((chapter) => chapter.volumeId == volume.id).toList()
+              ..sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
 
         for (var i = 0; i < volumeChapters.length; i++) {
           final chapter = volumeChapters[i];
@@ -149,12 +148,14 @@ class ExportService {
     if (bytes == null) {
       throw StateError('Failed to encode zip archive');
     }
-    await file.writeAsBytes(bytes, flush: true);
-
-    return ExportResult(
-      path: file.path,
-      chapterCount: chapters.length,
+    final savedPath = await saveBinaryFile(
+      fileName: fileName,
+      bytes: bytes,
+      subdirectory: 'writing_assistant/exports',
+      mimeType: 'application/zip',
     );
+
+    return ExportResult(path: savedPath, chapterCount: chapters.length);
   }
 
   String _buildCombinedContent(
@@ -191,8 +192,9 @@ class ExportService {
       return buffer.toString();
     }
 
-    for (final volume in [...volumes]
-      ..sort((a, b) => a.sortOrder.compareTo(b.sortOrder))) {
+    for (final volume in [
+      ...volumes,
+    ]..sort((a, b) => a.sortOrder.compareTo(b.sortOrder))) {
       if (isMarkdown) {
         buffer.writeln('## ${volume.name}');
       } else {
@@ -202,10 +204,9 @@ class ExportService {
       }
       buffer.writeln();
 
-      final volumeChapters = chapters
-          .where((chapter) => chapter.volumeId == volume.id)
-          .toList()
-        ..sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
+      final volumeChapters =
+          chapters.where((chapter) => chapter.volumeId == volume.id).toList()
+            ..sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
 
       for (var i = 0; i < volumeChapters.length; i++) {
         _writeChapter(buffer, volumeChapters[i], i + 1, isMarkdown);
@@ -263,17 +264,6 @@ class ExportService {
   String _chapterFileName(Chapter chapter, int order, String extension) {
     final safeTitle = _sanitizeFileName(chapter.title);
     return '第$order章_$safeTitle.$extension';
-  }
-
-  Future<Directory> _ensureExportDirectory() async {
-    final baseDir = await getApplicationDocumentsDirectory();
-    final exportDir = Directory(
-      p.join(baseDir.path, 'writing_assistant', 'exports'),
-    );
-    if (!await exportDir.exists()) {
-      await exportDir.create(recursive: true);
-    }
-    return exportDir;
   }
 
   String _timestamp() {

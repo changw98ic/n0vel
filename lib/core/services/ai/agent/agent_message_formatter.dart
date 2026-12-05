@@ -1,4 +1,4 @@
-import '../ai_service.dart';
+import '../context/context_manager.dart';
 
 class AgentMessageBundle {
   final String systemMessage;
@@ -23,12 +23,12 @@ class AgentMessageFormatter {
         .map((message) => message.content)
         .join('\n\n');
 
-    final nonSystemMessages =
-        messages.where((message) => message.role != 'system').toList();
+    final nonSystemMessages = messages
+        .where((message) => message.role != 'system')
+        .toList();
 
     final isSingleUserMessage =
-        nonSystemMessages.length == 1 &&
-        nonSystemMessages.first.role == 'user';
+        nonSystemMessages.length == 1 && nonSystemMessages.first.role == 'user';
 
     final userMessage = isSingleUserMessage
         ? nonSystemMessages.first.content

@@ -39,12 +39,13 @@ void main() {
       Get.reset();
     });
 
-    testWidgets('renders desktop shell with dashboard selected by default', (
+    testWidgets('renders adaptive shell with dashboard selected by default', (
       tester,
     ) async {
       await pumpGetApp(tester, home: const MainShellPage());
 
-      expect(find.byType(NavigationRail), findsOneWidget);
+      expect(find.byType(BottomNavigationBar), findsOneWidget);
+      expect(find.byType(NavigationRail), findsNothing);
       expect(find.byType(DashboardView), findsOneWidget);
       expect(find.byType(WorkListView), findsNothing);
 
@@ -54,30 +55,14 @@ void main() {
     testWidgets('switches between dashboard and works tabs', (tester) async {
       await pumpGetApp(tester, home: const MainShellPage());
 
-      final navRail = find.byType(NavigationRail);
-
-      await tester.tap(
-        find
-            .descendant(
-              of: navRail,
-              matching: find.byIcon(Icons.auto_stories_outlined),
-            )
-            .first,
-      );
+      await tester.tap(find.text('作品').first);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
 
       expect(find.byType(WorkListView), findsOneWidget);
       verify(() => workRepository.getAllWorks(includeArchived: true)).called(1);
 
-      await tester.tap(
-        find
-            .descendant(
-              of: navRail,
-              matching: find.byIcon(Icons.dashboard_outlined),
-            )
-            .first,
-      );
+      await tester.tap(find.text('仪表盘').first);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
 

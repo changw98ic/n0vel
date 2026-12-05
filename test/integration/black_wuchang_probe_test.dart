@@ -1,4 +1,4 @@
-﻿@Tags(['integration'])
+@Tags(['integration'])
 library;
 
 import 'dart:convert';
@@ -50,6 +50,17 @@ const _workName = '黑神话：无常';
 String get _apiKey => AppEnv.testAiApiKey;
 String get _endpoint => AppEnv.testAiEndpoint;
 String get _modelName => AppEnv.testAiModel;
+bool get _runLiveAiTests => Platform.environment['RUN_LIVE_AI_TESTS'] == '1';
+
+Object _liveAiSkipReason() {
+  if (!_runLiveAiTests) {
+    return 'Set RUN_LIVE_AI_TESTS=1 to run live AI integration tests';
+  }
+  if (_apiKey.isEmpty || _endpoint.isEmpty || _modelName.isEmpty) {
+    return '需要设置 TEST_AI_API_KEY / TEST_AI_ENDPOINT / TEST_AI_MODEL';
+  }
+  return false;
+}
 
 // sqlite3 loading removed
 
@@ -90,10 +101,17 @@ class ProbeAIConfigRepository extends AIConfigRepository {
 }
 
 void main() {
-  setUpAll(() {});
+  setUpAll(() {
+    if (_apiKey.isEmpty || _endpoint.isEmpty || _modelName.isEmpty) {
+      markTestSkipped(
+        '需要设置 TEST_AI_API_KEY / TEST_AI_ENDPOINT / TEST_AI_MODEL',
+      );
+    }
+  });
 
   test(
     'probe black myth wuchang long-form chat creation',
+    skip: _liveAiSkipReason(),
     () async {
       Get.reset();
       final tempDir = await Directory.systemTemp.createTemp(
@@ -313,12 +331,12 @@ void main() {
           toolRegistry: toolRegistry,
           contextManager: contextManager,
         );
-        
+
         final chatService = ChatService(
           aiService: aiService,
           contextManager: contextManager,
           chatRepository: chatRepo,
-          
+
           agentService: agentService,
         );
 

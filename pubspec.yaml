@@ -5,6 +5,7 @@ version: 1.0.0+1
 
 environment:
   sdk: ^3.11.4
+  flutter: 3.41.7
 
 dependencies:
   flutter:
@@ -37,7 +38,7 @@ dependencies:
   path_provider: ^2.1.1
   archive: ^3.4.9
   image_picker: ^1.0.7
-  image_cropper: ^5.0.1
+  image_cropper: ^12.2.1
   flutter_svg: ^2.0.9
   collection: ^1.18.0
   intl: ^0.20.2
@@ -81,6 +82,43 @@ flutter:
     - .writer/
     - assets/images/
     - assets/templates/
+    - assets/writer/agents/editor-agent.md
+    - assets/writer/agents/extractor-agent.md
+    - assets/writer/agents/planner-agent.md
+    - assets/writer/agents/reviewer-agent.md
+    - assets/writer/agents/writer-agent.md
+    - assets/writer/hooks/post-response-check.md
+    - assets/writer/hooks/pre-request-validate.md
+    - assets/writer/memory/global.md
+    - assets/writer/memory/index.yaml
+    - assets/writer/memory/modules/ai-chat.md
+    - assets/writer/memory/modules/ai-config.md
+    - assets/writer/memory/modules/ai-context.md
+    - assets/writer/memory/modules/ai-detection.md
+    - assets/writer/memory/modules/dashboard.md
+    - assets/writer/memory/modules/editor-chat.md
+    - assets/writer/memory/modules/inspiration.md
+    - assets/writer/memory/modules/pov.md
+    - assets/writer/memory/modules/reading-mode.md
+    - assets/writer/memory/modules/review.md
+    - assets/writer/memory/modules/settings.md
+    - assets/writer/memory/modules/statistics.md
+    - assets/writer/memory/modules/story-arc.md
+    - assets/writer/memory/modules/timeline.md
+    - assets/writer/memory/modules/work.md
+    - assets/writer/memory/modules/workflow.md
+    - assets/writer/memory/modules/worldbuilding.md
+    - assets/writer/memory/paths/lib__core__services__ai.md
+    - assets/writer/memory/paths/lib__features__workflow.md
+    - assets/writer/memory/paths/lib__modules__editor.md
+    - assets/writer/skills/chapter-writing.md
+    - assets/writer/skills/content-generation.md
+    - assets/writer/skills/content-management.md
+    - assets/writer/skills/entity-creation.md
+    - assets/writer/skills/review-analysis.md
+    - assets/writer/skills/workflow-execution.md
+    - assets/writer/teams/longform-book-team.md
+    - assets/writer/teams/review-team.md
 
   # fonts:
   #   - family: CustomFont

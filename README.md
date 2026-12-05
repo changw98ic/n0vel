@@ -1,17 +1,39 @@
 # writing_assistant
 
-A new Flutter project.
+AI-powered writing assistant for novel authors. This is a Flutter desktop app with a GetX-based UI layer, Drift-backed storage, and multiple AI service integrations.
 
-## Getting Started
+## Toolchain
 
-This project is a starting point for a Flutter application.
+The project requires:
 
-A few resources to get you started if this is your first Flutter project:
+- Flutter `3.41.7` or newer
+- Dart `^3.11.4`
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+The minimum supported Flutter version is declared in [pubspec.yaml](./pubspec.yaml). If your local `flutter` is older, `flutter pub get` will fail before dependency resolution.
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+## Setup
+
+```bash
+flutter --version
+flutter pub get
+dart run build_runner build --delete-conflicting-outputs
+flutter run
+```
+
+## Verification
+
+```bash
+flutter analyze
+flutter test
+```
+
+## Code Generation
+
+Run `build_runner` after changes to:
+
+- Drift tables under `lib/core/database/tables/`
+- `freezed` models
+- `json_serializable` models
+- generated provider declarations
+
+Files with generated parts must keep their corresponding `part '...g.dart';` and `part '...freezed.dart';` declarations in sync.

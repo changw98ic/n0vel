@@ -15,10 +15,7 @@ class AIPromptBuilder {
     return '$basePrompt\n$languageDirective';
   }
 
-  String buildUserPrompt(
-    String prompt, {
-    Map<String, dynamic>? variables,
-  }) {
+  String buildUserPrompt(String prompt, {Map<String, dynamic>? variables}) {
     var result = prompt;
     if (variables != null) {
       variables.forEach((key, value) {
@@ -43,8 +40,8 @@ class AIPromptBuilder {
       AIFunction.pacingAnalysis => '你是一位专业的节奏分析助手，请分析叙事节奏是否合理。',
       AIFunction.povGeneration => '你是一位专业的视角生成助手，请从指定角色视角重写内容。',
       AIFunction.chat => '你是一位专业的小说写作助手，请与用户进行友好的对话交流，帮助解决写作相关问题。',
-      AIFunction.entityCreation =>
-        '你是一位专业的小说设定创建助手。根据用户的描述生成完整的角色、地点、物品或势力设定。',
+      AIFunction.planning => '你是一位专业的写作规划助手，请拆解任务、识别约束并给出清晰可执行的计划。',
+      AIFunction.entityCreation => '你是一位专业的小说设定创建助手。根据用户的描述生成完整的角色、地点、物品或势力设定。',
       AIFunction.entityExtraction => '你是一位专业的设定提取助手，请从文本中提取角色、地点、物品等实体信息。',
     };
   }

@@ -42,7 +42,7 @@ AIServicePromptBundle buildAIServicePromptBundle({
   );
 }
 
-bool shouldAIServiceRespondInChinese(getx.Locale? locale) =>
+bool shouldAIServiceRespondInChinese(Locale? locale) =>
     locale?.languageCode.startsWith('zh') ?? true;
 
 AIResponse buildCachedAIResponse({
@@ -62,10 +62,7 @@ AIResponse buildCachedAIResponse({
   );
 }
 
-int buildAIRetryDelayMs({
-  required int attempt,
-  required Random random,
-}) {
+int buildAIRetryDelayMs({required int attempt, required Random random}) {
   return (1000 * (1 << attempt)) + random.nextInt(1000);
 }
 

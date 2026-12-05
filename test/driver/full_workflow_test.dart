@@ -4,9 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 /// 完整小说创作全流程测试（8个阶段）
 /// 通过 flutter_driver + 自定义 VM service extensions 驱动 App
 
-@Skip('Requires running app with flutter_driver')
 void main() {
-  group('完整 AI 小说创作全流程', () {
+  group('完整 AI 小说创作全流程', skip: 'Requires running app with flutter_driver', () {
     late FlutterDriver driver;
 
     setUpAll(() async {

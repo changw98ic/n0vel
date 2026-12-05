@@ -2,25 +2,13 @@
 /// 三层模型体系：Thinking/Middle/Fast
 enum ModelTier {
   /// 思考层 - 复杂推理、深度分析、角色推演
-  thinking(
-    name: '深度思考',
-    description: '复杂推理、深度分析、角色推演',
-    priority: 0,
-  ),
+  thinking(name: '深度思考', description: '复杂推理、深度分析、角色推演', priority: 0),
 
   /// 中间层 - 平衡性能与成本
-  middle(
-    name: '平衡模式',
-    description: '章节审查、设定提取、一致性检查',
-    priority: 1,
-  ),
+  middle(name: '平衡模式', description: '章节审查、设定提取、一致性检查', priority: 1),
 
   /// 快速层 - 快速响应、低成本
-  fast(
-    name: '快速响应',
-    description: '续写、对话生成、简单任务',
-    priority: 2,
-  );
+  fast(name: '快速响应', description: '续写、对话生成、简单任务', priority: 2);
 
   const ModelTier({
     required this.name,
@@ -85,6 +73,9 @@ enum AIFunction {
   /// AI 对话 → Fast
   chat('chat', ModelTier.fast),
 
+  /// 规划与分解 → Middle
+  planning('planning', ModelTier.middle),
+
   /// 实体创建 → Thinking
   entityCreation('entity_creation', ModelTier.thinking),
 
@@ -98,8 +89,8 @@ enum AIFunction {
 
   static AIFunction? fromKey(String key) {
     return values.cast<AIFunction?>().firstWhere(
-          (f) => f?.key == key,
-          orElse: () => null,
-        );
+      (f) => f?.key == key,
+      orElse: () => null,
+    );
   }
 }

@@ -1,10 +1,10 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:writing_assistant/core/platform/platform_image_reference.dart';
 import 'package:writing_assistant/l10n/app_localizations.dart';
+import 'package:writing_assistant/core/platform/platform_path_image.dart';
 import '../../../../../shared/data/base_business/base_page.dart';
 import 'work_form_logic.dart';
 import '../../../../../features/work/data/work_repository.dart';
@@ -16,9 +16,7 @@ class WorkFormView extends GetView<WorkFormLogic> with BasePage {
     final s = S.of(context)!;
     return Scaffold(
       appBar: AppBar(
-        title: Text(
-          controller.isEditing ? s.work_editWork : s.work_createWork,
-        ),
+        title: Text(controller.isEditing ? s.work_editWork : s.work_createWork),
       ),
       body: Center(
         child: ElevatedButton(
@@ -122,8 +120,8 @@ class _WorkFormDialogState extends State<WorkFormDialog> {
                       child: hasCustomCover
                           ? ClipRRect(
                               borderRadius: BorderRadius.circular(8.r),
-                              child: Image.file(
-                                File(_coverPath!),
+                              child: buildPathImage(
+                                _coverPath!,
                                 fit: BoxFit.cover,
                                 errorBuilder: (_, __, ___) =>
                                     _buildCoverPlaceholder(),
@@ -298,12 +296,19 @@ class _WorkFormDialogState extends State<WorkFormDialog> {
       );
 
       if (image != null && mounted) {
-        setState(() => _coverPath = image.path);
+        final persisted = await makePersistableImageReference(
+          path: image.path,
+          readBytes: image.readAsBytes,
+          fileName: image.name,
+        );
+        setState(() => _coverPath = persisted);
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(S.of(context)!.work_pickImageFailed(e.toString()))),
+          SnackBar(
+            content: Text(S.of(context)!.work_pickImageFailed(e.toString())),
+          ),
         );
       }
     }

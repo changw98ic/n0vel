@@ -30,6 +30,8 @@ void main() {
         AppRoutes.aiUsageStats,
         AppRoutes.workEdit,
         AppRoutes.workNew,
+        AppRoutes.workflowTasks,
+        AppRoutes.workflowTask,
       };
 
       final actualRoutes = getPages.map((page) => page.name).toList();

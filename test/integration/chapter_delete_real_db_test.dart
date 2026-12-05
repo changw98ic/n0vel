@@ -34,6 +34,9 @@ void main() {
 
   setUp(() async {
     dbPath = AppEnv.testDbPath;
+    if (dbPath.isEmpty || !File(dbPath).existsSync()) {
+      markTestSkipped('需要可访问的 TEST_DB_PATH');
+    }
 
     // 复制数据库到临时文件，避免破坏真实数据
     final tempDir = Directory.systemTemp.createTempSync('wa_test_');
@@ -50,10 +53,9 @@ void main() {
 
   test('删除真实数据库中的章节', () async {
     // 1. 查看真实数据库中有多少章节
-    final chapters = await (
-      database.select(database.chapters)
-        ..limit(10)
-    ).get();
+    final chapters = await (database.select(
+      database.chapters,
+    )..limit(10)).get();
 
     print('=== 真实数据库章节列表 ===');
     for (final ch in chapters) {
@@ -80,10 +82,14 @@ void main() {
       print('  arc_chapter: arcId=${ac.arcId}, chapterId=${ac.chapterId}');
     }
     for (final sa in storyArcs) {
-      print('  story_arc: id=${sa.id}, start=${sa.startChapterId}, end=${sa.endChapterId}');
+      print(
+        '  story_arc: id=${sa.id}, start=${sa.startChapterId}, end=${sa.endChapterId}',
+      );
     }
     for (final fs in foreshadows) {
-      print('  foreshadow: id=${fs.id}, plant=${fs.plantChapterId}, payoff=${fs.payoffChapterId}');
+      print(
+        '  foreshadow: id=${fs.id}, plant=${fs.plantChapterId}, payoff=${fs.payoffChapterId}',
+      );
     }
 
     // 3. 选择一个有外键关联的章节来测试删除
@@ -109,13 +115,11 @@ void main() {
       print('删除成功!');
 
       // 5. 验证章节已删除
-      final remaining = await (
-        database.select(database.chapters)
-          ..where((t) => t.id.equals(targetChapter.id))
-      ).get();
+      final remaining = await (database.select(
+        database.chapters,
+      )..where((t) => t.id.equals(targetChapter.id))).get();
       expect(remaining, isEmpty, reason: '章节应该已被删除');
       print('验证通过: 章节已从数据库中移除');
-
     } catch (e) {
       print('删除失败: $e');
       fail('删除章节失败: $e');

@@ -1,10 +1,6 @@
-﻿import 'dart:io';
-
 import 'package:drift/drift.dart';
-import 'package:drift/native.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:path/path.dart' as p;
 
+import 'database_connection.dart';
 import 'tables/works.dart';
 import 'tables/characters.dart';
 import 'tables/relationships.dart';
@@ -69,7 +65,7 @@ part 'database.g.dart';
   ],
 )
 class AppDatabase extends _$AppDatabase {
-  AppDatabase() : super(_openConnection());
+  AppDatabase() : super(openAppDatabaseConnection());
 
   AppDatabase.connect(DatabaseConnection connection) : super(connection);
 
@@ -154,7 +150,7 @@ class AppDatabase extends _$AppDatabase {
             WHERE parent_id IN (
               SELECT duplicate_id FROM _location_dedupe_map
             )
-          ''');          // 鍚堝苟鍚屽悕鍦扮偣锛氫繚鐣欐渶鏃╁垱寤虹殑锛屽垹闄ら噸澶嶉」
+          '''); // 鍚堝苟鍚屽悕鍦扮偣锛氫繚鐣欐渶鏃╁垱寤虹殑锛屽垹闄ら噸澶嶉」
           await customStatement('''
             DELETE FROM locations WHERE id NOT IN (
               SELECT MIN(id) FROM locations GROUP BY work_id, LOWER(TRIM(name))
@@ -259,13 +255,3 @@ class AppDatabase extends _$AppDatabase {
     });
   }
 }
-
-/// 鎵撳紑鏁版嵁搴撹繛鎺?
-LazyDatabase _openConnection() {
-  return LazyDatabase(() async {
-    final dbFolder = await getApplicationDocumentsDirectory();
-    final file = File(p.join(dbFolder.path, 'writing_assistant.db'));
-    return NativeDatabase.createInBackground(file);
-  });
-}
-

@@ -1,12 +1,11 @@
-import 'dart:io';
+import 'app_env_file_loader.dart';
 
 class AppEnv {
   AppEnv._();
 
   static const String _defaultEndpoint = 'https://ollama.com/v1';
   static const String _defaultModel = 'glm-5.1';
-  static const String _defaultApiKey =
-      '3750c7c11d5c4b47b41151ab74fbfa5d.z6BJ1aaV317ecl7LhlMuVj3q';
+  static const String _defaultApiKey = '';
   static const String _defaultDbPath =
       'C:/Users/changw98/Documents/writing_assistant.db';
 
@@ -17,9 +16,9 @@ class AppEnv {
     if (_loaded) {
       return;
     }
-    final file = _findEnvFile(fileName);
-    if (file != null) {
-      _parse(await file.readAsString());
+    final content = await loadAppEnvFile(fileName);
+    if (content != null) {
+      _parse(content);
     }
     _loaded = true;
   }
@@ -28,9 +27,9 @@ class AppEnv {
     if (_loaded) {
       return;
     }
-    final file = _findEnvFile(fileName);
-    if (file != null) {
-      _parse(file.readAsStringSync());
+    final content = loadAppEnvFileSync(fileName);
+    if (content != null) {
+      _parse(content);
     }
     _loaded = true;
   }
@@ -80,8 +79,9 @@ class AppEnv {
         continue;
       }
 
-      final normalizedLine =
-          line.startsWith('export ') ? line.substring(7).trim() : line;
+      final normalizedLine = line.startsWith('export ')
+          ? line.substring(7).trim()
+          : line;
       final separatorIndex = normalizedLine.indexOf('=');
       if (separatorIndex <= 0) {
         continue;
@@ -101,37 +101,6 @@ class AppEnv {
       }
 
       _values[key] = value;
-    }
-  }
-
-  static File? _findEnvFile(String fileName) {
-    final visited = <String>{};
-    for (final start in _candidateDirectories()) {
-      var current = start;
-      while (visited.add(current.path)) {
-        final candidate = File(
-          '${current.path}${Platform.pathSeparator}$fileName',
-        );
-        if (candidate.existsSync()) {
-          return candidate;
-        }
-
-        final parent = current.parent;
-        if (parent.path == current.path) {
-          break;
-        }
-        current = parent;
-      }
-    }
-    return null;
-  }
-
-  static Iterable<Directory> _candidateDirectories() sync* {
-    yield Directory.current;
-
-    final executableDir = File(Platform.resolvedExecutable).parent;
-    if (executableDir.path != Directory.current.path) {
-      yield executableDir;
     }
   }
 }
