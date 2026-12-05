@@ -230,4 +230,80 @@ void main() {
       );
     },
   );
+
+  test(
+    'IoPiSidecarClient propagates stderr on exit, rejects missing result object, and survives noisy stdout',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('pi-sidecar-diag-');
+      addTearDown(() => dir.delete(recursive: true));
+      final executable = File(Platform.resolvedExecutable);
+      final dartName = Platform.isWindows ? 'dart.exe' : 'dart';
+      final dartBin = executable.uri.pathSegments.last == dartName
+          ? executable.path
+          : File.fromUri(
+              executable.uri.resolve('../../../dart-sdk/bin/$dartName'),
+            ).path;
+
+      // 1) Process exits with stderr -> error message includes stderr text
+      final crashScript = await File('${dir.path}/crash.dart').writeAsString('''
+import 'dart:convert';
+import 'dart:io';
+void main() async {
+  await for (final _ in stdin.transform(utf8.decoder).transform(const LineSplitter())) {
+    stderr.writeln('fatal-sidecar-boot-reason');
+    await stderr.flush();
+    exit(42);
+  }
+}
+''');
+      final crashClient = IoPiSidecarClient(
+        executableOverride: dartBin,
+        argumentsOverride: [crashScript.path],
+      );
+      addTearDown(crashClient.dispose);
+      await expectLater(
+        crashClient.getRules('p1'),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            allOf(
+              contains('exitCode=42'),
+              contains('fatal-sidecar-boot-reason'),
+            ),
+          ),
+        ),
+      );
+
+      // 2) ok=true with non-map result throws FormatException; noisy stdout doesn't break next valid response
+      final protoScript = await File('${dir.path}/proto.dart').writeAsString('''
+import 'dart:convert';
+import 'dart:io';
+void main() async {
+  var count = 0;
+  await for (final line in stdin.transform(utf8.decoder).transform(const LineSplitter())) {
+    final req = jsonDecode(line) as Map<String, dynamic>;
+    count++;
+    stdout.writeln('not-json-noise-line');
+    if (count == 1) {
+      stdout.writeln(jsonEncode({'id': req['id'], 'ok': true, 'result': null}));
+    } else {
+      stdout.writeln(jsonEncode({'id': req['id'], 'ok': true, 'result': {'rules': ['R1']}}));
+    }
+    await stdout.flush();
+  }
+}
+''');
+      final protoClient = IoPiSidecarClient(
+        executableOverride: dartBin,
+        argumentsOverride: [protoScript.path],
+      );
+      addTearDown(protoClient.dispose);
+      await expectLater(
+        protoClient.getRules('p1'),
+        throwsA(isA<FormatException>()),
+      );
+      expect(await protoClient.getRules('p1'), ['R1']);
+    },
+  );
 }

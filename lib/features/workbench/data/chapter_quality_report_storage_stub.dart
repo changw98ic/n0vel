@@ -63,6 +63,23 @@ final class InMemoryChapterQualityReportStorage
   }
 
   @override
+  bool recoverInterruptedReports({String reason = '上次评分在应用退出时中断，请重新评分'}) {
+    var changed = false;
+    _reports.updateAll((_, report) {
+      if (report.status != QualityReportStatus.queued &&
+          report.status != QualityReportStatus.running) {
+        return report;
+      }
+      changed = true;
+      return report.copyWith(
+        status: QualityReportStatus.failed,
+        errorSummary: reason,
+      );
+    });
+    return changed;
+  }
+
+  @override
   void deleteById(String sceneScopeId, String id) {
     if (_reports[id]?.sceneScopeId == sceneScopeId) _reports.remove(id);
   }

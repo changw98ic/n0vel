@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "bun run src/main.ts",
     "typecheck": "tsc --noEmit",
+    "test": "bun test",
     "build:binary": "bun build --compile --no-compile-autoload-bunfig --no-compile-autoload-dotenv src/main.ts --outfile dist/n0vel-pi-sidecar"
   },
   "dependencies": {

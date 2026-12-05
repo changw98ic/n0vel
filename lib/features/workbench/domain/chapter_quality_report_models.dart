@@ -1,4 +1,5 @@
 import '../../story_generation/domain/literary_quality_models.dart';
+import 'publishing_platform_rubric.dart';
 
 enum QualityReportStatus { queued, running, ready, stale, failed }
 
@@ -59,6 +60,16 @@ final class ChapterQualityReportRecord {
   final ChapterQualityTokenUsage? tokenUsage;
   final String? errorSummary;
   final int evaluatedAtMs;
+
+  PublishingPlatformTrack? get platformTrack {
+    final separator = evaluatorVersion.indexOf(':');
+    if (separator <= 0) return null;
+    final prefix = evaluatorVersion.substring(0, separator);
+    for (final track in PublishingPlatformTrack.values) {
+      if (track.name == prefix) return track;
+    }
+    return null;
+  }
 
   static const _unchanged = Object();
 

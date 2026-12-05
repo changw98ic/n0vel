@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../../logging/app_log.dart';
 import 'pi_sidecar_client.dart';
 
 class _PendingRequest {
@@ -24,8 +25,11 @@ class IoPiSidecarClient implements PiSidecarClient {
   StreamSubscription<String>? _stdoutSub;
   StreamSubscription<String>? _stderrSub;
   final Map<String, _PendingRequest> _pending = {};
+  final List<String> _recentStderr = [];
   int _nextId = 0;
   bool _disposed = false;
+
+  static const int _maxStderrLines = 20;
 
   (String, List<String>)? _resolveLaunchCommand() {
     if (executableOverride != null && executableOverride!.isNotEmpty) {
@@ -91,6 +95,7 @@ class IoPiSidecarClient implements PiSidecarClient {
       throw StateError('PiSidecarClient disposed during startup.');
     }
     _process = process;
+    _recentStderr.clear();
     _stdoutSub = process.stdout
         .transform(utf8.decoder)
         .transform(const LineSplitter())
@@ -98,19 +103,32 @@ class IoPiSidecarClient implements PiSidecarClient {
     _stderrSub = process.stderr
         .transform(utf8.decoder)
         .transform(const LineSplitter())
-        .listen((_) {});
+        .listen(_handleStderrLine);
     unawaited(
       process.exitCode.then((code) {
         if (identical(_process, process)) {
           _process = null;
         }
+        final stderrSummary = _recentStderr.isEmpty
+            ? ''
+            : ' stderr: ${_recentStderr.join(' | ')}';
         _failPendingForProcess(
           process,
-          StateError('Pi Sidecar 进程意外退出（exitCode=$code）。'),
+          StateError('Pi Sidecar 进程意外退出（exitCode=$code）。$stderrSummary'),
         );
       }),
     );
     return process;
+  }
+
+  void _handleStderrLine(String line) {
+    final trimmed = line.trim();
+    if (trimmed.isEmpty) return;
+    if (_recentStderr.length >= _maxStderrLines) {
+      _recentStderr.removeAt(0);
+    }
+    _recentStderr.add(trimmed);
+    AppLog.w('stderr: $trimmed', tag: 'PiSidecar');
   }
 
   void _handleLine(String line) {
@@ -119,13 +137,20 @@ class IoPiSidecarClient implements PiSidecarClient {
     final Object? decoded;
     try {
       decoded = jsonDecode(trimmed);
-    } catch (_) {
+    } catch (error) {
+      AppLog.w('忽略无法解析的 stdout 行（$error）：$trimmed', tag: 'PiSidecar');
       return;
     }
-    if (decoded is! Map<String, Object?>) return;
+    if (decoded is! Map<String, Object?>) {
+      AppLog.w('忽略非对象 stdout 协议帧：$trimmed', tag: 'PiSidecar');
+      return;
+    }
     final id = decoded['id']?.toString() ?? '';
     final pending = _pending[id];
-    if (pending == null) return;
+    if (pending == null) {
+      AppLog.w('收到未匹配请求 id="$id" 的协议帧', tag: 'PiSidecar');
+      return;
+    }
 
     if (decoded['event'] == 'delta') {
       final delta = decoded['text']?.toString() ?? '';
@@ -145,9 +170,13 @@ class IoPiSidecarClient implements PiSidecarClient {
     _pending.remove(id);
     if (decoded['ok'] == true) {
       final result = decoded['result'];
-      pending.completer.complete(
-        result is Map<String, Object?> ? result : const <String, Object?>{},
-      );
+      if (result is Map<String, Object?>) {
+        pending.completer.complete(result);
+      } else {
+        pending.completer.completeError(
+          FormatException('Pi Sidecar 协议错误：ok=true 但缺少有效的 result 对象（id=$id）。'),
+        );
+      }
     } else {
       pending.completer.completeError(
         StateError(decoded['error']?.toString() ?? 'Pi Sidecar 请求失败'),

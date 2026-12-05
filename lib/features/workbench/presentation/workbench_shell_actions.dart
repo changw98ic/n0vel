@@ -344,13 +344,6 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
         kind: VersionSnapshotKind.manual,
       );
       if (mounted) {
-        final scene = ref.read(appWorkspaceStoreProvider).currentSceneOrNull;
-        if (scene != null &&
-            text.trim().isNotEmpty &&
-            scene.writingStatus != SceneWritingStatus.aiDraft &&
-            scene.writingStatus != SceneWritingStatus.completed) {
-          _changeWritingStatus(scene, SceneWritingStatus.completed);
-        }
         _showWorkbenchMessage(saved ? '已保存恢复点' : '当前正文与最近快照一致');
       }
     } catch (error) {

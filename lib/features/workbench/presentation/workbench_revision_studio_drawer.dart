@@ -418,6 +418,13 @@ class _WorkbenchRevisionStudioDrawerState
         ),
         if (report?.errorSummary case final error?)
           Text(error, style: theme.textTheme.bodySmall),
+        const SizedBox(height: AppDesignTokens.space4),
+        Text(
+          '评分范围：当前场景正文',
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: palette.secondaryText,
+          ),
+        ),
         const SizedBox(height: AppDesignTokens.space8),
         Text('评分赛道', style: theme.textTheme.labelMedium),
         const SizedBox(height: AppDesignTokens.space4),
@@ -466,9 +473,32 @@ class _WorkbenchRevisionStudioDrawerState
     final report = widget.readyReport ?? widget.qualityReport;
     final result = report?.layeredResult;
     final comparison = widget.comparison;
+    final reportTrack = report?.platformTrack;
+    final displayTrack = reportTrack ?? widget.platformTrack;
+    final trackMismatch =
+        reportTrack != null && reportTrack != widget.platformTrack;
     return [
       if (result != null) ...[
         Divider(color: palette.border),
+        if (trackMismatch) ...[
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(AppDesignTokens.space8),
+            decoration: BoxDecoration(
+              color: palette.subtle,
+              borderRadius: AppDesignTokens.borderRadiusMedium,
+              border: Border.all(color: palette.border),
+            ),
+            child: Text(
+              '当前展示的是「${reportTrack.displayName}」赛道历史评分，'
+              '切换为「${widget.platformTrack.displayName}」后请点击「重新评分」获取该赛道专属评估。',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: palette.secondaryText,
+              ),
+            ),
+          ),
+          const SizedBox(height: AppDesignTokens.space8),
+        ],
         Wrap(
           spacing: AppDesignTokens.space8,
           crossAxisAlignment: WrapCrossAlignment.center,
@@ -497,12 +527,12 @@ class _WorkbenchRevisionStudioDrawerState
                 children: [
                   Expanded(
                     child: Text(
-                      '${widget.platformTrack.displayName} 适配评分',
+                      '${displayTrack.displayName} 适配评分',
                       style: theme.textTheme.titleSmall,
                     ),
                   ),
                   Text(
-                    '${widget.platformTrack.computePlatformScore(result.craft).toStringAsFixed(1)} / 100',
+                    '${displayTrack.computePlatformScore(result.craft).toStringAsFixed(1)} / 100',
                     style: theme.textTheme.titleSmall?.copyWith(
                       color: palette.primary,
                       fontWeight: AppDesignTokens.weightSemibold,
@@ -511,7 +541,7 @@ class _WorkbenchRevisionStudioDrawerState
                 ],
               ),
               const SizedBox(height: AppDesignTokens.space8),
-              for (final tip in widget.platformTrack.buildPlatformSuggestions(
+              for (final tip in displayTrack.buildPlatformSuggestions(
                 result.craft,
               ))
                 Padding(

@@ -104,6 +104,20 @@ final class SqliteChapterQualityReportStorage
       });
 
   @override
+  bool recoverInterruptedReports({String reason = '上次评分在应用退出时中断，请重新评分'}) =>
+      withAuthoringDb(_dbPath, (db) {
+        db.execute(
+          '''
+      UPDATE workbench_quality_reports
+      SET status = 'failed', error_summary = ?
+      WHERE status IN ('queued', 'running')
+      ''',
+          [reason],
+        );
+        return db.updatedRows != 0;
+      });
+
+  @override
   void deleteById(String sceneScopeId, String id) => withAuthoringDb(
     _dbPath,
     (db) => db.execute(

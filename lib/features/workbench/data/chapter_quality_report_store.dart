@@ -1,6 +1,7 @@
 import 'package:novel_writer/app/state/app_project_scoped_store.dart';
 
 import '../domain/chapter_quality_report_models.dart';
+import '../domain/publishing_platform_rubric.dart';
 import 'chapter_quality_report_storage.dart';
 
 final class ChapterQualityReportStore extends AppProjectScopedStore {
@@ -10,28 +11,72 @@ final class ChapterQualityReportStore extends AppProjectScopedStore {
     super.eventBus,
     super.fallbackProjectId,
   }) : _storage = storage ?? createDefaultChapterQualityReportStorage() {
+    _storage.recoverInterruptedReports();
     _load();
   }
 
   final ChapterQualityReportStorage _storage;
   List<ChapterQualityReportRecord> _reports = const [];
-  final Map<String, int> _streamingCharsByScope = {};
+  final Map<(String, PublishingPlatformTrack), int> _streamingCharsByKey = {};
 
   List<ChapterQualityReportRecord> get reports => _reports;
   ChapterQualityReportRecord? get latestReport => _reports.firstOrNull;
-  int get streamingCharCount => _streamingCharsByScope[activeProjectId] ?? 0;
+  int get streamingCharCount =>
+      streamingCharCountForTrack(PublishingPlatformTrack.qidian);
 
-  void updateStreamingProgress(String sceneScopeId, int charCount) {
-    final previous = _streamingCharsByScope[sceneScopeId] ?? 0;
+  int streamingCharCountForTrack(PublishingPlatformTrack track) =>
+      _streamingCharsByKey[(activeProjectId, track)] ?? 0;
+
+  void updateStreamingProgress(
+    String sceneScopeId,
+    int charCount, {
+    PublishingPlatformTrack platformTrack = PublishingPlatformTrack.qidian,
+  }) {
+    final key = (sceneScopeId, platformTrack);
+    final previous = _streamingCharsByKey[key] ?? 0;
     if (previous == charCount) return;
     if (charCount <= 0) {
-      _streamingCharsByScope.remove(sceneScopeId);
+      _streamingCharsByKey.remove(key);
     } else {
-      _streamingCharsByScope[sceneScopeId] = charCount;
+      _streamingCharsByKey[key] = charCount;
     }
     if (sceneScopeId == activeProjectId) {
       notifyListeners();
     }
+  }
+
+  Iterable<ChapterQualityReportRecord> _reportsForTrack(
+    PublishingPlatformTrack track,
+  ) => _reports.where(
+    (report) =>
+        report.platformTrack == track ||
+        (track == PublishingPlatformTrack.qidian &&
+            report.platformTrack == null),
+  );
+
+  ChapterQualityReportRecord? latestReportForTrack(
+    PublishingPlatformTrack track,
+  ) => _reportsForTrack(track).firstOrNull;
+
+  ChapterQualityReportRecord? latestReadyReportForTrack(
+    PublishingPlatformTrack track,
+  ) => _reportsForTrack(
+    track,
+  ).where((report) => report.layeredResult != null).firstOrNull;
+
+  ChapterQualityComparison? comparisonForTrack(PublishingPlatformTrack track) {
+    final scored = _reportsForTrack(
+      track,
+    ).where((report) => report.layeredResult != null).toList();
+    if (scored.length < 2) return null;
+    final current = scored.first;
+    final previous = scored
+        .skip(1)
+        .where((report) => report.evaluatorVersion == current.evaluatorVersion)
+        .firstOrNull;
+    return previous == null
+        ? null
+        : ChapterQualityComparison(previous: previous, current: current);
   }
 
   Iterable<ChapterQualityReportRecord> get _scoredReports =>
@@ -39,14 +84,20 @@ final class ChapterQualityReportStore extends AppProjectScopedStore {
 
   ChapterQualityReportRecord? get latestReadyReport =>
       _scoredReports.firstOrNull;
-  ChapterQualityReportRecord? get previousReadyReport =>
-      _scoredReports.skip(1).firstOrNull;
+  ChapterQualityReportRecord? get previousReadyReport {
+    final current = latestReadyReport;
+    if (current == null) return null;
+    return _scoredReports
+        .skip(1)
+        .where((report) => report.evaluatorVersion == current.evaluatorVersion)
+        .firstOrNull;
+  }
 
   ChapterQualityComparison? get comparison {
-    final reports = _scoredReports.take(2).toList();
-    return reports.length < 2
-        ? null
-        : ChapterQualityComparison(previous: reports[1], current: reports[0]);
+    final current = latestReadyReport;
+    final previous = previousReadyReport;
+    if (current == null || previous == null) return null;
+    return ChapterQualityComparison(previous: previous, current: current);
   }
 
   ChapterQualityReportRecord? findByDedupKey(

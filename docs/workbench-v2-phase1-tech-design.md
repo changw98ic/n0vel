@@ -1,8 +1,8 @@
 # Workbench V2 · Phase 1 (Pure Writing Studio & Plugin Boundary) 技术设计与验收清单
 
-- 状态：V2.1 Proposed / Ready for Review（本设计文档不代表代码已实现）
-- 更新日期：2026-12-02
-- 关联 Issue：[#110](https://github.com/changw98ic/n0vel/issues/110)
+- 状态：Phase 1 核心已落地，分支 `feat/workbench-v2-phase1` 已延伸实现本机 Agent（Pi Sidecar / ACP）、稿件导入导出、写作状态管理、文风校准与五赛道评分（持续收口中）
+- 更新日期：2026-12-04
+- 关联 Issue：[#110](https://github.com/changw98ic/n0vel/issues/110) · [#116](https://github.com/changw98ic/n0vel/issues/116)
 - 配套文档：
   - 总规格：[workbench-v2-spec.md](workbench-v2-spec.md)
   - 插件体系与 AI 接入（AGY ACP / 注册登录免费额度）：[workbench-v2-connectivity-and-plugins-design.md](workbench-v2-connectivity-and-plugins-design.md)
@@ -210,21 +210,23 @@ flowchart LR
 
 ---
 
-## 5. 验收标准（Definition of Done）
+## 5. 验收标准与当前状态（Definition of Done）
 
-### 5.1 机械验收
-- [ ] `flutter analyze` 零新增 warning/error
-- [ ] `make ci-smoke`、`make docs-check` 与全量 `flutter test` 全绿
-- [ ] `docs/schema-compatibility-matrix.json` 与 `authoring_db_schema.dart` 均对齐至 **V30**
-- [ ] 默认配置启动工作台（`enabledPluginIds` 为空）不渲染多 Agent 模拟摘要/沙盒控件；开启 `multi_agent_story_studio` 插件后原有试写与崩溃恢复用例全绿
+### 5.1 机械验收（自动化覆盖）
+- [x] `flutter analyze` 零新增 warning/error
+- [x] `make ci-smoke`（含作者全流程、评分引擎、Pi Sidecar、ACP 客户端）与 `make docs-check` 均通过
+- [x] `docs/schema-compatibility-matrix.json` 与 `authoring_db_schema.dart` 均已演进并经 `db_integrity_test.dart` 校验
+- [x] 默认配置启动工作台（`enabledPluginIds` 为空）不渲染多 Agent 模拟摘要/沙盒控件；开启 `multi_agent_story_studio` 插件后原有试写与崩溃恢复用例全绿
+- [x] 保存恢复点与「已精校定稿」状态解耦，编辑已完成稿回退为 `revising`；评分面板明确场景范围、按同口径计算历史差值，并在重启时自动恢复中断的 `queued`/`running` 报告（[#116](https://github.com/changw98ic/n0vel/issues/116)）
 
-### 5.2 作者体验验收
-- [ ] 打开工作台首屏即为纯净居中正文，无章节树、无多 Agent 噪音、无失效占位图标
-- [ ] macOS 原生中文拼音输入法连续打字、选词、撤回零闪烁/零吞字，万字单章流畅
-- [ ] `Cmd/Ctrl + F` / `Cmd/Ctrl + H` 查找与批量替换准确高亮、支持撤回与恢复点回滚
-- [ ] 顶部可一键展开/收起「上章结尾 300 字」与「本场目标」，无需切离画布
-- [ ] 任意浮层关闭后正文光标、选区与滚动位置 100% 还原；右键/`Ctrl + 左键` 挂点不塌陷选区
-- [ ] 离线无 API Key、未登录账号、未装 `agy` 时，全部纯净写作与快照恢复功能零报错可用
+### 5.2 作者体验与后续阶段待实测项
+- [x] 打开工作台首屏即为纯净居中正文，无章节树、无多 Agent 噪音、无失效占位图标（自动化组件测试已验证）
+- [x] `Cmd/Ctrl + F` / `Cmd/Ctrl + H` 查找与批量替换准确高亮、支持撤回与恢复点回滚（自动化测试已验证）
+- [x] 顶部可一键展开/收起「上章结尾 300 字」与「本场目标」，无需切离画布
+- [x] 任意浮层关闭后正文光标、选区与滚动位置还原；离线无 API Key/未登录/未装 ACP 时纯净写作与快照恢复零报错可用
+- [ ] macOS 原生中文拼音输入法连续打字、选词、撤回零闪烁/零吞字与万字单章真机流畅度复核
+- [ ] 真实桌面包文件选择器、导入导出文件内容与跨平台读屏/无障碍实测
+- [ ] 五套网文平台赛道评分（当前作为改稿参考）的同稿盲评与作者反馈校准
 
 ---
 

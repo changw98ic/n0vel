@@ -782,6 +782,7 @@ final class _QueueSettingsContract
     String? callSiteId,
     String? variantId,
     String? generationBundleHash,
+    void Function(String)? onPartialText,
   }) async {
     calls += 1;
     lastMaxTokens = maxTokens;

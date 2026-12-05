@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'zip_utf8_flags.dart';
+
 import '../../../app/state/app_draft_store.dart';
 import '../../../app/state/app_workspace_store.dart';
 import 'standard_format_exporter.dart';
@@ -199,6 +201,7 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
     if (zipResult.exitCode != 0 || !outputZip.existsSync()) {
       throw StateError('生成压缩包失败：${zipResult.stderr}');
     }
+    ensureZipUtf8FilenameFlags(outputZip);
 
     return MarkdownZipExportResult(
       zipPath: outputZip.path,

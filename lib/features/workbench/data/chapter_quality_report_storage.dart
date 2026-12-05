@@ -11,6 +11,7 @@ abstract interface class ChapterQualityReportStorage {
     String evaluatorVersion,
   );
   bool markStaleForScene(String sceneScopeId, String currentContentHash);
+  bool recoverInterruptedReports({String reason = '上次评分在应用退出时中断，请重新评分'});
   void deleteById(String sceneScopeId, String id);
   void clearProject(String projectId);
 }

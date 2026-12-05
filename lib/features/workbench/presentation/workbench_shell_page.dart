@@ -346,10 +346,10 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
         ? SceneWritingStatus.outline
         : switch (scene.writingStatus) {
             SceneWritingStatus.outline => SceneWritingStatus.drafting,
-            SceneWritingStatus.aiDraft => SceneWritingStatus.revising,
+            SceneWritingStatus.aiDraft ||
+            SceneWritingStatus.completed => SceneWritingStatus.revising,
             SceneWritingStatus.drafting ||
-            SceneWritingStatus.revising ||
-            SceneWritingStatus.completed => scene.writingStatus,
+            SceneWritingStatus.revising => scene.writingStatus,
           };
     if (nextStatus != scene.writingStatus) {
       workspace.updateSceneWritingStatus(sceneId: scene.id, status: nextStatus);

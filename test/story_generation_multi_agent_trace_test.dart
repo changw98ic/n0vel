@@ -192,6 +192,7 @@ final class _CapturingSettingsContract
     String? callSiteId,
     String? variantId,
     String? generationBundleHash,
+    void Function(String)? onPartialText,
   }) async {
     if (_results.isEmpty) {
       throw StateError('unexpected story-generation dispatch');

@@ -164,6 +164,21 @@ void main() {
     expect((await run.manager.probeConnection()).authenticated, isTrue);
   });
 
+  test(
+    'resets idle timeout on continuous streaming chunks exceeding single idle window',
+    () async {
+      final run = launch('streaming-slow');
+      final chunks = <String>[];
+      final result = await run.client.chat(
+        _request(timeoutMs: 300, onPartialText: chunks.add),
+      );
+      expect(result.failureKind, isNull);
+      expect(chunks, ['第一段', '第二段', '第三段']);
+      expect(result.text, '第一段第二段第三段');
+      expect(result.totalTokens, 12);
+    },
+  );
+
   test('ignores blank output lines and rejects an empty end_turn', () async {
     final run = launch('empty');
     expect((await run.manager.probeConnection()).authenticated, isTrue);
@@ -449,6 +464,16 @@ Future<void> main(List<String> args) async {
           finish(session, {'stopReason': 'end_turn'});
         } else if (mode == 'unresponsive') {
           update(session, {'delta': '等待'});
+        } else if (mode == 'streaming-slow') {
+          for (final part in const ['第一段', '第二段', '第三段']) {
+            await Future<void>.delayed(const Duration(milliseconds: 140));
+            update(session, {'delta': part});
+            await stdout.flush();
+          }
+          finish(session, {
+            'stopReason': 'end_turn',
+            'usage': {'inputTokens': 5, 'outputTokens': 7, 'totalTokens': 12},
+          });
         } else if (mode != 'timeout') {
           update(session, {'content': {'type': 'text', 'text': '夜色'}});
           ask(session, 'edit');

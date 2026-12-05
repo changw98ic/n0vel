@@ -20,6 +20,7 @@ import 'package:novel_writer/features/workbench/data/chapter_quality_report_stor
 import 'package:novel_writer/features/workbench/data/chapter_quality_report_store.dart';
 import 'package:novel_writer/features/workbench/domain/chapter_quality_report_models.dart';
 import 'package:novel_writer/features/workbench/domain/local_fast_proofreader.dart';
+import 'package:novel_writer/features/workbench/domain/publishing_platform_rubric.dart';
 import 'package:novel_writer/features/workbench/domain/review_anchor.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -245,7 +246,7 @@ void main() {
             dbPath,
             (db) => db.select('PRAGMA user_version').single['user_version'],
           ),
-          31,
+          32,
         );
         reopenedStorage.clearProject(_project);
         expect(reopenedStorage.loadForScene(_scope), isEmpty);
@@ -773,6 +774,224 @@ void main() {
         QualityReportStatus.failed,
       ]);
     });
+
+    test(
+      'comparison ignores cross-track reports and parses platformTrack from evaluatorVersion',
+      () async {
+        final settings = _TestSettings(
+          (call) => _reply(
+            scores: call == 1
+                ? [80, 80, 80, 80, 80, 80, 80]
+                : [90, 90, 90, 90, 90, 90, 90],
+          ),
+        );
+        final engine = _engine(store, settings);
+
+        engine.enqueueEvaluation(
+          projectId: _project,
+          sceneScopeId: _scope,
+          chapterKey: _chapter,
+          prose: _prose,
+          platformTrack: PublishingPlatformTrack.qidian,
+          force: true,
+        );
+        await engine.waitForIdle();
+        expect(
+          store.latestReadyReport!.platformTrack,
+          PublishingPlatformTrack.qidian,
+        );
+        expect(store.comparison, isNull);
+
+        engine.enqueueEvaluation(
+          projectId: _project,
+          sceneScopeId: _scope,
+          chapterKey: _chapter,
+          prose: _revisedProse,
+          platformTrack: PublishingPlatformTrack.jjwxc,
+          force: true,
+        );
+        await engine.waitForIdle();
+        expect(
+          store.latestReadyReport!.platformTrack,
+          PublishingPlatformTrack.jjwxc,
+        );
+        // Cross-track history must not produce a misleading delta.
+        expect(store.comparison, isNull);
+
+        engine.enqueueEvaluation(
+          projectId: _project,
+          sceneScopeId: _scope,
+          chapterKey: _chapter,
+          prose: _prose,
+          platformTrack: PublishingPlatformTrack.jjwxc,
+          force: true,
+        );
+        await engine.waitForIdle();
+        expect(store.comparison, isNotNull);
+        expect(
+          store.comparison!.previous.platformTrack,
+          PublishingPlatformTrack.jjwxc,
+        );
+        expect(
+          store.comparison!.current.platformTrack,
+          PublishingPlatformTrack.jjwxc,
+        );
+      },
+    );
+
+    test('startup recovers persisted queued and running reports as failed', () {
+      storage.save(
+        _storedReport(
+          'orphaned-queued',
+          evaluatedAtMs: 100,
+        ).copyWith(status: QualityReportStatus.queued),
+      );
+      storage.save(
+        _storedReport(
+          'orphaned-running',
+          evaluatedAtMs: 200,
+        ).copyWith(status: QualityReportStatus.running),
+      );
+      storage.save(
+        _storedReport(
+          'completed-ready',
+          evaluatedAtMs: 50,
+        ).copyWith(status: QualityReportStatus.ready),
+      );
+
+      final reopened = ChapterQualityReportStore(
+        storage: SqliteChapterQualityReportStorage(dbPath: dbPath),
+        fallbackProjectId: _scope,
+      );
+      addTearDown(reopened.dispose);
+
+      final byId = {for (final r in reopened.reports) r.id: r};
+      expect(byId['orphaned-queued']!.status, QualityReportStatus.failed);
+      expect(byId['orphaned-queued']!.errorSummary, contains('中断'));
+      expect(byId['orphaned-running']!.status, QualityReportStatus.failed);
+      expect(byId['orphaned-running']!.errorSummary, contains('中断'));
+      expect(byId['completed-ready']!.status, QualityReportStatus.ready);
+    });
+
+    test(
+      'workbench tolerant JSON parser handles code fences, trailing text, extra keys, and shifted evidence offsets',
+      () async {
+        final payload = cleanLiteraryQualityModelOutput();
+        (payload['craft'] as Map<String, Object?>)['craftOverall'] = 88.5;
+        payload['findings'] = [
+          {
+            'findingId': 'f-offset',
+            'findingClass': 'styleChoice',
+            'severity': 'note',
+            'axis': 'prose',
+            'code': 'workbench-test-note',
+            'claim': '开门动作可以更利落。',
+            'evidence': [
+              {'startOffset': 7, 'endOffset': 9, 'localExcerpt': '塔门'},
+            ],
+            'contractRefs': <String>[],
+            'suggestedAction': 'acceptWithNote',
+            'effectiveFunction': null,
+            'expectedReturnCondition': null,
+            'deviationAuthorizationRefs': <Object?>[],
+          },
+        ];
+        final wrapped =
+            '以下是评审结果：\n```json\n${jsonEncode(payload)}\n```\n希望这些建议有帮助。';
+        final settings = _TestSettings(
+          (_) => AppLlmChatResult.success(
+            text: wrapped,
+            promptTokens: 100,
+            completionTokens: 50,
+            totalTokens: 150,
+            providerModel: _model,
+          ),
+        );
+        final engine = _engine(store, settings);
+
+        engine.enqueueEvaluation(
+          projectId: _project,
+          sceneScopeId: _scope,
+          chapterKey: _chapter,
+          prose: _prose,
+          force: true,
+        );
+        await engine.waitForIdle();
+
+        final report = store.latestReadyReport;
+        expect(report, isNotNull);
+        expect(report!.status, QualityReportStatus.ready);
+        final evidence = report.layeredResult!.findings.single.evidence.single;
+        expect(evidence.localExcerpt, '塔门');
+        expect(
+          _prose.substring(evidence.startOffset, evidence.endOffset),
+          '塔门',
+        );
+      },
+    );
+
+    test(
+      'different platform tracks run concurrently in parallel with isolated reports',
+      () async {
+        final qidianStarted = Completer<void>();
+        final jjwxcStarted = Completer<void>();
+        final qidianReply = Completer<AppLlmChatResult>();
+        final jjwxcReply = Completer<AppLlmChatResult>();
+        var inFlight = 0;
+        var maxConcurrent = 0;
+
+        final settings = _TestSettings((call) async {
+          inFlight++;
+          if (inFlight > maxConcurrent) maxConcurrent = inFlight;
+          try {
+            if (call == 1) {
+              qidianStarted.complete();
+              return await qidianReply.future;
+            }
+            jjwxcStarted.complete();
+            return await jjwxcReply.future;
+          } finally {
+            inFlight--;
+          }
+        });
+        final engine = _engine(store, settings);
+
+        engine.enqueueEvaluation(
+          projectId: _project,
+          sceneScopeId: _scope,
+          chapterKey: _chapter,
+          prose: _prose,
+          platformTrack: PublishingPlatformTrack.qidian,
+          force: true,
+        );
+        engine.enqueueEvaluation(
+          projectId: _project,
+          sceneScopeId: _scope,
+          chapterKey: _chapter,
+          prose: _prose,
+          platformTrack: PublishingPlatformTrack.jjwxc,
+          force: true,
+        );
+
+        await Future.wait([qidianStarted.future, jjwxcStarted.future]);
+        expect(maxConcurrent, 2);
+
+        jjwxcReply.complete(_reply(scores: [94, 94, 94, 94, 94, 94, 94]));
+        qidianReply.complete(_reply(scores: [88, 88, 88, 88, 88, 88, 88]));
+        await engine.waitForIdle();
+
+        final qidian = store.latestReadyReportForTrack(
+          PublishingPlatformTrack.qidian,
+        );
+        final jjwxc = store.latestReadyReportForTrack(
+          PublishingPlatformTrack.jjwxc,
+        );
+        expect(qidian, isNotNull);
+        expect(jjwxc, isNotNull);
+        expect(qidian!.overallScore, closeTo(88.0, 0.01));
+        expect(jjwxc!.overallScore, closeTo(94.0, 0.01));
+      },
+    );
   });
 }
 
@@ -910,6 +1129,10 @@ final class _LockFailedWriteStorage implements ChapterQualityReportStorage {
       storage.markStaleForScene(sceneScopeId, currentContentHash);
 
   @override
+  bool recoverInterruptedReports({String reason = '上次评分在应用退出时中断，请重新评分'}) =>
+      storage.recoverInterruptedReports(reason: reason);
+
+  @override
   void deleteById(String sceneScopeId, String id) =>
       storage.deleteById(sceneScopeId, id);
 
@@ -939,5 +1162,6 @@ final class _TestSettings implements StoryGenerationSettingsContract {
     String? callSiteId,
     String? variantId,
     String? generationBundleHash,
+    void Function(String)? onPartialText,
   }) async => respond(++calls);
 }

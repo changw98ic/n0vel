@@ -431,7 +431,9 @@ class _IoAppLlmClient
     final deadline = DateTime.now().add(
       Duration(milliseconds: request.timeout.receiveTimeoutMs),
     );
-    if (!request.preferStreaming ||
+    final shouldStream =
+        request.preferStreaming || request.onPartialText != null;
+    if (!shouldStream ||
         request.physicalDispatchPolicy == AppLlmPhysicalDispatchPolicy.single) {
       return _chatOnce(request, stream: false, deadline: deadline);
     }
@@ -620,11 +622,19 @@ class _IoAppLlmClient
         );
       }
 
+      final onPartialText = request.onPartialText;
       final body = await beforeDeadline(
-        () => _readResponseBody(
-          response.data,
-          timeoutMs: request.timeout.receiveTimeoutMs,
-        ),
+        () => stream && onPartialText != null
+            ? _readResponseBodyStreaming(
+                response.data,
+                timeoutMs: request.timeout.effectiveIdleTimeoutMs,
+                adapter: adapter,
+                onPartialText: onPartialText,
+              )
+            : _readResponseBody(
+                response.data,
+                timeoutMs: request.timeout.receiveTimeoutMs,
+              ),
       );
       stopwatch.stop();
 
@@ -715,6 +725,60 @@ class _IoAppLlmClient
         .toList()
         .timeout(Duration(milliseconds: timeoutMs));
     return utf8.decode(bytes, allowMalformed: true);
+  }
+
+  Future<String> _readResponseBodyStreaming(
+    ResponseBody? body, {
+    required int timeoutMs,
+    required AppLlmProviderAdapter adapter,
+    required void Function(String chunk) onPartialText,
+  }) async {
+    if (body == null) {
+      return '';
+    }
+    final raw = StringBuffer();
+    final lines = body.stream
+        .cast<List<int>>()
+        .transform(const Utf8Decoder(allowMalformed: true))
+        .transform(const LineSplitter())
+        .timeout(Duration(milliseconds: timeoutMs));
+    await for (final line in lines) {
+      raw.writeln(line);
+      final delta = _extractSseDelta(line, adapter);
+      if (delta != null && delta.isNotEmpty) {
+        onPartialText(delta);
+      }
+    }
+    return raw.toString();
+  }
+
+  String? _extractSseDelta(String line, AppLlmProviderAdapter adapter) {
+    final trimmed = line.trim();
+    if (!trimmed.startsWith('data:')) return null;
+    final payload = trimmed.substring(5).trim();
+    if (payload.isEmpty || payload == '[DONE]') return null;
+    try {
+      final decoded = jsonDecode(payload);
+      if (decoded is Map) {
+        final choices = decoded['choices'];
+        if (choices is List && choices.isNotEmpty) {
+          final firstChoice = choices.first;
+          if (firstChoice is Map) {
+            final delta = firstChoice['delta'];
+            if (delta is Map) {
+              final content = normalizeLlmContent(delta['content']);
+              if (content != null && content.isNotEmpty) {
+                return content;
+              }
+            }
+          }
+        }
+      }
+    } on FormatException {
+      // Skip malformed SSE payload.
+    }
+    final adapterText = adapter.decodeOutputText('data: $payload\n\n');
+    return adapterText != null && adapterText.isNotEmpty ? adapterText : null;
   }
 
   bool _isInsecureScheme(String baseUrl) {

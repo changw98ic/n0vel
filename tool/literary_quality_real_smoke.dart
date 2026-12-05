@@ -729,6 +729,7 @@ final class _CapturingSettingsContract
     String? callSiteId,
     String? variantId,
     String? generationBundleHash,
+    void Function(String)? onPartialText,
   }) async {
     final authority = AppLlmCallSiteAuthority.registeredPrompt(
       promptReleaseRef: promptReleaseRef,

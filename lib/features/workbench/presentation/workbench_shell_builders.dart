@@ -644,14 +644,15 @@ Widget _buildDialogueDrawer(_WorkbenchShellPageState state) {
 Widget _buildRevisionStudio(_WorkbenchShellPageState state) {
   final marks = state.ref.watch(quickMarkStoreProvider);
   final rating = state.ref.watch(chapterQualityReportStoreProvider);
+  final track = state._selectedPlatformTrack;
   return WorkbenchRevisionStudioDrawer(
     annotations: marks.annotations,
     selectedAnnotationIds: state._selectedAnnotationIds,
     localReport: state._localProofreadReport,
-    qualityReport: rating.latestReport,
-    readyReport: rating.latestReadyReport,
+    qualityReport: rating.latestReportForTrack(track),
+    readyReport: rating.latestReadyReportForTrack(track),
     isProseEmpty: state._draftController.text.trim().isEmpty,
-    comparison: rating.comparison,
+    comparison: rating.comparisonForTrack(track),
     canGenerateAi: state._orb.canGenerateAi,
     isGeneratingAi: state._revisionAiBusy,
     completedCount: state._revisionCompletedCount,
@@ -667,10 +668,10 @@ Widget _buildRevisionStudio(_WorkbenchShellPageState state) {
     onRunLocalCheck: state._runLocalCheck,
     onTriggerQualityRating: state._triggerChapterRating,
     onJumpToEvidence: state._jumpToQualityEvidence,
-    platformTrack: state._selectedPlatformTrack,
-    onPlatformTrackChanged: (track) =>
-        state._updateView(() => state._selectedPlatformTrack = track),
-    streamingCharCount: rating.streamingCharCount,
+    platformTrack: track,
+    onPlatformTrackChanged: (nextTrack) =>
+        state._updateView(() => state._selectedPlatformTrack = nextTrack),
+    streamingCharCount: rating.streamingCharCountForTrack(track),
     onClose: state._closeRightDrawer,
     showReviewRequest: state._showReviewRequest,
   );

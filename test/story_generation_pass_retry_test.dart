@@ -1202,6 +1202,7 @@ final class _MissingRouteSettingsContract
     String? callSiteId,
     String? variantId,
     String? generationBundleHash,
+    void Function(String)? onPartialText,
   }) async {
     calls += 1;
     return const AppLlmChatResult.success(

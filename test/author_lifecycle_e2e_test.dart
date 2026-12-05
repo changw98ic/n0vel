@@ -189,7 +189,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(workspace.currentScene.writingStatus, SceneWritingStatus.drafting);
 
-      // Save snapshot (Cmd/Ctrl+S) -> automatic drafting -> completed + auto AI rating!
+      // Save snapshot (Cmd/Ctrl+S) creates a manual snapshot WITHOUT marking
+      // the scene completed or firing an unrequested AI rating.
       final modifier = defaultTargetPlatform == TargetPlatform.macOS
           ? LogicalKeyboardKey.metaLeft
           : LogicalKeyboardKey.controlLeft;
@@ -198,50 +199,63 @@ void main() {
       await tester.sendKeyUpEvent(modifier);
       await tester.pumpAndSettle();
 
-      expect(
-        workspace.currentScene.writingStatus,
-        SceneWritingStatus.completed,
-      );
-      expect(reports.latestReadyReport, isNotNull);
-      expect(capturedPrompts.last, contains('Qidian (起点中文网)'));
+      expect(workspace.currentScene.writingStatus, SceneWritingStatus.drafting);
+      expect(reports.latestReadyReport, isNull);
 
-      // Stage 3: Switch platform tracks in "章节评分" drawer and verify tailored rating
+      // Stage 3: Trigger rating in "章节评分" drawer, verify scope label & track isolation
       await tester.tap(find.text('批改'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('章节评分'));
       await tester.pumpAndSettle();
 
+      expect(find.text('评分范围：当前场景正文'), findsOneWidget);
+      await tester.tap(find.text('立即评分'));
+      await tester.pumpAndSettle();
+
+      expect(reports.latestReadyReport, isNotNull);
+      expect(capturedPrompts.last, contains('Qidian (起点中文网)'));
       expect(find.text('起点中文网 适配评分'), findsOneWidget);
 
       await tester.tap(
         find.byKey(const ValueKey<String>('platform-track-jjwxc')),
       );
       await tester.pumpAndSettle();
-      expect(find.text('晋江文学城 适配评分'), findsOneWidget);
+      // Jinjiang has its own isolated track slot and starts unrated.
+      expect(find.text('本章尚未评分'), findsOneWidget);
+      expect(find.text('起点中文网 适配评分'), findsNothing);
 
-      await tester.tap(find.text('重新评分'));
+      await tester.tap(find.text('立即评分'));
       await tester.pumpAndSettle();
       expect(capturedPrompts.last, contains('Jinjiang (晋江文学城)'));
+      expect(find.text('晋江文学城 适配评分'), findsOneWidget);
+      // Cross-track history must not emit a misleading comparison delta.
+      expect(reports.comparisonForTrack(PublishingPlatformTrack.jjwxc), isNull);
 
+      // Switching back to Qidian immediately shows Qidian's own report.
       await tester.tap(
-        find.byKey(const ValueKey<String>('platform-track-tomato')),
+        find.byKey(const ValueKey<String>('platform-track-qidian')),
       );
       await tester.pumpAndSettle();
-      expect(find.text('番茄小说 适配评分'), findsOneWidget);
+      expect(find.text('起点中文网 适配评分'), findsOneWidget);
 
-      await tester.tap(
-        find.byKey(const ValueKey<String>('platform-track-literary')),
+      // Mark completed explicitly, then edit prose -> status reverts to revising & report stales
+      workspace.updateSceneWritingStatus(
+        sceneId: workspace.currentScene.id,
+        status: SceneWritingStatus.completed,
       );
       await tester.pumpAndSettle();
-      expect(find.text('纯文学 适配评分'), findsOneWidget);
+      expect(
+        workspace.currentScene.writingStatus,
+        SceneWritingStatus.completed,
+      );
 
-      // Editing prose after rating automatically marks report stale
       await tester.enterText(
         find.byKey(WorkbenchShellPage.editorTextFieldKey),
         '$authorProse\n　　远处汽笛响了一声。',
       );
       await tester.pump(const Duration(milliseconds: 400));
       await tester.pumpAndSettle();
+      expect(workspace.currentScene.writingStatus, SceneWritingStatus.revising);
       expect(reports.latestReport?.status, QualityReportStatus.stale);
 
       // Stage 4: Style calibration excludes pure AI draft and calibrates from author prose

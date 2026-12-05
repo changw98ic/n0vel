@@ -53,4 +53,17 @@
 
 值得保留的行为包括无标题起稿、正文自动获得焦点、字数与保存反馈、AI 候选由作者采纳，以及恢复旧稿前先留一份当前稿。这些行为让作者随时能开始写，也能放心试改。
 
-[追踪记录 #113](https://github.com/changw98ic/n0vel/issues/113)
+## 修复进展同步（关联 #113 / #116）
+
+以下审查项已在 `feat/workbench-v2-phase1` 分支代码层落地并补充自动化测试覆盖：
+- **文件导入导出**：传输页已接通真实文件写入与工程包读取（[project_import_export_page.dart:428](../lib/features/import_export/presentation/project_import_export_page.dart#L428)）。
+- **搜索跳转目标场景**：全文搜索点击命中项时已将目标场景传入阅读页（[fulltext_search_page.dart:291](../lib/features/search/presentation/fulltext_search_page.dart#L291)）。
+- **恢复点与定稿解耦**：保存手动恢复点不再将草稿自动标为「已精校定稿」或触发自动评分；编辑已完成稿时自动回退为「修订中」（[#116](https://github.com/changw98ic/n0vel/issues/116)）。
+- **评分范围、赛道与中断恢复**：面板明确标注「评分范围：当前场景正文」，切换赛道时明确提示旧报告所属原赛道，仅对同口径历史报告计算改稿差值，并在重启时自动恢复异常中断的 `queued`/`running` 报告（[#116](https://github.com/changw98ic/n0vel/issues/116)）。
+
+以下事项仍需在真实桌面安装包上手工走查确认：
+- 文件选择器弹窗交互、导出文件实查与跨书库导入复核；
+- 搜索命中原句精准定位与从阅读页返回写作的导航体验；
+- 键盘导航、系统字体缩放与读屏无障碍实测。
+
+[追踪记录 #113](https://github.com/changw98ic/n0vel/issues/113) · [集中修复记录 #116](https://github.com/changw98ic/n0vel/issues/116)

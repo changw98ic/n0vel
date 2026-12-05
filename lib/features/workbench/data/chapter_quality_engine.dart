@@ -35,7 +35,7 @@ final class ChapterQualityEngine {
   final LocalFastProofreader proofreader;
   final bool Function() isAutoRatingEnabled;
   final bool Function() isAiReady;
-  final _queues = <String, _SceneQualityQueue>{};
+  final _queues = <(String, PublishingPlatformTrack), _SceneQualityQueue>{};
 
   late final String promptReleaseHash =
       _evaluator.promptInvocation.release.contentHash;
@@ -49,14 +49,7 @@ final class ChapterQualityEngine {
     required String canonSnapshotHash,
     PublishingPlatformTrack platformTrack = PublishingPlatformTrack.qidian,
   }) =>
-      AppLlmCanonicalHash.domainHash('workbench-chapter-quality-evaluator-v1', {
-        'rubricVersion': rubricVersion,
-        'promptReleaseHash': promptReleaseHash,
-        'evaluatorModelRelease': modelRelease,
-        'gateRelease': sceneHardGateReleaseHash,
-        'canonHash': canonSnapshotHash,
-        'platformTrack': platformTrack.name,
-      });
+      '${platformTrack.name}:${AppLlmCanonicalHash.domainHash('workbench-chapter-quality-evaluator-v1', {'rubricVersion': rubricVersion, 'promptReleaseHash': promptReleaseHash, 'evaluatorModelRelease': modelRelease, 'gateRelease': sceneHardGateReleaseHash, 'canonHash': canonSnapshotHash, 'platformTrack': platformTrack.name})}';
 
   String get _currentModelRelease {
     final model = evaluatorModelRelease().trim();
@@ -306,8 +299,14 @@ final class ChapterQualityEngine {
       canonSnapshotHash: _canonSnapshotHash(canon),
       platformTrack: platformTrack,
     );
-    _observeContent(sceneScopeId, hash, evaluatorVersion: version);
-    final existingQueue = _queues[sceneScopeId];
+    _observeContent(
+      sceneScopeId,
+      hash,
+      evaluatorVersion: version,
+      platformTrack: platformTrack,
+    );
+    final queueKey = (sceneScopeId, platformTrack);
+    final existingQueue = _queues[queueKey];
     if (!force) {
       final stored = reportStore.findByDedupKey(sceneScopeId, hash, version);
       if (stored != null && stored.status == QualityReportStatus.ready) {
@@ -350,8 +349,8 @@ final class ChapterQualityEngine {
       existingQueue.pending = job;
     } else {
       final queue = _SceneQualityQueue(contentHash: hash, pending: job);
-      _queues[sceneScopeId] = queue;
-      queue.worker = Future<void>(() => _runQueue(sceneScopeId, queue));
+      _queues[queueKey] = queue;
+      queue.worker = Future<void>(() => _runQueue(queueKey, queue));
       unawaited(queue.worker);
     }
     return record;
@@ -364,9 +363,12 @@ final class ChapterQualityEngine {
     String sceneScopeId,
     String contentHash, {
     String? evaluatorVersion,
+    PublishingPlatformTrack? platformTrack,
   }) {
-    final queue = _queues[sceneScopeId];
-    if (queue != null) {
+    for (final entry in _queues.entries) {
+      if (entry.key.$1 != sceneScopeId) continue;
+      if (platformTrack != null && entry.key.$2 != platformTrack) continue;
+      final queue = entry.value;
       queue.contentHash = contentHash;
       final dropped = queue.pending;
       if (dropped != null &&
@@ -383,7 +385,11 @@ final class ChapterQualityEngine {
     );
   }
 
-  Future<void> _runQueue(String sceneScopeId, _SceneQualityQueue queue) async {
+  Future<void> _runQueue(
+    (String, PublishingPlatformTrack) queueKey,
+    _SceneQualityQueue queue,
+  ) async {
+    final (sceneScopeId, platformTrack) = queueKey;
     try {
       while (queue.pending != null) {
         final job = queue.pending!;
@@ -413,7 +419,11 @@ final class ChapterQualityEngine {
             standaloneWorkbenchReview: true,
             onPartialText: (chunk) {
               streamedChars += chunk.length;
-              reportStore.updateStreamingProgress(sceneScopeId, streamedChars);
+              reportStore.updateStreamingProgress(
+                sceneScopeId,
+                streamedChars,
+                platformTrack: platformTrack,
+              );
             },
           );
           final result = outcome.result;
@@ -455,12 +465,16 @@ final class ChapterQualityEngine {
             );
           }
         } finally {
-          reportStore.updateStreamingProgress(sceneScopeId, 0);
+          reportStore.updateStreamingProgress(
+            sceneScopeId,
+            0,
+            platformTrack: platformTrack,
+          );
           queue.running = null;
         }
       }
     } finally {
-      _queues.remove(sceneScopeId);
+      _queues.remove(queueKey);
     }
   }
 

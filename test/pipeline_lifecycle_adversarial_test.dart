@@ -1523,6 +1523,7 @@ final class _SingleCompletionSettings
     String? callSiteId,
     String? variantId,
     String? generationBundleHash,
+    void Function(String)? onPartialText,
   }) async {
     calls += 1;
     this.stageId ??= stageId;
@@ -1704,6 +1705,7 @@ final class _IoCompletionSettings
     String? callSiteId,
     String? variantId,
     String? generationBundleHash,
+    void Function(String)? onPartialText,
   }) async {
     _captureRequest(
       messages: messages,

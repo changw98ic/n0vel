@@ -8,10 +8,10 @@ cd "$repo_root"
 flutter_cmd="${FLUTTER_BIN:-flutter}"
 arch_name="$(uname -m)"
 case "$arch_name" in
-  arm64|x86_64)
+  arm64)
     ;;
   *)
-    echo "Unsupported macOS architecture: $arch_name" >&2
+    echo "macOS builds support Apple Silicon (arm64) only; current host is $arch_name." >&2
     exit 1
     ;;
 esac

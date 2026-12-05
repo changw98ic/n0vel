@@ -28,11 +28,11 @@ void main() {
 
   group('openAuthoringDatabase', () {
     test(
-      'creates a fresh V31 database with its workbench tables and indexes',
+      'creates a fresh V32 database with its workbench tables and indexes',
       () {
         final db = openAuthoringDatabase(dbPath);
         addTearDown(db.dispose);
-        expect(db.select('PRAGMA user_version').single['user_version'], 31);
+        expect(db.select('PRAGMA user_version').single['user_version'], 32);
         expect(
           db.select('PRAGMA integrity_check').single['integrity_check'],
           'ok',
@@ -171,7 +171,7 @@ void main() {
 
     final upgraded = openAuthoringDatabase(dbPath);
     addTearDown(upgraded.dispose);
-    expect(upgraded.select('PRAGMA user_version').single['user_version'], 31);
+    expect(upgraded.select('PRAGMA user_version').single['user_version'], 32);
     expect(
       upgraded.select('SELECT id, writing_status FROM workspace_scenes').single,
       {'id': 'scene', 'writing_status': 'drafting'},
@@ -216,7 +216,7 @@ void main() {
 
       final upgraded = openAuthoringDatabase(dbPath);
       addTearDown(upgraded.dispose);
-      expect(upgraded.select('PRAGMA user_version').single['user_version'], 31);
+      expect(upgraded.select('PRAGMA user_version').single['user_version'], 32);
       expect(
         upgraded.select('PRAGMA integrity_check').single['integrity_check'],
         'ok',
@@ -269,7 +269,7 @@ void main() {
       SELECT * FROM schema_compatibility_contracts WHERE schema_version >= 28
       ORDER BY schema_version
     ''');
-      expect(rows.map((row) => row['schema_version']), [28, 29, 30, 31]);
+      expect(rows.map((row) => row['schema_version']), [28, 29, 30, 31, 32]);
       for (final row in rows) {
         final release = (matrix['releases'] as List).cast<Map>().singleWhere(
           (release) => release['version'] == row['schema_version'],

@@ -56,14 +56,16 @@ class AppSettingsStore extends AppStoreListenable
        _eventLog = eventLog ?? AppEventLog(),
        _eventBus = eventBus,
        _llmTraceSink = llmTraceSink,
-       _providerService = LlmProviderService(maxConcurrentRequests: 1),
+       _providerService = LlmProviderService(
+         maxConcurrentRequests: defaultMaxConcurrentRequests,
+       ),
        _snapshot = const AppSettingsSnapshot(
          providerName: 'OpenAI 兼容服务',
          baseUrl: 'https://api.example.com/v1',
          model: 'gpt-4.1-mini',
          apiKey: '',
          timeout: AppLlmTimeoutConfig.defaults,
-         maxConcurrentRequests: 1,
+         maxConcurrentRequests: defaultMaxConcurrentRequests,
          maxTokens: AppLlmChatRequest.unlimitedMaxTokens,
          hasApiKey: false,
          themePreference: AppThemePreference.light,

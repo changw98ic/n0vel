@@ -8,6 +8,12 @@ import '../../llm/acp/acp_agent.dart';
 
 export '../../llm/acp/acp_agent.dart';
 
+/// Default AI request concurrency when no saved value exists.
+///
+/// Matches [AppLlmRequestPool]'s own default so a fresh install can run two
+/// independent track evaluations in parallel.
+const int defaultMaxConcurrentRequests = 3;
+
 enum AppThemePreference { light, dark, system }
 
 enum AiConnectionMode { byok, acp, n0velAccountFree }
@@ -536,7 +542,9 @@ class AppSettingsSnapshot {
       model: model,
       apiKey: apiKey,
       timeout: AppLlmTimeoutConfig.fromJson(json),
-      maxConcurrentRequests: (json['maxConcurrentRequests'] as int?) ?? 1,
+      maxConcurrentRequests:
+          (json['maxConcurrentRequests'] as int?) ??
+          defaultMaxConcurrentRequests,
       maxTokens: AppLlmChatRequest.normalizeMaxTokens(
         (json['maxTokens'] as int?) ?? AppLlmChatRequest.unlimitedMaxTokens,
       ),

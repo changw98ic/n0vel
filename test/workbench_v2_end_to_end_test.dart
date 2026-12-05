@@ -511,8 +511,10 @@ void main() {
       expect(settings.snapshot.autoChapterRatingEnabled, isTrue);
 
       await _shortcut(tester, LogicalKeyboardKey.keyS);
+      expect(llm.requests, isEmpty);
       await _shortcut(tester, LogicalKeyboardKey.keyJ, shift: true);
       await _tap(tester, find.text('章节评分'));
+      await _tap(tester, find.text('立即评分'));
       expect(find.text('后台评分中…'), findsOneWidget);
       expect(llm.requests, hasLength(1));
       expect(_controller(tester).text, original);
