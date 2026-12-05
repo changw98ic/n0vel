@@ -168,9 +168,10 @@ void main() {
     'resets idle timeout on continuous streaming chunks exceeding single idle window',
     () async {
       final run = launch('streaming-slow');
+      expect((await run.manager.probeConnection()).authenticated, isTrue);
       final chunks = <String>[];
       final result = await run.client.chat(
-        _request(timeoutMs: 300, onPartialText: chunks.add),
+        _request(timeoutMs: 2000, onPartialText: chunks.add),
       );
       expect(result.failureKind, isNull);
       expect(chunks, ['第一段', '第二段', '第三段']);
@@ -466,7 +467,7 @@ Future<void> main(List<String> args) async {
           update(session, {'delta': '等待'});
         } else if (mode == 'streaming-slow') {
           for (final part in const ['第一段', '第二段', '第三段']) {
-            await Future<void>.delayed(const Duration(milliseconds: 140));
+            await Future<void>.delayed(const Duration(milliseconds: 800));
             update(session, {'delta': part});
             await stdout.flush();
           }
