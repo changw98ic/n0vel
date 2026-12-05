@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:novel_writer/app/llm/app_llm_canonical_hash.dart';
+import 'package:novel_writer/app/llm/app_llm_client_types.dart';
 
 import '../domain/contracts/settings_contract.dart';
 import '../domain/literary_quality_models.dart';
@@ -13,7 +14,8 @@ import 'story_prompt_registry.dart';
 /// The structured evaluator needs room for provider reasoning plus its closed
 /// JSON object. Keeping the ceiling equal to the initial limit avoids the
 /// generic story-generation token ladder for this bounded stage.
-const int literaryQualityEvaluationMaxTokens = 8192;
+const int literaryQualityEvaluationMaxTokens =
+    AppLlmChatRequest.unlimitedMaxTokens;
 const int _literaryQualityMaxTransientRetries = 2;
 const int _literaryQualityMaxOutputRetries = 1;
 
@@ -955,6 +957,7 @@ final class SceneLiteraryQualityEvaluator {
   Future<SceneLiteraryQualityEvaluationOutcome> evaluateWithMetadata(
     SceneLiteraryQualityEvaluationInput input, {
     bool standaloneWorkbenchReview = false,
+    void Function(String chunk)? onPartialText,
   }) async {
     final promptIdentity = promptInvocation;
     input.calibration.validateAuthority(
@@ -995,6 +998,7 @@ final class SceneLiteraryQualityEvaluator {
       messages: messages,
       initialMaxTokens: literaryQualityEvaluationMaxTokens,
       maxEscalatedTokens: literaryQualityEvaluationMaxTokens,
+      onPartialText: onPartialText,
       maxTransientRetries: _literaryQualityMaxTransientRetries,
       maxOutputRetries: _literaryQualityMaxOutputRetries,
       evaluationFingerprintSeed: standaloneWorkbenchReview

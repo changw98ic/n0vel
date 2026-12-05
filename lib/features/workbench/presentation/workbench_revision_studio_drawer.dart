@@ -41,6 +41,7 @@ class WorkbenchRevisionStudioDrawer extends StatefulWidget {
     required this.onClose,
     this.platformTrack = PublishingPlatformTrack.qidian,
     this.onPlatformTrackChanged,
+    this.streamingCharCount = 0,
     this.showReviewRequest = 0,
   });
 
@@ -68,6 +69,7 @@ class WorkbenchRevisionStudioDrawer extends StatefulWidget {
   final VoidCallback onClose;
   final PublishingPlatformTrack platformTrack;
   final ValueChanged<PublishingPlatformTrack>? onPlatformTrackChanged;
+  final int streamingCharCount;
   final int showReviewRequest;
 
   @override
@@ -399,7 +401,10 @@ class _WorkbenchRevisionStudioDrawerState
             switch (status) {
               null => '本章尚未评分',
               QualityReportStatus.queued => '排队中…',
-              QualityReportStatus.running => '后台评分中…',
+              QualityReportStatus.running =>
+                widget.streamingCharCount > 0
+                    ? '后台评分中 · 已接收 ${widget.streamingCharCount} 字…'
+                    : '后台评分中…',
               QualityReportStatus.ready => '评分完成',
               QualityReportStatus.stale => '正文已更新，报告待重评',
               QualityReportStatus.failed => '评分失败',

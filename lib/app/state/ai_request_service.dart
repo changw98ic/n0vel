@@ -76,6 +76,7 @@ class AiRequestService {
     requestPoolForProvider,
     required List<AppLlmChatMessage> messages,
     int? maxTokens,
+    void Function(String chunk)? onPartialText,
     String? traceName,
     Map<String, Object?> traceMetadata = const {},
     List<FailoverEndpoint>? failoverEndpoints,
@@ -129,6 +130,7 @@ class AiRequestService {
       ),
       provider: providerForSettings(route.providerName, route.baseUrl),
       messages: messages,
+      onPartialText: onPartialText,
       preferStreaming:
           physicalDispatchPolicy != AppLlmPhysicalDispatchPolicy.single,
       physicalDispatchPolicy: physicalDispatchPolicy,

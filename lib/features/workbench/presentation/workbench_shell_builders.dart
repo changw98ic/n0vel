@@ -670,6 +670,7 @@ Widget _buildRevisionStudio(_WorkbenchShellPageState state) {
     platformTrack: state._selectedPlatformTrack,
     onPlatformTrackChanged: (track) =>
         state._updateView(() => state._selectedPlatformTrack = track),
+    streamingCharCount: rating.streamingCharCount,
     onClose: state._closeRightDrawer,
     showReviewRequest: state._showReviewRequest,
   );

@@ -398,6 +398,7 @@ final class ChapterQualityEngine {
           if (!reportStore.upsertReport(running, requireExisting: true)) {
             continue;
           }
+          var streamedChars = 0;
           final outcome = await _evaluator.evaluateWithMetadata(
             buildWorkbenchEvaluationInput(
               projectId: record.projectId,
@@ -410,6 +411,10 @@ final class ChapterQualityEngine {
               platformTrack: job.platformTrack,
             ),
             standaloneWorkbenchReview: true,
+            onPartialText: (chunk) {
+              streamedChars += chunk.length;
+              reportStore.updateStreamingProgress(sceneScopeId, streamedChars);
+            },
           );
           final result = outcome.result;
           final usage = outcome.tokenUsage;
@@ -450,6 +455,7 @@ final class ChapterQualityEngine {
             );
           }
         } finally {
+          reportStore.updateStreamingProgress(sceneScopeId, 0);
           queue.running = null;
         }
       }

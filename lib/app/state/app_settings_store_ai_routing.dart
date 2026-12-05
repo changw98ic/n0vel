@@ -31,6 +31,7 @@ mixin AppSettingsStoreAiRouting on AppStoreListenable {
   Future<AppLlmChatResult> requestAiCompletion({
     required List<AppLlmChatMessage> messages,
     int? maxTokens,
+    void Function(String chunk)? onPartialText,
     String? traceName,
     Map<String, Object?> traceMetadata = const {},
     PromptReleaseRef? promptReleaseRef,
@@ -43,6 +44,7 @@ mixin AppSettingsStoreAiRouting on AppStoreListenable {
   }) => _requestAiCompletion(
     messages: messages,
     maxTokens: maxTokens,
+    onPartialText: onPartialText,
     traceName: traceName,
     traceMetadata: traceMetadata,
     promptReleaseRef: promptReleaseRef,
@@ -97,6 +99,7 @@ mixin AppSettingsStoreAiRouting on AppStoreListenable {
   Future<AppLlmChatResult> _requestAiCompletion({
     required List<AppLlmChatMessage> messages,
     required int? maxTokens,
+    void Function(String chunk)? onPartialText,
     required String? traceName,
     required Map<String, Object?> traceMetadata,
     required PromptReleaseRef? promptReleaseRef,
@@ -201,6 +204,7 @@ mixin AppSettingsStoreAiRouting on AppStoreListenable {
       requestPoolForProvider: storeRequestPoolForProfile,
       messages: messages,
       maxTokens: maxTokens,
+      onPartialText: onPartialText,
       traceName: resolvedTraceName,
       traceMetadata: traceMetadata,
       promptReleaseRef: promptReleaseRef,

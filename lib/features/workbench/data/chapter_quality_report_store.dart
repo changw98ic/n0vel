@@ -15,9 +15,24 @@ final class ChapterQualityReportStore extends AppProjectScopedStore {
 
   final ChapterQualityReportStorage _storage;
   List<ChapterQualityReportRecord> _reports = const [];
+  final Map<String, int> _streamingCharsByScope = {};
 
   List<ChapterQualityReportRecord> get reports => _reports;
   ChapterQualityReportRecord? get latestReport => _reports.firstOrNull;
+  int get streamingCharCount => _streamingCharsByScope[activeProjectId] ?? 0;
+
+  void updateStreamingProgress(String sceneScopeId, int charCount) {
+    final previous = _streamingCharsByScope[sceneScopeId] ?? 0;
+    if (previous == charCount) return;
+    if (charCount <= 0) {
+      _streamingCharsByScope.remove(sceneScopeId);
+    } else {
+      _streamingCharsByScope[sceneScopeId] = charCount;
+    }
+    if (sceneScopeId == activeProjectId) {
+      notifyListeners();
+    }
+  }
 
   Iterable<ChapterQualityReportRecord> get _scoredReports =>
       _reports.where((report) => report.layeredResult != null);

@@ -1724,6 +1724,7 @@ Future<AppLlmChatResult> requestFormalStoryGenerationPassWithRetry({
   StoryGenerationEvaluationFingerprintSeed? evaluationFingerprintSeed,
   String? traceName,
   Map<String, Object?> traceMetadata = const {},
+  void Function(String chunk)? onPartialText,
   required StoryPromptInvocation promptInvocation,
   required PromptInvocationEvidence promptInvocationEvidence,
 }) {
@@ -2039,6 +2040,7 @@ Future<AppLlmChatResult> requestFormalStoryGenerationPassWithRetry({
           return settingsStore.requestAiCompletion(
             messages: messages,
             maxTokens: maxTokens,
+            onPartialText: onPartialText,
             traceName: resolvedTraceName,
             promptReleaseRef: promptInvocation.promptReleaseRef,
             promptInvocationEvidence: promptInvocationEvidence,

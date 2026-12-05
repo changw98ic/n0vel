@@ -160,8 +160,8 @@ class _ReferenceMaterialsPageState
                 controller: notesController,
                 maxLines: 2,
                 decoration: const InputDecoration(
-                  labelText: '文风要求 / 禁忌表达（选填）',
-                  hintText: '例如：克制冷峻，少用空泛形容词和过度心理独白',
+                  labelText: '文风要求 / 偏好说明（选填）',
+                  hintText: '例如：人物对话要有活人感，允许危机时刻吐槽自嘲，少用连续堆砌的套话',
                 ),
               ),
             ],

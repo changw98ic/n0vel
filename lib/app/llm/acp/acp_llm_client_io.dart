@@ -96,14 +96,20 @@ final class AcpLlmClient
       for (final message in request.messages)
         '[${message.role}]\n${message.content}',
     ].join('\n\n');
-    final effectiveTimeoutMs =
-        request.timeoutMs >= 30000 && request.maxTokens >= 4096
-        ? (request.timeoutMs < 180000 ? 180000 : request.timeoutMs)
+    final idleTimeoutMs = request.timeoutMs >= 30000
+        ? (request.timeoutMs < 120000 ? 120000 : request.timeoutMs)
         : request.timeoutMs;
-    final duration = Duration(milliseconds: effectiveTimeoutMs);
-    final timer = Timer(duration, () {
-      if (!interrupted.isCompleted) interrupted.complete();
-    });
+    final idleDuration = Duration(milliseconds: idleTimeoutMs);
+    Timer? idleTimer;
+    void resetIdleTimer() {
+      idleTimer?.cancel();
+      if (interrupted.isCompleted) return;
+      idleTimer = Timer(idleDuration, () {
+        if (!interrupted.isCompleted) interrupted.complete();
+      });
+    }
+
+    resetIdleTimer();
     final stopwatch = Stopwatch()..start();
     final text = StringBuffer();
     final work = _processManager.withConnection((connection) {
@@ -114,6 +120,7 @@ final class AcpLlmClient
         interrupted,
         (chunk) {
           if (!interrupted.isCompleted) {
+            resetIdleTimer();
             text.write(chunk);
             onChunk?.call(chunk);
           }
@@ -129,7 +136,7 @@ final class AcpLlmClient
       if (turn == null) {
         return AppLlmChatResult.failure(
           failureKind: AppLlmFailureKind.timeout,
-          detail: 'ACP 请求在 $effectiveTimeoutMs 毫秒内未完成。',
+          detail: 'ACP 连续 $idleTimeoutMs 毫秒未收到返回内容。',
         );
       }
       return _result(turn, text.toString(), stopwatch.elapsedMilliseconds);
@@ -158,7 +165,7 @@ final class AcpLlmClient
         detail: '无法使用 ACP：$error',
       );
     } finally {
-      timer.cancel();
+      idleTimer?.cancel();
     }
   }
 
