@@ -1760,6 +1760,7 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
             chapterKey: scene.chapterOnlyLabel,
             prose: _draftController.text,
             canonMemories: _canonMemories(workspace),
+            platformTrack: _selectedPlatformTrack,
           );
     }
   }
@@ -1800,6 +1801,7 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
       prose: text,
       recentSceneTexts: recent,
       canonMemories: _canonMemories(workspace),
+      platformTrack: _selectedPlatformTrack,
       force: true,
     );
   }

@@ -667,6 +667,9 @@ Widget _buildRevisionStudio(_WorkbenchShellPageState state) {
     onRunLocalCheck: state._runLocalCheck,
     onTriggerQualityRating: state._triggerChapterRating,
     onJumpToEvidence: state._jumpToQualityEvidence,
+    platformTrack: state._selectedPlatformTrack,
+    onPlatformTrackChanged: (track) =>
+        state._updateView(() => state._selectedPlatformTrack = track),
     onClose: state._closeRightDrawer,
     showReviewRequest: state._showReviewRequest,
   );

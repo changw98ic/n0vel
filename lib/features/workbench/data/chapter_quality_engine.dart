@@ -12,6 +12,7 @@ import '../../story_generation/domain/literary_quality_models.dart';
 import '../../story_generation/domain/memory_models.dart';
 import '../domain/chapter_quality_report_models.dart';
 import '../domain/local_fast_proofreader.dart';
+import '../domain/publishing_platform_rubric.dart';
 import '../domain/review_anchor.dart';
 import 'chapter_quality_report_store.dart';
 
@@ -46,6 +47,7 @@ final class ChapterQualityEngine {
   String evaluatorVersionFor({
     required String modelRelease,
     required String canonSnapshotHash,
+    PublishingPlatformTrack platformTrack = PublishingPlatformTrack.qidian,
   }) =>
       AppLlmCanonicalHash.domainHash('workbench-chapter-quality-evaluator-v1', {
         'rubricVersion': rubricVersion,
@@ -53,6 +55,7 @@ final class ChapterQualityEngine {
         'evaluatorModelRelease': modelRelease,
         'gateRelease': sceneHardGateReleaseHash,
         'canonHash': canonSnapshotHash,
+        'platformTrack': platformTrack.name,
       });
 
   String get _currentModelRelease {
@@ -82,6 +85,7 @@ final class ChapterQualityEngine {
     List<String> recentSceneTexts = const [],
     List<StoryMemoryChunk> canonMemories = const [],
     String? modelRelease,
+    PublishingPlatformTrack platformTrack = PublishingPlatformTrack.qidian,
   }) {
     const unspecified = 'No author-specified constraint for this review.';
     const inferFromProse = 'Assess the submitted chapter on its own terms.';
@@ -132,7 +136,7 @@ final class ChapterQualityEngine {
       revision: 0,
       projectId: projectId,
       corePromiseId: 'workbench-promise:$projectId',
-      corePromiseStatement: unspecified,
+      corePromiseStatement: platformTrack.promptDirective,
       transformationPolicy: unspecified,
     );
     final arc = ArcContract.create(
@@ -181,7 +185,7 @@ final class ChapterQualityEngine {
       schemaVersion: 1,
       profileId: 'workbench-voice:$projectId',
       projectId: projectId,
-      displayName: 'Standalone chapter review',
+      displayName: 'Standalone chapter review (${platformTrack.displayName})',
       styleIntensity: LiteraryQualitySettings.defaults.styleIntensity,
       povMode: PovMode.custom,
       narrativeDistance: NarrativeDistancePolicy.variable,
@@ -195,8 +199,8 @@ final class ChapterQualityEngine {
       ),
       emotionalTemperature: EmotionalTemperature.variable,
       projectOwnedNotes:
-          'The author has not supplied a voice profile for this '
-          'review. Evaluate the voice established by the prose.',
+          '${platformTrack.promptDirective} '
+          'Evaluate the voice established by the prose.',
       promptReleaseHash: promptReleaseHash,
     );
     final craft = SceneCraftContract.create(
@@ -265,6 +269,7 @@ final class ChapterQualityEngine {
     required String prose,
     List<String> recentSceneTexts = const [],
     List<StoryMemoryChunk> canonMemories = const [],
+    PublishingPlatformTrack platformTrack = PublishingPlatformTrack.qidian,
   }) {
     if (!isAutoRatingEnabled() || !isAiReady() || prose.trim().isEmpty) {
       return null;
@@ -276,6 +281,7 @@ final class ChapterQualityEngine {
       prose: prose,
       recentSceneTexts: recentSceneTexts,
       canonMemories: canonMemories,
+      platformTrack: platformTrack,
     );
   }
 
@@ -286,6 +292,7 @@ final class ChapterQualityEngine {
     required String prose,
     List<String> recentSceneTexts = const [],
     List<StoryMemoryChunk> canonMemories = const [],
+    PublishingPlatformTrack platformTrack = PublishingPlatformTrack.qidian,
     bool force = false,
   }) {
     if (prose.trim().isEmpty) {
@@ -297,6 +304,7 @@ final class ChapterQualityEngine {
     final version = evaluatorVersionFor(
       modelRelease: modelRelease,
       canonSnapshotHash: _canonSnapshotHash(canon),
+      platformTrack: platformTrack,
     );
     _observeContent(sceneScopeId, hash, evaluatorVersion: version);
     final existingQueue = _queues[sceneScopeId];
@@ -336,6 +344,7 @@ final class ChapterQualityEngine {
       recentSceneTexts: List<String>.unmodifiable(recentSceneTexts),
       canonMemories: canon,
       modelRelease: modelRelease,
+      platformTrack: platformTrack,
     );
     if (existingQueue != null) {
       existingQueue.pending = job;
@@ -398,6 +407,7 @@ final class ChapterQualityEngine {
               recentSceneTexts: job.recentSceneTexts,
               canonMemories: job.canonMemories,
               modelRelease: job.modelRelease,
+              platformTrack: job.platformTrack,
             ),
             standaloneWorkbenchReview: true,
           );
@@ -461,6 +471,7 @@ typedef _ChapterQualityJob = ({
   List<String> recentSceneTexts,
   List<StoryMemoryChunk> canonMemories,
   String modelRelease,
+  PublishingPlatformTrack platformTrack,
 });
 
 final class _SceneQualityQueue {

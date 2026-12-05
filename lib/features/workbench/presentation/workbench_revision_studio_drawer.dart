@@ -7,6 +7,7 @@ import '../../../app/widgets/desktop_theme.dart';
 import '../../story_generation/domain/literary_quality_models.dart';
 import '../domain/chapter_quality_report_models.dart';
 import '../domain/local_fast_proofreader.dart';
+import '../domain/publishing_platform_rubric.dart';
 import '../domain/quick_mark_models.dart';
 import '../domain/review_anchor.dart';
 import 'workbench_quick_mark_menu.dart';
@@ -38,6 +39,8 @@ class WorkbenchRevisionStudioDrawer extends StatefulWidget {
     required this.onTriggerQualityRating,
     required this.onJumpToEvidence,
     required this.onClose,
+    this.platformTrack = PublishingPlatformTrack.qidian,
+    this.onPlatformTrackChanged,
     this.showReviewRequest = 0,
   });
 
@@ -63,6 +66,8 @@ class WorkbenchRevisionStudioDrawer extends StatefulWidget {
   final VoidCallback onTriggerQualityRating;
   final ValueChanged<TextEvidenceSpan> onJumpToEvidence;
   final VoidCallback onClose;
+  final PublishingPlatformTrack platformTrack;
+  final ValueChanged<PublishingPlatformTrack>? onPlatformTrackChanged;
   final int showReviewRequest;
 
   @override
@@ -409,6 +414,32 @@ class _WorkbenchRevisionStudioDrawerState
         if (report?.errorSummary case final error?)
           Text(error, style: theme.textTheme.bodySmall),
         const SizedBox(height: AppDesignTokens.space8),
+        Text('评分赛道', style: theme.textTheme.labelMedium),
+        const SizedBox(height: AppDesignTokens.space4),
+        Wrap(
+          spacing: AppDesignTokens.space8,
+          runSpacing: AppDesignTokens.space8,
+          children: [
+            for (final track in PublishingPlatformTrack.values)
+              ChoiceChip(
+                key: ValueKey<String>('platform-track-${track.name}'),
+                label: Text(track.shortLabel),
+                selected: widget.platformTrack == track,
+                visualDensity: VisualDensity.compact,
+                onSelected: widget.onPlatformTrackChanged == null
+                    ? null
+                    : (_) => widget.onPlatformTrackChanged!(track),
+              ),
+          ],
+        ),
+        const SizedBox(height: AppDesignTokens.space8),
+        Text(
+          '${widget.platformTrack.displayName}：${widget.platformTrack.focusSummary}',
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: palette.secondaryText,
+          ),
+        ),
+        const SizedBox(height: AppDesignTokens.space8),
         FilledButton(
           onPressed:
               widget.canGenerateAi &&
@@ -444,6 +475,54 @@ class _WorkbenchRevisionStudioDrawerState
             if (comparison != null)
               _badge(context, _delta(comparison.overallDelta)),
           ],
+        ),
+        const SizedBox(height: AppDesignTokens.space8),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(AppDesignTokens.space12),
+          decoration: BoxDecoration(
+            color: palette.subtle,
+            borderRadius: AppDesignTokens.borderRadiusMedium,
+            border: Border.all(color: palette.border),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '${widget.platformTrack.displayName} 适配评分',
+                      style: theme.textTheme.titleSmall,
+                    ),
+                  ),
+                  Text(
+                    '${widget.platformTrack.computePlatformScore(result.craft).toStringAsFixed(1)} / 100',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      color: palette.primary,
+                      fontWeight: AppDesignTokens.weightSemibold,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppDesignTokens.space8),
+              for (final tip in widget.platformTrack.buildPlatformSuggestions(
+                result.craft,
+              ))
+                Padding(
+                  padding: const EdgeInsets.only(
+                    bottom: AppDesignTokens.space4,
+                  ),
+                  child: Text(
+                    '• $tip',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: palette.secondaryText,
+                      height: 1.45,
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
         for (final key in CraftScore.weights.keys) ...[
           const SizedBox(height: AppDesignTokens.space8),

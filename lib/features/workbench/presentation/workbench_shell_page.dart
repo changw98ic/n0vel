@@ -33,6 +33,7 @@ import '../../story_generation/domain/contracts/memory_policy.dart';
 import '../../story_generation/domain/literary_quality_models.dart';
 import '../../story_generation/domain/memory_models.dart';
 import '../../story_generation/domain/story_pipeline_interfaces.dart';
+import '../domain/publishing_platform_rubric.dart';
 import '../../../app/state/story_arc_store.dart';
 import '../data/chapter_quality_engine.dart';
 import '../data/quick_mark_store.dart';
@@ -184,6 +185,8 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
   bool _revisionAiBusy = false;
   int _revisionCompletedCount = 0;
   int _revisionTotalCount = 0;
+  PublishingPlatformTrack _selectedPlatformTrack =
+      PublishingPlatformTrack.qidian;
   ({String? speaker})? _dialogueSpeakerFilter;
   String? _referenceSceneId;
   bool _decorationsScheduled = false;
