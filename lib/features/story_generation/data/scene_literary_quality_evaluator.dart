@@ -509,8 +509,15 @@ final class SceneLiteraryQualityOutputParser {
         (value) => value.wire,
         '$path.severity',
       );
+      final rawAxis = _requiredString(json, 'axis', path);
+      final normalizedAxis = switch (rawAxis) {
+        'prosePrecision' => 'prose',
+        'coherence' => 'causality',
+        'completenessAndTurn' => 'rhythm',
+        _ => rawAxis,
+      };
       final axis = _enumValue(
-        _requiredString(json, 'axis', path),
+        normalizedAxis,
         QualityAxis.values,
         (value) => value.wire,
         '$path.axis',

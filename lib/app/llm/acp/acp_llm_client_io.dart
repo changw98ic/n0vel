@@ -96,7 +96,11 @@ final class AcpLlmClient
       for (final message in request.messages)
         '[${message.role}]\n${message.content}',
     ].join('\n\n');
-    final duration = Duration(milliseconds: request.timeoutMs);
+    final effectiveTimeoutMs =
+        request.timeoutMs >= 30000 && request.maxTokens >= 4096
+        ? (request.timeoutMs < 180000 ? 180000 : request.timeoutMs)
+        : request.timeoutMs;
+    final duration = Duration(milliseconds: effectiveTimeoutMs);
     final timer = Timer(duration, () {
       if (!interrupted.isCompleted) interrupted.complete();
     });
@@ -125,7 +129,7 @@ final class AcpLlmClient
       if (turn == null) {
         return AppLlmChatResult.failure(
           failureKind: AppLlmFailureKind.timeout,
-          detail: 'ACP 请求在 ${request.timeoutMs} 毫秒内未完成。',
+          detail: 'ACP 请求在 $effectiveTimeoutMs 毫秒内未完成。',
         );
       }
       return _result(turn, text.toString(), stopwatch.elapsedMilliseconds);
