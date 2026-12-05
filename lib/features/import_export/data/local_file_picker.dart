@@ -208,12 +208,19 @@ ProcessResult _extractZipArchiveSync(String zipPath, String destinationDir) {
       environment: {'N0VEL_ZIP_SRC': zipPath, 'N0VEL_ZIP_DST': destinationDir},
     );
   }
-  return Process.runSync('/usr/bin/unzip', [
-    '-oq',
-    zipPath,
-    '-d',
-    destinationDir,
-  ]);
+  if (Platform.isMacOS) {
+    return Process.runSync('/usr/bin/ditto', [
+      '-x',
+      '-k',
+      zipPath,
+      destinationDir,
+    ]);
+  }
+  return Process.runSync(
+    '/usr/bin/unzip',
+    ['-oq', zipPath, '-d', destinationDir],
+    environment: {'LC_ALL': 'C.UTF-8', 'LANG': 'C.UTF-8'},
+  );
 }
 
 bool _isIgnoredArchiveEntry(String path) {

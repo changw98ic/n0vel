@@ -144,6 +144,48 @@ void main() {
     expect(plan.outlineCount, 1);
   });
 
+  test(
+    'handles real-world markdown chapters with YAML frontmatter, 制卡 filename, and prose starting with 第三节',
+    () async {
+      final dir = Directory.systemTemp.createTempSync('n0vel_real_edge_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+
+      File('${dir.path}/作品信息.md').writeAsStringSync('''
+---
+version: 1
+events:
+  - id: 1
+---
+**状态**：连载中
+''');
+      File('${dir.path}/第08章_制卡.md').writeAsStringSync('周烬拿起刻刀，开始制作第一张蓝盐卡。');
+      File('${dir.path}/第24章_绝杀.md').writeAsStringSync('''
+# 第二十四章 绝杀
+
+雨水砸在石棉瓦上。
+
+第三节脊骨一暖，方才过载震得发麻的手腕转眼松快了大半。
+''');
+
+      final plan = await prepareExternalImportFromPaths([dir.path]);
+      expect(plan.outlineCount, 1);
+      expect(plan.characterCount, 0);
+      expect(plan.chapterCount, 2);
+      final manuscriptItems = plan.items
+          .where((item) => item.role == ImportedDocumentRole.manuscript)
+          .toList();
+      expect(manuscriptItems.first.chapters.single.title, '第08章 制卡');
+      expect(manuscriptItems.last.chapters, hasLength(1));
+      expect(manuscriptItems.last.chapters.single.title, '第二十四章 绝杀');
+      expect(
+        plan.items
+            .firstWhere((item) => item.role == ImportedDocumentRole.outline)
+            .content,
+        isNot(contains('version: 1')),
+      );
+    },
+  );
+
   testWidgets(
     'simplified import/export page hides internal package UI and exports/imports zip',
     (tester) async {

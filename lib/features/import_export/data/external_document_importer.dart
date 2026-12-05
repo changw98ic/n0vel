@@ -94,8 +94,12 @@ class ExternalImportResult {
   final int worldNodeCount;
 }
 
+final _chapterFileStemPattern = RegExp(
+  r'^(?:第[一二三四五六七八九十百千万零〇0-9]+[章回节卷]|Chapter\s+\d+)',
+  caseSensitive: false,
+);
 final _characterNamePattern = RegExp(
-  r'(人物|角色|人设|卡|cast|character)',
+  r'(人物卡|角色卡|人物|角色|人设|cast|character)',
   caseSensitive: false,
 );
 final _worldNamePattern = RegExp(
@@ -107,8 +111,12 @@ final _detailedOutlineNamePattern = RegExp(
   caseSensitive: false,
 );
 final _outlineNamePattern = RegExp(
-  r'(大纲|总纲|卷纲|提纲|梗概|outline)',
+  r'(大纲|总纲|卷纲|提纲|梗概|作品信息|书籍信息|作品简介|简介|outline|readme)',
   caseSensitive: false,
+);
+final _yamlFrontmatterPattern = RegExp(r'^---\s*\n[\s\S]*?\n---\s*(?:\n|$)');
+final _chapterUnderscorePattern = RegExp(
+  r'^(第[一二三四五六七八九十百千万零〇0-9]+[章回节卷])[_\-]+',
 );
 
 ImportedDocumentRole inferDocumentRole(
@@ -122,6 +130,9 @@ ImportedDocumentRole inferDocumentRole(
     return ImportedDocumentRole.manuscript;
   }
   final stem = _stripExtension(fileName);
+  if (_chapterFileStemPattern.hasMatch(stem)) {
+    return ImportedDocumentRole.manuscript;
+  }
   if (_characterNamePattern.hasMatch(stem)) {
     return ImportedDocumentRole.characterSetting;
   }
@@ -179,7 +190,10 @@ Future<ExternalImportPlan> prepareExternalImportFromPaths(
 }) async {
   final collected = collectImportFilesSync(rawPaths);
   try {
-    final resolvedSuggested = suggestedTitle ?? _inferSuggestedTitle(rawPaths);
+    final resolvedSuggested =
+        suggestedTitle ??
+        _inferSuggestedTitleFromExtracted(collected) ??
+        _inferSuggestedTitle(rawPaths);
     return await prepareExternalImportFromFiles(
       collected.files,
       suggestedTitle: resolvedSuggested,
@@ -187,6 +201,31 @@ Future<ExternalImportPlan> prepareExternalImportFromPaths(
   } finally {
     collected.cleanup();
   }
+}
+
+String? _inferSuggestedTitleFromExtracted(CollectedImportFiles collected) {
+  if (collected.tempDirectories.length != 1) return null;
+  final root = collected.tempDirectories.first;
+  final topDirs = root
+      .listSync(followLinks: false)
+      .whereType<Directory>()
+      .where((d) => !d.path.split('/').last.startsWith('__MACOSX'))
+      .where((d) => !d.path.split('/').last.startsWith('.'))
+      .toList();
+  if (topDirs.length != 1) return null;
+  final name = topDirs.first.uri.pathSegments.where((s) => s.isNotEmpty).last;
+  return _cleanBookTitle(name);
+}
+
+String _cleanBookTitle(String raw) {
+  var title = raw.trim();
+  if (title.endsWith('-导出')) {
+    title = title.substring(0, title.length - 3);
+  }
+  if (title.startsWith('正文_')) {
+    title = title.substring(3);
+  }
+  return title.replaceAll('_', ' ').trim();
 }
 
 String? _inferSuggestedTitle(List<String> rawPaths) {
@@ -217,7 +256,8 @@ Future<ExternalImportPlan> prepareExternalImportFromFiles(
 }) async {
   final items = <ImportedDocumentItem>[];
   for (final file in files) {
-    final content = file.readAsStringSync().replaceAll('\r\n', '\n').trim();
+    final rawContent = file.readAsStringSync().replaceAll('\r\n', '\n').trim();
+    final content = rawContent.replaceFirst(_yamlFrontmatterPattern, '').trim();
     if (content.isEmpty) continue;
     final name = file.uri.pathSegments.isEmpty
         ? file.path
@@ -248,7 +288,7 @@ Future<ExternalImportPlan> prepareExternalImportFromFiles(
 }
 
 final _chapterHeadingLine = RegExp(
-  r'^(?:#{1,3}\s+)?(第[一二三四五六七八九十百千万零〇0-9]+[章回节卷][^\n]*|Chapter\s+\d+[^\n]*)$',
+  r'^(?:#{1,3}\s+)?(第[一二三四五六七八九十百千万零〇0-9]+[章回节卷](?:(?:\s+|[:：·—\-_]+)[^\n。！？；，]{0,36})?|Chapter\s+\d+(?:[\s:.\-]+[^\n]{0,40})?)$',
   multiLine: true,
   caseSensitive: false,
 );
@@ -272,7 +312,15 @@ List<ParsedChapter> splitManuscriptChapters(
         ),
       ];
     }
-    return [ParsedChapter(title: fallbackTitle, body: normalized)];
+    return [
+      ParsedChapter(
+        title: fallbackTitle.replaceFirstMapped(
+          _chapterUnderscorePattern,
+          (m) => '${m.group(1)} ',
+        ),
+        body: normalized,
+      ),
+    ];
   }
   final chapters = <ParsedChapter>[];
   final prefix = normalized.substring(0, matches.first.start).trim();
