@@ -428,16 +428,22 @@ class GenerationLedgerCandidateFinalizer {
     int? targetCandidateRevision,
     GenerationEvidenceReceipt? generationEvidenceReceipt,
   }) {
+    final sealedFinalization =
+        capture.generationEvidenceMode ==
+        GenerationCandidateIdentity.sealedNoRedrawMode;
     final finalProse = output.prose.text;
+    final quality = output.qualityScore;
     if (finalProse.trim().isEmpty ||
         output.review.decision != SceneReviewDecision.pass ||
-        output.qualityScore == null) {
+        (quality == null &&
+            (sealedFinalization || output.brief.formalExecution))) {
       throw StateError(
         'candidate finalization requires passed prose, review, and quality',
       );
     }
-    final quality = output.qualityScore!;
-    _requirePassingQualityScore(output.brief, quality);
+    if (quality != null) {
+      _requirePassingQualityScore(output.brief, quality);
+    }
     final finalProseHash = GenerationLedgerDigest.text(finalProse);
     final effectiveBriefDigest = SceneGenerationIdentity.briefHash(
       output.brief,
@@ -545,9 +551,7 @@ class GenerationLedgerCandidateFinalizer {
       output,
       finalProse: finalProse,
       authorRevision: authorRevision,
-      sealedEvidenceRequired:
-          capture.generationEvidenceMode ==
-          GenerationCandidateIdentity.sealedNoRedrawMode,
+      sealedEvidenceRequired: sealedFinalization,
     );
     final continuityEvidence = const NarrativeContinuityVerifier().verify(
       brief: output.brief,
@@ -590,7 +594,8 @@ class GenerationLedgerCandidateFinalizer {
     final reviewEvaluationOutputDigest = storyGenerationParsedOutputDigest(
       reviewEvaluationOutput,
     );
-    final qualityEvaluationOutput = quality.toJson();
+    final qualityEvaluationOutput =
+        quality?.toJson() ?? const <String, Object?>{'qualityGate': 'disabled'};
     final qualityEvaluationOutputDigest = storyGenerationParsedOutputDigest(
       qualityEvaluationOutput,
     );
@@ -602,12 +607,12 @@ class GenerationLedgerCandidateFinalizer {
     });
     final qualityHash = GenerationLedgerDigest.object({
       'finalProseHash': finalProseHash,
-      'score': quality.toJson(),
+      if (quality == null)
+        ...qualityEvaluationOutput
+      else
+        'score': qualityEvaluationOutput,
     });
     final candidateRevision = targetCandidateRevision ?? 0;
-    final sealedFinalization =
-        capture.generationEvidenceMode ==
-        GenerationCandidateIdentity.sealedNoRedrawMode;
     if (sealedFinalization &&
         (generationEvidenceReceipt!.finalReviewParsedOutputDigest !=
                 reviewEvaluationOutputDigest ||
@@ -1052,20 +1057,25 @@ class GenerationLedgerCandidateFinalizer {
     final attempts = output.reviewAttempts;
     if (attempts.isEmpty) {
       if (authorRevision ||
+          output.qualityScore == null ||
           output.brief.formalExecution ||
           sealedEvidenceRequired) {
         throw StateError(
-          'formal or sealed candidate finalization requires a complete '
+          'candidate finalization requires a complete '
           'review history',
         );
       }
       return;
     }
-    const requiredPhases = <SceneReviewPhase>[
+    final requireQuality =
+        output.qualityScore != null ||
+        sealedEvidenceRequired ||
+        output.brief.formalExecution;
+    final requiredPhases = <SceneReviewPhase>[
       SceneReviewPhase.preliminary,
       SceneReviewPhase.deterministic,
       SceneReviewPhase.finalCouncil,
-      SceneReviewPhase.quality,
+      if (requireQuality) SceneReviewPhase.quality,
     ];
     var hasCompleteTail = attempts.length >= requiredPhases.length;
     if (hasCompleteTail) {
@@ -1086,13 +1096,9 @@ class GenerationLedgerCandidateFinalizer {
     }
     if (hasCompleteTail) {
       final tail = attempts.sublist(attempts.length - requiredPhases.length);
-      // Preliminary review intentionally covers the pre-polish revision. It
-      // must identify that revision, but it cannot be required to equal the
-      // polished final prose. The three later gates all certify final prose.
       final preliminaryHash = tail[0].proseHash?.trim() ?? '';
       final deterministicHash = tail[1].proseHash?.trim() ?? '';
       final finalCouncilHash = tail[2].proseHash?.trim() ?? '';
-      final qualityHash = tail[3].proseHash?.trim() ?? '';
       final expectedDeterministicHash = StoryMechanicsVerifier.proseHash(
         finalProse,
       );
@@ -1105,12 +1111,13 @@ class GenerationLedgerCandidateFinalizer {
               preliminaryHash == expectedCouncilAndQualityHash) &&
           deterministicHash == expectedDeterministicHash &&
           finalCouncilHash == expectedCouncilAndQualityHash &&
-          qualityHash == expectedCouncilAndQualityHash;
+          (!requireQuality ||
+              tail[3].proseHash?.trim() == expectedCouncilAndQualityHash);
     }
     if (!hasCompleteTail) {
       throw StateError(
-        'candidate finalization requires preliminary, deterministic, final '
-        'council, and quality passes from the same prose attempt in the '
+        'candidate finalization requires passes for ${requiredPhases.map((phase) => phase.name).join(', ')} '
+        'from the same prose attempt in the '
         'complete ordered review history, with each final-prose gate bound '
         'to the exact candidate prose',
       );

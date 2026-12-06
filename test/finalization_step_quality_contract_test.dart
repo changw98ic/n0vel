@@ -35,17 +35,24 @@ void main() {
     expect(output.retrievalTrace.thoughtCreationCount, 0);
   });
 
-  test(
-    'finalization fails closed without precomputed quality evidence',
-    () async {
-      const step = FinalizationStep();
+  test('default finalization accepts an unscored draft', () async {
+    final output = await const FinalizationStep().execute(
+      _input(),
+      _context(null),
+    );
 
-      await expectLater(
-        step.execute(_input(), _context(null)),
-        throwsA(isA<StateError>()),
-      );
-    },
-  );
+    expect(output.output.qualityScore, isNull);
+  });
+
+  test('formal finalization requires precomputed quality evidence', () async {
+    await expectLater(
+      const FinalizationStep().execute(
+        _input(formalExecution: true),
+        _context(null),
+      ),
+      throwsA(isA<StateError>()),
+    );
+  });
 
   test('formal finalization rejects a sub-95 overall score', () async {
     const step = FinalizationStep();

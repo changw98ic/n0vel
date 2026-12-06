@@ -57,17 +57,21 @@ class SceneRoleplaySession {
   String toCommittedPromptText({int maxChars = 2400}) {
     final lines = <String>[
       '场景：$sceneTitle',
+      publicAdjudication,
       for (final round in rounds) ...round.toPublicPromptLines(),
-      if (hasRoleplayDraft) '角色正文草稿：${toRoleplayDraftPromptText()}',
-      if (committedFacts.isNotEmpty) '已提交事实：',
-      for (final fact in committedFacts) '- ${fact.toPromptLine()}',
       if (acceptedPublicMemoryDeltas.isNotEmpty) '已接受公开记忆：',
       for (final delta in acceptedPublicMemoryDeltas)
         '- ${delta.toPromptLine()}',
-      if (finalPublicState.trim().isNotEmpty) '最终公开局面：$finalPublicState',
+      if (hasRoleplayDraft) '角色正文草稿：${toRoleplayDraftPromptText()}',
     ];
     return _compact(lines.join('\n'), maxChars: maxChars);
   }
+
+  String get publicAdjudication => [
+    if (committedFacts.isNotEmpty) '已提交事实：',
+    for (final fact in committedFacts) '- ${fact.toPromptLine()}',
+    if (finalPublicState.trim().isNotEmpty) '最终公开局面：$finalPublicState',
+  ].join('\n');
 
   static String _compact(String value, {required int maxChars}) {
     final normalized = value.replaceAll(RegExp(r'\s+'), ' ').trim();

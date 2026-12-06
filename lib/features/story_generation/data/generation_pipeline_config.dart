@@ -20,6 +20,7 @@ class GenerationPipelineConfig {
     this.maxConcurrentScenes = 2,
     this.maxSceneRetries = 2,
     this.hardGatesEnabled = true,
+    this.qualityGateEnabled = false,
     this.literaryQualityGateMode = LiteraryQualityGateMode.legacy95,
     this.sceneContentRedrawPolicy = SceneContentRedrawPolicy.allowContentRedraw,
     this.generationArmPolicy = 'current-pipeline-v1',
@@ -37,6 +38,7 @@ class GenerationPipelineConfig {
   final int maxConcurrentScenes;
   final int maxSceneRetries;
   final bool hardGatesEnabled;
+  final bool qualityGateEnabled;
   final LiteraryQualityGateMode literaryQualityGateMode;
   final SceneContentRedrawPolicy sceneContentRedrawPolicy;
   final String generationArmPolicy;

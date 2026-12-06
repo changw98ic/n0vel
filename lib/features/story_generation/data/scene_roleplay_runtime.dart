@@ -401,6 +401,8 @@ class SceneRoleplayRuntime {
       body: () => _arbiterSkill.arbitrate(
         sceneTitle: brief.sceneTitle,
         previousPublicState: sceneState,
+        sceneSummary: brief.sceneSummary,
+        targetBeat: brief.targetBeat,
         round: round,
         roundTurns: roundTurns,
         transcript: transcript,

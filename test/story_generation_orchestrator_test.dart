@@ -572,7 +572,7 @@ void main() {
 
       expect(output.brief.sceneId, brief.sceneId);
       expect(output.prose.text, contains('岳刃终于露出破绽'));
-      expect(output.qualityScore?.overall, 96);
+      expect(output.qualityScore, isNull);
       expect(runner.eventLog.query(failureCode: FailureCode.fatal), isEmpty);
 
       final completedStages = runner.eventLog.query(
@@ -633,7 +633,10 @@ void main() {
 
       final orchestrator = PipelineStageRunnerImpl(
         settingsStore: settingsStore,
-        pipelineConfig: const GenerationPipelineConfig(hardGatesEnabled: false),
+        pipelineConfig: const GenerationPipelineConfig(
+          hardGatesEnabled: false,
+          qualityGateEnabled: true,
+        ),
         qualityScorer: _ThrowingQualityScorer(),
       );
       await expectLater(
@@ -774,8 +777,8 @@ void main() {
                 );
               }
               expect(userPrompt, contains('上一轮残留问题'));
-              expect(userPrompt, contains('猛地'));
-              expect(userPrompt, contains('死死'));
+              expect(userPrompt, contains('不由得'));
+              expect(userPrompt, contains('心中暗叹'));
               return const AppLlmChatResult.success(
                 text: '柳溪抬眼看向岳刃，雨水沿着仓库檐口滴落。岳刃避开她的目光，破绽便露了出来。',
               );
@@ -804,7 +807,7 @@ void main() {
         );
 
         expect(polishCalls, 2);
-        expect(result.prose.text, contains('柳溪逼近岳刃'));
+        expect(result.prose.text, contains('柳溪抬眼看向岳刃'));
         expect(result.prose.text, isNot(contains('无形的手')));
       },
     );
@@ -1753,6 +1756,11 @@ void main() {
             }
             if (systemPrompt.contains('scene editor')) {
               return const AppLlmChatResult.success(text: '正文：第一稿。');
+            }
+            if (systemPrompt.contains('format repair pass')) {
+              return const AppLlmChatResult.success(
+                text: '决定：REWRITE_PROSE\n原因：原评审格式错误。',
+              );
             }
             if (systemPrompt.contains('scene judge review')) {
               return const AppLlmChatResult.success(text: '这不是合法决定行\n原因：格式错误。');

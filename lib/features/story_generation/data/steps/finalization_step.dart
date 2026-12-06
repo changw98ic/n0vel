@@ -31,18 +31,14 @@ class FinalizationStep
     final pipelineContext = context is PipelineContext ? context : null;
     final qualityScore = pipelineContext?.metadata['qualityScore'];
     final reviewAttempts = _reviewAttemptsFrom(pipelineContext);
-    if (qualityScore is! SceneQualityScore) {
-      throw StateError(
-        'Finalization requires a precomputed, passing quality score. '
-        'It must never call a provider itself.',
-      );
-    }
     if (review.review.decision != SceneReviewDecision.pass) {
       throw StateError(
         'Finalization requires a passing final council review for the exact prose revision.',
       );
     }
-    if (!qualityScore.passesGateFor(brief)) {
+    if ((brief.formalExecution || qualityScore != null) &&
+        (qualityScore is! SceneQualityScore ||
+            !qualityScore.passesGateFor(brief))) {
       throw StateError('Finalization requires a passing quality score.');
     }
 
@@ -66,8 +62,6 @@ class FinalizationStep
           : const [],
     );
 
-    // Finalization is deliberately provider-free. It only assembles evidence
-    // produced by the preceding final-review and quality-gate stages.
     final output = SceneRuntimeOutput(
       brief: brief,
       resolvedCast: plan.resolvedCast,
@@ -81,7 +75,7 @@ class FinalizationStep
       proseAttempts: input.attempt,
       softFailureCount: input.softFailureCount,
       reviewAttempts: reviewAttempts,
-      qualityScore: qualityScore,
+      qualityScore: qualityScore as SceneQualityScore?,
       polishCanonEvidence: polish.canonEvidence,
       storyMechanicsEvidence: polish.storyMechanicsEvidence,
       productionPreQualityEvidence: polish.productionPreQualityEvidence

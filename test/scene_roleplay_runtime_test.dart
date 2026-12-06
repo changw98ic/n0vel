@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:novel_writer/app/state/app_settings_storage.dart';
 import 'package:novel_writer/app/state/app_settings_store.dart';
+import 'package:novel_writer/features/story_generation/data/scene_pipeline_models.dart'
+    show SceneDirectorPlan;
 import 'package:novel_writer/features/story_generation/data/scene_roleplay_runtime.dart';
 import 'package:novel_writer/features/story_generation/data/story_generation_models.dart';
 
@@ -12,15 +14,23 @@ void main() {
       final store = _settingsStore();
       final roleSkill = _FakeRoleTurnSkill();
       final runtime = _runtime(store, roleSkill);
+      const direction = '目标：验票\n冲突：线人压住船票\n推进：先验票，再有人敲门\n约束：来人留在门外';
 
       final result = await runtime.runSession(
         brief: _brief(),
         cast: _cast(),
-        director: const SceneDirectorOutput(text: '目标：推进'),
+        director: SceneDirectorOutput(
+          text: direction,
+          plan: SceneDirectorPlan.tryParse(direction),
+        ),
       );
 
       expect(result.session.rounds, hasLength(1));
       expect(roleSkill.calls, 2);
+      expect(
+        roleSkill.briefings,
+        everyElement(contains('留待结尾的打断和悬念须等交锋产生结果后再发生')),
+      );
     });
 
     test(
@@ -127,6 +137,7 @@ List<ResolvedSceneCastMember> _cast() {
 
 class _FakeRoleTurnSkill implements RoleTurnSkill {
   int calls = 0;
+  final briefings = <String>[];
 
   @override
   String get skillId => 'fake_role_turn';
@@ -148,6 +159,7 @@ class _FakeRoleTurnSkill implements RoleTurnSkill {
     required int round,
   }) async {
     calls += 1;
+    briefings.add(context.privateBriefing);
     return SceneRoleplayTurn(
       round: round,
       characterId: context.characterId,
@@ -237,6 +249,8 @@ class _FakeArbiterSkill implements SceneArbiterSkill {
   Future<SceneRoleplayArbitration> arbitrate({
     required String sceneTitle,
     required String previousPublicState,
+    String sceneSummary = '',
+    String targetBeat = '',
     required int round,
     required List<SceneRoleplayTurn> roundTurns,
     required List<SceneRoleplayTurn> transcript,

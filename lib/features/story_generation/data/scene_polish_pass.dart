@@ -28,17 +28,12 @@ class ScenePolishResult {
 }
 
 class ScenePolishPass {
-  static const Duration _polishTimeout = Duration(seconds: 120);
   static const int _maxPolishAttempts = 2;
 
-  ScenePolishPass({
-    required StoryGenerationSettingsContract settingsStore,
-    Duration polishTimeout = _polishTimeout,
-  }) : _settingsStore = settingsStore,
-       _requestTimeout = polishTimeout;
+  ScenePolishPass({required StoryGenerationSettingsContract settingsStore})
+    : _settingsStore = settingsStore;
 
   final StoryGenerationSettingsContract _settingsStore;
-  final Duration _requestTimeout;
   final AiClicheDetector _clicheDetector = AiClicheDetector();
 
   Future<ScenePolishResult> polish({
@@ -68,6 +63,7 @@ class ScenePolishPass {
 
     final acceptedFacts = _acceptedFactsFrom(resolvedBeats);
 
+    AiClicheReport? previousReport;
     for (var attempt = 0; attempt < _maxPolishAttempts; attempt++) {
       final requestOutcome = await _requestPolish(
         brief: brief,
@@ -75,7 +71,7 @@ class ScenePolishPass {
         acceptedFacts: acceptedFacts,
         reviewFeedback: reviewFeedback,
         refinementGuidance: refinementGuidance,
-        previousAttempt: attempt > 0,
+        previousReport: previousReport,
       );
       final result = requestOutcome.result;
       if (!result.succeeded || result.text == null) {
@@ -123,6 +119,7 @@ class ScenePolishPass {
           sourceCallSiteId: source?.callSiteId,
         );
       }
+      previousReport = report;
     }
 
     if (formalEvaluation) {
@@ -144,64 +141,54 @@ class ScenePolishPass {
     required List<String> acceptedFacts,
     String? reviewFeedback,
     RefinementGuidance? refinementGuidance,
-    bool previousAttempt = false,
+    AiClicheReport? previousReport,
   }) async {
     final noContentRedraw = _noContentRedraw;
     final evidence = noContentRedraw
         ? StoryGenerationAttemptEvidenceCapture()
         : null;
-    try {
-      final promptIdentity = StoryPromptRegistry.production.invocation(
-        stageId: 'polish',
-        callSiteId: 'language-polish',
-      );
-      final resolvedVariables = <String, Object?>{
-        'sceneTitle': brief.sceneTitle,
-        'targetLength': brief.targetLength,
-        'factsGuard': _factsGuard(acceptedFacts),
-        'speechAnchors': _characterSpeechAnchors(brief),
-        'refinementGuidance': refinementGuidance?.toPromptText() ?? '',
-        'reviewFeedback': reviewFeedback?.trim() ?? '',
-        'previousAttempt': previousAttempt ? '上一轮润色后仍有人工智能写作痕迹，请更加彻底地改写。' : '',
-        'prose': editorialDraft.text,
-      };
-      final messages = promptIdentity.render(resolvedVariables).messages;
-      final request = requestFormalStoryGenerationPassWithRetry(
-        settingsStore: _settingsStore,
-        promptInvocation: promptIdentity,
-        promptInvocationEvidence: promptIdentity.evidence(
-          messages,
-          resolvedVariables: resolvedVariables,
-        ),
-        initialMaxTokens: storyGenerationEditorialMaxTokens,
-        onAttemptEvidence: evidence?.record,
-        messages: messages,
-      );
-      final result = noContentRedraw
-          ? await request
-          : await request.timeout(_requestTimeout);
-      _requireCompleteNoRedrawEvidence(
-        noContentRedraw: noContentRedraw,
-        evidence: evidence,
-        stageLabel: 'language polish',
-      );
-      final source = evidence != null && evidence.attempts.isNotEmpty
-          ? evidence.attempts.last
-          : null;
-      return _PolishRequestOutcome(result: result, sourceEvidence: source);
-    } on StoryGenerationEvidencePreflightFailure {
-      rethrow;
-    } catch (_) {
-      if (noContentRedraw) {
-        rethrow;
-      }
-      return const _PolishRequestOutcome(
-        result: AppLlmChatResult.failure(
-          failureKind: AppLlmFailureKind.timeout,
-          detail: 'Language polish timed out.',
-        ),
-      );
-    }
+    final promptIdentity = StoryPromptRegistry.production.invocation(
+      stageId: 'polish',
+      callSiteId: 'language-polish',
+    );
+    final resolvedVariables = <String, Object?>{
+      'sceneTitle': brief.sceneTitle,
+      'targetLength': brief.targetLength,
+      'factsGuard': _factsGuard(acceptedFacts),
+      'speechAnchors': _characterSpeechAnchors(brief),
+      'refinementGuidance': [
+        if (refinementGuidance != null) refinementGuidance.toPromptText(),
+        '保留已通过评审的动作归属、事件顺序和相互有回应的对白；润色后仍须满足对白占比硬约束。',
+        if (brief.sceneIndex == 0) '保留章首前50字内已建立的悬念信号。',
+        if (brief.sceneIndex == brief.totalScenesInChapter - 1)
+          '保留草稿最后一段的章尾悬念，用具体未完成动作、未回答问题或仍在逼近的威胁把悬念留在末段。',
+      ].join('\n'),
+      'reviewFeedback': reviewFeedback?.trim() ?? '',
+      'previousAttempt': previousReport == null
+          ? ''
+          : '上一轮残留问题：${previousReport.findings.map((finding) => finding.matched).toSet().join('、')}。请逐项修正。',
+      'prose': editorialDraft.text,
+    };
+    final messages = promptIdentity.render(resolvedVariables).messages;
+    final result = await requestFormalStoryGenerationPassWithRetry(
+      settingsStore: _settingsStore,
+      promptInvocation: promptIdentity,
+      promptInvocationEvidence: promptIdentity.evidence(
+        messages,
+        resolvedVariables: resolvedVariables,
+      ),
+      onAttemptEvidence: evidence?.record,
+      messages: messages,
+    );
+    _requireCompleteNoRedrawEvidence(
+      noContentRedraw: noContentRedraw,
+      evidence: evidence,
+      stageLabel: 'language polish',
+    );
+    final source = evidence != null && evidence.attempts.isNotEmpty
+        ? evidence.attempts.last
+        : null;
+    return _PolishRequestOutcome(result: result, sourceEvidence: source);
   }
 
   bool get _noContentRedraw =>

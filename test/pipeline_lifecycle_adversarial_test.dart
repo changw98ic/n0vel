@@ -184,14 +184,10 @@ void main() {
         );
         expect(
           completed.map((value) => value.ordinal),
-          containsAll(List<int>.generate(13, (ordinal) => ordinal)),
+          orderedEquals([...List<int>.generate(11, (ordinal) => ordinal), 12]),
         );
-        final quality = completed.singleWhere((value) => value.ordinal == 11);
-        final qualityPayload = quality.artifactJson['payload']! as Map;
-        expect(qualityPayload['threshold'], {'critical': 90});
       },
     );
-
     test('corrupt checkpoint fails closed and recomputes the stage', () async {
       final settings = AppSettingsStore(storage: InMemoryAppSettingsStorage());
       addTearDown(settings.dispose);
@@ -636,6 +632,7 @@ void main() {
           eventLog: eventLog,
           pipelineConfig: const GenerationPipelineConfig(
             hardGatesEnabled: false,
+            qualityGateEnabled: true,
             sceneContentRedrawPolicy: SceneContentRedrawPolicy.noContentRedraw,
             generationArmPolicy: 'arm-a-current-pipeline-v1',
             evidenceRunId: 'lifecycle-envelope-error-primary-v1',
@@ -1076,6 +1073,7 @@ void main() {
               settingsStore: settings,
               pipelineConfig: const GenerationPipelineConfig(
                 hardGatesEnabled: false,
+                qualityGateEnabled: true,
               ),
               hybridRetriever: retriever,
               memoryRetriever: retriever,

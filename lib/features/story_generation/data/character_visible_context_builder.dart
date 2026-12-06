@@ -156,6 +156,7 @@ class CharacterVisibleContextBuilder {
       if (note != null && note.keyAction.trim().isNotEmpty)
         '当前冲动=${note.keyAction.trim()}',
       if (contribution.isNotEmpty) '参与=$contribution',
+      if (plan != null) '用你能执行的动作或对白推进交锋；留待结尾的打断和悬念须等交锋产生结果后再发生。',
     ];
     if (parts.isEmpty) return member.name;
     return parts.join('；');

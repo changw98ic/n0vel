@@ -34,16 +34,22 @@ class SceneEditorialGenerator {
         brief.totalScenesInChapter > 0 &&
         brief.sceneIndex == brief.totalScenesInChapter - 1;
     final dialogueBudget = (brief.targetLength * 0.35).ceil();
+    final dialogueShape = dialogueBudget >= 8 * 18
+        ? '安排至少8个「」对白回合，让至少4轮改变事实、选择、关系或压力。'
+        : '用「」标出短促的问答，回合数随本场篇幅和冲突安排。'
+              '用对白交代诉求、试探和答复，把身体动作写进叙述。关键证据和决定只交代一次。';
 
     return [
       '本章场景位置：第${brief.sceneIndex + 1}个场景（共${brief.totalScenesInChapter}个）',
       if (isFirstScene)
         '⚠️ 这是本章首个场景。开头硬约束：第一句禁止环境白描。最终输出前必须逐项自检：前100字同时出现动作动词(冲/跑/抓/摔/撞/翻/喊/拍/推/拉/砸/踢)和悬念词(突然/竟然/意外/发现/秘密/失踪)，或以「」对白/疑问句开头；前20字内出现句号形成短句冲击。不得只满足“有动作”一项。首场还必须在前两段明确“异常或风险 → 主角此刻要什么 → 谁/什么阻碍 → 行动后风险或线索如何变化”的因果链。参考："「谁动过它？」柳溪拍上终端，突然发现时间戳不对。"',
       if (isLastScene)
-        '⚠️ 这是本章最后场景。最终输出前必须逐项自检：最后150字除问号/感叹/破折号/省略号外，还必须包含未完成动作(还没/来不及/正要/就要/差一点/眼看)或悬念词(真相/秘密/危险/背后/发现/到底/究竟)；不得只用标点伪造钩子。',
+        '⚠️ 这是本章最后场景。末段须留下未回答的问题、未完成动作或正在逼近的威胁。用问句明确未决问题，或用“正要”“还没”等词写清哪一步被打断。末段聚焦角色当下看到、听到或正在做的事。',
+      if (brief.targetBeat.trim().isNotEmpty)
+        '【目标节拍】${brief.targetBeat.trim()}。把关键线索写成具体行动或对白，明确谁认出线索、认出了什么，再写角色据此采取的行动。',
       if (brief.sceneSummary.isNotEmpty)
         '【场景道具约束】场景概要：${brief.sceneSummary.length > 60 ? '${brief.sceneSummary.substring(0, 57)}...' : brief.sceneSummary}。所有角色互动的物品必须在场景中合理存在。禁止引入与场景矛盾的现代便利设施。',
-      '【最终交稿机械自检】先在脑中列出至少8个「」对白回合，再展开正文；每回合不少于18个汉字，并让至少4轮对白改变事实、选择、关系或压力。按本场目标长度预留不少于$dialogueBudget个中文对白字；对白必须占全文至少35%（25%以下会被直接拒稿）。删除多余心理解释和环境白描，每两段至少一段含对白。未满足时先改稿，不能提交。',
+      '【最终交稿机械自检】$dialogueShape按本场目标长度预留不少于$dialogueBudget个中文对白字；对白必须占全文至少35%（25%以下会被直接拒稿）。删除多余心理解释和环境白描，每两段至少一段含对白。未满足时先改稿，不能提交。',
     ].join('\n');
   }
 
@@ -89,9 +95,10 @@ class SceneEditorialGenerator {
     final hardLimit = taskCard.brief.targetLength < 1
         ? 800
         : taskCard.brief.targetLength * 2;
-    final roleplayDraft = roleplaySession?.toRoleplayDraftPromptText(
-      maxChars: hardLimit * 2,
-    );
+    final isRevision = previousProse != null && previousProse.trim().isNotEmpty;
+    final roleplayDraft = isRevision
+        ? null
+        : roleplaySession?.toRoleplayDraftPromptText(maxChars: hardLimit * 2);
     final noninteractiveCastBoundary = noninteractiveCastBoundaryText(
       taskCard.brief,
     );
@@ -123,7 +130,7 @@ class SceneEditorialGenerator {
       ),
       'noninteractiveBoundary': noninteractiveCastBoundary,
       'roleplayDraftBlock': roleplayDraft != null && roleplayDraft.isNotEmpty
-          ? '角色扮演正文草稿：\n$roleplayDraft\n润色边界：以角色扮演正文草稿为正文底稿，保留角色动作、对白、顺序和已裁定事实；补顺段落衔接、语气和节奏。'
+          ? '角色扮演正文草稿：\n$roleplayDraft\n润色边界：以公开裁决为准，从角色片段中选用与裁决一致的动作和对白，保留行动者与事件顺序；补顺段落衔接、语气和节奏。'
           : '',
       'resolvedBeats': _formatBeats(resolvedBeats),
       'stageContext': stageCapsules.isEmpty
@@ -133,10 +140,10 @@ class SceneEditorialGenerator {
           ? ''
           : '${l.contextLabel}${l.colon}${PromptStringUtils.mapJoin(retrievalCapsules, (c) => c.summary, separator: l.listSeparator)}',
       'roleplayProcess': hasRoleplay
-          ? '角色扮演公开过程：${roleplaySession.toCommittedPromptText(maxChars: 2200)}'
+          ? '角色扮演公开裁决：\n${roleplaySession.publicAdjudication}'
           : '',
       'roleplayGuidance': hasRoleplay
-          ? '正文依据：围绕角色扮演过程中的可见事件、正文片段与已提交事实润色；角色内心用于POV当下判断。'
+          ? '正文以公开裁决为准。保留每个关键行动的执行者、发生顺序和促成行动的条件。可以调整对白表达，保留问答促成的选择。'
           : '',
       'attempt': attempt,
       'dialogueDirective': dialogueRepairDirective ?? '',
@@ -144,8 +151,7 @@ class SceneEditorialGenerator {
       'reviewFeedback': reviewFeedback == null
           ? ''
           : '${l.editorialFeedbackLabel}${l.colon}${reviewFeedback.trim()}',
-      'previousProseBlock':
-          previousProse != null && previousProse.trim().isNotEmpty
+      'previousProseBlock': isRevision
           ? '上一版正文（请在此版基础上针对性修改）：\n${previousProse.trim()}'
           : '',
     };
@@ -160,7 +166,6 @@ class SceneEditorialGenerator {
         messages,
         resolvedVariables: resolvedVariables,
       ),
-      initialMaxTokens: storyGenerationEditorialMaxTokens,
       onAttemptEvidence: evidence?.record,
       messages: messages,
     );
@@ -222,6 +227,7 @@ class SceneEditorialGenerator {
 
   static String? buildRejectedEvidenceDirective(String? reviewFeedback) {
     if (reviewFeedback == null || reviewFeedback.trim().isEmpty) return null;
+    if (reviewFeedback.startsWith('【本轮仅修复以下已验证缺口】')) return null;
     final rejected = <String>{
       for (final match in RegExp(
         r'[“「]([^”」]{2,24})[”」]',

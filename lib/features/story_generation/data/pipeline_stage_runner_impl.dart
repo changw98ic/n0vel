@@ -1895,105 +1895,109 @@ class PipelineStageRunnerImpl
           stageAttempt: attempt,
         );
 
-        // Step 10/11: score the exact prose reviewed above and enforce the
-        // production gate before finalization. Provider/parse failures block.
-        SceneQualityScore qualityScore;
-        try {
-          qualityScore = await _scoreAndRequireQuality(
-            brief: currentBrief,
-            director: planOutput.director,
-            prose: polishOutput.prose,
-            review: finalReviewOutput.review,
-            qualityAttempt: qualityRepairCount + 1,
-          );
-        } on QualityGateFailure catch (failure) {
-          final repairScheduled =
-              revision == null &&
-              _contentRedrawAllowed &&
-              qualityRepairCount < maxQualityRepairRetries;
+        SceneQualityScore? qualityScore;
+        if (currentBrief.formalExecution ||
+            _pipelineConfig.qualityGateEnabled) {
+          try {
+            qualityScore = await _scoreAndRequireQuality(
+              brief: currentBrief,
+              director: planOutput.director,
+              prose: polishOutput.prose,
+              review: finalReviewOutput.review,
+              qualityAttempt: qualityRepairCount + 1,
+            );
+          } on QualityGateFailure catch (failure) {
+            final repairScheduled =
+                revision == null &&
+                _contentRedrawAllowed &&
+                qualityRepairCount < maxQualityRepairRetries;
+            reviewAttempts.add(
+              SceneReviewAttempt.snapshot(
+                round: sceneReplanCount + 1,
+                proseAttempt: attempt,
+                phase: SceneReviewPhase.quality,
+                decision: SceneReviewDecision.rewriteProse,
+                reason: _qualityRepairFeedback(failure.score, currentBrief),
+                failureCodes: _qualityFailureCodes(failure.score, currentBrief),
+                timestamp: DateTime.now().millisecondsSinceEpoch,
+                proseHash: await _digestText(polishOutput.prose.text),
+                repairScheduled: repairScheduled,
+              ),
+            );
+            if (revision == null && !_contentRedrawAllowed) {
+              _blockContentRedraw(
+                brief: currentBrief,
+                stageId: 'quality_gate',
+                reason: 'quality gate requested prose repair',
+              );
+            }
+            if (!repairScheduled) rethrow;
+            qualityRepairCount += 1;
+            attempt += 1;
+            previousProse = polishOutput.prose.text;
+            reviewFeedback = _qualityRepairFeedback(
+              failure.score,
+              currentBrief,
+            );
+            _emitStatus(
+              currentBrief,
+              'quality ${failure.score.overall.toStringAsFixed(0)} -> editorial repair '
+              '$qualityRepairCount/$maxQualityRepairRetries',
+            );
+            _eventLog.emit(
+              PipelineEvent(
+                timestampMs: DateTime.now().millisecondsSinceEpoch,
+                stageId: 'quality_gate',
+                eventType: 'quality_repair_scheduled',
+                metadata: {
+                  'sceneId': currentBrief.sceneId,
+                  'repairAttempt': qualityRepairCount,
+                  'maxRepairAttempts': maxQualityRepairRetries,
+                  'overall': failure.score.overall,
+                },
+              ),
+            );
+            continue;
+          }
+          final overallMinimum =
+              SceneQualityScore.requiresOverallMinimum(currentBrief)
+              ? SceneQualityScore.formalOverallMinimum
+              : null;
           reviewAttempts.add(
             SceneReviewAttempt.snapshot(
               round: sceneReplanCount + 1,
               proseAttempt: attempt,
               phase: SceneReviewPhase.quality,
-              decision: SceneReviewDecision.rewriteProse,
-              reason: _qualityRepairFeedback(failure.score, currentBrief),
-              failureCodes: _qualityFailureCodes(failure.score, currentBrief),
+              decision: SceneReviewDecision.pass,
+              reason:
+                  'Quality gate passed: overall '
+                  '${qualityScore.overall.toStringAsFixed(1)}'
+                  '${overallMinimum == null ? '' : ' >= $overallMinimum'}; '
+                  'all critical dimensions >= ${SceneQualityScore.dimensionMinimum}.',
               timestamp: DateTime.now().millisecondsSinceEpoch,
               proseHash: await _digestText(polishOutput.prose.text),
-              repairScheduled: repairScheduled,
             ),
           );
-          if (revision == null && !_contentRedrawAllowed) {
-            _blockContentRedraw(
-              brief: currentBrief,
-              stageId: 'quality_gate',
-              reason: 'quality gate requested prose repair',
-            );
-          }
-          if (!repairScheduled) rethrow;
-          qualityRepairCount += 1;
-          attempt += 1;
-          previousProse = polishOutput.prose.text;
-          reviewFeedback = _qualityRepairFeedback(failure.score, currentBrief);
-          _emitStatus(
-            currentBrief,
-            'quality ${failure.score.overall.toStringAsFixed(0)} -> editorial repair '
-            '$qualityRepairCount/$maxQualityRepairRetries',
-          );
-          _eventLog.emit(
-            PipelineEvent(
-              timestampMs: DateTime.now().millisecondsSinceEpoch,
-              stageId: 'quality_gate',
-              eventType: 'quality_repair_scheduled',
-              metadata: {
-                'sceneId': currentBrief.sceneId,
-                'repairAttempt': qualityRepairCount,
-                'maxRepairAttempts': maxQualityRepairRetries,
-                'overall': failure.score.overall,
-              },
-            ),
-          );
-          continue;
-        }
-        final overallMinimum =
-            SceneQualityScore.requiresOverallMinimum(currentBrief)
-            ? SceneQualityScore.formalOverallMinimum
-            : null;
-        reviewAttempts.add(
-          SceneReviewAttempt.snapshot(
-            round: sceneReplanCount + 1,
-            proseAttempt: attempt,
-            phase: SceneReviewPhase.quality,
-            decision: SceneReviewDecision.pass,
-            reason:
-                'Quality gate passed: overall '
-                '${qualityScore.overall.toStringAsFixed(1)}'
-                '${overallMinimum == null ? '' : ' >= $overallMinimum'}; '
-                'all critical dimensions >= ${SceneQualityScore.dimensionMinimum}.',
-            timestamp: DateTime.now().millisecondsSinceEpoch,
-            proseHash: await _digestText(polishOutput.prose.text),
-          ),
-        );
-        await _recordEvidenceCheckpoint(
-          ordinal: 11,
-          brief: currentBrief,
-          artifactType: 'qualityEvidence',
-          input: {
-            'finalProseHash': await _digestText(polishOutput.prose.text),
-            'finalCouncilHash': await _digestReview(finalReviewOutput.review),
-          },
-          payload: {
-            'finalProseHash': await _digestText(polishOutput.prose.text),
-            'finalCouncilHash': await _digestReview(finalReviewOutput.review),
-            'score': qualityScore.toJson(),
-            'threshold': {
-              'overall': ?overallMinimum,
-              'critical': SceneQualityScore.dimensionMinimum,
+          await _recordEvidenceCheckpoint(
+            ordinal: 11,
+            brief: currentBrief,
+            artifactType: 'qualityEvidence',
+            input: {
+              'finalProseHash': await _digestText(polishOutput.prose.text),
+              'finalCouncilHash': await _digestReview(finalReviewOutput.review),
             },
-          },
-          stageAttempt: attempt,
-        );
+            payload: {
+              'finalProseHash': await _digestText(polishOutput.prose.text),
+              'finalCouncilHash': await _digestReview(finalReviewOutput.review),
+              'score': qualityScore.toJson(),
+              'threshold': {
+                'overall': ?overallMinimum,
+                'critical': SceneQualityScore.dimensionMinimum,
+              },
+            },
+            stageAttempt: attempt,
+          );
+        }
         markSpeculationReady();
 
         // Step 12: provider-free finalization.

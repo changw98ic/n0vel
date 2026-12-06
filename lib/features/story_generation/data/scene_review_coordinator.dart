@@ -581,10 +581,12 @@ final class SceneReviewCoordinator implements SceneReviewService {
     if (parsed.usedFallback && !noContentRedraw) {
       exactProviderParsedOutput = false;
       repairAttempted = true;
-      final repaired = await _repairReviewFormat(
-        passName: passName,
-        passLabel: passLabel,
-        rawText: rawText,
+      final repaired = await StoryGenerationEvaluationScope.runOutside(
+        () => _repairReviewFormat(
+          passName: passName,
+          passLabel: passLabel,
+          rawText: rawText,
+        ),
       );
       if (repaired != null && !repaired.parsed.usedFallback) {
         repairedRawText = repaired.rawText;

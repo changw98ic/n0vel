@@ -49,7 +49,6 @@ class SceneEditor {
         messages,
         resolvedVariables: resolvedVariables,
       ),
-      initialMaxTokens: storyGenerationEditorialMaxTokens,
       messages: messages,
     );
 

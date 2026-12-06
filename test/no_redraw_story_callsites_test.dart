@@ -6,11 +6,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:novel_writer/app/llm/app_llm_client.dart';
 import 'package:novel_writer/app/llm/app_llm_prompt_invocation.dart';
 import 'package:novel_writer/app/llm/app_llm_prompt_release.dart';
+import 'package:novel_writer/app/state/app_settings_storage.dart';
+import 'package:novel_writer/app/state/app_settings_store.dart';
 import 'package:novel_writer/domain/prompt_language.dart';
 import 'package:novel_writer/features/story_generation/data/character_visible_context_models.dart';
+import 'package:novel_writer/features/story_generation/data/pipeline_event_log.dart';
 import 'package:novel_writer/features/story_generation/data/role_turn_skill.dart';
 import 'package:novel_writer/features/story_generation/data/scene_arbiter_skill.dart';
 import 'package:novel_writer/features/story_generation/data/scene_director_orchestrator.dart';
+import 'package:novel_writer/features/story_generation/data/scene_editor.dart';
+import 'package:novel_writer/features/story_generation/data/scene_editorial_generator.dart';
 import 'package:novel_writer/features/story_generation/data/scene_pipeline_models.dart'
     as pipeline;
 import 'package:novel_writer/features/story_generation/data/scene_polish_pass.dart';
@@ -20,40 +25,131 @@ import 'package:novel_writer/features/story_generation/data/scene_stage_narrator
 import 'package:novel_writer/features/story_generation/data/scene_state_resolver.dart';
 import 'package:novel_writer/features/story_generation/data/story_generation_pass_retry.dart';
 import 'package:novel_writer/features/story_generation/domain/contracts/settings_contract.dart';
+import 'package:novel_writer/features/story_generation/domain/roleplay_models.dart'
+    show SceneStateDelta;
 import 'package:novel_writer/features/story_generation/domain/scene_models.dart';
 
 void main() {
-  group('no-redraw story callsites', () {
-    test(
-      'severe polish keeps the first successful IO sample and ignores the outer timeout',
-      () async {
-        const sampled = '心中一紧，眼眶一热，喉头一紧，不由得心中暗叹。';
-        final settings = await _startIoSettings(
-          sampled,
-          delay: const Duration(milliseconds: 20),
-        );
+  const sampled = '雨势骤紧，阿岚握住仓门上的铜环。';
 
-        final result = await _runNoRedraw(
-          () =>
-              ScenePolishPass(
-                settingsStore: settings,
-                polishTimeout: const Duration(milliseconds: 1),
-              ).polish(
-                brief: _brief(),
-                editorialDraft: const pipeline.SceneEditorialDraft(
-                  text: '本地草稿不得替代已抽取样本。',
-                  beatCount: 1,
-                  attempt: 1,
-                ),
-                resolvedBeats: const [],
-              ),
-        );
-        expect(result.text, sampled);
-        expect(result.clicheReport.isSevere, isTrue);
-        expect(result.usedLocalFallback, isFalse);
-        expect(settings.calls, 1);
-      },
+  test(
+    'both prose editors accept reasoning usage above 4096 in one request',
+    () async {
+      final settings = _TestSettings(
+        (_) => const AppLlmChatResult.success(
+          text: sampled,
+          completionTokens: 4192,
+        ),
+      );
+      final brief = _brief();
+
+      final editorial = await SceneEditorialGenerator(settingsStore: settings)
+          .generate(
+            taskCard: pipeline.SceneTaskCard(brief: brief, cast: const []),
+            resolvedBeats: const [],
+            capsules: const [],
+            attempt: 1,
+          );
+      final draft = await SceneEditor(settingsStore: settings).draft(
+        brief: brief,
+        delta: const SceneStateDelta(resolvedBeats: []),
+      );
+
+      expect(editorial.text, sampled);
+      expect(draft.text, sampled);
+      expect(
+        settings.adaptiveRequests.map((request) => request.maxTokens),
+        everyElement(AppLlmChatRequest.unlimitedMaxTokens),
+      );
+      expect(settings.calls, 2);
+    },
+  );
+
+  testWidgets('polish waits past the old 120 second stage deadline', (
+    tester,
+  ) async {
+    final response = Completer<AppLlmChatResult>();
+    final settings = _TestSettings((_) => response.future);
+    final pending = ScenePolishPass(settingsStore: settings).polish(
+      brief: _brief().copyWith(totalScenesInChapter: 1),
+      editorialDraft: const pipeline.SceneEditorialDraft(
+        text: '润色前的正文。',
+        beatCount: 1,
+        attempt: 1,
+      ),
+      resolvedBeats: const [],
     );
+
+    await tester.pump();
+    expect(settings.calls, 1);
+    await tester.pump(const Duration(seconds: 121));
+    response.complete(
+      const AppLlmChatResult.success(text: sampled, completionTokens: 4192),
+    );
+    await tester.pump();
+
+    final result = await pending;
+    expect(result.text, sampled);
+    expect(result.usedLocalFallback, isFalse);
+    expect(
+      settings.adaptiveRequests.single.maxTokens,
+      AppLlmChatRequest.unlimitedMaxTokens,
+    );
+    final prompt = settings.adaptiveRequests.single.messages.last.content;
+    expect(prompt, contains('保留章首前50字内已建立的悬念信号'));
+    expect(prompt, contains('保留草稿最后一段的章尾悬念'));
+  });
+
+  test(
+    'arbiter receives the target beat before deciding whether to stop',
+    () async {
+      final settings = _TestSettings(
+        (_) => const AppLlmChatResult.success(
+          text: '事实：门响。\n状态：仍未验票。\n压力：不知来者是谁。\n收束：否',
+        ),
+      );
+      final result = await BasicSceneArbiterSkill(settingsStore: settings)
+          .arbitrate(
+            sceneTitle: '盘问',
+            previousPublicState: '线人按住船票。',
+            sceneSummary: '阿岚验票后，才有人敲门。',
+            targetBeat: '线人翻票，阿岚看清三号仓。',
+            round: 1,
+            roundTurns: const [],
+            transcript: const [],
+          );
+      final prompt = settings.adaptiveRequests.single.messages.last.content;
+
+      expect(prompt, contains('线人翻票，阿岚看清三号仓。'));
+      expect(prompt, contains('已有可见行动完成目标后才能收束'));
+      expect(result.shouldStop, isFalse);
+    },
+  );
+
+  group('no-redraw story callsites', () {
+    test('severe polish keeps the first successful IO sample', () async {
+      const sampled = '心中一紧，眼眶一热，喉头一紧，不由得心中暗叹。';
+      final settings = await _startIoSettings(
+        sampled,
+        delay: const Duration(milliseconds: 20),
+      );
+
+      final result = await _runNoRedraw(
+        () => ScenePolishPass(settingsStore: settings.store).polish(
+          brief: _brief(),
+          editorialDraft: const pipeline.SceneEditorialDraft(
+            text: '本地草稿不得替代已抽取样本。',
+            beatCount: 1,
+            attempt: 1,
+          ),
+          resolvedBeats: const [],
+        ),
+      );
+      expect(result.text, sampled);
+      expect(result.clicheReport.isSevere, isTrue);
+      expect(result.usedLocalFallback, isFalse);
+      expect(settings.calls(), 1);
+    });
 
     test(
       'director waits for the live IO request instead of abandoning it at the outer timeout',
@@ -70,12 +166,12 @@ void main() {
 
         final output = await _runNoRedraw(
           () => SceneDirectorOrchestrator(
-            settingsStore: settings,
+            settingsStore: settings.store,
             requestTimeout: const Duration(milliseconds: 1),
           ).run(brief: _brief(), cast: const []),
         );
         expect(output.text, contains('保留活跃请求的完成结果'));
-        expect(settings.calls, 1);
+        expect(settings.calls(), 1);
       },
     );
 
@@ -87,7 +183,7 @@ void main() {
           delay: const Duration(milliseconds: 20),
         );
         final resolver = SceneStateResolver(
-          settingsStore: settings,
+          settingsStore: settings.store,
           formalRequestTimeout: const Duration(milliseconds: 1),
         );
 
@@ -108,7 +204,7 @@ void main() {
             ),
           ),
         );
-        expect(settings.calls, 1);
+        expect(settings.calls(), 1);
       },
     );
 
@@ -119,7 +215,7 @@ void main() {
 
         await expectLater(
           _runNoRedraw(
-            () => SceneReviewCoordinator(settingsStore: settings).review(
+            () => SceneReviewCoordinator(settingsStore: settings.store).review(
               brief: _brief(),
               director: const SceneDirectorOutput(text: '导演计划'),
               roleOutputs: const [],
@@ -134,7 +230,7 @@ void main() {
             ),
           ),
         );
-        expect(settings.calls, 1);
+        expect(settings.calls(), 1);
       },
     );
 
@@ -152,7 +248,7 @@ void main() {
         await expectLater(
           _runNoRedraw(() async {
             returnedTurn = await BasicRoleTurnSkill(
-              settingsStore: settings,
+              settingsStore: settings.store,
             ).runTurn(context: _visibleContext(), round: 1);
             return returnedTurn!;
           }),
@@ -165,7 +261,7 @@ void main() {
           ),
         );
 
-        expect(settings.calls, 1);
+        expect(settings.calls(), 1);
         expect(returnedTurn, isNull);
       },
     );
@@ -191,7 +287,9 @@ void main() {
         await expectLater(
           _runNoRedraw(() async {
             returnedArbitration =
-                await BasicSceneArbiterSkill(settingsStore: settings).arbitrate(
+                await BasicSceneArbiterSkill(
+                  settingsStore: settings.store,
+                ).arbitrate(
                   sceneTitle: '仓库门外',
                   previousPublicState: '柳溪被困在仓库里',
                   round: 1,
@@ -209,7 +307,7 @@ void main() {
           ),
         );
 
-        expect(settings.calls, 1);
+        expect(settings.calls(), 1);
         expect(returnedArbitration, isNull);
       },
     );
@@ -481,24 +579,48 @@ void main() {
 Future<T> _runNoRedraw<T>(
   Future<T> Function() body, {
   StoryGenerationAttemptEvidencePersister? persistAttemptEvidence,
-}) {
+}) async {
+  const generationArmPolicy = 'no-redraw-callsite-adversarial-test-v1';
+  const sceneId = 'scene-1';
+  const preparedBriefDigest =
+      'sha256:0000000000000000000000000000000000000000000000000000000000000000';
+  final directory = await Directory.systemTemp.createTemp(
+    'no-redraw-callsite-',
+  );
+  final evidenceRunId = directory.uri.pathSegments
+      .where((s) => s.isNotEmpty)
+      .last;
   final capture = StoryGenerationAttemptEvidenceCapture();
+  final eventLog = PipelineEventLogImpl(
+    jsonlPath: '${directory.path}/pipeline.jsonl',
+  );
+  addTearDown(() async {
+    await eventLog.dispose();
+    await directory.delete(recursive: true);
+  });
+  final journal = await eventLog.openStoryGenerationEvidenceJournal(
+    evidenceRunId: evidenceRunId,
+    sceneId: sceneId,
+    preparedBriefDigest: preparedBriefDigest,
+    generationArmPolicy: generationArmPolicy,
+  );
   return StoryGenerationRetryScope.run<Future<T>>(
     policy: const StoryGenerationRetryPolicy.experimentNoContentRedraw(
       maxTotalAttempts: 1,
     ),
     onAttemptEvidence: capture.record,
-    persistAttemptEvidence:
-        persistAttemptEvidence ?? (StoryGenerationAttemptEvidence _) async {},
-    persistAttemptIntent: (StoryGenerationAttemptIntent _) async => null,
-    generationArmPolicy: 'no-redraw-callsite-adversarial-test-v1',
-    evidenceRunId: 'no-redraw-callsite-adversarial-run-v1',
-    evidenceSceneId: 'scene-1',
-    preparedBriefDigest:
-        'sha256:0000000000000000000000000000000000000000000000000000000000000000',
-    body: body,
+    persistAttemptEvidence: persistAttemptEvidence ?? journal.persistAttempt,
+    persistAttemptIntent: journal.persistIntent,
+    generationArmPolicy: generationArmPolicy,
+    evidenceRunId: evidenceRunId,
+    evidenceSceneId: sceneId,
+    preparedBriefDigest: preparedBriefDigest,
+    body: () =>
+        HttpOverrides.runWithHttpOverrides(body, _LoopbackHttpOverrides()),
   );
 }
+
+final class _LoopbackHttpOverrides extends HttpOverrides {}
 
 SceneBrief _brief({
   Map<String, Object?> metadata = const {},
@@ -548,6 +670,8 @@ final class _TestSettings
         physicalDispatchPolicy: AppLlmPhysicalDispatchPolicy.single,
       );
   var calls = 0;
+  final adaptiveRequests =
+      <({int? maxTokens, List<AppLlmChatMessage> messages})>[];
 
   @override
   PromptLanguage get promptLanguage => PromptLanguage.zh;
@@ -584,7 +708,10 @@ final class _TestSettings
     String? variantId,
     String? generationBundleHash,
     void Function(String)? onPartialText,
-  }) => _dispatch();
+  }) {
+    adaptiveRequests.add((maxTokens: maxTokens, messages: messages));
+    return _dispatch();
+  }
 
   @override
   Future<AppLlmChatResult> requestAiCompletionSinglePhysicalDispatch({
@@ -621,13 +748,15 @@ final class _TestSettings
 /// A real IO transport fixture: the local server gives the app client a
 /// platform-private receipt, so no-redraw positive paths cannot be proven by
 /// a hand-written implementation of the public receipt interface.
-Future<_IoTestSettings> _startIoSettings(
+Future<({AppSettingsStore store, int Function() calls})> _startIoSettings(
   String responseText, {
   Duration delay = Duration.zero,
 }) async {
   final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+  var calls = 0;
   unawaited(
     server.forEach((request) async {
+      calls += 1;
       await utf8.decoder.bind(request).join();
       if (delay > Duration.zero) await Future<void>.delayed(delay);
       request.response
@@ -640,136 +769,33 @@ Future<_IoTestSettings> _startIoSettings(
             'choices': <Object?>[
               <String, Object?>{
                 'message': <String, Object?>{'content': responseText},
+                'finish_reason': 'stop',
               },
             ],
+            'usage': const <String, Object?>{
+              'prompt_tokens': 10,
+              'completion_tokens': 10,
+              'total_tokens': 20,
+            },
           }),
         );
       await request.response.close();
     }),
   );
   addTearDown(() => server.close(force: true));
-  return _IoTestSettings('http://${server.address.host}:${server.port}/v1');
-}
-
-final class _IoTestSettings
-    implements
-        StoryGenerationSettingsContract,
-        StoryGenerationModelRouteIdentityProvider,
-        StoryGenerationSinglePhysicalDispatchSettingsContract {
-  _IoTestSettings(this._baseUrl);
-
-  final String _baseUrl;
-  late final AppLlmDispatchResolution _resolution = AppLlmDispatchResolution(
-    endpointId: 'io-local-primary',
-    baseUrl: _baseUrl,
-    model: 'test-model',
-    provider: AppLlmProvider.openaiCompatible,
-    isLocal: true,
-    physicalDispatchPolicy: AppLlmPhysicalDispatchPolicy.single,
+  final settings = AppSettingsStore(
+    storage: InMemoryAppSettingsStorage(),
+    llmClient: createDefaultAppLlmClient(),
   );
-  var calls = 0;
-
-  @override
-  PromptLanguage get promptLanguage => PromptLanguage.zh;
-
-  @override
-  Object storyGenerationModelRouteIdentity({required String traceName}) =>
-      _IoTestRouteLease(traceName, _resolution).credentialFreeIdentity;
-
-  @override
-  StoryGenerationSinglePhysicalDispatchRouteLease
-  prepareStoryGenerationSinglePhysicalDispatchRoute({
-    required String traceName,
-  }) => _IoTestRouteLease(traceName, _resolution);
-
-  @override
-  Future<AppLlmChatResult> requestAiCompletion({
-    required List<AppLlmChatMessage> messages,
-    int? maxTokens,
-    String? traceName,
-    Map<String, Object?> traceMetadata = const {},
-    PromptReleaseRef? promptReleaseRef,
-    PromptInvocationEvidence? promptInvocationEvidence,
-    PromptVersion? promptVersion,
-    String? stageId,
-    String? callSiteId,
-    String? variantId,
-    String? generationBundleHash,
-    void Function(String)? onPartialText,
-  }) => _request(messages: messages, maxTokens: maxTokens, single: false);
-
-  @override
-  Future<AppLlmChatResult> requestAiCompletionSinglePhysicalDispatch({
-    required List<AppLlmChatMessage> messages,
-    int? maxTokens,
-    required String dispatchEvidenceNonce,
-    required Map<String, Object?> formalDispatchIntent,
-    required Object committedIntentAuthority,
-    String? traceName,
-    Map<String, Object?> traceMetadata = const {},
-    PromptReleaseRef? promptReleaseRef,
-    PromptInvocationEvidence? promptInvocationEvidence,
-    PromptVersion? promptVersion,
-    String? stageId,
-    String? callSiteId,
-    String? variantId,
-    String? generationBundleHash,
-    required StoryGenerationSinglePhysicalDispatchRouteLease routeLease,
-  }) async {
-    if (routeLease is! _IoTestRouteLease ||
-        routeLease.traceName != traceName ||
-        routeLease.resolution.endpointId != _resolution.endpointId) {
-      throw StateError('unexpected single-dispatch route lease');
-    }
-    return _request(
-      messages: messages,
-      maxTokens: maxTokens,
-      single: true,
-      dispatchEvidenceNonce: dispatchEvidenceNonce,
-    );
-  }
-
-  Future<AppLlmChatResult> _request({
-    required List<AppLlmChatMessage> messages,
-    required int? maxTokens,
-    required bool single,
-    String? dispatchEvidenceNonce,
-  }) async {
-    calls += 1;
-    final result = await createDefaultAppLlmClient().chat(
-      AppLlmChatRequest(
-        baseUrl: _baseUrl,
-        apiKey: '',
-        model: 'test-model',
-        messages: messages,
-        maxTokens: maxTokens ?? AppLlmChatRequest.unlimitedMaxTokens,
-        provider: AppLlmProvider.openaiCompatible,
-        preferStreaming: false,
-        timeout: const AppLlmTimeoutConfig.uniform(1000),
-        physicalDispatchPolicy: single
-            ? AppLlmPhysicalDispatchPolicy.single
-            : AppLlmPhysicalDispatchPolicy.adaptive,
-        dispatchEvidenceNonce: dispatchEvidenceNonce,
-      ),
-    );
-    return result.withDispatchResolution(_resolution);
-  }
-}
-
-final class _IoTestRouteLease
-    implements StoryGenerationSinglePhysicalDispatchRouteLease {
-  const _IoTestRouteLease(this.traceName, this.resolution);
-
-  final String traceName;
-  final AppLlmDispatchResolution resolution;
-
-  @override
-  Object get credentialFreeIdentity => <String, Object?>{
-    'contract': 'no-redraw-io-test-single-route-v1',
-    'traceName': traceName,
-    'physicalDispatchPolicy': AppLlmPhysicalDispatchPolicy.single.name,
-    'selectedEndpoint': resolution.toCredentialFreeJson(),
-  };
+  addTearDown(settings.dispose);
+  await settings.save(
+    providerName: 'No-redraw test',
+    baseUrl: 'http://${server.address.host}:${server.port}/v1',
+    model: 'test-model',
+    apiKey: '',
+    timeoutMs: 1000,
+  );
+  return (store: settings, calls: () => calls);
 }
 
 final class _TestRouteLease

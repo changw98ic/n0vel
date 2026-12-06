@@ -8750,7 +8750,7 @@ Future<AgentAdversarialProductionPathEvidence> _scorerIsolationBoundary(
     );
     final runner = PipelineStageRunnerImpl(
       settingsStore: settings,
-      pipelineConfig: const GenerationPipelineConfig(hardGatesEnabled: true),
+      pipelineConfig: const GenerationPipelineConfig(qualityGateEnabled: true),
       directorOrchestrator: const _AdversarialDirector(),
       reviewCoordinator: const _AdversarialPassReview(),
     );

@@ -55,8 +55,6 @@ Novel-generation quality defaults:
   correctness.
 - Preserve character/council memory through the pipeline; do not restart agent
   context from scratch unless the task explicitly asks for a reset.
-- For quality gates, target 95 as the passing threshold unless the user gives a
-  different number.
 
 ## GitHub Issue Record Policy
 

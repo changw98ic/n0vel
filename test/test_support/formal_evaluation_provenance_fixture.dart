@@ -245,6 +245,7 @@ Future<RealSealedRunnerFixture> prepareRealSealedRunnerFixture() async {
       targetLength: 120,
       formalExecution: true,
       metadata: const <String, Object?>{
+        'enableFinalPolish': true,
         'continuityLedger': <Object?>[],
         'requiredOutlineBeats': <Object?>[
           <String, Object?>{

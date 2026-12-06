@@ -34,6 +34,7 @@ import 'package:novel_writer/features/story_generation/data/character_memory_sto
 import 'package:novel_writer/features/story_generation/data/dynamic_role_agent_runner.dart';
 import 'package:novel_writer/features/story_generation/data/generation_commit_coordinator.dart';
 import 'package:novel_writer/features/story_generation/data/generation_ledger.dart';
+import 'package:novel_writer/features/story_generation/data/generation_ledger_digest.dart';
 import 'package:novel_writer/features/story_generation/data/generation_ledger_candidate_finalizer.dart';
 import 'package:novel_writer/features/story_generation/domain/contracts/memory_policy.dart';
 import 'package:novel_writer/features/story_generation/data/character_visible_context_models.dart';
@@ -1298,12 +1299,17 @@ void main() {
     });
 
     test(
-      'commits participating cast after council and character checks',
+      'default batch commits after council and character checks without scoring',
       () async {
         final client = FakeAppLlmClient(
           responder: (request) {
             if (request.messages.last.content.endsWith('请检查角色一致性：')) {
               return const AppLlmChatResult.success(text: 'PASS');
+            }
+            if (checkpointRecoveryTask(request) == '任务：scene_quality_scoring') {
+              return const AppLlmChatResult.success(
+                text: '文笔：20\n连贯：20\n角色：20\n完整：20\n综合：20\n总结：未通过。',
+              );
             }
             return checkpointRecoveryResponse(request);
           },
@@ -1327,8 +1333,49 @@ void main() {
             '任务：scene_judge_review:preliminaryReview',
             '场景: ${sceneTitles.first}',
             '任务：scene_judge_review:finalCouncil',
-            '任务：scene_quality_scoring',
           ]),
+        );
+        expect(
+          client.requests.map(checkpointRecoveryTask),
+          isNot(contains('任务：scene_quality_scoring')),
+        );
+        final runId = runStore.batchJob!.items.single.runId!;
+        expect(
+          ledger
+              .loadStageCheckpoints(runId: runId)
+              .where((stage) => stage.isCompleted && stage.ordinal >= 10)
+              .map((stage) => stage.ordinal),
+          [10, 12],
+        );
+        final candidate = db
+            .select(
+              '''
+          SELECT proof.final_prose_hash, proof.quality_evidence_hash,
+                 payload.quality_payload_json, payload.review_payload_json
+          FROM story_generation_candidate_proofs AS proof
+          JOIN story_generation_candidate_payloads AS payload USING (run_id, candidate_revision)
+          WHERE proof.run_id = ?
+        ''',
+              [runId],
+            )
+            .single;
+        final qualityPayload =
+            jsonDecode(candidate['quality_payload_json'] as String) as Map;
+        expect(qualityPayload['qualityScore'], {'qualityGate': 'disabled'});
+        expect(
+          candidate['quality_evidence_hash'],
+          GenerationLedgerDigest.object({
+            'finalProseHash': candidate['final_prose_hash'],
+            'qualityGate': 'disabled',
+          }),
+        );
+        final reviewPayload =
+            jsonDecode(candidate['review_payload_json'] as String) as Map;
+        expect(
+          (reviewPayload['reviewAttempts'] as List).map(
+            (attempt) => attempt['phase'],
+          ),
+          ['preliminary', 'deterministic', 'final'],
         );
         final memories = db.select(
           'SELECT character_id, data FROM character_memories WHERE project_id = ? AND scene_id = ?',

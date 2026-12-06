@@ -16,6 +16,8 @@ abstract interface class SceneArbiterSkill {
   Future<SceneRoleplayArbitration> arbitrate({
     required String sceneTitle,
     required String previousPublicState,
+    String sceneSummary = '',
+    String targetBeat = '',
     required int round,
     required List<SceneRoleplayTurn> roundTurns,
     required List<SceneRoleplayTurn> transcript,
@@ -39,6 +41,8 @@ class BasicSceneArbiterSkill implements SceneArbiterSkill {
   Future<SceneRoleplayArbitration> arbitrate({
     required String sceneTitle,
     required String previousPublicState,
+    String sceneSummary = '',
+    String targetBeat = '',
     required int round,
     required List<SceneRoleplayTurn> roundTurns,
     required List<SceneRoleplayTurn> transcript,
@@ -60,10 +64,13 @@ class BasicSceneArbiterSkill implements SceneArbiterSkill {
       'sceneTitle': sceneTitle,
       'previousState': previousPublicState,
       'roundTurns': roundTurns.map(_publicTurnLine).join('；'),
-      'transcript': _compact(
-        transcript.map(_publicTurnLine).join('；'),
-        maxChars: 900,
-      ),
+      'transcript': [
+        _compact(transcript.map(_publicTurnLine).join('；'), maxChars: 900),
+        if (sceneSummary.isNotEmpty) '场景概要：$sceneSummary',
+        if (targetBeat.isNotEmpty) '目标节拍：$targetBeat',
+        if (sceneSummary.isNotEmpty || targetBeat.isNotEmpty)
+          '按上述场景目标判断收束。已有可见行动完成目标后才能收束；仅出现阻碍、悬念或意图时，收束为否，并指出下一步仍需完成的行动。不得裁定尚未发生的行动。',
+      ].join('\n'),
     };
     final messages = promptIdentity.render(resolvedVariables).messages;
     late final AppLlmChatResult result;

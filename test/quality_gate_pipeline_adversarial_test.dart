@@ -23,7 +23,10 @@ void main() {
       final review = _CountingPassReview();
       final runner = PipelineStageRunnerImpl(
         settingsStore: settings,
-        pipelineConfig: const GenerationPipelineConfig(hardGatesEnabled: false),
+        pipelineConfig: const GenerationPipelineConfig(
+          hardGatesEnabled: false,
+          qualityGateEnabled: true,
+        ),
         directorOrchestrator: const _LocalDirector(),
         reviewCoordinator: review,
         qualityScorer: const _FixedQualityScorer(
@@ -60,6 +63,7 @@ void main() {
       settingsStore: settings,
       pipelineConfig: const GenerationPipelineConfig(
         hardGatesEnabled: false,
+        qualityGateEnabled: true,
         maxQualityRepairRetries: 1,
       ),
       directorOrchestrator: const _LocalDirector(),
@@ -109,7 +113,10 @@ void main() {
       addTearDown(settings.dispose);
       final runner = PipelineStageRunnerImpl(
         settingsStore: settings,
-        pipelineConfig: const GenerationPipelineConfig(hardGatesEnabled: false),
+        pipelineConfig: const GenerationPipelineConfig(
+          hardGatesEnabled: false,
+          qualityGateEnabled: true,
+        ),
         directorOrchestrator: const _LocalDirector(),
         reviewCoordinator: _CountingPassReview(),
         qualityScorer: const _FixedQualityScorer(
@@ -145,6 +152,7 @@ void main() {
         settingsStore: settings,
         pipelineConfig: const GenerationPipelineConfig(
           hardGatesEnabled: false,
+          qualityGateEnabled: true,
           maxQualityRepairRetries: 1,
         ),
         directorOrchestrator: const _LocalDirector(),
@@ -211,6 +219,7 @@ void main() {
         eventLog: evidenceLog,
         pipelineConfig: const GenerationPipelineConfig(
           hardGatesEnabled: false,
+          qualityGateEnabled: true,
           maxQualityRepairRetries: 2,
           sceneContentRedrawPolicy: SceneContentRedrawPolicy.noContentRedraw,
           evidenceRunId: 'quality-gate-no-redraw-quality-repair-v1',
@@ -410,7 +419,10 @@ void main() {
     addTearDown(settings.dispose);
     final runner = PipelineStageRunnerImpl(
       settingsStore: settings,
-      pipelineConfig: const GenerationPipelineConfig(hardGatesEnabled: false),
+      pipelineConfig: const GenerationPipelineConfig(
+        hardGatesEnabled: false,
+        qualityGateEnabled: true,
+      ),
       directorOrchestrator: const _LocalDirector(),
       reviewCoordinator: _CountingPassReview(),
       qualityScorer: const _ThrowingQualityScorer(),
@@ -454,7 +466,17 @@ Future<AppSettingsStore> _noRedrawSettings() async {
   final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
   var responseOrdinal = 0;
   server.listen((request) async {
-    await utf8.decoder.bind(request).join();
+    final body = jsonDecode(await utf8.decoder.bind(request).join()) as Map;
+    final prompt = (body['messages'] as List).last['content'] as String;
+    final text = switch (prompt.split('\n').first) {
+      '任务：scene_stage_narration' =>
+        '舞台事实：线人守住门口\n环境氛围：雨声密集\n可见证据：纸角有水痕\n边界：仅记录公开事实',
+      '任务：scene_beat_resolve' =>
+        '[动作] @narrator 阿岚封住线人的退路\n[事实] @narrator 线人交出仓库编号',
+      '任务：scene_editorial' =>
+        '阿岚按住线人的袖口。「别走，编号在哪？」线人低声答道：「账册在旧仓，编号就在纸角。你松手，我翻给你看。」阿岚正要伸手，门外突然响起脚步声。',
+      final task => throw StateError('Unexpected generation request: $task'),
+    };
     responseOrdinal += 1;
     request.response
       ..statusCode = HttpStatus.ok
@@ -465,11 +487,7 @@ Future<AppSettingsStore> _noRedrawSettings() async {
           'model': 'quality-gate-model',
           'choices': <Object?>[
             <String, Object?>{
-              'message': <String, Object?>{
-                'content':
-                    '[动作] @narrator 阿岚封住线人的退路\n'
-                    '[事实] @narrator 线人交出仓库编号',
-              },
+              'message': <String, Object?>{'content': text},
             },
           ],
           'usage': const <String, Object?>{
@@ -523,7 +541,7 @@ SceneBrief _noRedrawBrief({
 }) => _brief(
   sceneSummary: sceneSummary,
   targetBeat: targetBeat,
-  metadata: const {'localEditorialOnly': true, 'localPolishOnly': true},
+  metadata: const {},
 );
 
 class _LocalDirector implements SceneDirectorService {
