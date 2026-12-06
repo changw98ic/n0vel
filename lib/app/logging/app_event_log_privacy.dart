@@ -61,6 +61,31 @@ abstract final class AppEventLogPrivacy {
     };
   }
 
+  static Map<String, Object?> diagnosticMetadata(
+    Map<String, Object?> metadata,
+  ) {
+    return {
+      for (final key in const [
+        'operation',
+        'phase',
+        'stage',
+        'stageId',
+        'chapterId',
+        'runId',
+        'sceneScopeId',
+        'host',
+        'model',
+        'traceName',
+        'transport',
+        'exceptionType',
+      ])
+        if (metadata[key] case final String value)
+          key: sanitizeErrorDetail(value),
+      for (final key in const ['statusCode', 'latencyMs', 'port'])
+        if (metadata[key] case final int value) key: value,
+    };
+  }
+
   /// Removes common credential-shaped values from provider/error diagnostics
   /// while retaining a bounded message useful for local troubleshooting.
   static String? sanitizeErrorDetail(String? value) {

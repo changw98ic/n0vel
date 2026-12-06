@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:novel_writer/app/logging/app_event_log.dart';
@@ -75,6 +78,38 @@ void main() {
     expect(storage.entries, [entry]);
   });
 
+  test('best effort logs storage failure context to the console', () async {
+    final log = AppEventLog(
+      storage: _FailingAppEventLogStorage(),
+      sessionId: 'session-console',
+    );
+    final console = <String?>[];
+    final previousDebugPrint = debugPrint;
+    debugPrint = (message, {wrapWidth}) => console.add(message);
+    addTearDown(() => debugPrint = previousDebugPrint);
+
+    await log.logBestEffort(
+      level: AppEventLogLevel.error,
+      category: AppEventLogCategory.persistence,
+      action: 'workspace.save.failed',
+      status: AppEventLogStatus.failed,
+      message: 'Workspace save failed.',
+      projectId: 'project-console',
+      correlationId: 'correlation-console',
+      errorCode: 'database_write_failed',
+    );
+
+    final failure = jsonDecode(console.single!) as Map<String, Object?>;
+    expect(failure, containsPair('action', 'event_log.write.failed'));
+    expect(failure, containsPair('eventAction', 'workspace.save.failed'));
+    expect(failure, containsPair('eventErrorCode', 'database_write_failed'));
+    expect(failure, containsPair('projectId', 'project-console'));
+    expect(failure, containsPair('correlationId', 'correlation-console'));
+    expect(failure, containsPair('errorType', 'FormatException'));
+    expect(failure['stackTrace'], contains('_FailingAppEventLogStorage.write'));
+    expect(console.single, isNot(contains('private-manuscript-text')));
+  });
+
   test(
     'app event log generates distinct event ids when multiple writes share one clock tick',
     () async {
@@ -115,5 +150,15 @@ class _RecordingAppEventLogStorage implements AppEventLogStorage {
   @override
   Future<void> write(AppEventLogEntry entry) async {
     entries.add(entry);
+  }
+}
+
+class _FailingAppEventLogStorage implements AppEventLogStorage {
+  @override
+  Future<void> write(AppEventLogEntry entry) async {
+    throw const FormatException(
+      'Could not encode entry',
+      'private-manuscript-text',
+    );
   }
 }

@@ -265,6 +265,134 @@ void main() {
       expect(result.totalTokens, 16);
     });
 
+    test(
+      'chat accepts an explicit finish reason and preserves its usage',
+      () async {
+        final reasons = ['stop', 'length', 'content_filter'];
+        final server = await _startStreamServer((request) async {
+          await utf8.decoder.bind(request).join();
+          final reason = reasons.removeAt(0);
+          request.response.headers.contentType = ContentType(
+            'text',
+            'event-stream',
+          );
+          request.response.write(
+            'data: {"choices":[{"delta":{"content":"reply"},"index":0}]}\n\n',
+          );
+          request.response.write(
+            'data: {"choices":[{"delta":{},"finish_reason":"$reason","index":0}]}\n\n',
+          );
+          request.response.write(
+            'data: {"choices":[],"usage":{"prompt_tokens":3,"completion_tokens":2,'
+            '"total_tokens":5}}\n\n',
+          );
+          await request.response.close();
+        });
+        addTearDown(() => server.close(force: true));
+
+        final client = createDefaultAppLlmClient();
+        for (var request = 0; request < 3; request++) {
+          final result = await client.chat(
+            AppLlmChatRequest(
+              baseUrl: _baseUrl(server),
+              apiKey: '',
+              model: 'fixture',
+              messages: const [
+                AppLlmChatMessage(role: 'user', content: 'reply'),
+              ],
+            ),
+          );
+          expect(result.text, 'reply');
+          expect(result.totalTokens, 5);
+        }
+        expect(reasons, isEmpty);
+      },
+    );
+
+    test(
+      'reports an interrupted SSE response after yielding its first text',
+      () async {
+        final server = await _startStreamServer((request) async {
+          await utf8.decoder.bind(request).join();
+          request.response.write(
+            'data: {"choices":[{"delta":{"content":"partial"},"index":0}]}\n\n',
+          );
+          await request.response.close();
+        });
+        addTearDown(() => server.close(force: true));
+
+        final stream = createDefaultAppLlmClient().chatStream(
+          AppLlmChatRequest(
+            baseUrl: _baseUrl(server),
+            apiKey: '',
+            model: 'fixture',
+            messages: const [AppLlmChatMessage(role: 'user', content: 'reply')],
+          ),
+        );
+        await expectLater(
+          stream,
+          emitsInOrder([
+            'partial',
+            emitsError(
+              isA<AppLlmStreamException>().having(
+                (error) => error.failureKind,
+                'failure kind',
+                AppLlmFailureKind.network,
+              ),
+            ),
+            emitsDone,
+          ]),
+        );
+      },
+    );
+
+    test(
+      'propagates an error event instead of completing the text stream',
+      () async {
+        final server = await _startStreamServer((request) async {
+          await utf8.decoder.bind(request).join();
+          request.response.write(
+            'data: {"choices":[{"delta":{"content":"partial"},"index":0}]}\n\n',
+          );
+          request.response.write(
+            'data: {"error":{"type":"requests","code":"rate_limit_exceeded",'
+            '"message":"Rate limit reached."}}\n\n',
+          );
+          await request.response.close();
+        });
+        addTearDown(() => server.close(force: true));
+
+        final stream = createDefaultAppLlmClient().chatStream(
+          AppLlmChatRequest(
+            baseUrl: _baseUrl(server),
+            apiKey: '',
+            model: 'fixture',
+            messages: const [AppLlmChatMessage(role: 'user', content: 'reply')],
+          ),
+        );
+        await expectLater(
+          stream,
+          emitsInOrder([
+            'partial',
+            emitsError(
+              isA<AppLlmStreamException>()
+                  .having(
+                    (error) => error.failureKind,
+                    'failure kind',
+                    AppLlmFailureKind.rateLimited,
+                  )
+                  .having(
+                    (error) => error.detail,
+                    'detail',
+                    'Rate limit reached.',
+                  ),
+            ),
+            emitsDone,
+          ]),
+        );
+      },
+    );
+
     test('throws AppLlmStreamException for 401 unauthorized', () async {
       final server = await _startStreamServer((request) async {
         await utf8.decoder.bind(request).join();

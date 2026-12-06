@@ -11,6 +11,9 @@ import 'package:novel_writer/app/llm/app_llm_prompt_invocation.dart';
 import 'package:novel_writer/app/llm/app_llm_request_pool.dart';
 import 'package:novel_writer/app/llm/app_llm_trace_summary.dart';
 import 'package:novel_writer/app/llm/app_product_prompt_registry.dart';
+import 'package:novel_writer/app/logging/app_event_log.dart';
+import 'package:novel_writer/app/logging/app_event_log_storage.dart';
+import 'package:novel_writer/app/logging/app_event_log_storage_io.dart';
 import 'package:novel_writer/app/state/ai_request_service.dart';
 import 'package:novel_writer/app/state/app_settings_storage.dart';
 import 'package:novel_writer/app/state/app_settings_store.dart';
@@ -20,15 +23,142 @@ import 'test_support/app_llm_authorized_request.dart';
 
 void main() {
   test(
+    'fault drill distinguishes HTTP 503 from a local stream callback error',
+    () async {
+      const apiKey = 'sk-fault-drill-secret-value';
+      const privateText = 'private fault drill manuscript excerpt';
+      final directory = await Directory.systemTemp.createTemp(
+        'novel-llm-drill-',
+      );
+      final logsDirectory = Directory('${directory.path}/logs');
+      final storage = IoAppEventLogStorage(
+        sqlitePath: '${directory.path}/telemetry.sqlite',
+        logsDirectory: logsDirectory,
+      );
+      final eventLog = AppEventLog(
+        storage: storage,
+        nowProvider: () => DateTime(2026, 1, 2),
+      );
+      addTearDown(() async {
+        eventLog.dispose();
+        await directory.delete(recursive: true);
+      });
+
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      var providerUnavailable = true;
+      server.listen((request) async {
+        await request.drain<void>();
+        final response = request.response;
+        if (providerUnavailable) {
+          response
+            ..statusCode = HttpStatus.serviceUnavailable
+            ..headers.contentType = ContentType.json
+            ..write(
+              jsonEncode({
+                'error': {'message': 'apiKey=$apiKey $privateText'},
+              }),
+            );
+        } else {
+          response
+            ..headers.contentType = ContentType('text', 'event-stream')
+            ..write(
+              'data: {"choices":[{"delta":{"content":"$privateText"}}]}\n\n'
+              'data: [DONE]\n\n',
+            );
+        }
+        await response.close();
+      });
+
+      final service = AiRequestService(
+        llmClient: createDefaultAppLlmClient(),
+        eventLog: eventLog,
+      );
+      final invocation = _authorizedInvocation();
+      final pool = AppLlmRequestPool(maxConcurrent: 1);
+      Future<AppLlmChatResult> request({
+        void Function(String)? onPartialText,
+      }) => service.requestCompletion(
+        snapshot: _snapshot,
+        route: ResolvedProviderRoute(
+          providerName: 'Local fault drill',
+          baseUrl: 'http://${server.address.host}:${server.port}/v1',
+          model: 'primary-model',
+          apiKey: apiKey,
+          providerProfileId: 'primary',
+        ),
+        requestPool: pool,
+        messages: invocation.messages,
+        onPartialText: onPartialText,
+        traceName: 'p0_model_drill',
+        promptReleaseRef: invocation.prompt.promptReleaseRef,
+        promptInvocationEvidence: invocation.evidence,
+        stageId: invocation.prompt.stageId,
+        callSiteId: invocation.prompt.callSiteId,
+        variantId: invocation.prompt.variantId,
+        generationBundleHash: invocation.prompt.generationBundleHash,
+        callSiteAuthority: invocation.authority,
+      );
+
+      final unavailable = await request();
+      expect(unavailable.statusCode, HttpStatus.serviceUnavailable);
+      providerUnavailable = false;
+      final callbackFailure = await request(
+        onPartialText: (chunk) => throw StateError('Unexpected text: $chunk'),
+      );
+      expect(callbackFailure.failureKind, AppLlmFailureKind.server);
+
+      final logFile = await logsDirectory.list().cast<File>().single;
+      final output = await logFile.readAsString();
+      expect(output, isNot(contains(apiKey)));
+      expect(output, isNot(contains(privateText)));
+      final entries = const LineSplitter()
+          .convert(output)
+          .map((line) => jsonDecode(line) as Map<String, Object?>)
+          .toList();
+      expect(entries, hasLength(2));
+      final [providerEvent, callbackEvent] = entries;
+      final providerMetadata =
+          providerEvent['metadata'] as Map<String, Object?>;
+      final callbackMetadata =
+          callbackEvent['metadata'] as Map<String, Object?>;
+      expect(providerEvent['action'], 'llm.chat');
+      expect(providerEvent['status'], 'failed');
+      expect(providerEvent['errorCode'], 'server');
+      expect(providerEvent['errorDetail'], contains('HTTP 503'));
+      expect(providerEvent['correlationId'], startsWith('llm-'));
+      expect(providerMetadata['statusCode'], HttpStatus.serviceUnavailable);
+      expect(providerMetadata['host'], '127.0.0.1');
+      expect(providerMetadata['port'], server.port);
+      expect(providerMetadata['traceName'], 'p0_model_drill');
+      expect(providerMetadata['latencyMs'], isA<int>());
+      expect(callbackEvent['status'], 'failed');
+      expect(callbackEvent['level'], 'error');
+      expect(callbackEvent['errorCode'], 'client_exception');
+      expect(
+        callbackEvent['correlationId'],
+        isNot(providerEvent['correlationId']),
+      );
+      expect(callbackMetadata['exceptionType'], 'StateError');
+      expect(
+        callbackMetadata['stackTrace'],
+        contains('app_llm_failover_physical_trace_test.dart'),
+      );
+    },
+  );
+
+  test(
     'production failover path traces every gateway retry and fallback dispatch once',
     () async {
       final client = _RetryThenFallbackClient();
       final traceSink = _RecordingTraceSink();
+      final eventStorage = _RecordingEventLogStorage();
       final primaryPool = _RecordingRequestPool(maxConcurrent: 1);
       final fallbackPool = _RecordingRequestPool(maxConcurrent: 1);
       final service = AiRequestService(
         llmClient: client,
         llmTraceSink: traceSink,
+        eventLog: AppEventLog(storage: eventStorage),
         failoverGatewayProvider: (_) => AppLlmClientGateway(
           delegate: client,
           maxRetries: 2,
@@ -67,6 +197,16 @@ void main() {
         'fallback-model',
       ]);
       expect(traceSink.entries, hasLength(client.models.length));
+      expect(eventStorage.entries.map((entry) => entry.action), [
+        'llm.chat',
+        'llm.chat',
+        'llm.chat',
+        'llm.failover',
+      ]);
+      final requestIds = eventStorage.entries
+          .map((entry) => entry.correlationId)
+          .toSet();
+      expect(requestIds.single, startsWith('llm-'));
       expect(primaryPool.runCount, 2);
       expect(fallbackPool.runCount, 1);
 
@@ -1218,6 +1358,13 @@ class _RecordingTraceSink implements AppLlmCallTraceSink {
   Future<void> record(AppLlmCallTraceEntry entry) async {
     entries.add(entry);
   }
+}
+
+class _RecordingEventLogStorage implements AppEventLogStorage {
+  final entries = <AppEventLogEntry>[];
+
+  @override
+  Future<void> write(AppEventLogEntry entry) async => entries.add(entry);
 }
 
 class _ThrowingRequiredTraceSink implements AppLlmRequiredCallTraceSink {

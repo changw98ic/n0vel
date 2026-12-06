@@ -1,8 +1,9 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 
-/// Lightweight debug-only logger.
-///
-/// All calls compile to no-ops in release builds.
+import 'app_event_log_privacy.dart';
+
 class AppLog {
   AppLog._();
 
@@ -23,6 +24,27 @@ class AppLog {
       final suffix = error != null ? ': $error' : '';
       debugPrint(_format('ERROR', tag, '$message$suffix'));
     }
+  }
+
+  static void failure(
+    String action, {
+    required Object error,
+    required StackTrace stackTrace,
+    String? errorDetail,
+    Map<String, Object?> fields = const {},
+  }) {
+    debugPrint(
+      jsonEncode({
+        'timestampMs': DateTime.now().millisecondsSinceEpoch,
+        'level': 'error',
+        'action': action,
+        ...fields,
+        'errorType': error.runtimeType.toString(),
+        if (errorDetail != null)
+          'errorDetail': AppEventLogPrivacy.sanitizeErrorDetail(errorDetail),
+        'stackTrace': stackTrace.toString(),
+      }),
+    );
   }
 
   static String _format(String level, String? tag, String message) {

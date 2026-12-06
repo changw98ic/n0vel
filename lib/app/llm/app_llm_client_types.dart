@@ -590,12 +590,14 @@ class AppLlmChatResult {
   }) : failureKind = null,
        statusCode = null,
        detail = null,
+       exceptionDiagnostic = null,
        dispatchFailureDisposition = null;
 
   const AppLlmChatResult.failure({
     required this.failureKind,
     this.statusCode,
     this.detail,
+    this.exceptionDiagnostic,
     this.dispatchResolution,
     this.dispatchFailureDisposition,
     this.providerBoundaryReceipt,
@@ -628,13 +630,15 @@ class AppLlmChatResult {
        totalTokens = meteredPromptTokens + meteredCompletionTokens,
        tokenUsage = null,
        providerModel = null,
-       providerResponseId = null;
+       providerResponseId = null,
+       exceptionDiagnostic = null;
 
   final String? text;
   final int? latencyMs;
   final AppLlmFailureKind? failureKind;
   final int? statusCode;
   final String? detail;
+  final ({String type, StackTrace stackTrace})? exceptionDiagnostic;
   final int? promptTokens;
   final int? completionTokens;
   final int? totalTokens;
@@ -669,6 +673,7 @@ class AppLlmChatResult {
     failureKind: failureKind,
     statusCode: statusCode,
     detail: detail,
+    exceptionDiagnostic: exceptionDiagnostic,
     promptTokens: promptTokens,
     completionTokens: completionTokens,
     totalTokens: totalTokens,
@@ -688,6 +693,7 @@ class AppLlmChatResult {
     failureKind: failureKind,
     statusCode: statusCode,
     detail: detail,
+    exceptionDiagnostic: exceptionDiagnostic,
     promptTokens: promptTokens,
     completionTokens: completionTokens,
     totalTokens: totalTokens,
@@ -705,6 +711,7 @@ class AppLlmChatResult {
     required this.failureKind,
     required this.statusCode,
     required this.detail,
+    required this.exceptionDiagnostic,
     required this.promptTokens,
     required this.completionTokens,
     required this.totalTokens,

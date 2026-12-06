@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -6,7 +7,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:novel_writer/app/di/app_providers.dart';
 import 'package:novel_writer/app/di/core_registrations.dart';
 import 'package:novel_writer/app/llm/acp/acp_process_manager.dart';
+import 'package:novel_writer/app/logging/app_event_log.dart';
+import 'package:novel_writer/app/logging/app_event_log_storage.dart';
 import 'package:novel_writer/app/state/app_settings_storage.dart';
+import 'package:novel_writer/app/state/app_settings_storage_io.dart';
 import 'package:novel_writer/app/state/app_settings_store.dart';
 import 'package:novel_writer/app/theme/app_theme.dart';
 import 'package:novel_writer/main.dart';
@@ -46,6 +50,47 @@ void main() {
     second.addListener(restored.complete);
     await restored.future;
     expect(second.snapshot.acpAgent, AcpAgent.openCode);
+  });
+
+  test('startup discovery preserves an unreadable settings file', () async {
+    final directory = await Directory.systemTemp.createTemp('acp-discovery-');
+    addTearDown(() => directory.delete(recursive: true));
+    final file = File('${directory.path}/settings.json');
+    const damagedSettings = '{"model":';
+    await file.writeAsString(damagedSettings);
+    final eventLog = AppEventLog(
+      storage: createTestAppEventLogStorage(
+        sqlitePath: '${directory.path}/telemetry.db',
+        logsDirectory: directory,
+      ),
+    );
+    addTearDown(eventLog.dispose);
+
+    var probes = 0;
+    final store = AppSettingsStore(
+      storage: FileAppSettingsStorage(file: file),
+      eventLog: eventLog,
+      discoverAcpAgent: () async {
+        probes++;
+        return null;
+      },
+    );
+    addTearDown(store.dispose);
+    final ready = Completer<void>();
+    void completeWhenReady() {
+      if (store.isReady && !ready.isCompleted) ready.complete();
+    }
+
+    store.addListener(completeWhenReady);
+    await ready.future;
+    store.removeListener(completeWhenReady);
+
+    expect(
+      store.activePersistenceIssue,
+      AppSettingsPersistenceIssue.fileReadFailed,
+    );
+    expect(probes, 0);
+    expect(await file.readAsString(), damagedSettings);
   });
 
   test(

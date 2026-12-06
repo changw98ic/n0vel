@@ -7,6 +7,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'package:novel_writer/app/logging/app_event_log.dart';
 import 'package:novel_writer/app/logging/app_event_log_storage.dart';
+import 'package:novel_writer/app/logging/app_event_log_storage_io.dart';
 import 'package:novel_writer/app/state/app_authoring_storage_io_support.dart';
 
 void main() {
@@ -115,6 +116,79 @@ void main() {
   });
 
   test(
+    'reports both sink errors when a failure event cannot be stored',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'novel_writer_event_log_both_sinks_test',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final blockedParent = File('${directory.path}/blocked');
+      await blockedParent.writeAsString('not a directory');
+      final storage = createTestAppEventLogStorage(
+        sqlitePath: '${blockedParent.path}/telemetry.db',
+        logsDirectory: Directory('${blockedParent.path}/logs'),
+      );
+      final log = AppEventLog(storage: storage, sessionId: 'session-simulated');
+      addTearDown(log.dispose);
+      final console = <String?>[];
+      final previousDebugPrint = debugPrint;
+      debugPrint = (message, {wrapWidth}) => console.add(message);
+      addTearDown(() => debugPrint = previousDebugPrint);
+
+      await log.logBestEffort(
+        level: AppEventLogLevel.error,
+        category: AppEventLogCategory.ai,
+        action: 'ai.scene_pipeline.failed',
+        status: AppEventLogStatus.failed,
+        message: 'Generation stopped.',
+        correlationId: 'run-simulated',
+        projectId: 'project-simulated',
+        sceneId: 'scene-simulated',
+        errorCode: 'invalid_format',
+        errorDetail: 'Bearer private-token private-manuscript-text',
+        metadata: {
+          'chapterId': 'chapter-simulated',
+          'operation': 'execute_pipeline',
+          'stageId': 'director',
+          'exceptionType': 'FormatException',
+          'response': 'private-manuscript-text',
+        },
+      );
+
+      expect(console, hasLength(2));
+      expect(console.join(), isNot(contains('private-token')));
+      expect(console.join(), isNot(contains('private-manuscript-text')));
+      final failures = [
+        for (final line in console) jsonDecode(line!) as Map<String, Object?>,
+      ];
+      expect(failures.map((failure) => failure['sink']), ['sqlite', 'jsonl']);
+      expect(failures.first['stackTrace'], contains('openTelemetryDatabase'));
+      expect(failures.last['stackTrace'], contains('_appendJsonl'));
+      expect(failures.first['eventId'], isNotEmpty);
+      for (final failure in failures) {
+        expect(failure, containsPair('action', 'event_log.write.failed'));
+        expect(
+          failure,
+          containsPair('eventAction', 'ai.scene_pipeline.failed'),
+        );
+        expect(failure, containsPair('eventErrorCode', 'invalid_format'));
+        expect(failure, containsPair('eventStatus', 'failed'));
+        expect(failure, containsPair('eventId', failures.first['eventId']));
+        expect(failure, containsPair('correlationId', 'run-simulated'));
+        expect(failure, containsPair('projectId', 'project-simulated'));
+        expect(failure, containsPair('sceneId', 'scene-simulated'));
+        expect(failure, containsPair('chapterId', 'chapter-simulated'));
+        expect(failure, containsPair('operation', 'execute_pipeline'));
+        expect(failure, containsPair('stageId', 'director'));
+        expect(failure, containsPair('exceptionType', 'FormatException'));
+        expect(failure['errorType'], endsWith('FileSystemException'));
+        expect(failure['errorCode'], isA<int>());
+        expect(failure['errorDetail'], isNotEmpty);
+      }
+    },
+  );
+
+  test(
     'event log storage does not overwrite earlier sqlite rows on duplicate ids',
     () async {
       final directory = await Directory.systemTemp.createTemp(
@@ -127,8 +201,9 @@ void main() {
       });
 
       final logsDirectory = Directory('${directory.path}/logs');
+      final console = <String?>[];
       final originalDebugPrint = debugPrint;
-      debugPrint = (String? message, {int? wrapWidth}) {};
+      debugPrint = (message, {wrapWidth}) => console.add(message);
       addTearDown(() {
         debugPrint = originalDebugPrint;
       });
@@ -171,6 +246,13 @@ void main() {
 
       final jsonlEvents = await _readJsonlEvents(logsDirectory);
       expect(jsonlEvents, hasLength(2));
+      final failure = jsonDecode(console.single!) as Map<String, Object?>;
+      expect(failure, containsPair('sink', 'sqlite'));
+      expect(failure, containsPair('eventId', 'evt-dup'));
+      expect(failure, containsPair('errorType', 'SqliteException'));
+      expect(failure['errorDetail'], contains('UNIQUE constraint failed'));
+      expect(console.single, isNot(contains('second write')));
+      expect(console.single, isNot(contains('INSERT INTO')));
     },
   );
 
@@ -299,25 +381,19 @@ void main() {
         .toList();
     jsonlFiles.sort((a, b) => a.path.compareTo(b.path));
 
-    expect(jsonlFiles, hasLength(3));
-    expect(jsonlFiles[0].path, endsWith('2026-03-01.jsonl'));
-    expect(jsonlFiles[1].path, endsWith('2026-04-22.jsonl'));
-    expect(jsonlFiles[2].path, endsWith('2026-04-23.jsonl'));
+    expect(jsonlFiles.map((file) => file.uri.pathSegments.last), [
+      for (final timestamp in [day3, day1, day2])
+        '${DateTime.fromMillisecondsSinceEpoch(timestamp).toIso8601String().substring(0, 10)}.jsonl',
+    ]);
 
-    final day1Events = await _readJsonlEventsFrom(
-      File('${logsDirectory.path}/2026-04-22.jsonl'),
-    );
+    final day1Events = await _readJsonlEventsFrom(jsonlFiles[1]);
     expect(day1Events, hasLength(2));
 
-    final day2Events = await _readJsonlEventsFrom(
-      File('${logsDirectory.path}/2026-04-23.jsonl'),
-    );
+    final day2Events = await _readJsonlEventsFrom(jsonlFiles[2]);
     expect(day2Events, hasLength(1));
     expect(day2Events.single['eventId'], 'evt-d2');
 
-    final day3Events = await _readJsonlEventsFrom(
-      File('${logsDirectory.path}/2026-03-01.jsonl'),
-    );
+    final day3Events = await _readJsonlEventsFrom(jsonlFiles[0]);
     expect(day3Events, hasLength(1));
     expect(day3Events.single['eventId'], 'evt-d3');
 
@@ -667,37 +743,48 @@ void main() {
       });
 
       final logsDirectory = Directory('${directory.path}/logs');
-      final storage = createTestAppEventLogStorage(
+      AppEventLogEntry entry(String id, DateTime timestamp) => AppEventLogEntry(
+        eventId: id,
+        timestampMs: timestamp.millisecondsSinceEpoch,
+        level: AppEventLogLevel.info,
+        category: AppEventLogCategory.app,
+        action: 'app.cleanup.test',
+        status: AppEventLogStatus.succeeded,
+        sessionId: 'cleanup-session',
+        message: id,
+      );
+      final cutoff = DateTime(2026, 4, 2, 12);
+      final expired = entry('evt-expired', DateTime(2026, 4, 2, 8));
+      final storage = IoAppEventLogStorage(
         sqlitePath: '${directory.path}/telemetry.db',
         logsDirectory: logsDirectory,
+        maxFileSizeBytes: utf8.encode(jsonEncode(expired.toJson())).length + 2,
       );
+      addTearDown(storage.dispose);
 
-      Future<void> writeEntry(String id, DateTime timestamp) {
-        return storage.write(
-          AppEventLogEntry(
-            eventId: id,
-            timestampMs: timestamp.millisecondsSinceEpoch,
-            level: AppEventLogLevel.info,
-            category: AppEventLogCategory.app,
-            action: 'app.cleanup.test',
-            status: AppEventLogStatus.succeeded,
-            sessionId: 'cleanup-session',
-            message: id,
-          ),
-        );
-      }
-
-      await writeEntry('evt-old', DateTime(2026, 4, 1, 8));
-      await writeEntry('evt-new', DateTime(2026, 4, 2, 8));
-      await storage.pruneBefore(DateTime(2026, 4, 2));
+      await Future.wait([
+        storage.write(entry('evt-old', DateTime(2026, 4, 1, 8))),
+        storage.write(expired),
+        storage.write(entry('evt-cutoff', cutoff)),
+        storage.write(entry('evt-new', DateTime(2026, 4, 2, 14))),
+      ]);
+      final rotated = File('${logsDirectory.path}/2026-04-02.1.jsonl');
+      expect(
+        (await _readJsonlEventsFrom(rotated)).map((row) => row['eventId']),
+        ['evt-expired', 'evt-cutoff'],
+      );
+      await storage.pruneBefore(cutoff.toUtc());
 
       final retainedRows = _readLoggedEventsFromSqlite(
         '${directory.path}/telemetry.db',
       );
-      expect(retainedRows.map((row) => row['event_id']), ['evt-new']);
+      expect(retainedRows.map((row) => row['event_id']), [
+        'evt-cutoff',
+        'evt-new',
+      ]);
       expect(
         (await _readJsonlEvents(logsDirectory)).map((row) => row['eventId']),
-        ['evt-new'],
+        ['evt-cutoff', 'evt-new'],
       );
 
       await storage.clear();
@@ -706,6 +793,37 @@ void main() {
         isEmpty,
       );
       expect(await _readJsonlEvents(logsDirectory), isEmpty);
+    },
+  );
+
+  test(
+    'retention preserves the original file when a row cannot be read',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'n0vel-log-prune-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final storage = IoAppEventLogStorage(
+        sqlitePath: '${directory.path}/telemetry.db',
+        logsDirectory: directory,
+      );
+      addTearDown(storage.dispose);
+      final cutoff = DateTime(2026, 4, 2, 12);
+      final expired = cutoff
+          .subtract(const Duration(hours: 1))
+          .millisecondsSinceEpoch;
+      final contents =
+          '{"timestampMs":$expired}\n'
+          '{"timestampMs":${cutoff.millisecondsSinceEpoch}}\n{';
+      final file = File('${directory.path}/2026-04-02.jsonl');
+      await file.writeAsString(contents);
+
+      await expectLater(storage.pruneBefore(cutoff), throwsFormatException);
+
+      expect(await file.readAsString(), contents);
+      expect(await directory.list().map((entry) => entry.path).toList(), [
+        file.path,
+      ]);
     },
   );
 }

@@ -1,9 +1,9 @@
 import 'package:flutter/widgets.dart';
 
+import 'app_event_log_privacy.dart';
 import 'app_event_log_storage.dart';
 import 'app_event_log_types.dart';
 import 'app_log.dart';
-import 'app_event_log_privacy.dart';
 
 export 'app_event_log_types.dart';
 
@@ -85,11 +85,26 @@ class AppEventLog {
         projectId: projectId,
         sceneId: sceneId,
         errorCode: errorCode,
-        errorDetail: AppEventLogPrivacy.sanitizeErrorDetail(errorDetail),
-        metadata: AppEventLogPrivacy.sanitizeMetadata(metadata),
+        errorDetail: errorDetail,
+        metadata: metadata,
       );
-    } catch (error) {
-      AppLog.e('logBestEffort swallowed error', tag: 'EventLog', error: error);
+    } catch (error, stackTrace) {
+      AppLog.failure(
+        'event_log.write.failed',
+        error: error,
+        stackTrace: stackTrace,
+        fields: {
+          'sink': 'eventLog',
+          'eventAction': action,
+          'eventStatus': status.name,
+          'eventErrorCode': errorCode,
+          'sessionId': sessionId,
+          'correlationId': correlationId,
+          'projectId': projectId,
+          'sceneId': sceneId,
+          ...AppEventLogPrivacy.diagnosticMetadata(metadata),
+        },
+      );
     }
   }
 

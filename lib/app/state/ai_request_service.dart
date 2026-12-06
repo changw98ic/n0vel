@@ -197,6 +197,13 @@ class AiRequestService {
         'adaptive dispatch must not carry formal route authority',
       );
     }
+    final correlationId = _eventLog.newCorrelationId('llm');
+    final requestMetadata = <String, Object?>{
+      ...traceMetadata,
+      'configuredConnectionMode': snapshot.aiConnectionMode.name,
+      if (snapshot.aiConnectionMode == AiConnectionMode.acp)
+        'configuredAcpAgent': snapshot.acpAgent.name,
+    };
     final admissionLease = await _dispatchAdmissionGate.acquire(
       exclusive: singlePhysicalDispatch,
     );
@@ -246,8 +253,9 @@ class AiRequestService {
                 request: request,
                 result: result,
                 traceName: resolvedTraceName,
+                correlationId: correlationId,
                 traceMetadata: {
-                  ...traceMetadata,
+                  ...requestMetadata,
                   if (route.providerProfileId != null)
                     'providerProfileId': route.providerProfileId,
                   if (singlePhysicalDispatch) ...<String, Object?>{
@@ -262,8 +270,7 @@ class AiRequestService {
                   'poolActiveAtDispatch': poolActiveAtDispatch,
                   'poolLimitAtDispatch': poolLimitAtDispatch,
                 },
-                startedAtMs: timing.startedAtMs,
-                completedAtMs: timing.completedAtMs,
+                timing: timing,
                 promptReleaseRef: promptReleaseRef,
                 promptInvocationEvidence: promptInvocationEvidence,
                 promptVersion: promptVersion,
@@ -310,10 +317,7 @@ class AiRequestService {
             }
           } on Object catch (error, stackTrace) {
             timing.complete();
-            final failure = AppLlmChatResult.failure(
-              failureKind: AppLlmFailureKind.server,
-              detail: 'AppLlmClient.chat threw ${error.runtimeType}',
-            );
+            final failure = _clientDispatchFailure(error, stackTrace);
             await recordResult(failure);
             if (physicalDispatchPolicy == AppLlmPhysicalDispatchPolicy.single) {
               return failure;
@@ -373,7 +377,8 @@ class AiRequestService {
                 failoverEndpointCount: failoverEndpointCount,
                 primaryEndpointId: primaryEndpointId,
                 traceName: resolvedTraceName,
-                traceMetadata: traceMetadata,
+                correlationId: correlationId,
+                traceMetadata: requestMetadata,
                 promptReleaseRef: promptReleaseRef,
                 promptInvocationEvidence: promptInvocationEvidence,
                 promptVersion: promptVersion,
@@ -410,6 +415,7 @@ class AiRequestService {
             toEndpointId: successfulAttempt.endpointId,
             succeeded: successfulAttempt.result.succeeded,
             traceName: resolvedTraceName,
+            correlationId: correlationId,
             latencyMs: successfulAttempt.result.latencyMs,
           );
         }
@@ -689,6 +695,7 @@ class AiRequestService {
     required int failoverEndpointCount,
     required String primaryEndpointId,
     required String traceName,
+    required String correlationId,
     required Map<String, Object?> traceMetadata,
     PromptReleaseRef? promptReleaseRef,
     PromptInvocationEvidence? promptInvocationEvidence,
@@ -723,9 +730,9 @@ class AiRequestService {
         request: request,
         result: result,
         traceName: traceName,
+        correlationId: correlationId,
         traceMetadata: physicalMetadata,
-        startedAtMs: timing.startedAtMs,
-        completedAtMs: timing.completedAtMs,
+        timing: timing,
         promptReleaseRef: promptReleaseRef,
         promptInvocationEvidence: promptInvocationEvidence,
         promptVersion: promptVersion,
@@ -763,10 +770,7 @@ class AiRequestService {
               );
       } on Object catch (error, stackTrace) {
         timing.complete();
-        final failure = AppLlmChatResult.failure(
-          failureKind: AppLlmFailureKind.server,
-          detail: 'AppLlmClient.chat threw ${error.runtimeType}',
-        );
+        final failure = _clientDispatchFailure(error, stackTrace);
         await recordResult(failure);
         if (singlePhysicalDispatch) return failure;
         Error.throwWithStackTrace(error, stackTrace);
@@ -785,6 +789,7 @@ class AiRequestService {
     required String toEndpointId,
     required bool succeeded,
     required String traceName,
+    required String correlationId,
     int? latencyMs,
   }) async {
     await _eventLog.logBestEffort(
@@ -797,7 +802,9 @@ class AiRequestService {
       message: succeeded
           ? 'Failover: $fromEndpointId → $toEndpointId succeeded'
           : 'Failover: $fromEndpointId → $toEndpointId failed',
+      correlationId: correlationId,
       metadata: {
+        'traceName': traceName,
         'fromEndpointId': fromEndpointId,
         'toEndpointId': toEndpointId,
         'latencyMs': ?latencyMs,
@@ -809,9 +816,9 @@ class AiRequestService {
     required AppLlmChatRequest request,
     required AppLlmChatResult result,
     required String traceName,
+    required String correlationId,
     required Map<String, Object?> traceMetadata,
-    int? startedAtMs,
-    int? completedAtMs,
+    required _LlmDispatchTiming timing,
     PromptReleaseRef? promptReleaseRef,
     PromptInvocationEvidence? promptInvocationEvidence,
     PromptVersion? promptVersion,
@@ -855,8 +862,8 @@ class AiRequestService {
       result: result,
       traceName: traceName,
       metadata: effectiveTraceMetadata,
-      startedAtMs: startedAtMs,
-      completedAtMs: completedAtMs,
+      startedAtMs: timing.startedAtMs,
+      completedAtMs: timing.completedAtMs,
       promptReleaseRef: promptReleaseRef,
       promptInvocationEvidence: promptInvocationEvidence,
       promptVersion: promptVersion,
@@ -869,29 +876,86 @@ class AiRequestService {
       schemaViolations: schemaViolations,
     );
 
-    try {
-      await _llmTraceSink?.record(entry);
-    } on Object {
-      if (_llmTraceSink is AppLlmRequiredCallTraceSink) rethrow;
-      // LLM tracing should never block generation.
-    }
-
-    final metadata = entry.toJson();
+    final exception = result.exceptionDiagnostic;
+    final endpoint = Uri.tryParse(request.baseUrl);
+    final elapsedMs = entry.latencyMs ?? timing.elapsedMs;
+    final metadata = entry.toJson()
+      ..remove('errorDetail')
+      ..remove('host')
+      ..addAll({
+        if (endpoint != null && endpoint.host.isNotEmpty) ...{
+          'host': endpoint.host,
+          if (endpoint.hasPort) 'port': endpoint.port,
+        },
+        'latencyMs': elapsedMs,
+        if (exception != null) ...{
+          'exceptionType': exception.type,
+          'stackTrace': exception.stackTrace.toString(),
+        },
+        if (result.failureKind == AppLlmFailureKind.timeout)
+          'configuredTimeouts': request.timeout.toJson(),
+      });
     await _eventLog.logBestEffort(
-      level: result.succeeded ? AppEventLogLevel.info : AppEventLogLevel.warn,
+      level: switch ((result.succeeded, exception)) {
+        (true, _) => AppEventLogLevel.info,
+        (false, null) => AppEventLogLevel.warn,
+        (false, _) => AppEventLogLevel.error,
+      },
       category: AppEventLogCategory.ai,
       action: 'llm.chat',
       status: result.succeeded
           ? AppEventLogStatus.succeeded
           : AppEventLogStatus.failed,
       message: result.succeeded
-          ? '${request.model}: ${entry.completionChars} chars in '
-                '${entry.latencyMs ?? 0}ms'
-          : '${request.model}: ${result.failureKind?.name ?? "unknown"}',
-      errorCode: result.failureKind?.name,
-      errorDetail: result.detail,
+          ? '${request.model}: ${entry.completionChars} chars in ${elapsedMs}ms'
+          : '${request.model} 请求失败',
+      correlationId: correlationId,
+      errorCode: exception == null
+          ? result.failureKind?.name
+          : 'client_exception',
+      errorDetail: result.succeeded ? null : _modelFailureDetail(result),
       metadata: metadata,
     );
+
+    try {
+      await _llmTraceSink?.record(entry);
+    } on Object {
+      if (_llmTraceSink is AppLlmRequiredCallTraceSink) rethrow;
+      // LLM tracing should never block generation.
+    }
+  }
+
+  AppLlmChatResult _clientDispatchFailure(Object error, StackTrace stackTrace) {
+    return AppLlmChatResult.failure(
+      failureKind: AppLlmFailureKind.server,
+      detail: 'AppLlmClient.chat threw ${error.runtimeType}',
+      exceptionDiagnostic: (
+        type: error.runtimeType.toString(),
+        stackTrace: stackTrace,
+      ),
+    );
+  }
+
+  String _modelFailureDetail(AppLlmChatResult result) {
+    if (result.exceptionDiagnostic case final exception?) {
+      return '模型客户端抛出 ${exception.type}。';
+    }
+    final status = result.statusCode;
+    if (status != null && (status >= 300 || (status >= 100 && status < 200))) {
+      return '模型服务返回 HTTP $status。';
+    }
+    return switch (result.failureKind) {
+      AppLlmFailureKind.unauthorized => '模型连接未通过身份验证或授权。',
+      AppLlmFailureKind.timeout => '模型请求超时。',
+      AppLlmFailureKind.network => '与模型服务的连接未完成。',
+      AppLlmFailureKind.rateLimited => '模型服务限制了请求频率。',
+      AppLlmFailureKind.modelNotFound => '模型服务未找到请求的模型。',
+      AppLlmFailureKind.invalidResponse => '模型服务未返回可用的回复。',
+      AppLlmFailureKind.server => '模型服务返回错误。',
+      AppLlmFailureKind.unsupportedPlatform => '当前平台不支持此模型连接方式。',
+      AppLlmFailureKind.insecureScheme => '模型接口地址使用了不受支持的 HTTP 连接。',
+      null => '模型请求失败，返回结果缺少失败类型。',
+    };
   }
 
   String _inferLlmTraceName(List<AppLlmChatMessage> messages) {
@@ -1428,6 +1492,8 @@ final class _LlmDispatchTiming {
   final int startedAtMs;
   final Stopwatch _stopwatch;
   int? _completedAtMs;
+
+  int get elapsedMs => _stopwatch.elapsedMilliseconds;
 
   int get completedAtMs {
     final value = _completedAtMs;

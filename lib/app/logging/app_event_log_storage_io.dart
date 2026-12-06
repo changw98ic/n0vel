@@ -4,9 +4,11 @@ import 'dart:io';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../state/app_authoring_storage_io_support.dart';
+import '../state/storage_lock.dart';
+import 'app_event_log_privacy.dart';
 import 'app_event_log_storage.dart';
 import 'app_event_log_types.dart';
-import 'app_log.dart';
+import 'app_log_io.dart';
 
 AppEventLogStorage createAppEventLogStorage({
   String? sqlitePath,
@@ -39,6 +41,9 @@ class IoAppEventLogStorage
   final String _sqlitePath;
   final Directory _logsDirectory;
   final int _maxFileSizeBytes;
+  static final _datedJsonlName = RegExp(
+    r'^\d{4}-\d{2}-\d{2}(?:\.\d+)?\.jsonl$',
+  );
   Future<void> _pendingWrite = Future<void>.value();
 
   // --- Lazy SQLite connection (Step 4) ---
@@ -68,19 +73,21 @@ class IoAppEventLogStorage
 
   // --- Public write API (unchanged) ---
   @override
-  Future<void> write(AppEventLogEntry entry) {
-    final next = _pendingWrite
-        .catchError((Object _) {})
-        .then<void>((_) => _writeBestEffort(entry));
-    _pendingWrite = next;
-    return next;
-  }
+  Future<void> write(AppEventLogEntry entry) =>
+      _enqueueOperation(() => _writeBestEffort(entry));
 
   @override
-  Future<void> clear() {
+  Future<void> clear() => _enqueueOperation(_clearSinks);
+
+  Future<void> _enqueueOperation(Future<void> Function() operation) {
     final next = _pendingWrite
         .catchError((Object _) {})
-        .then<void>((_) => _clearSinks());
+        .then<void>(
+          (_) => StorageLock().synchronized(
+            _logsDirectory.absolute.path,
+            operation,
+          ),
+        );
     _pendingWrite = next;
     return next;
   }
@@ -103,13 +110,8 @@ class IoAppEventLogStorage
   }
 
   @override
-  Future<void> pruneBefore(DateTime cutoff) {
-    final next = _pendingWrite
-        .catchError((Object _) {})
-        .then<void>((_) => _pruneSinksBefore(cutoff));
-    _pendingWrite = next;
-    return next;
-  }
+  Future<void> pruneBefore(DateTime cutoff) =>
+      _enqueueOperation(() => _pruneSinksBefore(cutoff));
 
   Future<void> _pruneSinksBefore(DateTime cutoff) async {
     final cutoffMs = cutoff.millisecondsSinceEpoch;
@@ -125,34 +127,86 @@ class IoAppEventLogStorage
     }
 
     if (!await _logsDirectory.exists()) return;
-    await for (final entity in _logsDirectory.list()) {
-      if (entity is! File || !_isJsonlFile(entity.path)) continue;
-      final day = _jsonlDay(entity.path);
-      if (day != null && day.isBefore(cutoff)) {
-        await entity.delete();
+    await for (final entity in _logsDirectory.list(followLinks: false)) {
+      if (entity is File &&
+          _datedJsonlName.hasMatch(entity.uri.pathSegments.last)) {
+        await _pruneJsonlBefore(entity, cutoffMs);
       }
+    }
+  }
+
+  Future<void> _pruneJsonlBefore(File file, int cutoffMs) async {
+    Stream<String> lines() =>
+        file.openRead().transform(utf8.decoder).transform(const LineSplitter());
+    bool isExpired(String line) {
+      if (jsonDecode(line) case {'timestampMs': final int timestamp}) {
+        return timestamp < cutoffMs;
+      }
+      throw FormatException('invalid event log timestamp in ${file.path}');
+    }
+
+    if (!await lines().any(isExpired)) return;
+
+    final staging = await _logsDirectory.createTemp('.prune-');
+    try {
+      final replacement = File('${staging.path}/retained');
+      final output = await replacement.open(mode: FileMode.write);
+      try {
+        await for (final line in lines()) {
+          if (!isExpired(line)) await output.writeString('$line\n');
+        }
+        await output.flush();
+      } finally {
+        await output.close();
+      }
+      if (await replacement.length() == 0) {
+        await file.delete();
+      } else {
+        await replacement.rename(file.path);
+      }
+    } finally {
+      await staging.delete(recursive: true);
     }
   }
 
   // --- Best-effort dual write ---
   Future<void> _writeBestEffort(AppEventLogEntry entry) async {
-    Object? writeError;
-
     try {
       _writeToSqlite(entry);
-    } catch (error) {
-      writeError = error;
+    } catch (error, stackTrace) {
+      _logWriteFailure('sqlite', entry, error, stackTrace);
     }
 
     try {
       await _appendJsonl(entry);
-    } catch (error) {
-      writeError ??= error;
+    } catch (error, stackTrace) {
+      _logWriteFailure('jsonl', entry, error, stackTrace);
     }
+  }
 
-    if (writeError != null) {
-      AppLog.e('write failed', tag: 'EventLog', error: writeError);
-    }
+  void _logWriteFailure(
+    String sink,
+    AppEventLogEntry entry,
+    Object error,
+    StackTrace stackTrace,
+  ) {
+    logStorageFailure(
+      'event_log.write.failed',
+      error: error,
+      stackTrace: stackTrace,
+      fields: {
+        'sink': sink,
+        'eventId': entry.eventId,
+        'eventAction': entry.action,
+        'eventStatus': entry.status.name,
+        'eventErrorCode': entry.errorCode,
+        'sessionId': entry.sessionId,
+        'correlationId': entry.correlationId,
+        'projectId': entry.projectId,
+        'sceneId': entry.sceneId,
+        ...AppEventLogPrivacy.diagnosticMetadata(entry.metadata),
+      },
+    );
   }
 
   // --- SQLite write with lazy connection (Step 4) ---
@@ -270,13 +324,15 @@ class IoAppEventLogStorage
 
   /// Manually rotate all JSONL files that exceed the size limit.
   /// Safe to call at any time (e.g. on app startup or maintenance).
-  Future<void> rotateLogFiles() async {
+  Future<void> rotateLogFiles() => _enqueueOperation(_rotateLogFiles);
+
+  Future<void> _rotateLogFiles() async {
     if (!await _logsDirectory.exists()) return;
     await for (final entity in _logsDirectory.list()) {
       if (entity is! File) continue;
       if (!entity.path.endsWith('.jsonl')) continue;
       // Skip already-rotated files (e.g. 2025-01-01.1.jsonl).
-      final baseName = entity.path.split('/').last;
+      final baseName = entity.uri.pathSegments.last;
       if (_isRotatedName(baseName)) continue;
       final stat = await entity.stat();
       if (stat.size >= _maxFileSizeBytes) {
@@ -292,15 +348,6 @@ class IoAppEventLogStorage
   }
 
   bool _isJsonlFile(String path) => path.endsWith('.jsonl');
-
-  DateTime? _jsonlDay(String path) {
-    final name = path.split('/').last;
-    final match = RegExp(
-      r'^(\d{4})-(\d{2})-(\d{2})(?:\.\d+)?\.jsonl$',
-    ).firstMatch(name);
-    if (match == null) return null;
-    return DateTime.tryParse('${match[1]}-${match[2]}-${match[3]}');
-  }
 
   String _dailyFileName(int timestampMs) {
     final date = DateTime.fromMillisecondsSinceEpoch(timestampMs);

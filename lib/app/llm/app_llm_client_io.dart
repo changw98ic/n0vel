@@ -579,7 +579,7 @@ class _IoAppLlmClient
 
       if (statusCode < 200 || statusCode >= 300) {
         final body = await beforeDeadline(
-          () => _readResponseBody(
+          () => _readErrorBody(
             response.data,
             timeoutMs: request.timeout.receiveTimeoutMs,
           ),
@@ -622,19 +622,13 @@ class _IoAppLlmClient
         );
       }
 
-      final onPartialText = request.onPartialText;
       final body = await beforeDeadline(
-        () => stream && onPartialText != null
-            ? _readResponseBodyStreaming(
-                response.data,
-                timeoutMs: request.timeout.effectiveIdleTimeoutMs,
-                adapter: adapter,
-                onPartialText: onPartialText,
-              )
-            : _readResponseBody(
-                response.data,
-                timeoutMs: request.timeout.receiveTimeoutMs,
-              ),
+        () => _readChatBody(
+          response.data,
+          provider: request.provider,
+          idleTimeoutMs: request.timeout.effectiveIdleTimeoutMs,
+          onPartialText: stream ? request.onPartialText : null,
+        ),
       );
       stopwatch.stop();
 
@@ -677,6 +671,17 @@ class _IoAppLlmClient
               : AppLlmDispatchFailureDisposition.indeterminateException,
         ),
       );
+    } on AppLlmStreamException catch (error) {
+      return withObservedReceipt(
+        AppLlmChatResult.failure(
+          failureKind: error.failureKind,
+          statusCode: error.statusCode,
+          detail: error.detail,
+          dispatchFailureDisposition: providerBoundaryReceipt == null
+              ? null
+              : AppLlmDispatchFailureDisposition.indeterminateException,
+        ),
+      );
     } on FormatException catch (error) {
       return withObservedReceipt(
         AppLlmChatResult.failure(
@@ -697,11 +702,15 @@ class _IoAppLlmClient
               : AppLlmDispatchFailureDisposition.indeterminateException,
         ),
       );
-    } catch (error) {
+    } catch (error, stackTrace) {
       return withObservedReceipt(
         AppLlmChatResult.failure(
           failureKind: AppLlmFailureKind.server,
           detail: error.toString(),
+          exceptionDiagnostic: (
+            type: error.runtimeType.toString(),
+            stackTrace: stackTrace,
+          ),
           dispatchFailureDisposition: providerBoundaryReceipt == null
               ? null
               : AppLlmDispatchFailureDisposition.indeterminateException,
@@ -712,7 +721,7 @@ class _IoAppLlmClient
     }
   }
 
-  Future<String> _readResponseBody(
+  Future<String> _readErrorBody(
     ResponseBody? body, {
     required int timeoutMs,
   }) async {
@@ -727,58 +736,95 @@ class _IoAppLlmClient
     return utf8.decode(bytes, allowMalformed: true);
   }
 
-  Future<String> _readResponseBodyStreaming(
+  Stream<String> _responseLines(ResponseBody body) => body.stream
+      .cast<List<int>>()
+      .transform(utf8.decoder)
+      .transform(const LineSplitter());
+
+  Future<String> _readChatBody(
     ResponseBody? body, {
-    required int timeoutMs,
-    required AppLlmProviderAdapter adapter,
-    required void Function(String chunk) onPartialText,
+    required AppLlmProvider provider,
+    required int idleTimeoutMs,
+    required void Function(String chunk)? onPartialText,
   }) async {
     if (body == null) {
       return '';
     }
     final raw = StringBuffer();
-    final lines = body.stream
-        .cast<List<int>>()
-        .transform(const Utf8Decoder(allowMalformed: true))
-        .transform(const LineSplitter())
-        .timeout(Duration(milliseconds: timeoutMs));
+    final sse = _SseReadProgress(provider);
+    final source = _responseLines(body);
+    final lines = onPartialText == null
+        ? source
+        : source.timeout(Duration(milliseconds: idleTimeoutMs));
     await for (final line in lines) {
       raw.writeln(line);
-      final delta = _extractSseDelta(line, adapter);
+      final delta = _readSseLine(line, sse);
       if (delta != null && delta.isNotEmpty) {
-        onPartialText(delta);
+        onPartialText?.call(delta);
       }
+      if (sse.ended) break;
+    }
+    if (sse.sawEvent) {
+      sse.requireCompletion();
     }
     return raw.toString();
   }
 
-  String? _extractSseDelta(String line, AppLlmProviderAdapter adapter) {
+  String? _readSseLine(String line, _SseReadProgress sse) {
     final trimmed = line.trim();
     if (!trimmed.startsWith('data:')) return null;
     final payload = trimmed.substring(5).trim();
-    if (payload.isEmpty || payload == '[DONE]') return null;
-    try {
-      final decoded = jsonDecode(payload);
-      if (decoded is Map) {
-        final choices = decoded['choices'];
-        if (choices is List && choices.isNotEmpty) {
-          final firstChoice = choices.first;
-          if (firstChoice is Map) {
-            final delta = firstChoice['delta'];
-            if (delta is Map) {
-              final content = normalizeLlmContent(delta['content']);
-              if (content != null && content.isNotEmpty) {
-                return content;
-              }
-            }
-          }
-        }
-      }
-    } on FormatException {
-      // Skip malformed SSE payload.
+    if (payload.isEmpty) return null;
+    if (payload == '[DONE]') {
+      sse.ended = true;
+      return null;
     }
-    final adapterText = adapter.decodeOutputText('data: $payload\n\n');
-    return adapterText != null && adapterText.isNotEmpty ? adapterText : null;
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(payload);
+    } on FormatException {
+      return null;
+    }
+    if (decoded is! Map<String, Object?>) return null;
+    sse.sawEvent = true;
+    final error = decoded['error'];
+    final eventType = decoded['type'];
+    if (eventType == 'error' || error != null) {
+      final message = error is Map ? error['message'] : error;
+      throw AppLlmStreamException(
+        failureKind: switch (error) {
+          {'type': 'rate_limit_error'} ||
+          {'code': 'rate_limit_exceeded'} => AppLlmFailureKind.rateLimited,
+          _ => AppLlmFailureKind.server,
+        },
+        detail: message is String && message.trim().isNotEmpty
+            ? _redactApiKeys(message.trim())
+            : '模型服务在流式回复中返回错误。',
+      );
+    }
+    if (sse.provider == AppLlmProvider.anthropic) {
+      if (eventType == 'message_stop') sse.ended = true;
+      if (decoded case {
+        'type': 'content_block_delta',
+        'delta': {'text': final String text},
+      }) {
+        return text;
+      }
+      return null;
+    }
+    if (decoded['choices'] case [final Map choice, ...]) {
+      final reason = choice['finish_reason'];
+      if (reason == 'stop' ||
+          reason == 'length' ||
+          reason == 'content_filter' ||
+          reason == 'tool_calls' ||
+          reason == 'function_call') {
+        sse.finishedChoice = true;
+      }
+      final delta = choice['delta'];
+      if (delta is Map) return normalizeLlmContent(delta['content']);
+    }
+    return null;
   }
 
   bool _isInsecureScheme(String baseUrl) {
@@ -890,7 +936,7 @@ class _IoAppLlmClient
 
       if (statusCode == HttpStatus.unauthorized ||
           statusCode == HttpStatus.forbidden) {
-        final body = await _readResponseBody(
+        final body = await _readErrorBody(
           response.data,
           timeoutMs: request.timeout.receiveTimeoutMs,
         );
@@ -902,7 +948,7 @@ class _IoAppLlmClient
       }
 
       if (statusCode == HttpStatus.notFound) {
-        final body = await _readResponseBody(
+        final body = await _readErrorBody(
           response.data,
           timeoutMs: request.timeout.receiveTimeoutMs,
         );
@@ -914,7 +960,7 @@ class _IoAppLlmClient
       }
 
       if (statusCode < 200 || statusCode >= 300) {
-        final body = await _readResponseBody(
+        final body = await _readErrorBody(
           response.data,
           timeoutMs: request.timeout.receiveTimeoutMs,
         );
@@ -933,15 +979,25 @@ class _IoAppLlmClient
         );
       }
 
-      yield* _parseSseDeltas(
+      final sse = _SseReadProgress(request.provider);
+      final lines = _responseLines(
         body,
-        request.timeout.effectiveIdleTimeoutMs,
-        adapter,
-      );
+      ).timeout(Duration(milliseconds: request.timeout.effectiveIdleTimeoutMs));
+      await for (final line in lines) {
+        final delta = _readSseLine(line, sse);
+        if (delta != null && delta.isNotEmpty) yield delta;
+        if (sse.ended) break;
+      }
+      sse.requireCompletion();
     } on AppLlmStreamException {
       rethrow;
     } on DioException catch (error) {
       throw _mapDioExceptionToStream(error);
+    } on FormatException catch (error) {
+      throw AppLlmStreamException(
+        failureKind: AppLlmFailureKind.invalidResponse,
+        detail: error.message,
+      );
     } on TimeoutException {
       throw const AppLlmStreamException(
         failureKind: AppLlmFailureKind.timeout,
@@ -955,56 +1011,6 @@ class _IoAppLlmClient
     } finally {
       dio.close(force: true);
     }
-  }
-
-  Stream<String> _parseSseDeltas(
-    ResponseBody body,
-    int timeoutMs,
-    AppLlmProviderAdapter adapter,
-  ) {
-    return body.stream
-        .cast<List<int>>()
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .timeout(Duration(milliseconds: timeoutMs))
-        .handleError((Object error, StackTrace stackTrace) {
-          throw const AppLlmStreamException(
-            failureKind: AppLlmFailureKind.timeout,
-            detail: '请求在超时时间内未完成。',
-          );
-        }, test: (error) => error is TimeoutException)
-        .expand((line) {
-          final trimmed = line.trim();
-          if (!trimmed.startsWith('data:')) return <String>[];
-          final payload = trimmed.substring(5).trim();
-          if (payload.isEmpty || payload == '[DONE]') return <String>[];
-
-          try {
-            final decoded = jsonDecode(payload);
-            if (decoded is Map) {
-              final choices = decoded['choices'];
-              if (choices is List && choices.isNotEmpty) {
-                final firstChoice = choices.first;
-                if (firstChoice is Map) {
-                  final delta = firstChoice['delta'];
-                  if (delta is Map) {
-                    final content = normalizeLlmContent(delta['content']);
-                    if (content != null && content.isNotEmpty) {
-                      return <String>[content];
-                    }
-                  }
-                }
-              }
-            }
-          } on FormatException {
-            // Skip malformed SSE payload.
-          }
-          final adapterText = adapter.decodeOutputText('data: $payload\n\n');
-          if (adapterText != null && adapterText.isNotEmpty) {
-            return <String>[adapterText];
-          }
-          return <String>[];
-        });
   }
 
   AppLlmStreamException _mapDioExceptionToStream(DioException error) {
@@ -1154,6 +1160,29 @@ class _IoAppLlmClient
     return (codeUnit >= 0x30 && codeUnit <= 0x39) ||
         (codeUnit >= 0x41 && codeUnit <= 0x5A) ||
         (codeUnit >= 0x61 && codeUnit <= 0x7A);
+  }
+}
+
+final class _SseReadProgress {
+  _SseReadProgress(this.provider);
+
+  final AppLlmProvider provider;
+  bool sawEvent = false;
+  bool ended = false;
+  bool finishedChoice = false;
+
+  void requireCompletion() {
+    if (ended || finishedChoice) return;
+    if (sawEvent) {
+      throw const AppLlmStreamException(
+        failureKind: AppLlmFailureKind.network,
+        detail: '模型连接已结束，但回复没有发送完成。',
+      );
+    }
+    throw const AppLlmStreamException(
+      failureKind: AppLlmFailureKind.invalidResponse,
+      detail: '模型没有返回流式回复。',
+    );
   }
 }
 
