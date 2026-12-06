@@ -353,10 +353,24 @@ class ProjectTransferImporter {
         jsonDecode(await workspaceFile.readAsString()),
       );
 
-      final validationErrors = WorkspaceDataValidator().validateWorkspaceData(
-        workspaceJson,
-      );
-      if (validationErrors.hasErrors) {
+      final validationErrors = WorkspaceDataValidator()
+          .validateWorkspaceData(workspaceJson)
+          .errors
+          .toList();
+      final projects = workspaceJson['projects'];
+      if (projects is List) {
+        final projectIds = <String>{};
+        for (final project in projects.whereType<Map>()) {
+          final id = project['id']?.toString();
+          if (id != null && id.isNotEmpty && !projectIds.add(id)) {
+            validationErrors.add(
+              ValidationError(field: 'projects', message: '项目 ID 重复：$id。'),
+            );
+          }
+        }
+      }
+
+      if (validationErrors.any((error) => error.isError)) {
         await logTransferEvent(
           _eventLog,
           action: 'project.import.failed',
@@ -366,9 +380,7 @@ class ProjectTransferImporter {
           correlationId: correlationId,
           projectId: inspection.manifest?.projectId,
           errorCode: 'integrity_validation_failed',
-          errorDetail: validationErrors.errors
-              .map((e) => e.toString())
-              .join('; '),
+          errorDetail: validationErrors.join('; '),
           metadata: {'packagePath': packageFile.path},
         );
         return ProjectTransferResult(

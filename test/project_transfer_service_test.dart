@@ -2055,7 +2055,7 @@ exit 1
     expect(result.state, ProjectTransferState.integrityCheckFailed);
   });
 
-  test('import rejects workspace data with invalid structure', () async {
+  test('import rejects invalid workspaces before applying data', () async {
     final directory = await Directory.systemTemp.createTemp(
       'novel_writer_project_transfer_invalid_workspace_test',
     );
@@ -2073,27 +2073,6 @@ exit 1
       directory: directory,
       service: service,
     );
-    final invalidPackage = await _rewritePackage(
-      sourceZip: exportFile,
-      targetZipPath: service.importPackagePath,
-      mutate: (staging) async {
-        final manifestFile = File('${staging.path}/manifest.json');
-        final manifest =
-            jsonDecode(await manifestFile.readAsString())
-                as Map<String, Object?>;
-        manifest['project_id'] = 'project-invalid-ws';
-        await manifestFile.writeAsString(jsonEncode(manifest));
-        await File('${staging.path}/workspace.json').writeAsString(
-          jsonEncode({
-            'projects': [
-              {'id': '', 'sceneId': '', 'title': '   ', 'lastOpenedAtMs': -1},
-            ],
-          }),
-        );
-      },
-    );
-    expect(await invalidPackage.exists(), isTrue);
-
     final targetDraftStore = AppDraftStore(storage: InMemoryAppDraftStorage());
     final targetVersionStore = AppVersionStore(
       storage: InMemoryAppVersionStorage(),
@@ -2105,12 +2084,64 @@ exit 1
     addTearDown(targetVersionStore.dispose);
     addTearDown(targetWorkspaceStore.dispose);
 
-    final result = await service.importPackage(
-      draftStore: targetDraftStore,
-      versionStore: targetVersionStore,
-      workspaceStore: targetWorkspaceStore,
-    );
-    expect(result.state, ProjectTransferState.integrityCheckFailed);
+    targetDraftStore.updateText('existing draft');
+    targetVersionStore.captureSnapshot(label: 'Existing', content: 'Version');
+    final existingVersions = targetVersionStore.entries;
+
+    const project = {
+      'id': 'project-import',
+      'sceneId': 'scene-1',
+      'title': 'Project',
+      'lastOpenedAtMs': 1,
+    };
+    final cases = {
+      'duplicate project IDs': jsonEncode({
+        'projects': [project, {...project, 'title': 'Duplicate'}],
+      }),
+      'missing project ID': jsonEncode({
+        'projects': [Map.of(project)..remove('id')],
+      }),
+      'invalid project fields': jsonEncode({
+        'projects': [
+          {'id': '', 'sceneId': '', 'title': '   ', 'lastOpenedAtMs': -1},
+        ],
+      }),
+      'invalid projects list': jsonEncode({'projects': project}),
+      'resources for an unknown project': jsonEncode({
+        'projects': [project],
+        'charactersByProject': {'unknown-project': []},
+      }),
+      'malformed JSON': '{',
+    };
+
+    for (final entry in cases.entries) {
+      await _rewritePackage(
+        sourceZip: exportFile,
+        targetZipPath: service.importPackagePath,
+        mutate: (staging) =>
+            File('${staging.path}/workspace.json').writeAsString(entry.value),
+      );
+
+      final result = await service.importPackage(
+        draftStore: targetDraftStore,
+        versionStore: targetVersionStore,
+        workspaceStore: targetWorkspaceStore,
+      );
+      expect(
+        result.state,
+        entry.key == 'malformed JSON'
+            ? ProjectTransferState.invalidPackage
+            : ProjectTransferState.integrityCheckFailed,
+        reason: entry.key,
+      );
+      expect(targetWorkspaceStore.projects, isEmpty, reason: entry.key);
+      expect(
+        targetDraftStore.snapshot.text,
+        'existing draft',
+        reason: entry.key,
+      );
+      expect(targetVersionStore.entries, existingVersions, reason: entry.key);
+    }
   });
 
   test('import succeeds for valid round-trip with checksums', () async {

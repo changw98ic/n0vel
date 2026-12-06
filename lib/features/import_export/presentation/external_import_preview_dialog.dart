@@ -49,6 +49,7 @@ class _ExternalImportPreviewDialogState
   ExternalImportPlan get _currentPlan => ExternalImportPlan(
     bookTitle: _titleController.text.trim(),
     items: _items,
+    unreadableFiles: widget.initialPlan.unreadableFiles,
   );
 
   @override
@@ -83,10 +84,17 @@ class _ExternalImportPreviewDialogState
             Flexible(
               child: ListView.separated(
                 shrinkWrap: true,
-                itemCount: _items.length,
+                itemCount: plan.unreadableFiles.length + _items.length,
                 separatorBuilder: (_, _) => const SizedBox(height: 8),
                 itemBuilder: (context, index) {
-                  final item = _items[index];
+                  if (index < plan.unreadableFiles.length) {
+                    return Text(
+                      '未能读取文件 ${plan.unreadableFiles[index]}',
+                      style: TextStyle(color: theme.colorScheme.error),
+                    );
+                  }
+                  final itemIndex = index - plan.unreadableFiles.length;
+                  final item = _items[itemIndex];
                   final chapters = item.chapters;
                   final meta = item.role == ImportedDocumentRole.manuscript
                       ? '识别到 ${chapters.length} 章 · ${item.charCount} 字'
@@ -126,7 +134,9 @@ class _ExternalImportPreviewDialogState
                         ),
                         const SizedBox(width: 12),
                         DropdownButton<ImportedDocumentRole>(
-                          key: ValueKey<String>('external-import-role-$index'),
+                          key: ValueKey<String>(
+                            'external-import-role-$itemIndex',
+                          ),
                           value: item.role,
                           underline: const SizedBox.shrink(),
                           items: [
@@ -139,7 +149,7 @@ class _ExternalImportPreviewDialogState
                           onChanged: (next) {
                             if (next == null) return;
                             setState(() {
-                              _items[index] = item.copyWith(role: next);
+                              _items[itemIndex] = item.copyWith(role: next);
                             });
                           },
                         ),

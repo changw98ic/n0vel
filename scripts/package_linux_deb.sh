@@ -79,7 +79,7 @@ Priority: optional
 Architecture: amd64
 Installed-Size: ${installed_size}
 Maintainer: n0vel <noreply@github.com>
-Depends: libgtk-3-0, libsqlite3-0, libstdc++6
+Depends: libgtk-3-0, libsqlite3-0, libstdc++6, zenity | kdialog, zip, unzip
 Description: n0vel - Focus-first Writing Studio
  Local-first writing studio for planning, drafting, reviewing, and polishing
  long-form fiction.

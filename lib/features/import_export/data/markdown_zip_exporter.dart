@@ -6,6 +6,11 @@ import '../../../app/state/app_draft_store.dart';
 import '../../../app/state/app_workspace_store.dart';
 import 'standard_format_exporter.dart';
 
+final _existingChapterPrefixPattern = RegExp(
+  r'^(?:第[一二三四五六七八九十百千万零〇0-9]+[章回节卷]|Chapter\s+\d+)',
+  caseSensitive: false,
+);
+
 class MarkdownZipExportResult {
   const MarkdownZipExportResult({
     required this.zipPath,
@@ -28,10 +33,20 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
   required AppWorkspaceStore workspaceStore,
   required AppDraftStore draftStore,
   required Directory outputDirectory,
+  Set<String>? selectedSceneIds,
 }) async {
   final project = workspaceStore.currentProjectOrNull;
   if (project == null) {
     throw StateError('当前没有可导出的作品');
+  }
+  final allScenes = workspaceStore.scenes;
+  final indexedScenes = <(int, SceneRecord)>[
+    for (var i = 0; i < allScenes.length; i++)
+      if (selectedSceneIds == null || selectedSceneIds.contains(allScenes[i].id))
+        (i + 1, allScenes[i]),
+  ];
+  if (selectedSceneIds != null && indexedScenes.isEmpty) {
+    throw StateError('请至少选择一个要导出的章节');
   }
   if (!outputDirectory.existsSync()) {
     outputDirectory.createSync(recursive: true);
@@ -55,19 +70,16 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
         ..writeln()
         ..writeln(project.summary.trim());
     }
-    if (workspaceStore.scenes.isNotEmpty) {
+    if (indexedScenes.isNotEmpty) {
       outlineBuf
         ..writeln()
         ..writeln('## 章节目录')
         ..writeln();
-      for (var i = 0; i < workspaceStore.scenes.length; i++) {
-        final scene = workspaceStore.scenes[i];
-        final numStr = (i + 1).toString().padLeft(2, '0');
+      for (final (chapterNumber, scene) in indexedScenes) {
+        final displayTitle = _formatChapterHeading(chapterNumber, scene.title);
         final summary = scene.summary.trim();
         outlineBuf.writeln(
-          summary.isEmpty
-              ? '- 第$numStr章 ${scene.title}'
-              : '- 第$numStr章 ${scene.title}：$summary',
+          summary.isEmpty ? '- $displayTitle' : '- $displayTitle：$summary',
         );
       }
     }
@@ -80,29 +92,17 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
     if (characters.isNotEmpty) {
       final charBuf = StringBuffer()..writeln('# 人物设定');
       for (final c in characters) {
-        charBuf
-          ..writeln()
-          ..writeln('### ${c.name}');
-        if (c.role.trim().isNotEmpty) {
-          charBuf
-            ..writeln()
-            ..writeln('- 定位：${c.role.trim()}');
-        }
-        if (c.summary.trim().isNotEmpty) {
-          charBuf
-            ..writeln()
-            ..writeln(c.summary.trim());
-        }
-        if (c.need.trim().isNotEmpty) {
-          charBuf
-            ..writeln()
-            ..writeln('- 核心需求：${c.need.trim()}');
-        }
-        if (c.note.trim().isNotEmpty) {
-          charBuf
-            ..writeln()
-            ..writeln('- 备注：${c.note.trim()}');
-        }
+        _writeStructuredEntry(
+          charBuf,
+          heading: c.name,
+          summary: c.summary,
+          fields: [
+            ('定位', c.role),
+            ('核心需求', c.need),
+            ('备注', c.note),
+            ('引用摘要', c.referenceSummary),
+          ],
+        );
       }
       File(
         '${rootDir.path}/人物设定.md',
@@ -120,14 +120,18 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
     if (detailedNodes.isNotEmpty) {
       final buf = StringBuffer()..writeln('# 细纲');
       for (final node in detailedNodes) {
-        buf
-          ..writeln()
-          ..writeln('### ${node.title}');
-        if (node.summary.trim().isNotEmpty) {
-          buf
-            ..writeln()
-            ..writeln(node.summary.trim());
-        }
+        _writeStructuredEntry(
+          buf,
+          heading: node.title,
+          summary: node.summary,
+          fields: [
+            ('分类', node.type),
+            ('地点', node.location),
+            ('规则摘要', node.ruleSummary),
+            ('详情', node.detail),
+            ('引用摘要', node.referenceSummary),
+          ],
+        );
       }
       File(
         '${rootDir.path}/细纲.md',
@@ -138,24 +142,18 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
     if (settingNodes.isNotEmpty) {
       final buf = StringBuffer()..writeln('# 设定资料');
       for (final node in settingNodes) {
-        buf
-          ..writeln()
-          ..writeln('### ${node.title}');
-        if (node.type.trim().isNotEmpty) {
-          buf
-            ..writeln()
-            ..writeln('- 分类：${node.type.trim()}');
-        }
-        if (node.location.trim().isNotEmpty) {
-          buf
-            ..writeln()
-            ..writeln('- 地点：${node.location.trim()}');
-        }
-        if (node.summary.trim().isNotEmpty) {
-          buf
-            ..writeln()
-            ..writeln(node.summary.trim());
-        }
+        _writeStructuredEntry(
+          buf,
+          heading: node.title,
+          summary: node.summary,
+          fields: [
+            ('分类', node.type),
+            ('地点', node.location),
+            ('规则摘要', node.ruleSummary),
+            ('详情', node.detail),
+            ('引用摘要', node.referenceSummary),
+          ],
+        );
       }
       File(
         '${rootDir.path}/设定资料.md',
@@ -163,21 +161,21 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
       fileCount++;
     }
 
-    final scenes = workspaceStore.scenes;
-    if (scenes.isNotEmpty) {
+    if (indexedScenes.isNotEmpty) {
       final chaptersDir = Directory('${rootDir.path}/正文')
         ..createSync(recursive: true);
-      for (var i = 0; i < scenes.length; i++) {
-        final scene = scenes[i];
-        final numStr = (i + 1).toString().padLeft(2, '0');
+      final usedFileNames = <String>{};
+      for (final (chapterNumber, scene) in indexedScenes) {
         final rawBody = await draftStore.readTextForScope(
           '${project.id}::${scene.id}',
         );
         final formattedBody = _formatMarkdownBody(rawBody);
-        final safeChapter = _sanitizeFileName(scene.title, fallback: '未命名章节');
-        final chapterFile = File(
-          '${chaptersDir.path}/第$numStr章_$safeChapter.md',
+        final chapterFileName = _buildChapterFileName(
+          chapterNumber,
+          scene.title,
+          usedFileNames,
         );
+        final chapterFile = File('${chaptersDir.path}/$chapterFileName');
         final content = formattedBody.isEmpty
             ? '# ${scene.title}\n'
             : '# ${scene.title}\n\n$formattedBody\n';
@@ -206,9 +204,9 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
     return MarkdownZipExportResult(
       zipPath: outputZip.path,
       bookTitle: project.title,
-      chapterCount: scenes.length,
+      chapterCount: indexedScenes.length,
       characterCount: characters.length,
-      worldNodeCount: workspaceStore.worldNodes.length,
+      worldNodeCount: detailedNodes.length + settingNodes.length,
       fileCount: fileCount,
     );
   } finally {
@@ -224,16 +222,25 @@ Future<File> exportProjectAsSingleFile({
   required Directory outputDirectory,
   required StandardExportFormat format,
   required StandardExportMode mode,
+  Set<String>? selectedSceneIds,
 }) async {
   final project = workspaceStore.currentProjectOrNull;
   if (project == null) {
     throw StateError('当前没有可导出的作品');
   }
+  final allScenes = workspaceStore.scenes;
+  final scenes = selectedSceneIds == null
+      ? allScenes
+      : allScenes.where((scene) => selectedSceneIds.contains(scene.id)).toList();
+  if (selectedSceneIds != null && scenes.isEmpty) {
+    throw StateError('请至少选择一个要导出的章节');
+  }
   if (!outputDirectory.existsSync()) {
     outputDirectory.createSync(recursive: true);
   }
 
-  final scenes = workspaceStore.scenes;
+  final characters = workspaceStore.characters;
+  final worldNodes = workspaceStore.worldNodes;
   final sceneTexts = <String>[];
   for (final scene in scenes) {
     final text = await draftStore.readTextForScope(
@@ -247,8 +254,8 @@ Future<File> exportProjectAsSingleFile({
 
   final input = StandardExportInput(
     project: project,
-    characters: workspaceStore.characters,
-    worldNodes: workspaceStore.worldNodes,
+    characters: characters,
+    worldNodes: worldNodes,
     scenes: scenes,
     draftText: sceneTexts.join('\n\n---\n\n'),
     mode: mode,
@@ -261,9 +268,89 @@ Future<File> exportProjectAsSingleFile({
     StandardExportFormat.html => 'html',
     StandardExportFormat.json => 'json',
   };
-  final outputFile = File('${outputDirectory.path}/$safeTitle.$ext').absolute;
+  final String outputStem;
+  if (selectedSceneIds != null && scenes.length == 1) {
+    final safeChapter = _sanitizeFileName(scenes.single.title, fallback: '章节');
+    outputStem = '${safeTitle}_$safeChapter';
+  } else if (selectedSceneIds != null && scenes.length < allScenes.length) {
+    outputStem = '${safeTitle}_选定${scenes.length}章';
+  } else {
+    outputStem = safeTitle;
+  }
+  final outputFile = File('${outputDirectory.path}/$outputStem.$ext').absolute;
   outputFile.writeAsStringSync(exported);
   return outputFile;
+}
+
+void _writeStructuredEntry(
+  StringBuffer buf, {
+  required String heading,
+  required String summary,
+  required List<(String, String)> fields,
+}) {
+  buf
+    ..writeln()
+    ..writeln('### $heading');
+  final singleLineFields = <(String, String)>[];
+  final multiLineFields = <(String, String)>[];
+  for (final (label, rawValue) in fields) {
+    final normalized = rawValue.replaceAll('\r\n', '\n').trim();
+    if (normalized.isEmpty) continue;
+    if (normalized.contains('\n')) {
+      multiLineFields.add((label, normalized));
+    } else {
+      singleLineFields.add((label, normalized));
+    }
+  }
+  if (singleLineFields.isNotEmpty) {
+    buf.writeln();
+    for (final (label, value) in singleLineFields) {
+      buf.writeln('- $label：$value');
+    }
+  }
+  final normalizedSummary = summary.replaceAll('\r\n', '\n').trim();
+  if (normalizedSummary.isNotEmpty) {
+    buf
+      ..writeln()
+      ..writeln(normalizedSummary);
+  }
+  for (final (label, value) in multiLineFields) {
+    buf
+      ..writeln()
+      ..writeln('#### $label')
+      ..writeln()
+      ..writeln(value);
+  }
+}
+
+String _formatChapterHeading(int chapterNumber, String rawTitle) {
+  final trimmed = rawTitle.trim();
+  if (_existingChapterPrefixPattern.hasMatch(trimmed)) {
+    return trimmed;
+  }
+  final numStr = chapterNumber.toString().padLeft(2, '0');
+  return '第$numStr章 $trimmed';
+}
+
+String _buildChapterFileName(
+  int chapterNumber,
+  String rawTitle,
+  Set<String> usedNames,
+) {
+  final numStr = chapterNumber.toString().padLeft(2, '0');
+  final trimmed = rawTitle.trim();
+  final safeChapter = _sanitizeFileName(trimmed, fallback: '未命名章节');
+  final baseName = _existingChapterPrefixPattern.hasMatch(trimmed)
+      ? safeChapter
+      : '第$numStr章_$safeChapter';
+  if (usedNames.add(baseName)) {
+    return '$baseName.md';
+  }
+  var suffix = 2;
+  while (!usedNames.add('${baseName}_$suffix')) {
+    suffix++;
+  }
+  return '${baseName}_$suffix.md';
 }
 
 String _formatMarkdownBody(String raw) {

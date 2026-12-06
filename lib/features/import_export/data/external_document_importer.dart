@@ -54,10 +54,15 @@ class ImportedDocumentItem {
 }
 
 class ExternalImportPlan {
-  const ExternalImportPlan({required this.bookTitle, required this.items});
+  const ExternalImportPlan({
+    required this.bookTitle,
+    required this.items,
+    this.unreadableFiles = const [],
+  });
 
   final String bookTitle;
   final List<ImportedDocumentItem> items;
+  final List<String> unreadableFiles;
 
   int get chapterCount => items
       .where((item) => item.role == ImportedDocumentRole.manuscript)
@@ -118,15 +123,40 @@ final _yamlFrontmatterPattern = RegExp(r'^---\s*\n[\s\S]*?\n---\s*(?:\n|$)');
 final _chapterUnderscorePattern = RegExp(
   r'^(第[一二三四五六七八九十百千万零〇0-9]+[章回节卷])[_\-]+',
 );
+final _numericPrefixPattern = RegExp(r'^\d+[_\-]+');
+final _subSectionHeadingPattern = RegExp(r'^####\s+(.+?)\s*$');
+final _structuredFieldLinePattern = RegExp(
+  r'^(?:[-*]\s+|\*\*)(定位|角色|核心需求|备注|引用摘要|分类|类型|地点|位置|详情|附属信息|规则摘要|规则)(?:\*\*)?\s*[:：]\s*(.*)$',
+);
+final _outlineGenreLinePattern = RegExp(
+  r'^(?:[-*]\s+|\*\*)(?:题材|类型)(?:\*\*)?\s*[:：]\s*(.+)$',
+  multiLine: true,
+);
+
+bool _isInManuscriptDirectory(String fullPath) {
+  final normalized = fullPath.replaceAll('\\', '/');
+  return normalized.contains('/正文/') || normalized.contains('/chapters/');
+}
+
+bool _isExportedChapter(File file, String name) {
+  final directory = file.parent.absolute;
+  final folder = directory.uri.pathSegments
+      .where((part) => part.isNotEmpty)
+      .lastOrNull;
+  final stem = _stripExtension(name);
+  return folder == '正文' &&
+      (_chapterUnderscorePattern.hasMatch(name) ||
+          _numericPrefixPattern.hasMatch(name) ||
+          _chapterFileStemPattern.hasMatch(stem)) &&
+      File.fromUri(directory.parent.uri.resolve('大纲.md')).existsSync();
+}
 
 ImportedDocumentRole inferDocumentRole(
   String fileName,
   String content, {
   String? fullPath,
 }) {
-  final normalizedPath = (fullPath ?? '').replaceAll('\\', '/');
-  if (normalizedPath.contains('/正文/') ||
-      normalizedPath.contains('/chapters/')) {
+  if (fullPath != null && _isInManuscriptDirectory(fullPath)) {
     return ImportedDocumentRole.manuscript;
   }
   final stem = _stripExtension(fileName);
@@ -197,6 +227,7 @@ Future<ExternalImportPlan> prepareExternalImportFromPaths(
     return await prepareExternalImportFromFiles(
       collected.files,
       suggestedTitle: resolvedSuggested,
+      unreadableFiles: collected.unreadableFiles,
     );
   } finally {
     collected.cleanup();
@@ -253,6 +284,7 @@ String? _inferSuggestedTitle(List<String> rawPaths) {
 Future<ExternalImportPlan> prepareExternalImportFromFiles(
   List<File> files, {
   String? suggestedTitle,
+  List<String> unreadableFiles = const [],
 }) async {
   final items = <ImportedDocumentItem>[];
   for (final file in files) {
@@ -262,7 +294,9 @@ Future<ExternalImportPlan> prepareExternalImportFromFiles(
     final name = file.uri.pathSegments.isEmpty
         ? file.path
         : file.uri.pathSegments.last;
-    final split = _trySplitStandardSections(name, content);
+    final split = _isExportedChapter(file, name)
+        ? null
+        : _trySplitStandardSections(name, content);
     if (split != null) {
       items.addAll(split);
     } else {
@@ -284,7 +318,11 @@ Future<ExternalImportPlan> prepareExternalImportFromFiles(
               : files.first.uri.pathSegments.last,
         )
       : '导入作品';
-  return ExternalImportPlan(bookTitle: resolvedTitle, items: items);
+  return ExternalImportPlan(
+    bookTitle: resolvedTitle,
+    items: items,
+    unreadableFiles: unreadableFiles,
+  );
 }
 
 final _chapterHeadingLine = RegExp(
@@ -314,10 +352,12 @@ List<ParsedChapter> splitManuscriptChapters(
     }
     return [
       ParsedChapter(
-        title: fallbackTitle.replaceFirstMapped(
-          _chapterUnderscorePattern,
-          (m) => '${m.group(1)} ',
-        ),
+        title: fallbackTitle
+            .replaceFirst(_numericPrefixPattern, '')
+            .replaceFirstMapped(
+              _chapterUnderscorePattern,
+              (m) => '${m.group(1)} ',
+            ),
         body: normalized,
       ),
     ];
@@ -339,51 +379,155 @@ List<ParsedChapter> splitManuscriptChapters(
   return chapters;
 }
 
-List<({String name, String summary})> parseCharacterEntries(
+typedef ParsedCharacterEntry = ({
+  String name,
+  String summary,
+  String role,
+  String need,
+  String note,
+  String referenceSummary,
+});
+
+typedef ParsedWorldEntry = ({
+  String title,
+  String summary,
+  String type,
+  String location,
+  String detail,
+  String ruleSummary,
+  String referenceSummary,
+});
+
+({String summary, Map<String, String> fields}) _parseStructuredBlock(
+  String rawBody,
+) {
+  final normalized = rawBody.replaceAll('\r\n', '\n');
+  final lines = normalized.split('\n');
+  final fields = <String, String>{};
+  final sectionLines = <String, List<String>>{};
+  final summaryLines = <String>[];
+  String? currentSection;
+
+  for (final line in lines) {
+    final sectionMatch = _subSectionHeadingPattern.firstMatch(line.trim());
+    if (sectionMatch != null) {
+      currentSection = _canonicalFieldKey(sectionMatch.group(1)!.trim());
+      sectionLines.putIfAbsent(currentSection, () => <String>[]);
+      continue;
+    }
+    if (currentSection != null) {
+      sectionLines[currentSection]!.add(line);
+      continue;
+    }
+    final fieldMatch = _structuredFieldLinePattern.firstMatch(line.trim());
+    if (fieldMatch != null) {
+      final key = _canonicalFieldKey(fieldMatch.group(1)!.trim());
+      final value = fieldMatch.group(2)!.trim();
+      fields[key] = value;
+      continue;
+    }
+    summaryLines.add(line);
+  }
+
+  for (final entry in sectionLines.entries) {
+    final text = entry.value.join('\n').trim();
+    if (entry.key == 'summary') {
+      if (text.isNotEmpty) {
+        summaryLines.add(text);
+      }
+    } else {
+      fields[entry.key] = text;
+    }
+  }
+
+  return (summary: summaryLines.join('\n').trim(), fields: fields);
+}
+
+String _canonicalFieldKey(String rawLabel) {
+  return switch (rawLabel) {
+    '定位' || '角色' => 'role',
+    '核心需求' => 'need',
+    '备注' => 'note',
+    '引用摘要' => 'referenceSummary',
+    '分类' || '类型' => 'type',
+    '地点' || '位置' => 'location',
+    '详情' || '附属信息' => 'detail',
+    '规则摘要' || '规则' => 'ruleSummary',
+    '摘要' => 'summary',
+    _ => rawLabel,
+  };
+}
+
+ParsedCharacterEntry _toCharacterEntry(String name, String rawBody) {
+  final parsed = _parseStructuredBlock(rawBody);
+  return (
+    name: name,
+    summary: parsed.summary,
+    role: parsed.fields['role'] ?? '',
+    need: parsed.fields['need'] ?? '',
+    note: parsed.fields['note'] ?? '',
+    referenceSummary: parsed.fields['referenceSummary'] ?? '',
+  );
+}
+
+ParsedWorldEntry _toWorldEntry(String title, String rawBody) {
+  final parsed = _parseStructuredBlock(rawBody);
+  return (
+    title: title,
+    summary: parsed.summary,
+    type: parsed.fields['type'] ?? '',
+    location: parsed.fields['location'] ?? '',
+    detail: parsed.fields['detail'] ?? '',
+    ruleSummary: parsed.fields['ruleSummary'] ?? '',
+    referenceSummary: parsed.fields['referenceSummary'] ?? '',
+  );
+}
+
+List<ParsedCharacterEntry> parseCharacterEntries(
   String content, {
   required String fallbackName,
 }) {
   final headingPattern = RegExp(r'^#{2,3}\s+(.+)$', multiLine: true);
   final matches = headingPattern.allMatches(content).toList();
   if (matches.isEmpty) {
-    return [(name: fallbackName, summary: content.trim())];
+    return [_toCharacterEntry(fallbackName, content.trim())];
   }
-  final entries = <({String name, String summary})>[];
+  final entries = <ParsedCharacterEntry>[];
   for (var i = 0; i < matches.length; i++) {
     final name = matches[i].group(1)!.trim();
     final start = matches[i].end;
     final end = i + 1 < matches.length ? matches[i + 1].start : content.length;
-    final summary = content.substring(start, end).trim();
+    final body = content.substring(start, end).trim();
     if (name.isNotEmpty) {
-      entries.add((name: name, summary: summary));
+      entries.add(_toCharacterEntry(name, body));
     }
   }
   return entries.isEmpty
-      ? [(name: fallbackName, summary: content.trim())]
+      ? [_toCharacterEntry(fallbackName, content.trim())]
       : entries;
 }
 
-List<({String title, String summary})> parseWorldEntries(
+List<ParsedWorldEntry> parseWorldEntries(
   String content, {
   required String fallbackTitle,
 }) {
   final headingPattern = RegExp(r'^#{2,3}\s+(.+)$', multiLine: true);
   final matches = headingPattern.allMatches(content).toList();
   if (matches.isEmpty) {
-    return [(title: fallbackTitle, summary: content.trim())];
+    return [_toWorldEntry(fallbackTitle, content.trim())];
   }
-  final entries = <({String title, String summary})>[];
+  final entries = <ParsedWorldEntry>[];
   for (var i = 0; i < matches.length; i++) {
     final title = matches[i].group(1)!.trim();
     final start = matches[i].end;
     final end = i + 1 < matches.length ? matches[i + 1].start : content.length;
-    final summary = content.substring(start, end).trim();
+    final body = content.substring(start, end).trim();
     if (title.isNotEmpty) {
-      entries.add((title: title, summary: summary));
+      entries.add(_toWorldEntry(title, body));
     }
   }
   return entries.isEmpty
-      ? [(title: fallbackTitle, summary: content.trim())]
+      ? [_toWorldEntry(fallbackTitle, content.trim())]
       : entries;
 }
 
@@ -407,8 +551,15 @@ Future<ExternalImportResult> applyExternalImportPlan({
       ? detailedOutlineTexts.first
       : '';
 
+  final extractedGenre = outlineTexts.isNotEmpty
+      ? _outlineGenreLinePattern.firstMatch(outlineTexts.first)?.group(1)?.trim()
+      : null;
+
   final project = workspaceStore.createProject(
     projectName: plan.bookTitle.trim().isEmpty ? '导入作品' : plan.bookTitle.trim(),
+    genre: (extractedGenre != null && extractedGenre.isNotEmpty)
+        ? extractedGenre
+        : '长篇',
     summary: projectSummary,
   );
 
@@ -431,7 +582,6 @@ Future<ExternalImportResult> applyExternalImportPlan({
     if (scene != null) {
       createdScenes.add(scene);
       draftStore.updateText(chapter.body);
-      await draftStore.flushPersistence();
     }
   }
 
@@ -450,12 +600,14 @@ Future<ExternalImportResult> applyExternalImportPlan({
       item.content,
       fallbackName: _stripExtension(item.sourceName),
     );
-    for (final entry in entries) {
-      final created = workspaceStore.createCharacter();
-      workspaceStore.updateCharacter(
-        characterId: created.id,
+    for (final entry in entries.reversed) {
+      workspaceStore.createCharacter(
         name: entry.name,
+        role: entry.role,
+        note: entry.note,
+        need: entry.need,
         summary: entry.summary,
+        referenceSummary: entry.referenceSummary,
       );
       characterCount++;
     }
@@ -472,21 +624,26 @@ Future<ExternalImportResult> applyExternalImportPlan({
       item.content,
       fallbackTitle: _stripExtension(item.sourceName),
     );
-    for (final entry in entries) {
-      final created = workspaceStore.createWorldNode();
+    for (final entry in entries.reversed) {
+      final created = workspaceStore.createWorldNode(
+        title: entry.title,
+        type: entry.type.isNotEmpty ? entry.type : (isDetailed ? '细纲' : '设定'),
+        location: entry.location,
+        detail: entry.detail,
+        summary: entry.summary,
+        ruleSummary: entry.ruleSummary,
+        referenceSummary: entry.referenceSummary,
+      );
       if (created != null) {
-        workspaceStore.updateWorldNode(
-          nodeId: created.id,
-          title: entry.title,
-          type: isDetailed ? '细纲' : '设定',
-          summary: entry.summary,
-        );
         worldNodeCount++;
       }
     }
   }
 
-  await workspaceStore.flushPersistence();
+  await Future.wait([
+    draftStore.flushPersistence(),
+    workspaceStore.flushPersistence(),
+  ]);
   return ExternalImportResult(
     project: project,
     chapterCount: createdScenes.length,

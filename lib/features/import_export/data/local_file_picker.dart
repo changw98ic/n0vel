@@ -10,6 +10,32 @@ ExportDirectoryPickerOverride? debugExportDirectoryPickerOverride;
 
 const _supportedTextExtensions = <String>{'.txt', '.md', '.markdown'};
 
+class LocalFilePickerException implements Exception {
+  const LocalFilePickerException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+Future<ProcessResult> _runLinuxFileDialog({
+  required List<String> zenityArgs,
+  required List<String> kdialogArgs,
+}) async {
+  try {
+    return await Process.run('zenity', zenityArgs);
+  } on ProcessException {
+    try {
+      return await Process.run('kdialog', kdialogArgs);
+    } on ProcessException {
+      throw const LocalFilePickerException(
+        '未检测到系统文件选择器（zenity / kdialog），请安装 zenity 或直接在页面输入本地路径。',
+      );
+    }
+  }
+}
+
 Future<List<String>> pickLocalImportPaths({required bool pickFolder}) async {
   final override = debugLocalFilePickerOverride;
   if (override != null) {
@@ -35,10 +61,20 @@ return out
         .toList();
   }
   if (Platform.isLinux) {
-    final args = pickFolder
-        ? ['--file-selection', '--directory']
-        : ['--file-selection', '--multiple', '--separator=\n'];
-    final result = await Process.run('zenity', args);
+    final result = await _runLinuxFileDialog(
+      zenityArgs: pickFolder
+          ? ['--file-selection', '--directory']
+          : ['--file-selection', '--multiple', '--separator=\n'],
+      kdialogArgs: pickFolder
+          ? ['--getexistingdirectory', Directory.current.path]
+          : [
+              '--getopenfilename',
+              Directory.current.path,
+              '*.zip *.md *.markdown *.txt',
+              '--multiple',
+              '--separate-output',
+            ],
+    );
     if (result.exitCode != 0) return const <String>[];
     return (result.stdout as String)
         .split('\n')
@@ -97,10 +133,10 @@ Future<String?> pickLocalExportDirectory() async {
     return path.isEmpty ? null : path;
   }
   if (Platform.isLinux) {
-    final result = await Process.run('zenity', [
-      '--file-selection',
-      '--directory',
-    ]);
+    final result = await _runLinuxFileDialog(
+      zenityArgs: ['--file-selection', '--directory'],
+      kdialogArgs: ['--getexistingdirectory', Directory.current.path],
+    );
     if (result.exitCode != 0) return null;
     final path = (result.stdout as String).trim();
     return path.isEmpty ? null : path;
@@ -132,10 +168,12 @@ class CollectedImportFiles {
   const CollectedImportFiles({
     required this.files,
     required this.tempDirectories,
+    required this.unreadableFiles,
   });
 
   final List<File> files;
   final List<Directory> tempDirectories;
+  final List<String> unreadableFiles;
 
   void cleanup() {
     for (final dir in tempDirectories) {
@@ -150,6 +188,7 @@ CollectedImportFiles collectImportFilesSync(List<String> rawPaths) {
   final files = <File>[];
   final seen = <String>{};
   final tempDirs = <Directory>[];
+  final unreadableFiles = <String>[];
 
   void addDirectory(Directory dir) {
     for (final entity in dir.listSync(recursive: true, followLinks: false)) {
@@ -176,8 +215,11 @@ CollectedImportFiles collectImportFilesSync(List<String> rawPaths) {
         if (unzipResult.exitCode == 0) {
           tempDirs.add(extracted);
           addDirectory(extracted);
-        } else if (extracted.existsSync()) {
-          extracted.deleteSync(recursive: true);
+        } else {
+          unreadableFiles.add(file.path);
+          if (extracted.existsSync()) {
+            extracted.deleteSync(recursive: true);
+          }
         }
       } else if (_isSupportedTextFile(file.path) &&
           seen.add(file.absolute.path)) {
@@ -185,10 +227,16 @@ CollectedImportFiles collectImportFilesSync(List<String> rawPaths) {
       }
     } else if (type == FileSystemEntityType.directory) {
       addDirectory(Directory(trimmed));
+    } else if (type == FileSystemEntityType.notFound) {
+      unreadableFiles.add(trimmed);
     }
   }
   files.sort((a, b) => _naturalCompare(a.path, b.path));
-  return CollectedImportFiles(files: files, tempDirectories: tempDirs);
+  return CollectedImportFiles(
+    files: files,
+    tempDirectories: tempDirs,
+    unreadableFiles: unreadableFiles,
+  );
 }
 
 Future<List<File>> collectSupportedTextFiles(List<String> rawPaths) async {
@@ -239,14 +287,66 @@ bool _isSupportedTextFile(String path) {
 }
 
 final _numberChunkPattern = RegExp(r'(\d+|\D+)');
+final _chineseChapterNumberPattern = RegExp(
+  r'第([零〇一二三四五六七八九十百千万两]+)([章回节卷])',
+);
+
+int? _parseChineseNumeral(String raw) {
+  const digits = <String, int>{
+    '零': 0,
+    '〇': 0,
+    '一': 1,
+    '二': 2,
+    '两': 2,
+    '三': 3,
+    '四': 4,
+    '五': 5,
+    '六': 6,
+    '七': 7,
+    '八': 8,
+    '九': 9,
+  };
+  const units = <String, int>{'十': 10, '百': 100, '千': 1000, '万': 10000};
+  var total = 0;
+  var section = 0;
+  var current = 0;
+  for (final rune in raw.runes) {
+    final ch = String.fromCharCode(rune);
+    if (digits.containsKey(ch)) {
+      current = digits[ch]!;
+    } else if (units.containsKey(ch)) {
+      final unit = units[ch]!;
+      if (unit == 10000) {
+        section = (section + current) == 0 ? 1 : section + current;
+        total += section * unit;
+        section = 0;
+      } else {
+        final factor = current == 0 ? 1 : current;
+        section += factor * unit;
+      }
+      current = 0;
+    } else {
+      return null;
+    }
+  }
+  return total + section + current;
+}
+
+String _normalizeChapterNumbersForSort(String input) {
+  return input.replaceAllMapped(_chineseChapterNumberPattern, (match) {
+    final value = _parseChineseNumeral(match.group(1)!);
+    if (value == null) return match.group(0)!;
+    return '第$value${match.group(2)!}';
+  });
+}
 
 int _naturalCompare(String a, String b) {
   final aParts = _numberChunkPattern
-      .allMatches(a.toLowerCase())
+      .allMatches(_normalizeChapterNumbersForSort(a.toLowerCase()))
       .map((m) => m.group(0)!)
       .toList();
   final bParts = _numberChunkPattern
-      .allMatches(b.toLowerCase())
+      .allMatches(_normalizeChapterNumbersForSort(b.toLowerCase()))
       .map((m) => m.group(0)!)
       .toList();
   final len = aParts.length < bParts.length ? aParts.length : bParts.length;

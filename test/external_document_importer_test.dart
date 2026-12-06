@@ -11,6 +11,7 @@ import 'package:novel_writer/app/theme/app_theme.dart';
 import 'package:novel_writer/features/import_export/data/external_document_importer.dart';
 import 'package:novel_writer/features/import_export/data/local_file_picker.dart';
 import 'package:novel_writer/features/import_export/data/markdown_zip_exporter.dart';
+import 'package:novel_writer/features/import_export/data/standard_format_exporter.dart';
 import 'package:novel_writer/features/import_export/presentation/project_import_export_page.dart';
 
 import 'test_support/test_registry.dart';
@@ -118,7 +119,7 @@ void main() {
   test('splits standard exported markdown sections automatically', () async {
     final dir = Directory.systemTemp.createTempSync('n0vel_md_split_');
     addTearDown(() => dir.deleteSync(recursive: true));
-    final file = File('${dir.path}/月潮.md');
+    final file = File('${dir.path}/第01章_月潮.md');
     file.writeAsStringSync('''
 ## 大纲
 港口失踪案。
@@ -136,12 +137,19 @@ void main() {
 海面一片寂静。
 ''');
 
-    final plan = await prepareExternalImportFromFiles([file]);
-    expect(plan.items, hasLength(4));
-    expect(plan.chapterCount, 1);
-    expect(plan.characterCount, 1);
-    expect(plan.worldSettingCount, 1);
-    expect(plan.outlineCount, 1);
+    final inputs = [file];
+    for (final name in ['chapters', '正文']) {
+      final subdirectory = Directory('${dir.path}/$name')..createSync();
+      inputs.add(await file.copy('${subdirectory.path}/第01章_月潮.md'));
+    }
+    for (final input in inputs) {
+      final plan = await prepareExternalImportFromFiles([input]);
+      expect(plan.items, hasLength(4), reason: input.path);
+      expect(plan.chapterCount, 1);
+      expect(plan.characterCount, 1);
+      expect(plan.worldSettingCount, 1);
+      expect(plan.outlineCount, 1);
+    }
   });
 
   test(
@@ -242,6 +250,243 @@ events:
       await tester.pumpAndSettle();
 
       expect(workspace.projects, hasLength(2));
+    },
+  );
+
+  test(
+    'round-trips all character and world node fields without collapsing and avoids duplicate chapter prefixes',
+    () async {
+      final exportDir = Directory.systemTemp.createTempSync('n0vel_fields_rt_');
+      addTearDown(() => exportDir.deleteSync(recursive: true));
+
+      final sourceRegistry = createTestRegistry();
+      addTearDown(sourceRegistry.disposeAll);
+      final sourceWorkspace = sourceRegistry.resolve<AppWorkspaceStore>();
+      final sourceDraft = sourceRegistry.resolve<AppDraftStore>();
+
+      sourceWorkspace.createProject(
+        projectName: '雾港档案',
+        genre: '硬核推理',
+        summary: '围绕旧港账簿展开的调查。',
+      );
+      sourceWorkspace.createScene('第01章 起雾', chapterLabel: '第 1 章');
+      sourceDraft.updateText('第一章正文标记。');
+      await sourceDraft.flushPersistence();
+
+      sourceWorkspace.createScene('第二章 暗潮', chapterLabel: '第 2 章');
+      sourceDraft.updateText('第二章正文标记。');
+      await sourceDraft.flushPersistence();
+
+      sourceWorkspace.createScene('尾声', chapterLabel: '第 3 章');
+      sourceDraft.updateText('第三章正文标记。');
+      await sourceDraft.flushPersistence();
+
+      sourceWorkspace.createCharacter(
+        name: '林澄',
+        role: '海关稽查员',
+        summary: '冷静敏锐，善查账目。',
+        need: '查明失踪的关税总账',
+        note: '左腕旧伤\n畏寒忌湿',
+        referenceSummary: '主线核心视角人物',
+      );
+      sourceWorkspace.createWorldNode(
+        title: '北栈房',
+        type: '地点',
+        location: '旧港区北端',
+        summary: '百年砖木货栈。',
+        ruleSummary: '子夜后禁止提灯入库',
+        detail: '一层堆盐袋。\n地下暗窖藏有旧海图。',
+        referenceSummary: '第一卷主要案发现场',
+      );
+
+      final exported = await exportProjectAsMarkdownZip(
+        workspaceStore: sourceWorkspace,
+        draftStore: sourceDraft,
+        outputDirectory: exportDir,
+      );
+
+      final collected = collectImportFilesSync([exported.zipPath]);
+      addTearDown(collected.cleanup);
+      final fileNames = collected.files
+          .map((f) => f.uri.pathSegments.last)
+          .toList();
+      expect(fileNames, contains('第01章 起雾.md'));
+      expect(fileNames, contains('第二章 暗潮.md'));
+      expect(fileNames, contains('第03章_尾声.md'));
+      expect(fileNames.any((n) => n.contains('第01章_第01章')), isFalse);
+      expect(fileNames.any((n) => n.contains('第02章_第二章')), isFalse);
+
+      final worldFile = collected.files.firstWhere(
+        (f) => f.uri.pathSegments.last == '设定资料.md',
+      );
+      final worldMarkdown = worldFile.readAsStringSync();
+      expect(worldMarkdown, contains('地下暗窖藏有旧海图'));
+      expect(worldMarkdown, contains('子夜后禁止提灯入库'));
+
+      final outlineFile = collected.files.firstWhere(
+        (f) => f.uri.pathSegments.last == '大纲.md',
+      );
+      final outlineMarkdown = outlineFile.readAsStringSync();
+      expect(outlineMarkdown, isNot(contains('第01章 第01章')));
+      expect(outlineMarkdown, isNot(contains('第02章 第二章')));
+
+      final plan = await prepareExternalImportFromPaths([exported.zipPath]);
+      final targetRegistry = createTestRegistry();
+      addTearDown(targetRegistry.disposeAll);
+      final targetWorkspace = targetRegistry.resolve<AppWorkspaceStore>();
+      final targetDraft = targetRegistry.resolve<AppDraftStore>();
+
+      final imported = await applyExternalImportPlan(
+        plan: plan,
+        workspaceStore: targetWorkspace,
+        draftStore: targetDraft,
+      );
+      expect(imported.project.genre, '硬核推理');
+      expect(targetWorkspace.scenes.map((s) => s.title).toList(), [
+        '第01章 起雾',
+        '第二章 暗潮',
+        '尾声',
+      ]);
+
+      final character = targetWorkspace.characters.single;
+      expect(character.name, '林澄');
+      expect(character.role, '海关稽查员');
+      expect(character.summary, '冷静敏锐，善查账目。');
+      expect(character.need, '查明失踪的关税总账');
+      expect(character.note, '左腕旧伤\n畏寒忌湿');
+      expect(character.referenceSummary, '主线核心视角人物');
+
+      final world = targetWorkspace.worldNodes.single;
+      expect(world.title, '北栈房');
+      expect(world.type, '地点');
+      expect(world.location, '旧港区北端');
+      expect(world.summary, '百年砖木货栈。');
+      expect(world.ruleSummary, '子夜后禁止提灯入库');
+      expect(world.detail, '一层堆盐袋。\n地下暗窖藏有旧海图。');
+      expect(world.referenceSummary, '第一卷主要案发现场');
+    },
+  );
+
+  test(
+    'supports single-chapter and non-contiguous selected-chapter exports',
+    () async {
+      final exportDir = Directory.systemTemp.createTempSync('n0vel_scope_exp_');
+      addTearDown(() => exportDir.deleteSync(recursive: true));
+
+      final registry = createTestRegistry();
+      addTearDown(registry.disposeAll);
+      final workspace = registry.resolve<AppWorkspaceStore>();
+      final draft = registry.resolve<AppDraftStore>();
+
+      workspace.createProject(projectName: '三章测试', summary: '测试范围导出。');
+      workspace.createScene('第一章 甲', chapterLabel: '第 1 章');
+      final ch1 = workspace.currentSceneOrNull!;
+      draft.updateText('ALPHA_MARKER_1');
+      await draft.flushPersistence();
+
+      workspace.createScene('第二章 乙', chapterLabel: '第 2 章');
+      final ch2 = workspace.currentSceneOrNull!;
+      draft.updateText('BETA_MARKER_2');
+      await draft.flushPersistence();
+
+      workspace.createScene('第三章 丙', chapterLabel: '第 3 章');
+      final ch3 = workspace.currentSceneOrNull!;
+      draft.updateText('GAMMA_MARKER_3');
+      await draft.flushPersistence();
+
+      final singleMd = await exportProjectAsSingleFile(
+        workspaceStore: workspace,
+        draftStore: draft,
+        outputDirectory: exportDir,
+        format: StandardExportFormat.markdown,
+        mode: StandardExportMode.manuscript,
+        selectedSceneIds: {ch2.id},
+      );
+      final singleTxt = await exportProjectAsSingleFile(
+        workspaceStore: workspace,
+        draftStore: draft,
+        outputDirectory: exportDir,
+        format: StandardExportFormat.plainText,
+        mode: StandardExportMode.manuscript,
+        selectedSceneIds: {ch2.id},
+      );
+      expect(singleMd.readAsStringSync(), contains('BETA_MARKER_2'));
+      expect(singleMd.readAsStringSync(), isNot(contains('ALPHA_MARKER_1')));
+      expect(singleMd.readAsStringSync(), isNot(contains('GAMMA_MARKER_3')));
+      expect(singleTxt.readAsStringSync(), contains('BETA_MARKER_2'));
+      expect(singleTxt.readAsStringSync(), isNot(contains('ALPHA_MARKER_1')));
+      expect(singleTxt.readAsStringSync(), isNot(contains('GAMMA_MARKER_3')));
+
+      final subsetZip = await exportProjectAsMarkdownZip(
+        workspaceStore: workspace,
+        draftStore: draft,
+        outputDirectory: exportDir,
+        selectedSceneIds: {ch1.id, ch3.id},
+      );
+      expect(subsetZip.chapterCount, 2);
+
+      final reimportPlan = await prepareExternalImportFromPaths([
+        subsetZip.zipPath,
+      ]);
+      expect(reimportPlan.chapterCount, 2);
+      final chapterBodies = reimportPlan.items
+          .where((item) => item.role == ImportedDocumentRole.manuscript)
+          .expand((item) => item.chapters)
+          .map((c) => c.body)
+          .join('\n');
+      expect(chapterBodies, contains('ALPHA_MARKER_1'));
+      expect(chapterBodies, contains('GAMMA_MARKER_3'));
+      expect(chapterBodies, isNot(contains('BETA_MARKER_2')));
+    },
+  );
+
+  testWidgets(
+    'surfaces picker ProcessException in UI and allows manual export directory fallback',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1440, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final exportDir = Directory.systemTemp.createTempSync('n0vel_manual_dir_');
+      addTearDown(() => exportDir.deleteSync(recursive: true));
+
+      debugExportDirectoryPickerOverride = () async =>
+          throw const ProcessException('zenity', ['--file-selection'], 'No such file or directory');
+
+      final registry = createTestRegistry();
+      addTearDown(registry.disposeAll);
+      final workspace = registry.resolve<AppWorkspaceStore>();
+      final draft = registry.resolve<AppDraftStore>();
+      workspace.createProject(projectName: '无弹窗测试', summary: '测试回退。');
+      workspace.createScene('第一章 测试', chapterLabel: '第 1 章');
+      draft.updateText('正文内容。');
+      await draft.flushPersistence();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [serviceRegistryProvider.overrideWithValue(registry)],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: const ProjectImportExportPage(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(ProjectImportExportPage.exportZipButtonKey));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('导出压缩包失败'), findsOneWidget);
+      expect(find.textContaining('zenity'), findsOneWidget);
+
+      await tester.enterText(
+        find.byKey(ProjectImportExportPage.exportOutputDirectoryFieldKey),
+        exportDir.path,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(ProjectImportExportPage.exportZipButtonKey));
+      await tester.pumpAndSettle();
+
+      expect(File('${exportDir.path}/无弹窗测试-导出.zip').existsSync(), isTrue);
+      expect(find.textContaining('已导出《无弹窗测试》压缩包'), findsOneWidget);
     },
   );
 }

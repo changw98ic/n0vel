@@ -8,12 +8,17 @@ import '../../../app/navigation/app_navigator.dart';
 import '../../../app/theme/app_design_tokens.dart';
 import '../../../app/widgets/app_scrollbar.dart';
 import '../../../app/widgets/desktop_shell.dart';
+import '../../../domain/workspace_models.dart';
 import '../data/external_document_importer.dart';
 import '../data/local_file_picker.dart';
 import '../data/markdown_zip_exporter.dart';
 import '../data/standard_format_exporter.dart';
 import 'external_import_preview_dialog.dart';
 import 'import_export_components.dart';
+
+enum _ZipExportChapterScope { all, selected }
+
+enum _SingleFileExportChapterScope { all, current, selected }
 
 class ProjectImportExportPage extends ConsumerStatefulWidget {
   const ProjectImportExportPage({super.key});
@@ -25,6 +30,9 @@ class ProjectImportExportPage extends ConsumerStatefulWidget {
   static const exportSingleFileButtonKey = ValueKey<String>(
     'project-export-single-file-button',
   );
+  static const exportOutputDirectoryFieldKey = ValueKey<String>(
+    'export-output-directory-field',
+  );
 
   @override
   ConsumerState<ProjectImportExportPage> createState() =>
@@ -35,9 +43,16 @@ class _ProjectImportExportPageState
     extends ConsumerState<ProjectImportExportPage> {
   StandardExportFormat _selectedFormat = StandardExportFormat.markdown;
   StandardExportMode _selectedMode = StandardExportMode.manuscript;
+  _ZipExportChapterScope _zipScope = _ZipExportChapterScope.all;
+  _SingleFileExportChapterScope _singleFileScope =
+      _SingleFileExportChapterScope.all;
+  final Set<String> _zipSelectedSceneIds = <String>{};
+  final Set<String> _singleFileSelectedSceneIds = <String>{};
 
   final ScrollController _exportScrollController = ScrollController();
   final ScrollController _importScrollController = ScrollController();
+  final TextEditingController _exportDirectoryController =
+      TextEditingController();
   final TextEditingController _externalPathController = TextEditingController();
   bool _busy = false;
   String? _lastStatusMessage;
@@ -47,20 +62,49 @@ class _ProjectImportExportPageState
   void dispose() {
     _exportScrollController.dispose();
     _importScrollController.dispose();
+    _exportDirectoryController.dispose();
     _externalPathController.dispose();
     super.dispose();
   }
 
+  Future<String?> _resolveExportDirectory() async {
+    final manualPath = _exportDirectoryController.text.trim();
+    if (manualPath.isNotEmpty) {
+      return manualPath;
+    }
+    return pickLocalExportDirectory();
+  }
+
+  void _setErrorStatus(String message) {
+    if (!mounted) return;
+    setState(() {
+      _lastStatusMessage = message;
+      _lastStatusIsError = true;
+    });
+  }
+
   Future<void> _handleExportMarkdownZip() async {
     if (_busy) return;
-    final dirPath = await pickLocalExportDirectory();
-    if (dirPath == null || !mounted) return;
+    final workspace = ref.read(appWorkspaceStoreProvider);
+    final selectedIds = _zipScope == _ZipExportChapterScope.selected
+        ? workspace.scenes
+              .where((scene) => _zipSelectedSceneIds.contains(scene.id))
+              .map((scene) => scene.id)
+              .toSet()
+        : null;
+    if (selectedIds != null && selectedIds.isEmpty) {
+      _setErrorStatus('导出压缩包失败：请至少选择一个要导出的章节');
+      return;
+    }
     setState(() => _busy = true);
     try {
+      final dirPath = await _resolveExportDirectory();
+      if (dirPath == null || !mounted) return;
       final result = await exportProjectAsMarkdownZip(
-        workspaceStore: ref.read(appWorkspaceStoreProvider),
+        workspaceStore: workspace,
         draftStore: ref.read(appDraftStoreProvider),
         outputDirectory: Directory(dirPath),
+        selectedSceneIds: selectedIds,
       );
       if (!mounted) return;
       final message =
@@ -69,18 +113,14 @@ class _ProjectImportExportPageState
         _lastStatusMessage = message;
         _lastStatusIsError = false;
       });
+    } on LocalFilePickerException catch (error) {
+      _setErrorStatus('导出压缩包失败：${error.message}');
+    } on ProcessException catch (error) {
+      _setErrorStatus('导出压缩包失败：无法调用系统工具（${error.executable}）：${error.message}');
     } on FileSystemException catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _lastStatusMessage = '导出压缩包失败：${error.message}';
-        _lastStatusIsError = true;
-      });
+      _setErrorStatus('导出压缩包失败：${error.message}');
     } on StateError catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _lastStatusMessage = '导出压缩包失败：${error.message}';
-        _lastStatusIsError = true;
-      });
+      _setErrorStatus('导出压缩包失败：${error.message}');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -88,16 +128,40 @@ class _ProjectImportExportPageState
 
   Future<void> _handleExportSingleFile() async {
     if (_busy) return;
-    final dirPath = await pickLocalExportDirectory();
-    if (dirPath == null || !mounted) return;
+    final workspace = ref.read(appWorkspaceStoreProvider);
+    final Set<String>? selectedIds;
+    switch (_singleFileScope) {
+      case _SingleFileExportChapterScope.all:
+        selectedIds = null;
+      case _SingleFileExportChapterScope.current:
+        final current = workspace.currentSceneOrNull;
+        if (current == null) {
+          _setErrorStatus('导出单文件失败：当前没有选中的章节');
+          return;
+        }
+        selectedIds = {current.id};
+      case _SingleFileExportChapterScope.selected:
+        final filtered = workspace.scenes
+            .where((scene) => _singleFileSelectedSceneIds.contains(scene.id))
+            .map((scene) => scene.id)
+            .toSet();
+        if (filtered.isEmpty) {
+          _setErrorStatus('导出单文件失败：请至少选择一个要导出的章节');
+          return;
+        }
+        selectedIds = filtered;
+    }
     setState(() => _busy = true);
     try {
+      final dirPath = await _resolveExportDirectory();
+      if (dirPath == null || !mounted) return;
       final file = await exportProjectAsSingleFile(
-        workspaceStore: ref.read(appWorkspaceStoreProvider),
+        workspaceStore: workspace,
         draftStore: ref.read(appDraftStoreProvider),
         outputDirectory: Directory(dirPath),
         format: _selectedFormat,
         mode: _selectedMode,
+        selectedSceneIds: selectedIds,
       );
       if (!mounted) return;
       final message = '已导出单文件：${file.path}';
@@ -105,28 +169,32 @@ class _ProjectImportExportPageState
         _lastStatusMessage = message;
         _lastStatusIsError = false;
       });
+    } on LocalFilePickerException catch (error) {
+      _setErrorStatus('导出单文件失败：${error.message}');
+    } on ProcessException catch (error) {
+      _setErrorStatus('导出单文件失败：无法调用系统工具（${error.executable}）：${error.message}');
     } on FileSystemException catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _lastStatusMessage = '导出单文件失败：${error.message}';
-        _lastStatusIsError = true;
-      });
+      _setErrorStatus('导出单文件失败：${error.message}');
     } on StateError catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _lastStatusMessage = '导出单文件失败：${error.message}';
-        _lastStatusIsError = true;
-      });
+      _setErrorStatus('导出单文件失败：${error.message}');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
   Future<void> _pickAndImportExternal({required bool pickFolder}) async {
-    final paths = await pickLocalImportPaths(pickFolder: pickFolder);
-    if (paths.isEmpty || !mounted) return;
-    _externalPathController.text = paths.first;
-    await _previewAndImportPaths(paths);
+    try {
+      final paths = await pickLocalImportPaths(pickFolder: pickFolder);
+      if (paths.isEmpty || !mounted) return;
+      _externalPathController.text = paths.first;
+      await _previewAndImportPaths(paths);
+    } on LocalFilePickerException catch (error) {
+      _setErrorStatus('选择导入文件失败：${error.message}');
+    } on ProcessException catch (error) {
+      _setErrorStatus(
+        '选择导入文件失败：无法调用系统工具（${error.executable}）：${error.message}',
+      );
+    }
   }
 
   Future<void> _previewAndImportFromPathInput() async {
@@ -146,7 +214,7 @@ class _ProjectImportExportPageState
     try {
       final initialPlan = await prepareExternalImportFromPaths(paths);
       if (!mounted) return;
-      if (initialPlan.items.isEmpty) {
+      if (initialPlan.items.isEmpty && initialPlan.unreadableFiles.isEmpty) {
         const message = '未找到可导入的 .md 或 .txt 文稿内容';
         setState(() {
           _lastStatusMessage = message;
@@ -159,28 +227,32 @@ class _ProjectImportExportPageState
         initialPlan: initialPlan,
       );
       if (confirmed == null || !mounted) return;
+      final workspaceStore = ref.read(appWorkspaceStoreProvider);
       final result = await applyExternalImportPlan(
         plan: confirmed,
-        workspaceStore: ref.read(appWorkspaceStoreProvider),
+        workspaceStore: workspaceStore,
         draftStore: ref.read(appDraftStoreProvider),
       );
       if (!mounted) return;
+      final unreadableCount = confirmed.unreadableFiles.length;
+      final incomplete = unreadableCount > 0;
       final message =
-          '已导入《${result.project.title}》（${result.chapterCount} 章正文、${result.characterCount} 个人物、${result.worldNodeCount} 条设定）';
+          '已导入《${result.project.title}》（${result.chapterCount} 章正文、${result.characterCount} 个人物、${result.worldNodeCount} 条设定）'
+          '${incomplete ? '。有 $unreadableCount 个文件未能读取，未导入。' : ''}';
       setState(() {
         _lastStatusMessage = message;
-        _lastStatusIsError = false;
+        _lastStatusIsError = incomplete;
       });
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text(message)));
-      await AppNavigator.push(context, AppRoutes.workbench);
+      if (workspaceStore.currentProjectId == result.project.id) {
+        await AppNavigator.push(context, AppRoutes.workbench);
+      }
+    } on ProcessException catch (error) {
+      _setErrorStatus('读取导入文件失败：无法调用系统工具（${error.executable}）：${error.message}');
     } on FileSystemException catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _lastStatusMessage = '读取导入文件失败：${error.message}';
-        _lastStatusIsError = true;
-      });
+      _setErrorStatus('读取导入文件失败：${error.message}');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -215,7 +287,8 @@ class _ProjectImportExportPageState
                       theme,
                       palette,
                       currentProject?.title,
-                      workspace.scenes.length,
+                      workspace.scenes,
+                      workspace.currentSceneOrNull,
                       workspace.characters.length,
                       workspace.worldNodes.length,
                     ),
@@ -284,11 +357,13 @@ class _ProjectImportExportPageState
     ThemeData theme,
     DesktopPalette palette,
     String? projectTitle,
-    int chapterCount,
+    List<SceneRecord> scenes,
+    SceneRecord? currentScene,
     int characterCount,
     int worldNodeCount,
   ) {
     final canExport = projectTitle != null && !_busy;
+    final chapterCount = scenes.length;
     return AppPremiumScrollbar(
       controller: _exportScrollController,
       child: SingleChildScrollView(
@@ -304,6 +379,15 @@ class _ProjectImportExportPageState
                   : '当前作品：《$projectTitle》（$chapterCount 章正文 · $characterCount 个人物 · $worldNodeCount 条设定）',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: palette.secondaryText,
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              key: ProjectImportExportPage.exportOutputDirectoryFieldKey,
+              controller: _exportDirectoryController,
+              decoration: const InputDecoration(
+                hintText: '可选：直接输入导出目录路径（留空则弹出系统目录选择）',
+                isDense: true,
               ),
             ),
             const SizedBox(height: 16),
@@ -349,12 +433,34 @@ class _ProjectImportExportPageState
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    '自动整理为清晰可读的 Markdown 文件夹并打包为 .zip：包含 大纲.md、人物设定.md、设定资料.md 与 正文/第01章_….md，解压即可阅读，也可随时原样导回。',
+                    '自动整理为清晰可读的 Markdown 文件夹并打包为 .zip：包含 大纲.md、人物设定.md、设定资料.md 与 正文/，解压即可阅读，也可随时原样导回。',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: palette.secondaryText,
                       height: 1.5,
                     ),
                   ),
+                  const SizedBox(height: 12),
+                  Text('章节范围', style: theme.textTheme.bodySmall),
+                  const SizedBox(height: 4),
+                  ImportExportFormatDropdown<_ZipExportChapterScope>(
+                    title: '选择压缩包章节范围',
+                    value: _zipScope,
+                    items: const [
+                      (_ZipExportChapterScope.all, '整卷（全部章节）'),
+                      (_ZipExportChapterScope.selected, '选定章节'),
+                    ],
+                    onChanged: (v) => setState(() => _zipScope = v),
+                  ),
+                  if (_zipScope == _ZipExportChapterScope.selected &&
+                      scenes.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    _buildChapterSelectionChips(
+                      theme: theme,
+                      scenes: scenes,
+                      selectedIds: _zipSelectedSceneIds,
+                      keyPrefix: 'zip-chapter-chip',
+                    ),
+                  ],
                   const SizedBox(height: 14),
                   SizedBox(
                     width: double.infinity,
@@ -425,6 +531,35 @@ class _ProjectImportExportPageState
                       ),
                     ],
                   ),
+                  const SizedBox(height: 10),
+                  Text('章节范围', style: theme.textTheme.bodySmall),
+                  const SizedBox(height: 4),
+                  ImportExportFormatDropdown<_SingleFileExportChapterScope>(
+                    title: '选择单文件章节范围',
+                    value: _singleFileScope,
+                    items: [
+                      const (_SingleFileExportChapterScope.all, '整卷（全部章节）'),
+                      (
+                        _SingleFileExportChapterScope.current,
+                        currentScene == null
+                            ? '当前章'
+                            : '当前章（${currentScene.title}）',
+                      ),
+                      const (_SingleFileExportChapterScope.selected, '选定章节'),
+                    ],
+                    onChanged: (v) => setState(() => _singleFileScope = v),
+                  ),
+                  if (_singleFileScope ==
+                          _SingleFileExportChapterScope.selected &&
+                      scenes.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    _buildChapterSelectionChips(
+                      theme: theme,
+                      scenes: scenes,
+                      selectedIds: _singleFileSelectedSceneIds,
+                      keyPrefix: 'single-chapter-chip',
+                    ),
+                  ],
                   const SizedBox(height: 12),
                   SizedBox(
                     width: double.infinity,
@@ -441,6 +576,67 @@ class _ProjectImportExportPageState
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildChapterSelectionChips({
+    required ThemeData theme,
+    required List<SceneRecord> scenes,
+    required Set<String> selectedIds,
+    required String keyPrefix,
+  }) {
+    final validSelectedCount = scenes
+        .where((scene) => selectedIds.contains(scene.id))
+        .length;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Text(
+              '已选 $validSelectedCount / ${scenes.length} 章',
+              style: theme.textTheme.labelSmall,
+            ),
+            const Spacer(),
+            TextButton(
+              onPressed: () => setState(() {
+                selectedIds
+                  ..clear()
+                  ..addAll(scenes.map((scene) => scene.id));
+              }),
+              child: const Text('全选'),
+            ),
+            TextButton(
+              onPressed: () => setState(selectedIds.clear),
+              child: const Text('清空'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (var i = 0; i < scenes.length; i++)
+              FilterChip(
+                key: ValueKey<String>('$keyPrefix-${scenes[i].id}'),
+                label: Text(
+                  scenes[i].title.trim().isEmpty
+                      ? '第 ${i + 1} 章'
+                      : scenes[i].title.trim(),
+                ),
+                selected: selectedIds.contains(scenes[i].id),
+                onSelected: (selected) => setState(() {
+                  if (selected) {
+                    selectedIds.add(scenes[i].id);
+                  } else {
+                    selectedIds.remove(scenes[i].id);
+                  }
+                }),
+              ),
+          ],
+        ),
+      ],
     );
   }
 
