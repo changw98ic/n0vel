@@ -1,5 +1,8 @@
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:cryptography/cryptography.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -151,6 +154,80 @@ void main() {
       expect(plan.outlineCount, 1);
     }
   });
+
+  test(
+    'preserves chapter bytes and central-directory order in ZIP exports',
+    () async {
+      final directory = Directory.systemTemp.createTempSync('n0vel_zip_prose_');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final registry = createTestRegistry();
+      addTearDown(registry.shutdown);
+      final workspace = registry.resolve<AppWorkspaceStore>();
+      final draft = registry.resolve<AppDraftStore>();
+      workspace.createProject(projectName: '章序');
+      workspace.createCharacter(name: '阿岚');
+      workspace.createWorldNode(title: '开场', type: '细纲');
+      workspace.createWorldNode(title: '旧港', type: '设定');
+      final chapters = List.generate(32, (i) => i + 1);
+      final bodies = <int, String>{};
+      for (final chapter in chapters) {
+        workspace.createScene('旧港 $chapter', chapterLabel: '第 $chapter 章');
+        final body = chapter == 16
+            ? '\u3000\u3000旧港。\n\n\n  两枚船票。\r\n\r\n第二节 线索\n\n尾声。  \n\n'
+            : '正文 $chapter。';
+        bodies[chapter] = body;
+        await draft.updateTextAndPersist(body);
+      }
+      final scenes = workspace.scenes;
+      final sha256 = Sha256();
+      for (final selection in [
+        [1, 16, 32],
+        chapters,
+      ]) {
+        final result = await exportProjectAsMarkdownZip(
+          workspaceStore: workspace,
+          draftStore: draft,
+          outputDirectory: directory,
+          selectedSceneIds: selection == chapters
+              ? null
+              : {
+                  for (final number in selection.reversed)
+                    scenes[number - 1].id,
+                },
+        );
+        expect(_centralDirectoryPaths(File(result.zipPath)), [
+          '章序/大纲.md',
+          '章序/人物设定.md',
+          '章序/细纲.md',
+          '章序/设定资料.md',
+          for (final number in selection)
+            '章序/正文/第${number.toString().padLeft(2, '0')}章_旧港 $number.md',
+        ]);
+        final plan = await prepareExternalImportFromPaths([result.zipPath]);
+        final imported = createTestRegistry();
+        addTearDown(imported.shutdown);
+        final restoredWorkspace = imported.resolve<AppWorkspaceStore>();
+        final restoredDraft = imported.resolve<AppDraftStore>();
+        final restored = await applyExternalImportPlan(
+          plan: plan,
+          workspaceStore: restoredWorkspace,
+          draftStore: restoredDraft,
+        );
+        expect(restored.chapterCount, selection.length);
+        for (final (index, number) in selection.indexed) {
+          final scene = restoredWorkspace.scenes[index];
+          expect(scene.title, '旧港 $number');
+          final body = await restoredDraft.readTextForScope(
+            '${restored.project.id}::${scene.id}',
+          );
+          expect(
+            await sha256.hash(utf8.encode(body)),
+            await sha256.hash(utf8.encode(bodies[number]!)),
+          );
+        }
+      }
+    },
+  );
 
   test(
     'handles real-world markdown chapters with YAML frontmatter, 制卡 filename, and prose starting with 第三节',
@@ -489,4 +566,25 @@ events:
       expect(find.textContaining('已导出《无弹窗测试》压缩包'), findsOneWidget);
     },
   );
+}
+
+List<String> _centralDirectoryPaths(File file) {
+  final bytes = file.readAsBytesSync();
+  final data = ByteData.sublistView(bytes);
+  final end = bytes.length - 22;
+  expect(data.getUint32(end, Endian.little), 0x06054b50);
+  final count = data.getUint16(end + 10, Endian.little);
+  var offset = data.getUint32(end + 16, Endian.little);
+  final paths = <String>[];
+  for (var i = 0; i < count; i++) {
+    expect(data.getUint32(offset, Endian.little), 0x02014b50);
+    final nameStart = offset + 46;
+    final nameEnd = nameStart + data.getUint16(offset + 28, Endian.little);
+    paths.add(utf8.decode(bytes.sublist(nameStart, nameEnd)));
+    offset =
+        nameEnd +
+        data.getUint16(offset + 30, Endian.little) +
+        data.getUint16(offset + 32, Endian.little);
+  }
+  return paths;
 }

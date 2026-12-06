@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'zip_utf8_flags.dart';
@@ -42,7 +43,8 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
   final allScenes = workspaceStore.scenes;
   final indexedScenes = <(int, SceneRecord)>[
     for (var i = 0; i < allScenes.length; i++)
-      if (selectedSceneIds == null || selectedSceneIds.contains(allScenes[i].id))
+      if (selectedSceneIds == null ||
+          selectedSceneIds.contains(allScenes[i].id))
         (i + 1, allScenes[i]),
   ];
   if (selectedSceneIds != null && indexedScenes.isEmpty) {
@@ -55,9 +57,15 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
   final safeTitle = _sanitizeFileName(project.title, fallback: '未命名作品');
   final stagingDir = Directory.systemTemp.createTempSync('n0vel_md_export_');
   try {
-    final rootDir = Directory('${stagingDir.path}/$safeTitle')
-      ..createSync(recursive: true);
-    var fileCount = 0;
+    final sourceDirectory = Directory('${stagingDir.path}/files');
+    final relativePaths = <String>[];
+    void writeEntry(String name, String content) {
+      final path = './$safeTitle/$name';
+      final file = File('${sourceDirectory.path}/$path');
+      file.parent.createSync(recursive: true);
+      file.writeAsStringSync(content);
+      relativePaths.add(path);
+    }
 
     final outlineBuf = StringBuffer()..writeln('# ${project.title}');
     if (project.genre.trim().isNotEmpty) {
@@ -83,10 +91,7 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
         );
       }
     }
-    File(
-      '${rootDir.path}/大纲.md',
-    ).writeAsStringSync('${outlineBuf.toString().trim()}\n');
-    fileCount++;
+    writeEntry('大纲.md', '${outlineBuf.toString().trim()}\n');
 
     final characters = workspaceStore.characters;
     if (characters.isNotEmpty) {
@@ -104,10 +109,7 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
           ],
         );
       }
-      File(
-        '${rootDir.path}/人物设定.md',
-      ).writeAsStringSync('${charBuf.toString().trim()}\n');
-      fileCount++;
+      writeEntry('人物设定.md', '${charBuf.toString().trim()}\n');
     }
 
     final detailedNodes = workspaceStore.worldNodes
@@ -133,10 +135,7 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
           ],
         );
       }
-      File(
-        '${rootDir.path}/细纲.md',
-      ).writeAsStringSync('${buf.toString().trim()}\n');
-      fileCount++;
+      writeEntry('细纲.md', '${buf.toString().trim()}\n');
     }
 
     if (settingNodes.isNotEmpty) {
@@ -155,32 +154,21 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
           ],
         );
       }
-      File(
-        '${rootDir.path}/设定资料.md',
-      ).writeAsStringSync('${buf.toString().trim()}\n');
-      fileCount++;
+      writeEntry('设定资料.md', '${buf.toString().trim()}\n');
     }
 
     if (indexedScenes.isNotEmpty) {
-      final chaptersDir = Directory('${rootDir.path}/正文')
-        ..createSync(recursive: true);
       final usedFileNames = <String>{};
       for (final (chapterNumber, scene) in indexedScenes) {
         final rawBody = await draftStore.readTextForScope(
           '${project.id}::${scene.id}',
         );
-        final formattedBody = _formatMarkdownBody(rawBody);
         final chapterFileName = _buildChapterFileName(
           chapterNumber,
           scene.title,
           usedFileNames,
         );
-        final chapterFile = File('${chaptersDir.path}/$chapterFileName');
-        final content = formattedBody.isEmpty
-            ? '# ${scene.title}\n'
-            : '# ${scene.title}\n\n$formattedBody\n';
-        chapterFile.writeAsStringSync(content);
-        fileCount++;
+        writeEntry('正文/$chapterFileName', '# ${scene.title}\n\n$rawBody');
       }
     }
 
@@ -191,9 +179,8 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
       outputZip.deleteSync();
     }
     final zipResult = _createZipArchiveSync(
-      stagingDir: stagingDir.path,
-      sourceFolderName: safeTitle,
-      sourceFolderPath: rootDir.path,
+      sourceDirectory: sourceDirectory,
+      relativePaths: relativePaths,
       outputZipPath: outputZip.path,
     );
     if (zipResult.exitCode != 0 || !outputZip.existsSync()) {
@@ -207,7 +194,7 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
       chapterCount: indexedScenes.length,
       characterCount: characters.length,
       worldNodeCount: detailedNodes.length + settingNodes.length,
-      fileCount: fileCount,
+      fileCount: relativePaths.length,
     );
   } finally {
     if (stagingDir.existsSync()) {
@@ -231,7 +218,9 @@ Future<File> exportProjectAsSingleFile({
   final allScenes = workspaceStore.scenes;
   final scenes = selectedSceneIds == null
       ? allScenes
-      : allScenes.where((scene) => selectedSceneIds.contains(scene.id)).toList();
+      : allScenes
+            .where((scene) => selectedSceneIds.contains(scene.id))
+            .toList();
   if (selectedSceneIds != null && scenes.isEmpty) {
     throw StateError('请至少选择一个要导出的章节');
   }
@@ -353,17 +342,6 @@ String _buildChapterFileName(
   return '${baseName}_$suffix.md';
 }
 
-String _formatMarkdownBody(String raw) {
-  final normalized = raw.replaceAll('\r\n', '\n').trim();
-  if (normalized.isEmpty) return '';
-  final paragraphs = normalized
-      .split(RegExp(r'\n\s*\n+'))
-      .map((p) => p.trim())
-      .where((p) => p.isNotEmpty)
-      .toList();
-  return paragraphs.join('\n\n');
-}
-
 String _sanitizeFileName(String raw, {required String fallback}) {
   final cleaned = raw
       .trim()
@@ -373,30 +351,43 @@ String _sanitizeFileName(String raw, {required String fallback}) {
 }
 
 ProcessResult _createZipArchiveSync({
-  required String stagingDir,
-  required String sourceFolderName,
-  required String sourceFolderPath,
+  required Directory sourceDirectory,
+  required List<String> relativePaths,
   required String outputZipPath,
 }) {
+  final stagingPath = sourceDirectory.parent.path;
   if (Platform.isWindows) {
+    final manifest = File('$stagingPath/entries.json')
+      ..writeAsStringSync(jsonEncode(relativePaths));
     const command =
+        r"$ErrorActionPreference = 'Stop'; "
+        r'Add-Type -AssemblyName System.IO.Compression; '
         r'Add-Type -AssemblyName System.IO.Compression.FileSystem; '
-        r'[System.IO.Compression.ZipFile]::CreateFromDirectory('
-        r'$env:N0VEL_ZIP_SRC, $env:N0VEL_ZIP_DST, '
-        r'[System.IO.Compression.CompressionLevel]::Optimal, '
-        r'$true, [System.Text.Encoding]::UTF8)';
+        r'$entries = Get-Content -LiteralPath $env:N0VEL_ZIP_ENTRIES -Encoding UTF8 -Raw | ConvertFrom-Json; '
+        r'$archive = [System.IO.Compression.ZipFile]::Open($env:N0VEL_ZIP_DST, '
+        r'[System.IO.Compression.ZipArchiveMode]::Create, [System.Text.Encoding]::UTF8); '
+        r'try { foreach ($entry in $entries) { '
+        r'$source = Join-Path $env:N0VEL_ZIP_SRC $entry; '
+        r'[void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile('
+        r'$archive, $source, $entry.Substring(2), [System.IO.Compression.CompressionLevel]::Optimal) '
+        r'} } finally { $archive.Dispose() }';
     return Process.runSync(
       'powershell',
       ['-NoProfile', '-Command', command],
       environment: {
-        'N0VEL_ZIP_SRC': sourceFolderPath,
+        'N0VEL_ZIP_SRC': sourceDirectory.path,
         'N0VEL_ZIP_DST': outputZipPath,
+        'N0VEL_ZIP_ENTRIES': manifest.path,
       },
     );
   }
-  return Process.runSync('/usr/bin/zip', [
-    '-qr',
+  final manifest = File('$stagingPath/entries.txt')
+    ..writeAsStringSync('${relativePaths.join('\n')}\n');
+  return Process.runSync('/bin/sh', [
+    '-c',
+    r'exec /usr/bin/zip -q -@ "$1" < "$2"',
+    'zip',
     outputZipPath,
-    sourceFolderName,
-  ], workingDirectory: stagingDir);
+    manifest.path,
+  ], workingDirectory: sourceDirectory.path);
 }

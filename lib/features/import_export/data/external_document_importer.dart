@@ -29,26 +29,31 @@ class ImportedDocumentItem {
     required this.sourceName,
     required this.content,
     required this.role,
-  });
+    ParsedChapter? exportedChapter,
+  }) : _exportedChapter = exportedChapter;
 
   final String sourceName;
   final String content;
   final ImportedDocumentRole role;
+  final ParsedChapter? _exportedChapter;
 
   int get charCount => content.replaceAll(RegExp(r'\s+'), '').length;
 
-  List<ParsedChapter> get chapters => role == ImportedDocumentRole.manuscript
-      ? splitManuscriptChapters(
-          content,
-          fallbackTitle: _stripExtension(sourceName),
-        )
-      : const <ParsedChapter>[];
+  List<ParsedChapter> get chapters {
+    if (role != ImportedDocumentRole.manuscript) return const [];
+    if (_exportedChapter case final chapter?) return [chapter];
+    return splitManuscriptChapters(
+      content,
+      fallbackTitle: _stripExtension(sourceName),
+    );
+  }
 
   ImportedDocumentItem copyWith({ImportedDocumentRole? role}) {
     return ImportedDocumentItem(
       sourceName: sourceName,
       content: content,
       role: role ?? this.role,
+      exportedChapter: _exportedChapter,
     );
   }
 }
@@ -119,7 +124,11 @@ final _outlineNamePattern = RegExp(
   r'(大纲|总纲|卷纲|提纲|梗概|作品信息|书籍信息|作品简介|简介|outline|readme)',
   caseSensitive: false,
 );
-final _yamlFrontmatterPattern = RegExp(r'^---\s*\n[\s\S]*?\n---\s*(?:\n|$)');
+final _yamlFrontmatterPattern = RegExp(
+  r'^---[ \t]*\n[\s\S]*?\n---[ \t]*(?:\n|$)',
+);
+final _exportedChapterHeading = RegExp(r'^# ([^\r\n]+)\n(?:\n|$)');
+final _blankBoundaryLines = RegExp(r'^(?:[ \t]*\n)+|(?:\n[ \t]*)+$');
 final _chapterUnderscorePattern = RegExp(
   r'^(第[一二三四五六七八九十百千万零〇0-9]+[章回节卷])[_\-]+',
 );
@@ -179,7 +188,7 @@ ImportedDocumentRole inferDocumentRole(
 }
 
 final _standardSectionHeader = RegExp(
-  r'^##\s*(大纲|细纲|角色|人物|世界观|设定资料|正文)\s*$',
+  r'^##[ \t]*(大纲|细纲|角色|人物|世界观|设定资料|正文)[ \t]*$',
   multiLine: true,
 );
 
@@ -194,8 +203,8 @@ List<ImportedDocumentItem>? _trySplitStandardSections(
     final heading = matches[i].group(1)!.trim();
     final start = matches[i].end;
     final end = i + 1 < matches.length ? matches[i + 1].start : content.length;
-    final body = content.substring(start, end).trim();
-    if (body.isEmpty) continue;
+    final body = content.substring(start, end);
+    if (body.trim().isEmpty) continue;
     final role = switch (heading) {
       '大纲' => ImportedDocumentRole.outline,
       '细纲' => ImportedDocumentRole.detailedOutline,
@@ -206,7 +215,9 @@ List<ImportedDocumentItem>? _trySplitStandardSections(
     items.add(
       ImportedDocumentItem(
         sourceName: '$fileName · $heading',
-        content: body,
+        content: role == ImportedDocumentRole.manuscript
+            ? body.replaceAll(_blankBoundaryLines, '')
+            : body.trim(),
         role: role,
       ),
     );
@@ -288,15 +299,33 @@ Future<ExternalImportPlan> prepareExternalImportFromFiles(
 }) async {
   final items = <ImportedDocumentItem>[];
   for (final file in files) {
-    final rawContent = file.readAsStringSync().replaceAll('\r\n', '\n').trim();
-    final content = rawContent.replaceFirst(_yamlFrontmatterPattern, '').trim();
-    if (content.isEmpty) continue;
+    final rawContent = file.readAsStringSync();
     final name = file.uri.pathSegments.isEmpty
         ? file.path
         : file.uri.pathSegments.last;
-    final split = _isExportedChapter(file, name)
-        ? null
-        : _trySplitStandardSections(name, content);
+    final exportedHeading = _isExportedChapter(file, name)
+        ? _exportedChapterHeading.firstMatch(rawContent)
+        : null;
+    if (exportedHeading case final heading?) {
+      items.add(
+        ImportedDocumentItem(
+          sourceName: name,
+          content: rawContent,
+          role: ImportedDocumentRole.manuscript,
+          exportedChapter: ParsedChapter(
+            title: heading.group(1)!.trim(),
+            body: rawContent.substring(heading.end),
+          ),
+        ),
+      );
+      continue;
+    }
+    final content = rawContent
+        .replaceAll('\r\n', '\n')
+        .replaceAll(_blankBoundaryLines, '')
+        .replaceFirst(_yamlFrontmatterPattern, '');
+    if (content.trim().isEmpty) continue;
+    final split = _trySplitStandardSections(name, content);
     if (split != null) {
       items.addAll(split);
     } else {
@@ -326,7 +355,7 @@ Future<ExternalImportPlan> prepareExternalImportFromFiles(
 }
 
 final _chapterHeadingLine = RegExp(
-  r'^(?:#{1,3}\s+)?(第[一二三四五六七八九十百千万零〇0-9]+[章回节卷](?:(?:\s+|[:：·—\-_]+)[^\n。！？；，]{0,36})?|Chapter\s+\d+(?:[\s:.\-]+[^\n]{0,40})?)$',
+  r'^(?:#{1,3}[ \t]+)?(第[一二三四五六七八九十百千万零〇0-9]+[章回节卷](?:(?:[ \t\u3000]+|[:：·—\-_]+)[^\n。！？；，]{0,36})?|Chapter[ \t]+\d+(?:[ \t:.\-]+[^\n]{0,40})?)$',
   multiLine: true,
   caseSensitive: false,
 );
@@ -335,18 +364,20 @@ List<ParsedChapter> splitManuscriptChapters(
   String content, {
   required String fallbackTitle,
 }) {
-  final normalized = content.replaceAll('\r\n', '\n').trim();
-  if (normalized.isEmpty) return const <ParsedChapter>[];
+  final normalized = content
+      .replaceAll('\r\n', '\n')
+      .replaceAll(_blankBoundaryLines, '');
+  if (normalized.trim().isEmpty) return const <ParsedChapter>[];
   final matches = _chapterHeadingLine.allMatches(normalized).toList();
   if (matches.isEmpty) {
     final h1Match = RegExp(
-      r'^#\s+([^\n]+)\s*(?:\n([\s\S]*))?$',
+      r'^#[ \t]+([^\n]+)(?:\n([\s\S]*))?$',
     ).firstMatch(normalized);
     if (h1Match != null) {
       return [
         ParsedChapter(
           title: h1Match.group(1)!.trim(),
-          body: (h1Match.group(2) ?? '').trim(),
+          body: (h1Match.group(2) ?? '').replaceAll(_blankBoundaryLines, ''),
         ),
       ];
     }
@@ -363,8 +394,10 @@ List<ParsedChapter> splitManuscriptChapters(
     ];
   }
   final chapters = <ParsedChapter>[];
-  final prefix = normalized.substring(0, matches.first.start).trim();
-  if (prefix.isNotEmpty) {
+  final prefix = normalized
+      .substring(0, matches.first.start)
+      .replaceAll(_blankBoundaryLines, '');
+  if (prefix.trim().isNotEmpty) {
     chapters.add(ParsedChapter(title: '序言', body: prefix));
   }
   for (var i = 0; i < matches.length; i++) {
@@ -373,7 +406,9 @@ List<ParsedChapter> splitManuscriptChapters(
     final bodyEnd = i + 1 < matches.length
         ? matches[i + 1].start
         : normalized.length;
-    final body = normalized.substring(bodyStart, bodyEnd).trim();
+    final body = normalized
+        .substring(bodyStart, bodyEnd)
+        .replaceAll(_blankBoundaryLines, '');
     chapters.add(ParsedChapter(title: title, body: body));
   }
   return chapters;
