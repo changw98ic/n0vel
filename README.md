@@ -2,11 +2,21 @@
 
 Novel Writer 是一个本地优先的长篇小说写作工作台。它把项目、角色、世界观、场景、参考资料和 AI 写作助手放在同一个地方，帮助作者从资料整理、正文起草到改写、审阅、版本保存和通读检查形成一条完整流程。
 
+## 下载桌面版
+
+**[打开 GitHub Releases，下载最新桌面版](https://github.com/changw98ic/n0vel/releases/latest)**。安装包不需要 Flutter；在发布页的 **Assets** 中选择对应平台：
+
+| 平台 | 下载与安装 |
+| --- | --- |
+| macOS（Apple Silicon / M 系列） | 下载 `.dmg`，打开后将 n0vel 拖到「应用程序」。当前安装包未经过 Apple 公证。 |
+| Windows（x64） | 下载 `-windows-x64-setup.exe` 并按向导安装；也可下载 `-windows-x64-portable.zip`，解压后运行 `novel_writer.exe`。 |
+| Linux（Debian / Ubuntu，amd64） | 下载 `_amd64.deb`，在下载目录使用 `sudo apt install` 并传入下载的文件路径，例如 `sudo apt install ./n0vel_2.0.0_amd64.deb`。 |
+
+发布页提供 SHA-256 校验值。没有适合你平台的安装包，或想参与开发？见下文[从源码启动](#启动应用)。
+
 ![Novel Writer macOS 桌面端 AI 候选审阅截图](docs/assets/real-desktop-ai-review.png)
 
 > **REAL APP SCREENSHOT** — 上图来自 macOS 桌面端运行中的 Workbench，使用临时演示数据和本地演示模型配置，展示 AI 候选稿审阅流程。
-
-当前项目还是开发预览版，暂时没有安装包。普通用户如果想试用，需要先安装 Flutter，然后从源码启动应用。
 
 ## 产品定位
 
@@ -39,6 +49,8 @@ Novel Writer 是一个本地优先的长篇小说写作工作台。它把项目�
 
 ## 启动应用
 
+以下是从源码启动的步骤。使用上面的桌面安装包可跳过本节。
+
 1. 安装 CI 当前固定的 Flutter stable 3.41.9；至少需要满足 `pubspec.yaml` 中的 Flutter/Dart 版本约束。
 2. 在终端进入本项目目录。
 3. 获取依赖：
@@ -55,7 +67,7 @@ flutter run -d macos
 
 如果你使用 Windows 或 Linux，把命令里的 `macos` 换成 `windows` 或 `linux`。当前 Web/Chrome 预览仍受本地 `sqlite3`/`dart:ffi` 依赖限制，建议先用桌面端试用。
 
-想制作本地桌面预览包或了解当前 release 限制，请看 [Desktop Preview Builds](docs/desktop-preview-builds.md)。当前 macOS 预览包是从源码本地构建的 unsigned/not notarized archive，不会包含 API key 或私人项目数据。
+如需从源码自行打包或了解预览构建的限制，请看 [Desktop Preview Builds](docs/desktop-preview-builds.md)。
 
 ## 第一次使用
 
