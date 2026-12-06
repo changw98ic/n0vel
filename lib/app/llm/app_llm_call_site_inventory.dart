@@ -128,7 +128,7 @@ final class AppLlmCallSiteInventory {
   );
 
   static const String expectedContentHash =
-      'sha256:c062424b2a0aa7a478a91075e66254cc2307656990f52236fec628a6a8a48de6';
+      'sha256:0129058ba0d695da9d1f1e4c16e54a2f906af392b02a3eac3bda63daab6bfd9a';
 
   final List<AppLlmCallSiteInventoryEntry> entries;
 
@@ -454,13 +454,6 @@ _boundaryEntries = <AppLlmCallSiteInventoryEntry>[
         'Private formal admission delegates its exact permitted request to the concrete IO transport.',
   ),
   AppLlmCallSiteInventoryEntry(
-    id: 'boundary.provider.legacy-gateway-http',
-    sourcePath: 'lib/app/llm/llm_gateway.dart',
-    disposition: AppLlmCallSiteDisposition.infrastructureBoundary,
-    reason:
-        'Legacy gateway provider implementation sends an authorized chat request.',
-  ),
-  AppLlmCallSiteInventoryEntry(
     id: 'boundary.ai-request.primary',
     sourcePath: 'lib/app/state/ai_request_service.dart',
     disposition: AppLlmCallSiteDisposition.infrastructureBoundary,
@@ -726,7 +719,7 @@ const String _storyChampionBundleHash =
 const String _storyCausalityChallengerBundleHash =
     'sha256:4e48de41b71e2a1a228a1b6786d85ed59507fa57bd16579320f120cbb1c1ce60';
 const String _storyLiteraryEvaluationBundleHash =
-    'sha256:d7ad5efa0012d394bf4d55ff010489189b9e3bbf316bafae366b8a71ff391aed';
+    'sha256:6ad22bf89ff7c1be57e6d5a0b40a4aa7f5c1affc333898b147df5883fd1bcc54';
 
 const Map<String, ({String semanticVersion, String contentHash})>
 _storyReleaseIdentities = <String, ({String semanticVersion, String contentHash})>{
@@ -768,7 +761,7 @@ _storyReleaseIdentities = <String, ({String semanticVersion, String contentHash}
   'literary-quality\u0000scene-evaluator': (
     semanticVersion: '1.2.0',
     contentHash:
-        'sha256:a2e69dc47a58fe1bf3b49ee65266c690ce4cbfbbbb87092e3326dcb52fcb16d1',
+        'sha256:cdd4edef58198c762f634aac406e98836f6ad936bdb4f7b86405badea14bda8b',
   ),
   'roleplay\u0000role-agent-controller': (
     semanticVersion: '2.0.0-renderer-replay',

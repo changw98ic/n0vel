@@ -843,7 +843,7 @@ void main() {
       );
       expect(
         output.reviewAttempts.last.reason,
-        allOf(contains('overall 96.0 >= 95'), contains('>= 90')),
+        'Quality gate passed: overall 96.0; all critical dimensions >= 90.',
       );
 
       final db = sqlite3.openInMemory();

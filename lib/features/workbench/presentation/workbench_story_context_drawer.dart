@@ -50,6 +50,7 @@ class _WorkbenchStoryContextDrawerState
   final _focusedEntry = GlobalKey();
   _ContextTab _tab = _ContextTab.continuity;
   bool _showPreviousTail = false;
+  bool _showProjectLibrary = false;
   bool _editingGoal = false;
   String? _goalSaveError;
   late final TextEditingController _goalController = TextEditingController(
@@ -97,6 +98,9 @@ class _WorkbenchStoryContextDrawerState
       _tab = _ContextTab.foreshadowing;
     } else if (hasEntity(data.entities)) {
       _tab = _ContextTab.entities;
+      if (hasEntity(data.projectLibraryEntities)) {
+        _showProjectLibrary = true;
+      }
     } else {
       return;
     }
@@ -360,21 +364,13 @@ class _WorkbenchStoryContextDrawerState
   }
 
   Widget _buildTab(PointInTimeStoryContext data) {
+    if (_tab == _ContextTab.entities) {
+      return _buildEntitiesTab(data);
+    }
     final groups = switch (_tab) {
       _ContextTab.continuity => [(null, data.continuitySummaries)],
       _ContextTab.foreshadowing => _foreshadowingGroups(data),
-      _ContextTab.entities => [
-        for (final kind in [
-          ContextEntityKind.character,
-          ContextEntityKind.prop,
-          ContextEntityKind.location,
-          ContextEntityKind.worldRule,
-        ])
-          (
-            workbenchContextEntityKindLabel(kind),
-            data.entities.where((card) => card.kind == kind).toList(),
-          ),
-      ],
+      _ContextTab.entities => const <(String?, List<ContextEntityCard>)>[],
     };
     final nonEmptyGroups = groups.where((group) => group.$2.isNotEmpty);
     if (nonEmptyGroups.isEmpty) {
@@ -400,6 +396,131 @@ class _WorkbenchStoryContextDrawerState
               if (index > 0) Divider(color: palette.border),
               _buildEntry(entries[index]),
             ],
+          ],
+        ],
+      ),
+    );
+  }
+
+  static const _entityKinds = [
+    ContextEntityKind.character,
+    ContextEntityKind.prop,
+    ContextEntityKind.location,
+    ContextEntityKind.worldRule,
+  ];
+
+  List<(String, List<ContextEntityCard>)> _groupEntitiesByKind(
+    List<ContextEntityCard> cards,
+  ) => [
+    for (final kind in _entityKinds)
+      (
+        workbenchContextEntityKindLabel(kind),
+        cards.where((card) => card.kind == kind).toList(),
+      ),
+  ];
+
+  Widget _buildEntitiesTab(PointInTimeStoryContext data) {
+    final sceneCards = data.currentSceneEntities
+        .where((card) => _entityKinds.contains(card.kind))
+        .toList();
+    final projectCards = data.projectLibraryEntities
+        .where((card) => _entityKinds.contains(card.kind))
+        .toList();
+    if (sceneCards.isEmpty && projectCards.isEmpty) {
+      return Center(child: Text(_tab.emptyMessage));
+    }
+
+    final theme = Theme.of(context);
+    final palette = desktopPalette(context);
+    final sceneGroups = _groupEntitiesByKind(
+      sceneCards,
+    ).where((group) => group.$2.isNotEmpty);
+    final projectGroups = _groupEntitiesByKind(
+      projectCards,
+    ).where((group) => group.$2.isNotEmpty);
+
+    return SingleChildScrollView(
+      key: ValueKey(_tab),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (sceneGroups.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(
+                vertical: AppDesignTokens.space12,
+              ),
+              child: Text(
+                '本章暂无直接绑定或正文提及的人物与设定',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: palette.secondaryText,
+                ),
+              ),
+            )
+          else
+            for (final (label, entries) in sceneGroups) ...[
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  vertical: AppDesignTokens.space8,
+                ),
+                child: Text(label, style: theme.textTheme.labelLarge),
+              ),
+              for (var index = 0; index < entries.length; index++) ...[
+                if (index > 0) Divider(color: palette.border),
+                _buildEntry(entries[index]),
+              ],
+            ],
+          if (projectCards.isNotEmpty) ...[
+            const SizedBox(height: AppDesignTokens.space8),
+            Divider(color: palette.border),
+            InkWell(
+              key: const ValueKey<String>(
+                'story-context-project-library-toggle',
+              ),
+              onTap: () =>
+                  setState(() => _showProjectLibrary = !_showProjectLibrary),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  vertical: AppDesignTokens.space8,
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '项目资料（全书 · ${projectCards.length}）',
+                        style: theme.textTheme.labelLarge?.copyWith(
+                          color: palette.secondaryText,
+                        ),
+                      ),
+                    ),
+                    Icon(
+                      _showProjectLibrary
+                          ? Icons.keyboard_arrow_up
+                          : Icons.keyboard_arrow_down,
+                      size: 18,
+                      color: palette.tertiaryText,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            if (_showProjectLibrary)
+              for (final (label, entries) in projectGroups) ...[
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    vertical: AppDesignTokens.space8,
+                  ),
+                  child: Text(
+                    '$label · 全书',
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: palette.secondaryText,
+                    ),
+                  ),
+                ),
+                for (var index = 0; index < entries.length; index++) ...[
+                  if (index > 0) Divider(color: palette.border),
+                  _buildEntry(entries[index]),
+                ],
+              ],
           ],
         ],
       ),

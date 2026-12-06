@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:novel_writer/app/state/story_generation_run_store.dart';
+import 'package:novel_writer/features/story_generation/data/generation_ledger_candidate_finalizer.dart';
 import 'package:novel_writer/features/workbench/domain/workbench_orchestrator.dart';
 import 'package:novel_writer/features/workbench/presentation/workbench_candidate_panel.dart';
 
@@ -55,9 +56,10 @@ void main() {
     testWidgets('refuses a tampered or payload-less candidate projection', (
       tester,
     ) async {
-      final tampered = _readySnapshot().copyWith(
-        candidateQualityEvidenceHash: '',
-      );
+      final tampered = StoryGenerationRunSnapshot.fromJson({
+        ..._readySnapshot().toJson(),
+        'candidateQualityEvidenceHash': '',
+      });
       await _pumpPanel(tester, snapshot: tampered);
 
       expect(find.text('候选证据不可用'), findsOneWidget);
@@ -242,17 +244,20 @@ StoryGenerationRunSnapshot _readySnapshot({
     stageSummary: '候选稿已生成，等待作者采纳',
     runId: 'run-1',
     candidateProse: candidateProse,
-    candidateRevision: 0,
-    candidateHash: 'candidate-hash',
-    candidateFinalProseHash: 'final-prose-hash',
-    candidateDeterministicGateEvidenceHash: 'gate-hash',
-    candidateFinalCouncilEvidenceHash: 'council-hash',
-    candidateQualityEvidenceHash: 'quality-hash',
-    candidatePendingWriteSetHash: 'writes-hash',
-    candidateMaterialDigest: 'materials-hash',
-    candidateInputDigest: 'input-hash',
-    candidateBaseDraftHash: 'draft-hash',
-    candidateGenerationBundleHash:
-        'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    candidateProof: const DurableCandidateReference(
+      runId: 'run-1',
+      candidateRevision: 0,
+      candidateHash: 'candidate-hash',
+      finalProseHash: 'final-prose-hash',
+      deterministicGateEvidenceHash: 'gate-hash',
+      finalCouncilEvidenceHash: 'council-hash',
+      qualityEvidenceHash: 'quality-hash',
+      pendingWriteSetHash: 'writes-hash',
+      materialDigest: 'materials-hash',
+      inputDigest: 'input-hash',
+      baseDraftHash: 'draft-hash',
+      generationBundleHash:
+          'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    ),
   );
 }

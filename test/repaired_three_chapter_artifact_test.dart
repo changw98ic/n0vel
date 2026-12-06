@@ -394,7 +394,7 @@ void main() {
   });
 
   test('derived artifact does not mislabel deterministic repair as 95', () {
-    expect(SceneQualityReporter.overallMinimum, 95);
+    expect(SceneQualityScore.formalOverallMinimum, 95);
     expect(SceneQualityReporter.criticalMinimum, 90);
     expect(
       sceneHardGateReleaseHash,

@@ -20,7 +20,7 @@ void main() {
 
     expect(
       container.read(appWorkspaceStoreProvider.notifier),
-      isA<AppWorkspaceStoreNotifier>(),
+      isA<RegistryStoreNotifier<AppWorkspaceStore>>(),
     );
 
     var updateCount = 0;

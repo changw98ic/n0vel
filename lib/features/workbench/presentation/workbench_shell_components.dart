@@ -1,6 +1,6 @@
 part of 'workbench_shell_page.dart';
 
-class _ChapterListPanel extends StatelessWidget {
+class _ChapterListPanel extends ConsumerWidget {
   const _ChapterListPanel({
     required this.scenes,
     required this.currentSceneId,
@@ -22,9 +22,23 @@ class _ChapterListPanel extends StatelessWidget {
   final VoidCallback? onOpenWorkSettings;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final palette = desktopPalette(context);
+    final needsReview = ref
+        .watch(storyGenerationStoreProvider)
+        .snapshot
+        .downstreamReviewSceneIds;
+    final batchAvailable = ref
+        .watch(serviceRegistryProvider)
+        .isRegistered<StoryGenerationRunStore>();
+    final batch = batchAvailable
+        ? ref.watch(storyGenerationRunStoreProvider).batchJob
+        : null;
+    final batchLabels = {
+      for (final item in batch?.items ?? const [])
+        item.chapterLabel: chapterBatchStatusLabel(item.status),
+    };
     final groups = <String, List<SceneRecord>>{};
     for (final scene in scenes) {
       final chapter = chapterLabelOnly(scene.chapterLabel);
@@ -60,6 +74,12 @@ class _ChapterListPanel extends StatelessWidget {
                 icon: const Icon(Icons.add),
                 label: const Text('新建章节'),
               ),
+              if (batchAvailable)
+                OutlinedButton.icon(
+                  onPressed: () => showChapterBatchDialog(context),
+                  icon: const Icon(Icons.playlist_play),
+                  label: const Text('批量生成'),
+                ),
               Expanded(
                 child: ListView(
                   children: [
@@ -71,9 +91,22 @@ class _ChapterListPanel extends StatelessWidget {
                           AppDesignTokens.space12,
                           AppDesignTokens.space4,
                         ),
-                        child: Text(
-                          group.key,
-                          style: theme.textTheme.titleSmall,
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                group.key,
+                                style: theme.textTheme.titleSmall,
+                              ),
+                            ),
+                            if (batchLabels[group.key] case final label?)
+                              Chip(
+                                visualDensity: VisualDensity.compact,
+                                materialTapTargetSize:
+                                    MaterialTapTargetSize.shrinkWrap,
+                                label: Text(label),
+                              ),
+                          ],
                         ),
                       ),
                       for (final scene in group.value)
@@ -105,7 +138,11 @@ class _ChapterListPanel extends StatelessWidget {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
-                          subtitle: Text(scene.writingStatus.workbenchLabel),
+                          subtitle: Text(
+                            needsReview.contains(scene.id)
+                                ? '${scene.writingStatus.workbenchLabel} · 前文已改，待复核'
+                                : scene.writingStatus.workbenchLabel,
+                          ),
                           trailing: onCompareScene == null
                               ? null
                               : IconButton(

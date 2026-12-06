@@ -13,7 +13,6 @@ import 'dynamic_role_agent_runner.dart';
 import 'scene_cast_resolver.dart';
 import 'scene_context_assembler.dart';
 import 'scene_director_orchestrator.dart';
-import 'scene_prose_generator.dart';
 import 'scene_quality_scorer.dart';
 import 'scene_review_coordinator.dart';
 import 'story_generation_formatter_trace.dart';
@@ -96,12 +95,6 @@ void registerStoryGenerationServices(ServiceRegistry registry) {
       characterMemoryStore: registry.isRegistered<CharacterMemoryStore>()
           ? r.resolve<CharacterMemoryStore>()
           : null,
-    ),
-  );
-
-  registry.registerFactory<SceneProseService>(
-    (r) => SceneProseGenerator(
-      settingsStore: r.resolve<StoryGenerationSettingsContract>(),
     ),
   );
 

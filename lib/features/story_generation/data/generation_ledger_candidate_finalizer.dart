@@ -457,8 +457,7 @@ class GenerationLedgerCandidateFinalizer {
     );
     // Provider-free finalization assembles evidence produced upstream; it
     // must never manufacture a no-op polish proof without the frozen material
-    // snapshot. Author edits therefore rerun polish and deterministic gates
-    // before they can enter a new durable candidate namespace.
+    // snapshot.
     final polishCanonEvidence = output.polishCanonEvidence;
     if (polishCanonEvidence == null) {
       throw StateError(
@@ -499,14 +498,27 @@ class GenerationLedgerCandidateFinalizer {
     } on Object catch (error) {
       throw StateError('candidate pre-quality evidence is invalid: $error');
     }
+    final authorRevision =
+        preQualityEvidence.sourceMode ==
+        ProductionPreQualitySourceMode.authorRevision;
+    final revision = authorRevision && targetCandidateRevision != null
+        ? loadAuthorRevision(
+            runId: runId,
+            candidateRevision: targetCandidateRevision,
+          )
+        : null;
     final preQualityMismatches = <String>[
       if (!preQualityEvidence.passed) 'not-passed',
       if (!preQualityEvidence.hardGatesEnabled) 'hard-gates-disabled',
-      if (preQualityEvidence.sourceMode !=
-          ProductionPreQualitySourceMode.pipelinePolish)
+      if (authorRevision && revision == null)
         'author-revision-pre-quality-only',
-      if (!preQualityEvidence.candidateFinalizationEligible)
+      if (!authorRevision && !preQualityEvidence.candidateFinalizationEligible)
         'candidate-finalization-ineligible',
+      if (revision != null &&
+          (revision.revisedProse != finalProse ||
+              PolishCanonVerifier.proseHash(revision.predecessorProse) !=
+                  polishCanonEvidence.prePolishProseHash))
+        'author-revision-prose',
       if (preQualityEvidence.boundaryReleaseHash !=
           ProductionPreQualityGate.releaseHash)
         'stale-boundary-release',
@@ -532,6 +544,7 @@ class GenerationLedgerCandidateFinalizer {
     _requireCompleteReviewHistory(
       output,
       finalProse: finalProse,
+      authorRevision: authorRevision,
       sealedEvidenceRequired:
           capture.generationEvidenceMode ==
           GenerationCandidateIdentity.sealedNoRedrawMode,
@@ -657,7 +670,7 @@ class GenerationLedgerCandidateFinalizer {
       );
     }
     final session = output.roleplaySession;
-    if (session != null) {
+    if (session != null && !authorRevision) {
       final payload = <String, Object?>{
         'kind': 'roleplaySession',
         'schemaVersion': 1,
@@ -1034,10 +1047,13 @@ class GenerationLedgerCandidateFinalizer {
     SceneRuntimeOutput output, {
     required String finalProse,
     required bool sealedEvidenceRequired,
+    required bool authorRevision,
   }) {
     final attempts = output.reviewAttempts;
     if (attempts.isEmpty) {
-      if (output.brief.formalExecution || sealedEvidenceRequired) {
+      if (authorRevision ||
+          output.brief.formalExecution ||
+          sealedEvidenceRequired) {
         throw StateError(
           'formal or sealed candidate finalization requires a complete '
           'review history',
@@ -1085,6 +1101,8 @@ class GenerationLedgerCandidateFinalizer {
       );
       hasCompleteTail =
           RegExp(r'^[0-9a-f]{64}$').hasMatch(preliminaryHash) &&
+          (!authorRevision ||
+              preliminaryHash == expectedCouncilAndQualityHash) &&
           deterministicHash == expectedDeterministicHash &&
           finalCouncilHash == expectedCouncilAndQualityHash &&
           qualityHash == expectedCouncilAndQualityHash;
@@ -1099,42 +1117,44 @@ class GenerationLedgerCandidateFinalizer {
     }
   }
 
+  ({String predecessorProse, String revisedProse})? loadAuthorRevision({
+    required String runId,
+    required int candidateRevision,
+  }) {
+    final rows = _ledger.db.select(
+      '''
+      SELECT revised.prose_text AS revised_prose, (
+        SELECT prior.prose_text
+        FROM story_generation_candidate_proofs proof
+        JOIN story_generation_working_prose_revisions prior
+          ON prior.run_id = proof.run_id
+         AND prior.prose_revision = proof.source_prose_revision
+        WHERE proof.run_id = revised.run_id
+          AND proof.candidate_revision < target.candidate_revision
+        ORDER BY proof.candidate_revision DESC
+        LIMIT 1
+      ) AS predecessor_prose
+      FROM story_generation_candidate_namespaces target
+      JOIN story_generation_working_prose_revisions revised
+        ON revised.run_id = target.run_id
+       AND revised.prose_revision = target.source_prose_revision
+      WHERE target.run_id = ? AND target.candidate_revision = ?
+        AND revised.source_kind = 'authorEdit'
+      ''',
+      [runId, candidateRevision],
+    );
+    if (rows.isEmpty) return null;
+    final row = rows.single;
+    return (
+      predecessorProse: row['predecessor_prose'] as String,
+      revisedProse: row['revised_prose'] as String,
+    );
+  }
+
   void _requirePassingQualityScore(SceneBrief brief, SceneQualityScore score) {
-    final criticalScores = <double>[
-      score.prose,
-      score.coherence,
-      score.character,
-      score.completeness,
-    ];
-    final extendedScores = <double>[
-      score.styleScore,
-      score.imageryScore,
-      score.rhythmScore,
-      score.faithfulnessScore,
-    ];
-    final requiresExtendedRubric =
-        brief.formalExecution ||
-        brief.metadata['requireExtendedQualityRubric'] == true;
-    final evaluatedScores = <double>[
-      score.overall,
-      ...criticalScores,
-      if (score.hasExtendedRubric) ...extendedScores,
-    ];
-    final invalid =
-        score.warning != null ||
-        score.summary.trim().isEmpty ||
-        evaluatedScores.any(
-          (value) => !value.isFinite || value < 0 || value > 100,
-        ) ||
-        (requiresExtendedRubric && !score.hasExtendedRubric) ||
-        score.overall < 95 ||
-        criticalScores.any((value) => value < 90) ||
-        (score.hasExtendedRubric && extendedScores.any((value) => value < 90));
-    if (invalid) {
+    if (!score.passesGateFor(brief)) {
       throw StateError(
-        'candidate finalization requires overall>=95, every critical '
-        'dimension>=90, no warning, a non-empty summary, finite 0..100 '
-        'scores, and the complete extended rubric when required',
+        'Candidate finalization requires a passing quality score.',
       );
     }
   }
@@ -1239,6 +1259,7 @@ class GenerationLedgerCandidateFinalizer {
       '''SELECT write_id, payload_hash
          FROM story_generation_pending_writes
          WHERE run_id = ? AND candidate_revision = ? AND state = 'staged'
+           AND derivation_class = 'preProse'
          ORDER BY write_id''',
       [runId, candidateRevision],
     );

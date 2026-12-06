@@ -16,6 +16,8 @@ extension _StoryGenerationRunSceneBrief on StoryGenerationRunStore {
     List<AuthorFeedbackItem> revisionRequests = const [],
     String? rulesOverride,
     List<Map<String, Object?>> continuityLedger = const [],
+    List<String> revisedPriorSceneIds = const [],
+    List<String> priorSceneContext = const [],
   }) {
     final localOnly =
         allowLocalOnlyFallback && !_settingsStore.hasReadyConfiguration;
@@ -39,6 +41,8 @@ extension _StoryGenerationRunSceneBrief on StoryGenerationRunStore {
         for (final entry in continuityLedger)
           Map<String, Object?>.unmodifiable(entry),
       ],
+      'revisedPriorSceneIds': revisedPriorSceneIds,
+      'priorSceneContext': priorSceneContext,
       if (localOnly) 'localDirectorOnly': true,
       if (localOnly) 'localStructuredRoleplayOnly': true,
       if (localOnly) 'localEditorialOnly': true,
@@ -47,34 +51,95 @@ extension _StoryGenerationRunSceneBrief on StoryGenerationRunStore {
     };
   }
 
-  List<Map<String, Object?>> _committedContinuityLedgerBefore(
-    String currentSceneId,
-  ) {
-    final ledger = _generationLedger;
-    if (ledger == null) return const <Map<String, Object?>>[];
-    // Workspace order is the production scene-prefix authority. Outline beats
-    // may describe intent, but they do not define the order of persisted scene
-    // identities and therefore cannot safely reorder continuity state.
-    final priorSceneIds = <String>[];
-    for (final scene in _workspaceStore.scenes) {
-      if (scene.id == currentSceneId) break;
-      priorSceneIds.add(scene.id);
+  Future<
+    ({
+      String baseDraft,
+      List<String> savedProse,
+      List<String> revisedPriorSceneIds,
+      List<String> priorSceneContext,
+      List<Map<String, Object?>> ledger,
+    })
+  >
+  _readSceneContinuity(_SceneRun run) async {
+    final priorScenes = _workspaceStore.scenes
+        .takeWhile((scene) => scene.id != run.scene.id)
+        .toList();
+    final drafts = _draftStore ?? _generationCommitCoordinator?.draftStore;
+    final savedProse = <String, String>{};
+    if (drafts != null) {
+      for (final scene in [...priorScenes, run.scene]) {
+        final scope = '${run.projectId}::${scene.id}';
+        await drafts.flushForScope(scope);
+        savedProse[scene.id] = await drafts.readTextForScope(scope);
+      }
     }
-    if (priorSceneIds.isEmpty) return const <Map<String, Object?>>[];
-    return ledger.loadCommittedContinuityLedger(
-      projectId: _workspaceStore.currentProjectId,
-      sourceSceneIds: priorSceneIds,
+
+    final ledger = _generationLedger;
+    final committed =
+        ledger?.loadCommittedContinuityLedger(
+          projectId: run.projectId,
+          sourceSceneIds: [for (final scene in priorScenes) scene.id],
+        ) ??
+        const <Map<String, Object?>>[];
+    final committedHashes = <String, String>{};
+    if (ledger != null && drafts != null && priorScenes.isNotEmpty) {
+      for (final row in ledger.db.select(
+        '''
+        SELECT scene_id, final_prose_hash
+        FROM story_generation_committed_continuity
+        WHERE project_id = ?
+        ORDER BY commit_ordinal
+        ''',
+        [run.projectId],
+      )) {
+        committedHashes[row['scene_id'] as String] =
+            row['final_prose_hash'] as String;
+      }
+    }
+    final revised = [
+      for (final scene in priorScenes)
+        if (committedHashes[scene.id] case final committedHash?)
+          if (GenerationCommitDigest.text(savedProse[scene.id]!) !=
+              committedHash)
+            scene,
+    ];
+    final revisedIds = {for (final scene in revised) scene.id};
+    final previous = priorScenes.reversed
+        .where((scene) => savedProse[scene.id]?.trim().isNotEmpty == true)
+        .firstOrNull;
+    final context = [
+      for (final scene in priorScenes)
+        if (savedProse[scene.id] case final prose?)
+          if (revisedIds.contains(scene.id))
+            '[作者改稿｜${scene.displayLocation}] 已采纳的连续性记录已过期。'
+                '本场前情以最新保存的正文为准。\n'
+                '${prose.trim().isEmpty ? '作者已清空正文。' : prose.trim()}'
+          else if (scene == previous && prose.trim().isNotEmpty)
+            '[上一场已保存正文｜${scene.displayLocation}]\n${prose.trim()}',
+    ];
+    return (
+      baseDraft: drafts == null ? '' : savedProse[run.scene.id]!,
+      savedProse: savedProse.values.toList(),
+      revisedPriorSceneIds: revisedIds.toList(),
+      priorSceneContext: context,
+      ledger: [
+        for (final entry in committed)
+          if (!revisedIds.contains(
+            entry['sourceSceneId']?.toString().split('/').last,
+          ))
+            entry,
+      ],
     );
   }
 
   ProjectMaterialSnapshot _materialsWithContinuityLedger(
     ProjectMaterialSnapshot base,
-    Object? rawLedger,
+    List<Map<String, Object?>> ledger,
+    List<String> priorSceneContext,
   ) {
-    if (rawLedger is! List || rawLedger.isEmpty) return base;
-    final stateEntries = <String>[];
-    for (final rawEntry in rawLedger) {
-      if (rawEntry is! Map) continue;
+    if (ledger.isEmpty && priorSceneContext.isEmpty) return base;
+    final stateEntries = [...priorSceneContext];
+    for (final rawEntry in ledger) {
       final entityId = rawEntry['entityId']?.toString().trim() ?? '';
       final holder = rawEntry['holder']?.toString().trim() ?? '';
       final location = rawEntry['location']?.toString().trim() ?? '';
@@ -104,7 +169,7 @@ extension _StoryGenerationRunSceneBrief on StoryGenerationRunStore {
     );
   }
 
-  String _sceneLabel() {
-    return '${_workspaceStore.currentProject.title} / ${_workspaceStore.currentScene.displayLocation}';
+  String _sceneLabel([SceneRecord? target]) {
+    return '${_workspaceStore.currentProject.title} / ${(target ?? _workspaceStore.currentScene).displayLocation}';
   }
 }

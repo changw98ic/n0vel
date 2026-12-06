@@ -222,8 +222,12 @@ class WorkbenchContextSourceLabel extends StatelessWidget {
       ContextProvenanceKind.authorBible => '作者设定',
       ContextProvenanceKind.committedProse => '已定稿正文',
     };
+    final sceneLabel = provenance.sourceSceneLabel.trim();
+    final label = sceneLabel.isEmpty || sceneLabel == origin
+        ? '来源：$origin'
+        : '来源：$sceneLabel · $origin';
     return Text(
-      '来源：${provenance.sourceSceneLabel} · $origin',
+      label,
       style: Theme.of(context).textTheme.labelMedium,
     );
   }

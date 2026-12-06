@@ -53,7 +53,7 @@ void main() {
     },
   );
 
-  test('a sub-95 quality score blocks before finalization', () async {
+  test('an author draft below 95 overall can reach finalization', () async {
     final settings = AppSettingsStore(storage: InMemoryAppSettingsStorage());
     addTearDown(settings.dispose);
     final runner = PipelineStageRunnerImpl(
@@ -71,25 +71,34 @@ void main() {
           coherence: 100,
           character: 100,
           completeness: 100,
-          summary: '总分不足。',
+          summary: '综合 94 分，各维度合格。',
         ),
       ),
     );
 
-    await expectLater(runner.runScene(_brief()), throwsA(isA<StateError>()));
+    final output = await runner.runScene(_brief());
+    expect(output.qualityScore?.overall, 94);
+    final qualityAttempt = output.reviewAttempts.singleWhere(
+      (attempt) => attempt.phase == SceneReviewPhase.quality,
+    );
+    expect(qualityAttempt.decision, SceneReviewDecision.pass);
+    expect(
+      qualityAttempt.reason,
+      'Quality gate passed: overall 94.0; all critical dimensions >= 90.',
+    );
     expect(
       runner.eventLog.query(
         stageId: 'quality_gate',
         eventType: 'quality_blocked',
       ),
-      hasLength(2),
+      isEmpty,
     );
     expect(
       runner.eventLog.query(
         stageId: 'finalization',
         eventType: 'stage_completed',
       ),
-      isEmpty,
+      hasLength(1),
     );
   });
 

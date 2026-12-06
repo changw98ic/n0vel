@@ -59,7 +59,7 @@ void main() {
       expect(json['summary'], '良好');
     });
 
-    test('fromJson reconstructs score', () {
+    test('tryFromJson reconstructs score', () {
       const original = SceneQualityScore(
         overall: 75.5,
         prose: 80.0,
@@ -68,8 +68,8 @@ void main() {
         completeness: 73.5,
         summary: '测试评价',
       );
-      final restored = SceneQualityScore.fromJson(original.toJson());
-      expect(restored.overall, original.overall);
+      final restored = SceneQualityScore.tryFromJson(original.toJson());
+      expect(restored!.overall, original.overall);
       expect(restored.prose, original.prose);
       expect(restored.coherence, original.coherence);
       expect(restored.character, original.character);
@@ -77,25 +77,37 @@ void main() {
       expect(restored.summary, original.summary);
     });
 
-    test('fromJson handles missing fields with zero defaults', () {
-      final restored = SceneQualityScore.fromJson({});
-      expect(restored.overall, 0);
-      expect(restored.prose, 0);
-      expect(restored.coherence, 0);
-      expect(restored.character, 0);
-      expect(restored.completeness, 0);
-      expect(restored.summary, '');
-    });
+    test(
+      'tryFromJson distinguishes missing and malformed scores from zero',
+      () {
+        final score = {
+          'prose': 90,
+          'coherence': 90,
+          'character': 90,
+          'completeness': 90,
+        };
 
-    test('fromJson handles numeric types', () {
-      final restored = SceneQualityScore.fromJson({
+        expect(SceneQualityScore.tryFromJson(score), isNull);
+        expect(
+          SceneQualityScore.tryFromJson({...score, 'overall': 'invalid'}),
+          isNull,
+        );
+        expect(
+          SceneQualityScore.tryFromJson({...score, 'overall': 0})!.overall,
+          0,
+        );
+      },
+    );
+
+    test('tryFromJson handles numeric types', () {
+      final restored = SceneQualityScore.tryFromJson({
         'overall': 85,
         'prose': 90.0,
         'coherence': '80',
         'character': 78,
         'completeness': '82.5',
       });
-      expect(restored.overall, 85.0);
+      expect(restored!.overall, 85.0);
       expect(restored.prose, 90.0);
       expect(restored.coherence, 80.0);
       expect(restored.character, 78.0);
@@ -391,7 +403,7 @@ void main() {
 
     test('real durable provider score mints one exact DTO proof', () async {
       final score = await realScore();
-      final rehydrated = SceneQualityScore.fromJson(score.toJson());
+      final rehydrated = SceneQualityScore.tryFromJson(score.toJson())!;
       final artifactDigest = ArtifactDigest.fromUtf8String(prose.text);
 
       expect(

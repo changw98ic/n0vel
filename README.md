@@ -32,11 +32,11 @@ Novel Writer 是一个本地优先的长篇小说写作工作台。它把项目�
 | --- | --- |
 | 候选稿与提交 | 生成过程使用运行级材料快照；候选稿不会直接覆盖正文。候选证明和待批准写入在展示前封存；作者采纳事务会重新校验证明，再原子提交正文、版本、回执和 outbox。派生的 RAG 索引工作可从 outbox 恢复。 |
 | 大纲与连续性 | 有效且包含 `evidenceGroups` 的 `requiredOutlineBeats` 会要求最终正文提供原文证据；同时提供 `continuityLedger` 与 `continuityEntityDeclarations` 时会校验 typed 状态，并由后续场景重载已提交结果。formal execution 或显式 require 标记缺少相应契约时 fail closed；未声明契约时，不宣称系统会自动追踪任意情节事实。 |
-| 文本质量门 | 可 finalization 的完整生产候选要求综合分不低于 95、关键维度不低于 90。场内重复、钩子和独立审稿在场景流水线校验；跨场景模板/长片段重复与角色引入由章节级运行和显式质量报告校验，并非所有单场景入口都会自动执行。 |
+| 文本质量门 | 作者试写记录综合分，并要求各适用评分维度不低于 90。正式发布评估还要求综合分不低于 95。场内重复、钩子和独立审稿在场景流水线校验；跨场景模板/长片段重复与角色引入由章节级运行和显式质量报告校验，并非所有单场景入口都会自动执行。 |
 | 可恢复与审计 | 阶段 checkpoint、REPLAN/修订历史、物理模型调用、并发区间、候选证明、提交回执和失败原因均保留可核验记录。 |
 | 本地 Hybrid RAG | 应用默认路径使用 FTS5、中文 unigram/bigram side index 和确定性的 64 维本地 fallback embedding，再经 SQLite LSH 与 cosine 重排。Ollama、LM Studio/llama.cpp、高维 embedding profile 和严格模型/维度绑定目前用于独立语料导入及评测工具，尚不是默认 UI 建库路径。 |
 
-这里的 `95/90` 是“阻止不合格候选进入 finalization”的工程门槛，不是对任意模型输出质量的保证。真实生成效果仍取决于模型、材料完整度和作者反馈；涉及外部 KMS、正式签名身份和完整 provider 预算的 release-evaluation 路径默认关闭，不能由本地 smoke、测试夹具或 API key 存在替代。
+真实生成效果仍取决于模型、材料完整度和作者反馈；涉及外部 KMS、正式签名身份和完整 provider 预算的 release-evaluation 路径默认关闭，不能由本地 smoke、测试夹具或 API key 存在替代。
 
 ## 适合做什么
 
@@ -122,7 +122,7 @@ flutter run -d macos
 7. 想检查阅读节奏时进入 Reading。
 8. 需要备份或迁移时使用 Import / Export。
 
-无选区的 Continue/Rewrite 会进入可恢复的完整场景流水线；带选区的 Rewrite 走局部改写确认流。完整场景流水线执行当前 brief 已启用的确定性门、独立终审和质量门；质量失败默认最多进行两次定向修订，不降低 `95/90` 门槛，耗尽后保留 typed 阻断原因而不生成可提交候选。启用相应硬门的章节级运行还会执行跨场景检查。
+无选区的 Continue/Rewrite 会进入可恢复的完整场景流水线；带选区的 Rewrite 走局部改写确认流。完整场景流水线执行当前 brief 已启用的确定性门、独立终审和质量门；质量失败默认最多进行两次定向修订，沿用各适用维度 90 分的要求，耗尽后保留 typed 阻断原因而不生成可提交候选。启用相应硬门的章节级运行还会执行跨场景检查。
 
 ## 可核验的三章修复样本
 
@@ -132,7 +132,7 @@ flutter run -d macos
 - [确定性修复审计](artifacts/real_validation/three_chapter_repaired/reports/deterministic-repair-audit.md)
 - [生产 pre-quality 证据](artifacts/real_validation/three_chapter_repaired/reports/production-pre-quality-evidence.json)
 
-这组派生文本的状态是 `unscored_unreleased`。12 个场景已经通过生产代码共用的 provider-free 确定性门禁，但没有继承旧稿分数，也没有伪造外部模型评分、候选证明或发布回执。只有同一最终正文再经过可候选 production polish、final council，并达到综合分 `>= 95`、关键维度 `>= 90`，才能转为发布候选。
+这组派生文本的状态是 `unscored_unreleased`。12 个场景已经通过生产代码共用的 provider-free 确定性门禁，但没有继承旧稿分数，也没有伪造外部模型评分、候选证明或发布回执。正式发布评估要求同一最终正文再经过可候选 production polish、final council，并达到综合分 `>= 95`、各适用评分维度 `>= 90`。
 
 ## 主要页面
 

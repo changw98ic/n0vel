@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
+import 'package:sqlite3/sqlite3.dart' show SqliteException;
 
 import '../../features/author_feedback/data/author_feedback_store.dart';
 import '../../features/author_feedback/domain/author_feedback_models.dart';
@@ -22,6 +23,7 @@ import '../../features/story_generation/data/story_generation_models.dart';
 import '../../features/story_generation/data/story_material_snapshot_builder.dart';
 import '../events/app_domain_events.dart';
 import '../events/app_event_bus.dart';
+import '../logging/app_event_log.dart';
 import 'app_store_listenable.dart';
 import 'app_scene_context_store.dart';
 import 'app_draft_store.dart';
@@ -37,9 +39,18 @@ part 'story_generation_run/story_generation_run_scene_brief.dart';
 part 'story_generation_run/story_generation_run_scene_state.dart';
 part 'story_generation_run/story_generation_run_snapshot_mapping.dart';
 part 'story_generation_run/story_generation_run_snapshot_persistence.dart';
+part 'story_generation_run/story_generation_run_batch.dart';
 
 typedef StoryGenerationLifecycleRunIdFactory =
     String Function(String sceneScopeId);
+
+typedef _SceneRun = ({
+  int token,
+  String projectId,
+  String sceneScopeId,
+  SceneRecord scene,
+  bool batch,
+});
 
 class StoryGenerationRunStore extends AppStoreListenable {
   StoryGenerationRunStore({
@@ -53,6 +64,7 @@ class StoryGenerationRunStore extends AppStoreListenable {
     CharacterMemoryStore? characterMemoryStore,
     ReviewTaskStore? reviewTaskStore,
     AppEventBus? eventBus,
+    AppEventLog? eventLog,
     StoryGenerationRunStorage? storage,
     SceneContextAssembler? sceneContextAssembler,
     StoryMaterialSnapshotBuilder? materialSnapshotBuilder,
@@ -81,6 +93,7 @@ class StoryGenerationRunStore extends AppStoreListenable {
        _generationCommitCoordinator = generationCommitCoordinator,
        _generationOutboxWorker = generationOutboxWorker,
        _eventBus = eventBus,
+       _eventLog = eventLog,
        _storage = storage ?? createDefaultStoryGenerationRunStorage(),
        _lifecycleRunIdFactory = lifecycleRunIdFactory,
        _orchestratorFactory =
@@ -119,7 +132,7 @@ class StoryGenerationRunStore extends AppStoreListenable {
         ?.listen<ProjectScopeChangedEvent>(
           (e) => _handleSceneScopeChanged(e.sceneScopeId),
         );
-    _readyFuture = _restoreCurrentScene();
+    _readyFuture = _restoreCurrentScope();
     unawaited(_readyFuture);
   }
 
@@ -138,6 +151,7 @@ class StoryGenerationRunStore extends AppStoreListenable {
   final GenerationOutboxWorker? _generationOutboxWorker;
   final Set<Future<int>> _pendingOutboxDrains = <Future<int>>{};
   final AppEventBus? _eventBus;
+  final AppEventLog? _eventLog;
   final StoryGenerationRunStorage _storage;
   final StoryGenerationLifecycleRunIdFactory? _lifecycleRunIdFactory;
 
@@ -155,15 +169,15 @@ class StoryGenerationRunStore extends AppStoreListenable {
       <String, StoryGenerationRunSnapshot>{};
   final Map<String, List<String>> _directorFeedbackBySceneScope =
       <String, List<String>>{};
+  final Map<String, ChapterBatchGenerationJob?> _batchesByProject = {};
+  final Map<String, Future<void>> _batchRestores = {};
+  _ChapterBatchExecution? _batchExecution;
   late String _activeSceneScopeId;
   late StoryGenerationRunSnapshot _snapshot;
   Future<void> _readyFuture = Future<void>.value();
   int _mutationVersion = 0;
   int _runToken = 0;
-  int? _activeRunToken;
-  String? _activeRunSceneScopeId;
-  int? _editedTargetCandidateRevision;
-  int? _editedTargetProseRevision;
+  _SceneRun? _activeRun;
   StreamSubscription<ProjectDeletedEvent>? _projectDeletedSubscription;
   StreamSubscription<SceneChangedEvent>? _sceneChangedSubscription;
   StreamSubscription<ProjectScopeChangedEvent>?
@@ -172,6 +186,10 @@ class StoryGenerationRunStore extends AppStoreListenable {
   StoryGenerationRunSnapshot get snapshot => _snapshot;
   String get activeSceneScopeId => _activeSceneScopeId;
   Future<void> get ready => _readyFuture;
+  ChapterBatchGenerationJob? get batchJob =>
+      _batchesByProject[_workspaceStore.currentProjectId];
+  bool get isBatchRunning => _batchExecution != null;
+  bool get isBatchCancelling => _batchExecution?.cancelled ?? false;
 
   Future<StoryGenerationRunPhaseTransitionResult> transitionCurrentPhase(
     StoryGenerationRunPhase nextPhase,
@@ -271,10 +289,13 @@ class StoryGenerationRunStore extends AppStoreListenable {
     _directorFeedbackBySceneScope.removeWhere(
       (key, _) => key == event.projectId || key.startsWith(sceneScopePrefix),
     );
-    if (_activeRunSceneScopeId == event.projectId ||
-        (_activeRunSceneScopeId?.startsWith(sceneScopePrefix) ?? false)) {
-      _activeRunToken = null;
-      _activeRunSceneScopeId = null;
+    _batchesByProject.remove(event.projectId);
+    if (_batchExecution?.projectId == event.projectId) {
+      _batchExecution!.cancelled = true;
+      _batchExecution!.discarded = true;
+    }
+    if (_activeRun?.projectId == event.projectId) {
+      _activeRun = null;
       _runToken += 1;
     }
     unawaited(_storage.clearProject(event.projectId));
@@ -285,128 +306,203 @@ class StoryGenerationRunStore extends AppStoreListenable {
     String? outlineOverride,
     String? rulesOverride,
   }) async {
+    final sceneScopeId = _activeSceneScopeId;
     await _generationStore.waitUntilReady();
     await _authorFeedbackStore?.waitUntilReady();
     await _reviewTaskStore?.waitUntilReady();
     // A second click must join the already active scene run. In particular it
     // must not increment the token and cause the first provider request to be
     // treated as stale while a second request is dispatched.
-    if (_activeRunToken != null &&
-        _activeRunSceneScopeId == _activeSceneScopeId) {
+    if (sceneScopeId != _activeSceneScopeId ||
+        _activeRun?.sceneScopeId == sceneScopeId) {
       return;
     }
-    // An explicit author edit always reuses the run's ledger namespace even
-    // when a controlled/offline runner produced no stage checkpoint.  Treating
-    // it as a new run violates the one-active-run-per-scene constraint and,
-    // more importantly, would detach N+1 from its source candidate.
-    final pendingEditedNamespace =
-        _editedTargetCandidateRevision == null &&
-            _generationLedger != null &&
-            _snapshot.runId.isNotEmpty
-        ? _generationLedger.loadUnfinalizedCandidateNamespace(
-            runId: _snapshot.runId,
-          )
-        : null;
-    if (pendingEditedNamespace != null) {
-      _editedTargetCandidateRevision = pendingEditedNamespace.candidateRevision;
-      _editedTargetProseRevision = pendingEditedNamespace.sourceProseRevision;
+    if (isBatchRunning) {
+      throw StateError('多章批量生成正在运行，请在批次结束后试写本场。');
     }
-    final continuingEditedCandidate = _editedTargetCandidateRevision != null;
-    final resuming = continuingEditedCandidate || _canResumeSnapshot(_snapshot);
-    final lifecycleRunId = resuming
-        ? _snapshot.runId
-        : _newLifecycleRunId(_activeSceneScopeId);
-    final runToken = _beginRun();
-    final runSceneScopeId = _activeSceneScopeId;
-    final currentScene = _workspaceStore.currentScene;
-    final revisionRequests = _activeRevisionRequestsForCurrentScene(
-      chapterId: currentScene.chapterLabel,
-      sceneId: currentScene.id,
-    );
-    final committedContinuityLedger = _committedContinuityLedgerBefore(
-      currentScene.id,
-    );
-    final brief = _materialSnapshotBuilder.buildSceneBrief(
-      workspaceStore: _workspaceStore,
-      outlineStore: _outlineStore,
-      sceneSummaryOverride: outlineOverride,
-      runtimeMetadata: _runtimeMetadata(
-        revisionRequests: revisionRequests,
+    final run = _beginRun();
+    try {
+      await _executeSceneRun(
+        run,
+        forceFailure: forceFailure,
+        outlineOverride: outlineOverride,
         rulesOverride: rulesOverride,
-        continuityLedger: committedContinuityLedger,
-      ),
-      formalExecution: formalEvaluation,
-    );
-    final baseParticipants = _participantsForBrief(brief);
-    final materials = _materialsWithContinuityLedger(
-      _materialSnapshotBuilder.build(
-        workspaceStore: _workspaceStore,
-        sceneContextStore: _sceneContextStore,
-        outlineStore: _outlineStore,
-        reviewTaskStore: _reviewTaskStore,
-      ),
-      brief.metadata['continuityLedger'],
-    );
-    await _setSnapshot(
-      StoryGenerationRunSnapshot(
-        status: StoryGenerationRunStatus.running,
-        phase: StoryGenerationRunPhase.draft,
-        sceneId: brief.sceneId,
-        sceneLabel: _sceneLabel(),
-        headline: resuming ? 'AI 正在恢复本章' : 'AI 正在准备本章',
-        summary: '正在整理章节目标、出场人物和改稿检查；正文不会被直接覆盖。',
-        stageSummary: resuming ? '正在校验并恢复阶段记录' : '正在准备候选稿',
-        runId: lifecycleRunId,
-        checkpoints: resuming ? _snapshot.checkpoints : const [],
-        participants: baseParticipants,
-        messages: [
-          const StoryGenerationRunMessage(
-            title: '进行中',
-            body: 'AI 已开始按当前章节资料试写；生成内容会先作为候选记录，等待作者确认。',
-            kind: StoryGenerationRunMessageKind.status,
-          ),
-          ..._revisionRequestMessages(revisionRequests),
-        ],
-      ),
-    );
-    await _recordSceneState(
-      brief: brief,
-      status: StorySceneGenerationStatus.roleRunning,
-      reviewStatus: StoryReviewStatus.pending,
-    );
-    if (forceFailure) {
-      if (!_isCurrentRun(runToken, runSceneScopeId)) {
-        return;
-      }
-      await _recordSceneState(
-        brief: brief,
-        status: StorySceneGenerationStatus.blocked,
-        reviewStatus: StoryReviewStatus.failed,
       );
-      await _setSnapshot(
-        _snapshot.copyWith(
-          status: StoryGenerationRunStatus.failed,
-          phase: StoryGenerationRunPhase.fail,
-          headline: 'AI 试写失败',
-          summary: 'AI 写作在生成正文前停止，正文未被改动。',
-          stageSummary: '失败',
-          errorDetail: 'force-failure',
+    } finally {
+      _finishRun(run.token);
+    }
+  }
+
+  Future<void> _executeSceneRun(
+    _SceneRun run, {
+    required bool forceFailure,
+    required String? outlineOverride,
+    required String? rulesOverride,
+    String? batchResumeRunId,
+    Future<void> Function(String runId)? onRunStarted,
+  }) async {
+    final runSceneScopeId = run.sceneScopeId;
+    bool isCurrentRun() =>
+        _activeRun?.token == run.token &&
+        (run.batch
+            ? _batchExecution?.cancelled == false
+            : _activeSceneScopeId == runSceneScopeId);
+    StoryGenerationRunSnapshot runSnapshot() =>
+        run.batch ? _snapshotsBySceneScope[runSceneScopeId]! : _snapshot;
+    Future<void> saveSnapshot(StoryGenerationRunSnapshot next) =>
+        _setSnapshot(next, sceneScopeId: runSceneScopeId);
+
+    var operation = 'restore_candidate_namespace';
+    String? lifecycleRunId;
+    SceneBrief? terminalBrief;
+    PipelineStageRunnerImpl? pipeline;
+    try {
+      // An explicit author edit always reuses the run's ledger namespace even
+      // when a controlled/offline runner produced no stage checkpoint.  Treating
+      // it as a new run violates the one-active-run-per-scene constraint and,
+      // more importantly, would detach N+1 from its source candidate.
+      final pendingEditedNamespace =
+          !run.batch &&
+              _generationLedger != null &&
+              _snapshot.runId.isNotEmpty &&
+              _snapshot.status != StoryGenerationRunStatus.cancelled
+          ? _generationLedger.loadUnfinalizedCandidateNamespace(
+              runId: _snapshot.runId,
+            )
+          : null;
+      final authorRevision = pendingEditedNamespace == null
+          ? null
+          : _generationCandidateFinalizer?.loadAuthorRevision(
+              runId: _snapshot.runId,
+              candidateRevision: pendingEditedNamespace.candidateRevision,
+            );
+      final previousRunId = run.batch ? batchResumeRunId : _snapshot.runId;
+      final resuming =
+          authorRevision != null ||
+          (previousRunId != null && _canResumeRun(previousRunId, run));
+      operation = 'resolve_run_id';
+      final runId = resuming
+          ? previousRunId!
+          : _newLifecycleRunId(runSceneScopeId, run.token);
+      lifecycleRunId = runId;
+      if (onRunStarted != null) await onRunStarted(runId);
+      if (!isCurrentRun()) return;
+      operation = 'build_scene_materials';
+      final currentScene = run.scene;
+      final revisionRequests = _activeRevisionRequestsForCurrentScene(
+        chapterId: currentScene.chapterLabel,
+        sceneId: currentScene.id,
+      );
+      final continuity = await _readSceneContinuity(run);
+      if (!isCurrentRun()) return;
+      if (run.batch && _workspaceStore.currentProjectId != run.projectId) {
+        throw StateError(_batchProjectChanged);
+      }
+      final brief = _materialSnapshotBuilder.buildSceneBrief(
+        workspaceStore: _workspaceStore,
+        targetScene: currentScene,
+        outlineStore: _outlineStore,
+        sceneSummaryOverride: outlineOverride,
+        savedProse: continuity.savedProse,
+        runtimeMetadata: _runtimeMetadata(
+          revisionRequests: revisionRequests,
+          rulesOverride: rulesOverride,
+          continuityLedger: continuity.ledger,
+          revisedPriorSceneIds: continuity.revisedPriorSceneIds,
+          priorSceneContext: continuity.priorSceneContext,
+        ),
+        formalExecution: formalEvaluation,
+      );
+      final baseParticipants = _participantsForBrief(brief);
+      final materials = _materialsWithContinuityLedger(
+        _materialSnapshotBuilder.build(
+          workspaceStore: _workspaceStore,
+          sceneContextStore: run.batch ? null : _sceneContextStore,
+          outlineStore: _outlineStore,
+          reviewTaskStore: _reviewTaskStore,
+        ),
+        continuity.ledger,
+        continuity.priorSceneContext,
+      );
+      operation = 'persist_running_snapshot';
+      await saveSnapshot(
+        StoryGenerationRunSnapshot(
+          status: StoryGenerationRunStatus.running,
+          phase: StoryGenerationRunPhase.draft,
+          sceneId: brief.sceneId,
+          sceneLabel: _sceneLabel(currentScene),
+          headline: authorRevision != null
+              ? 'AI 正在复审作者改稿'
+              : (resuming ? 'AI 正在恢复本章' : 'AI 正在准备本章'),
+          summary: authorRevision != null
+              ? '正在检查作者提交的候选稿原文。通过复审后可采纳。'
+              : '正在整理章节目标、出场人物和改稿检查；正文不会被直接覆盖。',
+          stageSummary: authorRevision != null
+              ? '正在复审候选稿'
+              : (resuming ? '正在校验并恢复阶段记录' : '正在准备候选稿'),
+          runId: runId,
+          participants: baseParticipants,
           messages: [
-            ..._snapshot.messages,
-            const StoryGenerationRunMessage(
-              title: '运行失败摘要',
-              body: '这次 AI 试写已被停止，正文未被改动。',
-              kind: StoryGenerationRunMessageKind.error,
+            StoryGenerationRunMessage(
+              title: '进行中',
+              body: authorRevision != null
+                  ? '正在使用提交的原文进行审稿和评分。'
+                  : run.batch
+                  ? '通过质量检查的候选稿将按批次设置自动采纳。'
+                  : 'AI 已开始按当前章节资料试写；生成内容会先作为候选记录，等待作者确认。',
+              kind: StoryGenerationRunMessageKind.status,
             ),
+            ..._revisionRequestMessages(revisionRequests),
           ],
         ),
       );
-      _finishRun(runToken);
-      return;
-    }
+      if (!isCurrentRun()) return;
+      operation = 'persist_running_scene_state';
+      await _recordSceneState(
+        projectId: run.projectId,
+        brief: brief,
+        status: StorySceneGenerationStatus.roleRunning,
+        reviewStatus: StoryReviewStatus.pending,
+      );
+      if (!isCurrentRun()) return;
+      if (forceFailure) {
+        operation = 'persist_blocked_scene_state';
+        await _recordSceneState(
+          projectId: run.projectId,
+          brief: brief,
+          status: StorySceneGenerationStatus.blocked,
+          reviewStatus: StoryReviewStatus.failed,
+        );
+        if (!isCurrentRun()) return;
+        operation = 'persist_failed_snapshot';
+        await saveSnapshot(
+          runSnapshot().copyWith(
+            status: StoryGenerationRunStatus.failed,
+            phase: StoryGenerationRunPhase.fail,
+            headline: 'AI 试写失败',
+            summary: 'AI 写作在生成正文前停止，正文未被改动。',
+            stageSummary: '失败',
+            errorDetail: 'force-failure',
+            messages: [
+              ...runSnapshot().messages,
+              const StoryGenerationRunMessage(
+                title: '运行失败摘要',
+                body: '这次 AI 试写已被停止，正文未被改动。',
+                kind: StoryGenerationRunMessageKind.error,
+              ),
+            ],
+          ),
+        );
+        return;
+      }
 
-    try {
+      terminalBrief = brief;
+      operation = 'prepare_pipeline';
+      if (run.batch && _workspaceStore.currentProjectId != run.projectId) {
+        throw StateError(_batchProjectChanged);
+      }
       final orchestrator = _orchestratorFactory(_settingsStore);
+      pipeline = orchestrator;
       // The runner is the only component allowed to prepare a provider-facing
       // brief.  Reuse the exact immutable object for both ledger admission and
       // execution so capture, intent, fingerprint and prose cannot describe
@@ -419,17 +515,15 @@ class StoryGenerationRunStore extends AppStoreListenable {
       GenerationRunCapture? ledgerCapture;
       final ledgerFinalizer = _generationCandidateFinalizer;
       if (ledgerFinalizer != null) {
-        final baseDraft = _draftStore == null
-            ? ''
-            : await _draftStore.readTextForScope(runSceneScopeId);
+        operation = 'admit_run';
         ledgerCapture = ledgerFinalizer.startRun(
-          runId: lifecycleRunId,
-          requestId: lifecycleRunId,
+          runId: runId,
+          requestId: runId,
           projectId: brief.projectId ?? '',
           chapterId: brief.chapterId,
           sceneId: brief.sceneId,
           sceneScopeId: runSceneScopeId,
-          baseDraft: baseDraft,
+          baseDraft: continuity.baseDraft,
           brief: preparedBrief.brief,
           materials: preparedMaterials,
           nowMs: DateTime.now().millisecondsSinceEpoch,
@@ -439,15 +533,14 @@ class StoryGenerationRunStore extends AppStoreListenable {
       orchestrator.generationLedger = _generationLedger;
       orchestrator.deferFinalizationCheckpointToCandidateLedger =
           ledgerFinalizer != null;
-      orchestrator.isRunCancelled = () =>
-          !_isCurrentRun(runToken, runSceneScopeId);
-      orchestrator.checkpointRunId = lifecycleRunId;
-      orchestrator.checkpointProseRevision = _editedTargetProseRevision ?? 0;
+      orchestrator.isRunCancelled = () => !isCurrentRun();
+      orchestrator.checkpointRunId = runId;
+      orchestrator.authorRevision = authorRevision;
+      orchestrator.checkpointProseRevision = authorRevision == null
+          ? 0
+          : pendingEditedNamespace!.sourceProseRevision;
       final ledger = _generationLedger;
       if (ledger != null && ledgerCapture != null) {
-        // V10 ledger is the recovery authority. The presentation snapshot may
-        // still cache stage labels, but never decides which provider work can
-        // be skipped after a restart.
         orchestrator.checkpointProvenance = GenerationCheckpointProvenance(
           baseDraftDigest: _checkpointDigest(ledgerCapture.baseDraftHash),
           materialDigest: _checkpointDigest(ledgerCapture.materialDigest),
@@ -471,13 +564,8 @@ class StoryGenerationRunStore extends AppStoreListenable {
           ledger: ledger,
           provenance: orchestrator.checkpointProvenance!,
         );
-      } else {
-        orchestrator.checkpointStore = _SnapshotPipelineCheckpointStore(
-          owner: this,
-          runId: lifecycleRunId,
-          sceneScopeId: runSceneScopeId,
-        );
       }
+      operation = 'execute_pipeline';
       final output = await orchestrator.runPreparedScene(
         preparedBrief,
         // Preserve this argument for runner test doubles while guaranteeing
@@ -485,26 +573,33 @@ class StoryGenerationRunStore extends AppStoreListenable {
         // detached object.
         materials: preparedMaterials,
       );
-      if (!_isCurrentRun(runToken, runSceneScopeId)) {
-        return;
-      }
+      if (!isCurrentRun()) return;
+      operation = 'validate_candidate';
       if (output.prose.text.trim().isEmpty) {
         throw StateError(
           'Story pipeline completed without candidate prose; refusing to '
           'claim that a recoverable candidate was retained.',
         );
       }
+      if (run.batch && output.review.decision != SceneReviewDecision.pass) {
+        throw StateError(
+          output.review.feedback.isEmpty
+              ? output.review.decision.name
+              : output.review.feedback,
+        );
+      }
       DurableCandidateReference? durableCandidate;
       if (ledgerFinalizer != null) {
+        operation = 'persist_candidate';
         durableCandidate = ledgerFinalizer.finalize(
-          runId: lifecycleRunId,
+          runId: runId,
           output: output,
           capture: ledgerCapture!,
           nowMs: DateTime.now().millisecondsSinceEpoch,
-          targetCandidateRevision: _editedTargetCandidateRevision,
+          targetCandidateRevision: authorRevision == null
+              ? null
+              : pendingEditedNamespace!.candidateRevision,
         );
-        _editedTargetCandidateRevision = null;
-        _editedTargetProseRevision = null;
       }
       final (sceneStatus, reviewStatus) = switch (output.review.decision) {
         SceneReviewDecision.pass => (
@@ -520,99 +615,134 @@ class StoryGenerationRunStore extends AppStoreListenable {
           StoryReviewStatus.failed,
         ),
       };
-      await _recordSceneState(
-        brief: brief,
-        status: sceneStatus,
-        reviewStatus: reviewStatus,
-      );
-      await _setSnapshot(
-        _snapshot.copyWith(
+      operation = 'persist_scene_result';
+      if (!run.batch) {
+        await _recordSceneState(
+          projectId: run.projectId,
+          brief: brief,
+          status: sceneStatus,
+          reviewStatus: reviewStatus,
+        );
+      }
+      if (!isCurrentRun()) return;
+      operation = 'persist_candidate_snapshot';
+      await saveSnapshot(
+        runSnapshot().copyWith(
           phase: StoryGenerationRunPhase.candidate,
           stageSummary: '候选稿已生成',
         ),
       );
-      await _setSnapshot(
-        _snapshotFromOutput(output, durableCandidate: durableCandidate),
-      );
-      _persistReviewTasks(output.review, brief, runSceneScopeId);
-      _finishRun(runToken);
-    } catch (error) {
-      if (!_isCurrentRun(runToken, runSceneScopeId)) {
-        return;
-      }
-      final terminal = _terminalSnapshotForPipelineError(error);
-      final ledger = _generationLedger;
-      if (ledger != null) {
-        try {
-          ledger.markRunTerminal(
-            runId: lifecycleRunId,
-            status: terminal.status.name,
-            phase: terminal.phase.name,
-            blockedStage: _blockedStageFor(terminal.status),
-            errorCode: _terminalErrorCode(error),
-            updatedAtMs: DateTime.now().millisecondsSinceEpoch,
-          );
-        } on GenerationLedgerInvariantViolation {
-          // Preserve the original pipeline failure. Recovery bookkeeping may
-          // legitimately lose a race with an already-terminal run and must
-          // never replace the actionable provider/pipeline error.
-        }
-      }
-      await _recordSceneState(
-        brief: brief,
-        status: StorySceneGenerationStatus.blocked,
-        reviewStatus: StoryReviewStatus.failed,
-      );
-      await _setSnapshot(
-        _snapshot.copyWith(
-          status: terminal.status,
-          phase: terminal.phase,
-          sceneId: brief.sceneId,
-          sceneLabel: _sceneLabel(),
-          headline: terminal.headline,
-          summary: terminal.summary,
-          stageSummary: terminal.stageSummary,
-          errorDetail: error.toString(),
-          messages: [
-            ..._authorFeedbackMessages(),
-            StoryGenerationRunMessage(
-              title: terminal.messageTitle,
-              body: terminal.messageBody,
-              kind: StoryGenerationRunMessageKind.error,
-            ),
-          ],
+      if (!isCurrentRun()) return;
+      await saveSnapshot(
+        _snapshotFromOutput(
+          output,
+          sceneScopeId: runSceneScopeId,
+          sceneLabel: runSnapshot().sceneLabel,
+          runId: runId,
+          durableCandidate: durableCandidate,
         ),
       );
-      _finishRun(runToken);
+      if (!isCurrentRun()) return;
+      operation = 'persist_review_tasks';
+      _persistReviewTasks(output.review, brief, runSceneScopeId);
+    } on Object catch (error, stackTrace) {
+      final brief = terminalBrief;
+      if (brief != null && !isCurrentRun()) return;
+      final terminal = brief == null
+          ? null
+          : _terminalSnapshotForPipelineError(error);
+      _logRunError(
+        run: run,
+        runId: operation == 'restore_candidate_namespace'
+            ? _snapshot.runId
+            : lifecycleRunId,
+        operation: operation,
+        stageId: operation == 'execute_pipeline'
+            ? pipeline?.failureStageFor(error)
+            : null,
+        terminalStatus: terminal?.status,
+        error: error,
+        stackTrace: stackTrace,
+      );
+      if (brief == null || terminal == null) rethrow;
+      try {
+        final ledger = _generationLedger;
+        if (ledger != null) {
+          operation = 'mark_run_terminal';
+          try {
+            ledger.markRunTerminal(
+              runId: lifecycleRunId!,
+              status: terminal.status.name,
+              phase: terminal.phase.name,
+              blockedStage: _blockedStageFor(terminal.status),
+              errorCode: _terminalErrorCode(error),
+              updatedAtMs: DateTime.now().millisecondsSinceEpoch,
+            );
+          } on GenerationLedgerInvariantViolation {
+            // Preserve the original pipeline failure. Recovery bookkeeping may
+            // legitimately lose a race with an already-terminal run and must
+            // never replace the actionable provider/pipeline error.
+          }
+        }
+        operation = 'persist_terminal_scene_state';
+        await _recordSceneState(
+          projectId: run.projectId,
+          brief: brief,
+          status: StorySceneGenerationStatus.blocked,
+          reviewStatus: StoryReviewStatus.failed,
+        );
+        if (!isCurrentRun()) return;
+        operation = 'persist_terminal_snapshot';
+        await saveSnapshot(
+          runSnapshot().copyWith(
+            status: terminal.status,
+            phase: terminal.phase,
+            sceneId: brief.sceneId,
+            headline: terminal.headline,
+            summary: terminal.summary,
+            stageSummary: terminal.stageSummary,
+            errorDetail: error.toString(),
+            messages: [
+              ..._authorFeedbackMessages(runSceneScopeId),
+              StoryGenerationRunMessage(
+                title: terminal.messageTitle,
+                body: terminal.messageBody,
+                kind: StoryGenerationRunMessageKind.error,
+              ),
+            ],
+          ),
+        );
+      } on Object catch (bookkeepingError, bookkeepingStackTrace) {
+        _logRunError(
+          run: run,
+          runId: lifecycleRunId,
+          operation: operation,
+          error: bookkeepingError,
+          stackTrace: bookkeepingStackTrace,
+        );
+        rethrow;
+      }
     }
   }
 
   Future<void> beginEditedCandidateRevision(String prose) async {
+    _ensureCandidateIsInteractive();
     final ledger = _generationLedger;
-    final sourceRevision = _snapshot.candidateRevision;
-    if (ledger == null || sourceRevision == null || _snapshot.runId.isEmpty) {
+    if (ledger == null || !_snapshot.hasDisplayableDurableCandidate) {
       throw StateError('no durable candidate is available for author editing');
     }
-    final namespace = ledger.createEditedWorkingRevision(
+    ledger.createEditedWorkingRevision(
       runId: _snapshot.runId,
-      sourceCandidateRevision: sourceRevision,
+      sourceCandidateRevision: _snapshot.candidateProof!.candidateRevision,
       prose: prose,
       nowMs: DateTime.now().millisecondsSinceEpoch,
     );
-    _editedTargetCandidateRevision = namespace.candidateRevision;
-    _editedTargetProseRevision = namespace.sourceProseRevision;
     await _setSnapshot(
       _snapshot.copyWith(
         status: StoryGenerationRunStatus.running,
         phase: StoryGenerationRunPhase.candidate,
         candidateProse: prose,
-        clearCandidateRevision: true,
-        candidateHash: '',
-        candidateFinalProseHash: '',
-        candidateDeterministicGateEvidenceHash: '',
-        candidateFinalCouncilEvidenceHash: '',
-        candidateQualityEvidenceHash: '',
-        candidatePendingWriteSetHash: '',
+        clearCandidateProof: true,
         headline: '作者改稿待复审',
         summary: '已建立新的候选命名空间，等待终审与质量门。',
         stageSummary: '等待重新验证',
@@ -621,13 +751,19 @@ class StoryGenerationRunStore extends AppStoreListenable {
   }
 
   Future<bool> cancelCurrentRun() async {
+    if (_activeRun?.batch == true) {
+      if (_activeRun?.sceneScopeId != _activeSceneScopeId) return false;
+      await cancelBatchGeneration();
+      return true;
+    }
     final runSnapshot = _snapshot;
-    final runId = runSnapshot.runId;
-    final runSceneScopeId = _activeRunSceneScopeId ?? _activeSceneScopeId;
+    final active = _activeRun;
+    final runSceneScopeId = active?.sceneScopeId ?? _activeSceneScopeId;
+    final runProjectId = active?.projectId ?? _generationStore.activeProjectId;
     final activeRun =
         runSnapshot.status == StoryGenerationRunStatus.running &&
         runSceneScopeId == _activeSceneScopeId &&
-        (_activeRunToken != null || runId.isNotEmpty);
+        (active != null || runSnapshot.runId.isNotEmpty);
     final blockedRun = switch (runSnapshot.status) {
       StoryGenerationRunStatus.preliminaryReviewBlocked ||
       StoryGenerationRunStatus.finalReviewBlocked ||
@@ -647,16 +783,26 @@ class StoryGenerationRunStore extends AppStoreListenable {
     // late provider result must observe the cancelled token and stop before
     // it can finalize a candidate or write a new checkpoint.
     _runToken += 1;
-    _activeRunToken = null;
-    _activeRunSceneScopeId = null;
+    _activeRun = null;
+    await _cancelSceneRun(
+      runSnapshot,
+      projectId: runProjectId,
+      sceneScopeId: runSceneScopeId,
+      scene: active?.scene ?? _workspaceStore.currentScene,
+      wasRunning: activeRun,
+    );
+    return true;
+  }
 
-    if (runSceneScopeId == _activeSceneScopeId) {
-      await _recordSceneStateForCurrentRun(
-        status: StorySceneGenerationStatus.blocked,
-        reviewStatus: StoryReviewStatus.failed,
-        terminalReason: 'cancelled',
-      );
-    }
+  Future<void> _cancelSceneRun(
+    StoryGenerationRunSnapshot runSnapshot, {
+    required String projectId,
+    required String sceneScopeId,
+    required SceneRecord scene,
+    required bool wasRunning,
+  }) async {
+    final runId = runSnapshot.runId;
+    await _recordCancelledScene(projectId, scene);
     if (_generationLedger != null && runId.isNotEmpty) {
       try {
         _generationLedger.markRunTerminal(
@@ -675,13 +821,13 @@ class StoryGenerationRunStore extends AppStoreListenable {
       status: StoryGenerationRunStatus.cancelled,
       phase: StoryGenerationRunPhase.cancel,
       headline: 'AI 试写已取消',
-      summary: activeRun
+      summary: wasRunning
           ? '这次 AI 试写已停止，已保留停止前的记录。'
           : '作者已取消这条被阻断的运行；没有候选或权威写入会被提交。',
       stageSummary: '已取消',
       errorDetail: 'cancelled',
       messages: [
-        ..._snapshot.messages,
+        ...runSnapshot.messages,
         const StoryGenerationRunMessage(
           title: '运行已取消',
           body: '用户停止了当前运行；已完成的阶段记录会保留，后续异步结果将被忽略。',
@@ -689,13 +835,7 @@ class StoryGenerationRunStore extends AppStoreListenable {
         ),
       ],
     );
-    if (runSceneScopeId == _activeSceneScopeId) {
-      await _setSnapshot(cancelledSnapshot);
-    } else {
-      await _persistSnapshot(cancelledSnapshot, runSceneScopeId);
-      _snapshotsBySceneScope[runSceneScopeId] = cancelledSnapshot;
-    }
-    return true;
+    await _setSnapshot(cancelledSnapshot, sceneScopeId: sceneScopeId);
   }
 
   /// Commits the currently displayed durable proof.  Snapshot prose is never
@@ -705,54 +845,106 @@ class StoryGenerationRunStore extends AppStoreListenable {
     String? acceptIdempotencyKey,
     bool scheduleOutboxDrain = true,
   }) async {
-    final coordinator = _generationCommitCoordinator;
     final candidate = _snapshot;
+    final sceneScopeId = _activeSceneScopeId;
+    _ensureCandidateIsInteractive();
+    final draftStore = _draftStore ?? _generationCommitCoordinator?.draftStore;
+    return _acceptCandidate(
+      candidate: candidate,
+      sceneScopeId: sceneScopeId,
+      projectId: _workspaceStore.currentProjectId,
+      acceptIdempotencyKey: acceptIdempotencyKey,
+      scheduleOutboxDrain: scheduleOutboxDrain,
+      verifyAfterFlush: () {
+        if (draftStore != null &&
+            (sceneScopeId != _activeSceneScopeId ||
+                candidate.runId != _snapshot.runId ||
+                candidate.candidateProof?.candidateHash !=
+                    _snapshot.candidateProof?.candidateHash)) {
+          throw StateError(
+            'The scene or candidate changed while saving the draft.',
+          );
+        }
+      },
+    );
+  }
+
+  Future<GenerationCommitResult> _acceptCandidate({
+    required StoryGenerationRunSnapshot candidate,
+    required String sceneScopeId,
+    required String projectId,
+    required void Function() verifyAfterFlush,
+    List<SceneRecord>? scenes,
+    String? acceptIdempotencyKey,
+    bool scheduleOutboxDrain = true,
+    bool batch = false,
+  }) async {
+    final coordinator = _generationCommitCoordinator;
     if (coordinator == null || !candidate.hasDurableCandidateProof) {
       throw StateError(
         'No durable candidate proof is available for author acceptance.',
       );
     }
+    final proof = candidate.candidateProof!;
     final ledger = _generationLedger;
     if (ledger == null ||
         !ledger.isRunBoundToGenerationBundle(
           runId: candidate.runId,
-          generationBundleHash: candidate.candidateGenerationBundleHash,
+          generationBundleHash: proof.generationBundleHash,
         )) {
       throw StateError(
         'Candidate generation bundle evidence is unavailable or mismatched.',
       );
     }
+    final draftStore = _draftStore ?? coordinator.draftStore;
+    if (draftStore != null) {
+      await draftStore.flushForScope(sceneScopeId);
+    }
+    verifyAfterFlush();
     final result = coordinator.accept(
       GenerationCommitRequest(
         acceptIdempotencyKey:
             acceptIdempotencyKey ??
-            'accept:${candidate.runId}:${candidate.candidateRevision}',
+            'accept:${candidate.runId}:${proof.candidateRevision}',
         runId: candidate.runId,
-        candidateRevision: candidate.candidateRevision!,
-        projectId: _workspaceStore.currentProjectId,
-        sceneScopeId: _activeSceneScopeId,
-        candidateHash: candidate.candidateHash,
-        expectedBaseDraftHash: candidate.candidateBaseDraftHash,
-        expectedMaterialDigest: candidate.candidateMaterialDigest,
-        expectedInputDigest: candidate.candidateInputDigest,
-        expectedFinalProseHash: candidate.candidateFinalProseHash,
+        candidateRevision: proof.candidateRevision,
+        projectId: projectId,
+        sceneScopeId: sceneScopeId,
+        candidateHash: proof.candidateHash,
+        expectedBaseDraftHash: proof.baseDraftHash,
+        expectedMaterialDigest: proof.materialDigest,
+        expectedInputDigest: proof.inputDigest,
+        expectedFinalProseHash: proof.finalProseHash,
         expectedDeterministicGateEvidenceHash:
-            candidate.candidateDeterministicGateEvidenceHash,
-        expectedFinalCouncilEvidenceHash:
-            candidate.candidateFinalCouncilEvidenceHash,
-        expectedQualityEvidenceHash: candidate.candidateQualityEvidenceHash,
-        expectedPendingWriteSetHash: candidate.candidatePendingWriteSetHash,
+            proof.deterministicGateEvidenceHash,
+        expectedFinalCouncilEvidenceHash: proof.finalCouncilEvidenceHash,
+        expectedQualityEvidenceHash: proof.qualityEvidenceHash,
+        expectedPendingWriteSetHash: proof.pendingWriteSetHash,
         committedAtMs: DateTime.now().millisecondsSinceEpoch,
       ),
     );
-    await _setSnapshot(
-      _snapshot.copyWith(
-        phase: StoryGenerationRunPhase.commit,
-        headline: '候选稿已采纳',
-        summary: '作者已采纳候选稿；正文和已批准的生成写入已通过同一事务提交。',
-        stageSummary: '已提交',
-      ),
-    );
+    if (candidate.phase != StoryGenerationRunPhase.commit) {
+      await _generationStore.clearDownstreamReview(
+        projectId,
+        candidate.sceneId,
+      );
+      if (result.receipt.previousDraftHash !=
+          result.receipt.committedDraftHash) {
+        await _generationStore.markFollowingScenesForReview(
+          projectId: projectId,
+          scenes: scenes ?? _workspaceStore.scenes,
+          changedSceneId: candidate.sceneId,
+          draftStore: draftStore,
+        );
+      }
+    }
+    final accepted = _acceptedSnapshot(candidate, batch: batch);
+    if (batch ||
+        sceneScopeId != _activeSceneScopeId ||
+        (_snapshot.runId == candidate.runId &&
+            _snapshot.candidateProof?.candidateHash == proof.candidateHash)) {
+      await _setSnapshot(accepted, sceneScopeId: sceneScopeId);
+    }
     // Derived indexing is receipt-bound and retryable. A worker failure must
     // never compensate or hide the already committed author transaction.
     final outboxWorker = _generationOutboxWorker;
@@ -769,6 +961,21 @@ class StoryGenerationRunStore extends AppStoreListenable {
       );
     }
     return result;
+  }
+
+  StoryGenerationRunSnapshot _acceptedSnapshot(
+    StoryGenerationRunSnapshot candidate, {
+    required bool batch,
+  }) {
+    return candidate.copyWith(
+      status: batch ? StoryGenerationRunStatus.completed : candidate.status,
+      phase: StoryGenerationRunPhase.commit,
+      headline: '候选稿已采纳',
+      summary: batch
+          ? '批次已采纳通过质量检查的候选稿，并保存正文和连续性记录。'
+          : '作者已采纳候选稿；正文和已批准的生成写入已通过同一事务提交。',
+      stageSummary: '已提交',
+    );
   }
 
   /// Test/shutdown coordination point for best-effort derived indexing.
@@ -803,12 +1010,13 @@ class StoryGenerationRunStore extends AppStoreListenable {
   /// Rejects a candidate by discarding only its staged namespace.  It cannot
   /// mutate drafts, versions, or authoritative story memory.
   Future<bool> rejectCurrentCandidate() async {
+    _ensureCandidateIsInteractive();
     final ledger = _generationLedger;
     final candidate = _snapshot;
     if (ledger == null || !candidate.hasDurableCandidateProof) return false;
     ledger.rejectCandidate(
       runId: candidate.runId,
-      candidateRevision: candidate.candidateRevision!,
+      candidateRevision: candidate.candidateProof!.candidateRevision,
       rejectedAtMs: DateTime.now().millisecondsSinceEpoch,
     );
     await _setSnapshot(
@@ -818,23 +1026,14 @@ class StoryGenerationRunStore extends AppStoreListenable {
         summary: '作者未采纳这份候选稿；没有正文、版本或记忆被提交。',
         stageSummary: '已拒绝',
         candidateProse: '',
-        clearCandidateRevision: true,
-        candidateHash: '',
-        candidateFinalProseHash: '',
-        candidateDeterministicGateEvidenceHash: '',
-        candidateFinalCouncilEvidenceHash: '',
-        candidateQualityEvidenceHash: '',
-        candidatePendingWriteSetHash: '',
-        candidateMaterialDigest: '',
-        candidateInputDigest: '',
-        candidateBaseDraftHash: '',
-        candidateGenerationBundleHash: '',
+        clearCandidateProof: true,
       ),
     );
     return true;
   }
 
   Future<void> sendDirectorFeedback(String feedback) async {
+    _ensureCandidateIsInteractive();
     final trimmed = feedback.trim();
     if (trimmed.isEmpty) {
       return;
@@ -862,32 +1061,59 @@ class StoryGenerationRunStore extends AppStoreListenable {
       return;
     }
     if (_snapshot.status == StoryGenerationRunStatus.running &&
-        _activeRunSceneScopeId == _activeSceneScopeId) {
+        _activeRun?.batch == false &&
+        _activeRun?.sceneScopeId == _activeSceneScopeId) {
       unawaited(cancelCurrentRun());
     }
     _mutationVersion += 1;
     _activeSceneScopeId = nextSceneScopeId;
     _snapshot = _idleSnapshotForCurrentScene();
-    _readyFuture = _restoreCurrentScene();
+    _readyFuture = _restoreCurrentScope();
     unawaited(_readyFuture);
     notifyListeners();
   }
 
-  int _beginRun() {
-    _runToken += 1;
-    _activeRunToken = _runToken;
-    _activeRunSceneScopeId = _activeSceneScopeId;
-    return _runToken;
+  void _ensureCandidateIsInteractive() {
+    if (_activeRun?.batch == true &&
+        _activeRun?.sceneScopeId == _activeSceneScopeId) {
+      throw StateError('该场景正在由批次处理。');
+    }
   }
 
-  bool _canResumeSnapshot(StoryGenerationRunSnapshot snapshot) {
-    if (snapshot.runId.trim().isEmpty || snapshot.checkpoints.isEmpty) {
-      return false;
-    }
-    // A cancelled run is terminal. Reusing its token/checkpoints would allow
-    // a late async result to race with a fresh author-initiated run.
-    return snapshot.status == StoryGenerationRunStatus.failed ||
-        snapshot.status == StoryGenerationRunStatus.running;
+  _SceneRun _beginRun({SceneRecord? target}) {
+    final projectId = _generationStore.activeProjectId;
+    final run = (
+      token: ++_runToken,
+      projectId: projectId,
+      sceneScopeId: target == null
+          ? _activeSceneScopeId
+          : '$projectId::${target.id}',
+      scene: target ?? _workspaceStore.currentScene,
+      batch: target != null,
+    );
+    _activeRun = run;
+    return run;
+  }
+
+  bool _canResumeRun(String runId, _SceneRun run) {
+    final ledger = _generationLedger;
+    if (ledger == null || runId.isEmpty) return false;
+    return ledger.db
+        .select(
+          '''
+      SELECT 1 FROM story_generation_runs AS run
+      WHERE run.run_id = ? AND run.scene_scope_id = ?
+        AND (
+          run.status = 'running'
+          OR (run.status = 'failed' AND EXISTS (
+            SELECT 1 FROM story_generation_stage_checkpoints AS checkpoint
+            WHERE checkpoint.run_id = run.run_id AND checkpoint.prose_revision = 0
+          ))
+        )
+      ''',
+          [runId, run.sceneScopeId],
+        )
+        .isNotEmpty;
   }
 
   _PipelineTerminalSnapshot _terminalSnapshotForPipelineError(Object error) {
@@ -1006,11 +1232,73 @@ class StoryGenerationRunStore extends AppStoreListenable {
     StoryGenerationRunStatus.cancelled => null,
   };
 
+  void _logRunError({
+    required _SceneRun run,
+    required String? runId,
+    required String operation,
+    String? stageId,
+    StoryGenerationRunStatus? terminalStatus,
+    required Object error,
+    required StackTrace stackTrace,
+  }) {
+    final log = _eventLog;
+    if (log == null) return;
+    final cancelled = error is PipelineRunCancelled;
+    final errorCode = switch (error) {
+      SqliteException() => 'sqlite_${error.extendedResultCode}',
+      TimeoutException() => 'timeout',
+      FormatException() => 'invalid_format',
+      _ => _typedTerminalErrorCode(error) ?? '${operation}_failed',
+    };
+    final errorDetail = switch (error) {
+      SqliteException() => error.message,
+      TimeoutException() => 'The operation exceeded its deadline.',
+      FormatException() => 'Input or output did not match the expected format.',
+      _ => null,
+    };
+    unawaited(
+      log.logBestEffort(
+        level: cancelled ? AppEventLogLevel.info : AppEventLogLevel.error,
+        category: AppEventLogCategory.ai,
+        action: cancelled
+            ? 'ai.scene_pipeline.cancelled'
+            : 'ai.scene_pipeline.failed',
+        status: cancelled
+            ? AppEventLogStatus.cancelled
+            : AppEventLogStatus.failed,
+        message: cancelled
+            ? 'Scene generation was cancelled.'
+            : 'Scene generation failed during $operation.',
+        correlationId: runId,
+        projectId: run.projectId,
+        sceneId: run.scene.id,
+        errorCode: errorCode,
+        errorDetail: errorDetail,
+        metadata: {
+          'operation': operation,
+          'chapterId': run.scene.chapterLabel,
+          'sceneScopeId': run.sceneScopeId,
+          'exceptionType': error.runtimeType.toString(),
+          'stackTrace': stackTrace.toString(),
+          'stageId': ?stageId,
+          'runStatus': ?terminalStatus?.name,
+        },
+      ),
+    );
+  }
+
+  String? _typedTerminalErrorCode(Object error) => switch (error) {
+    GenerationBudgetUnavailable() => 'budget_unavailable',
+    PipelineRunCancelled() => 'cancelled',
+    GenerationCommitConflict() => 'commit_conflict',
+    GenerationLedgerInvariantViolation() => 'ledger_invariant',
+    QualityGateFailure() => 'quality_blocked',
+    _ => null,
+  };
+
   String _terminalErrorCode(Object error) {
-    if (error is GenerationBudgetUnavailable) return 'budget_unavailable';
-    if (error is PipelineRunCancelled) return 'cancelled';
-    if (error is GenerationCommitConflict) return 'commit_conflict';
-    if (error is GenerationLedgerInvariantViolation) return 'ledger_invariant';
+    final typedCode = _typedTerminalErrorCode(error);
+    if (typedCode != null) return typedCode;
     final detail = error.toString().toLowerCase();
     if (detail.contains('preliminary review did not pass')) {
       return 'preliminary_review_blocked';
@@ -1025,7 +1313,7 @@ class StoryGenerationRunStore extends AppStoreListenable {
     return 'pipeline_failed';
   }
 
-  String _newLifecycleRunId(String sceneScopeId) {
+  String _newLifecycleRunId(String sceneScopeId, int runToken) {
     final injected = _lifecycleRunIdFactory?.call(sceneScopeId);
     if (injected != null) {
       final normalized = injected.trim();
@@ -1035,21 +1323,14 @@ class StoryGenerationRunStore extends AppStoreListenable {
       return normalized;
     }
     final safeScope = sceneScopeId.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
-    return 'local-$safeScope-${DateTime.now().microsecondsSinceEpoch}-${_runToken + 1}';
-  }
-
-  bool _isCurrentRun(int runToken, String sceneScopeId) {
-    return _activeRunToken == runToken &&
-        _activeRunSceneScopeId == sceneScopeId &&
-        _activeSceneScopeId == sceneScopeId;
+    return 'local-$safeScope-${DateTime.now().microsecondsSinceEpoch}-$runToken';
   }
 
   void _finishRun(int runToken) {
-    if (_activeRunToken != runToken) {
+    if (_activeRun?.token != runToken) {
       return;
     }
-    _activeRunToken = null;
-    _activeRunSceneScopeId = null;
+    _activeRun = null;
   }
 
   void _persistReviewTasks(
@@ -1071,6 +1352,8 @@ class StoryGenerationRunStore extends AppStoreListenable {
 
   @override
   void dispose() {
+    _batchExecution?.cancelled = true;
+    _batchExecution?.discarded = true;
     unawaited(_projectDeletedSubscription?.cancel());
     _projectDeletedSubscription = null;
     unawaited(_sceneChangedSubscription?.cancel());

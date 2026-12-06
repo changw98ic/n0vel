@@ -40,170 +40,29 @@ class ReviewStep implements PipelineStage<ReviewInput, ReviewOutput> {
     final brief = input.brief;
     final prose = input.editorial.prose;
 
-    SceneReviewResult? lengthReview;
-    SceneReviewResult? minimumLengthReview;
-    SceneReviewResult? truncationReview;
-    SceneReviewResult? styleReview;
-    SceneReviewResult? hookReview;
-    SceneReviewResult? propReview;
-    SceneReviewResult? physicalReview;
-
-    // 1. Check length first (always runs — mechanical check).
-    lengthReview = _reviewOverlongProse(brief: brief, prose: prose);
-    if (lengthReview != null) {
-      if (input.softFailureCount + 1 <= maxProseRetries) {
+    final canRetry = input.softFailureCount + 1 <= maxProseRetries;
+    SceneReviewResult? firstFailure;
+    for (final failure in _gateFailures(brief, prose)) {
+      if (canRetry) {
+        if (failure.eventMessage case final message?) {
+          _emitGateEvent(
+            brief: brief,
+            code: FailureCode.qualityFail,
+            message: message,
+          );
+        }
         return ReviewOutput(
-          review: lengthReview,
-          wasLengthRetry: true,
+          review: failure.review,
+          wasLengthRetry: failure.isLengthGate,
           action: SceneReviewDecision.rewriteProse,
         );
       }
-    }
-
-    if (hardGatesEnabled) {
-      final minimumLengthReason = sceneMinimumLengthViolationText(
-        brief: brief,
-        proseText: prose.text,
-      );
-      if (minimumLengthReason != null) {
-        minimumLengthReview = _buildRewriteReview(
-          reason: minimumLengthReason,
-          judgeCategories: const [SceneReviewCategory.prose],
-          consistencyPassReason: 'minimum-length gate 未进入一致性审查。',
-          consistencyCategories: const [
-            SceneReviewCategory.chapterPlan,
-            SceneReviewCategory.continuity,
-          ],
-        );
-        if (input.softFailureCount + 1 <= maxProseRetries) {
-          _emitGateEvent(
-            brief: brief,
-            code: FailureCode.qualityFail,
-            message: 'prose below minimum length -> rewrite',
-          );
-          return ReviewOutput(
-            review: minimumLengthReview,
-            wasLengthRetry: true,
-            action: SceneReviewDecision.rewriteProse,
-          );
-        }
-      }
-
-      final truncationReason = sceneProseTruncationViolationText(prose.text);
-      if (truncationReason != null) {
-        truncationReview = _buildRewriteReview(
-          reason: truncationReason,
-          judgeCategories: const [SceneReviewCategory.prose],
-          consistencyPassReason: 'truncation gate 未进入一致性审查。',
-          consistencyCategories: const [
-            SceneReviewCategory.chapterPlan,
-            SceneReviewCategory.continuity,
-          ],
-        );
-        if (input.softFailureCount + 1 <= maxProseRetries) {
-          _emitGateEvent(
-            brief: brief,
-            code: FailureCode.qualityFail,
-            message: 'prose truncation -> rewrite',
-          );
-          return ReviewOutput(
-            review: truncationReview,
-            wasLengthRetry: false,
-            action: SceneReviewDecision.rewriteProse,
-          );
-        }
-      }
-    }
-
-    if (hardGatesEnabled) {
-      // 1b. Style gate: dialogue ratio check.
-      styleReview = _reviewStyleDeficit(brief: brief, prose: prose);
-      if (styleReview != null) {
-        if (input.softFailureCount + 1 <= maxProseRetries) {
-          _emitGateEvent(
-            brief: brief,
-            code: FailureCode.qualityFail,
-            message: 'dialogue ratio low -> rewrite',
-          );
-          return ReviewOutput(
-            review: styleReview,
-            wasLengthRetry: false,
-            action: SceneReviewDecision.rewriteProse,
-          );
-        }
-      }
-
-      // 1c. Opening hook gate: first scene must open with suspense.
-      hookReview =
-          _reviewOpeningHookDeficit(brief: brief, prose: prose) ??
-          _reviewClosingHookDeficit(brief: brief, prose: prose);
-      if (hookReview != null) {
-        if (input.softFailureCount + 1 <= maxProseRetries) {
-          _emitGateEvent(
-            brief: brief,
-            code: FailureCode.qualityFail,
-            message: 'hook deficit -> rewrite',
-          );
-          return ReviewOutput(
-            review: hookReview,
-            wasLengthRetry: false,
-            action: SceneReviewDecision.rewriteProse,
-          );
-        }
-      }
-
-      // 1d. Prop consistency gate: detect scene-setting contradictions.
-      propReview = _reviewPropConsistency(brief: brief, prose: prose);
-      if (propReview != null) {
-        if (input.softFailureCount + 1 <= maxProseRetries) {
-          _emitGateEvent(
-            brief: brief,
-            code: FailureCode.qualityFail,
-            message: 'prop consistency violation -> rewrite',
-          );
-          return ReviewOutput(
-            review: propReview,
-            wasLengthRetry: false,
-            action: SceneReviewDecision.rewriteProse,
-          );
-        }
-      }
-
-      final physicalReason = scenePhysicalContinuityViolationText(prose.text);
-      if (physicalReason != null) {
-        physicalReview = _buildRewriteReview(
-          reason: physicalReason,
-          judgeCategories: const [SceneReviewCategory.prose],
-          consistencyPassReason: 'physical continuity gate 未进入一致性审查。',
-          consistencyCategories: const [
-            SceneReviewCategory.chapterPlan,
-            SceneReviewCategory.continuity,
-          ],
-        );
-        if (input.softFailureCount + 1 <= maxProseRetries) {
-          _emitGateEvent(
-            brief: brief,
-            code: FailureCode.qualityFail,
-            message: 'physical continuity violation -> rewrite',
-          );
-          return ReviewOutput(
-            review: physicalReview,
-            wasLengthRetry: false,
-            action: SceneReviewDecision.rewriteProse,
-          );
-        }
-      }
+      firstFailure ??= failure.review;
     }
 
     // 2. Quality review (or reuse length/style/hook/prop review when retries exhausted).
     final review =
-        lengthReview ??
-        minimumLengthReview ??
-        truncationReview ??
-        styleReview ??
-        hookReview ??
-        propReview ??
-        physicalReview ??
+        firstFailure ??
         await _reviewCoordinator.review(
           brief: brief,
           director: input.plan.director,
@@ -245,6 +104,84 @@ class ReviewStep implements PipelineStage<ReviewInput, ReviewOutput> {
       wasLengthRetry: false,
       action: review.decision,
     );
+  }
+
+  Iterable<
+    ({SceneReviewResult review, bool isLengthGate, String? eventMessage})
+  >
+  _gateFailures(SceneBrief brief, SceneProseDraft prose) sync* {
+    // 1. Check length first (always runs — mechanical check).
+    if (_reviewOverlongProse(brief: brief, prose: prose) case final review?) {
+      yield (review: review, isLengthGate: true, eventMessage: null);
+    }
+    if (!hardGatesEnabled) return;
+
+    if (sceneMinimumLengthViolationText(brief: brief, proseText: prose.text)
+        case final reason?) {
+      yield (
+        review: _buildRewriteReview(
+          reason: reason,
+          consistencyPassReason: 'minimum-length gate 未进入一致性审查。',
+        ),
+        isLengthGate: true,
+        eventMessage: 'prose below minimum length -> rewrite',
+      );
+    }
+
+    if (sceneProseTruncationViolationText(prose.text) case final reason?) {
+      yield (
+        review: _buildRewriteReview(
+          reason: reason,
+          consistencyPassReason: 'truncation gate 未进入一致性审查。',
+        ),
+        isLengthGate: false,
+        eventMessage: 'prose truncation -> rewrite',
+      );
+    }
+
+    // 1b. Style gate: dialogue ratio check.
+    if (sceneDialogueRatioViolationText(prose.text) case final reason?) {
+      yield (
+        review: _buildRewriteReview(
+          reason: reason,
+          consistencyPassReason: 'style gate 未进入一致性审查。',
+        ),
+        isLengthGate: false,
+        eventMessage: 'dialogue ratio low -> rewrite',
+      );
+    }
+
+    // 1c. Opening hook gate: first scene must open with suspense.
+    final hookReview =
+        _reviewOpeningHookDeficit(brief: brief, prose: prose) ??
+        _reviewClosingHookDeficit(brief: brief, prose: prose);
+    if (hookReview != null) {
+      yield (
+        review: hookReview,
+        isLengthGate: false,
+        eventMessage: 'hook deficit -> rewrite',
+      );
+    }
+
+    // 1d. Prop consistency gate: detect scene-setting contradictions.
+    if (_reviewPropConsistency(brief: brief, prose: prose) case final review?) {
+      yield (
+        review: review,
+        isLengthGate: false,
+        eventMessage: 'prop consistency violation -> rewrite',
+      );
+    }
+
+    if (scenePhysicalContinuityViolationText(prose.text) case final reason?) {
+      yield (
+        review: _buildRewriteReview(
+          reason: reason,
+          consistencyPassReason: 'physical continuity gate 未进入一致性审查。',
+        ),
+        isLengthGate: false,
+        eventMessage: 'physical continuity violation -> rewrite',
+      );
+    }
   }
 
   void _emitGateEvent({
@@ -298,7 +235,6 @@ class ReviewStep implements PipelineStage<ReviewInput, ReviewOutput> {
         '需要压缩到目标附近，聚焦既有情节。';
     return _buildRewriteReview(
       reason: reason,
-      judgeCategories: const [SceneReviewCategory.prose],
       consistencyPassReason: '长度检查前未进入一致性审查。',
       consistencyCategories: const [
         SceneReviewCategory.chapterPlan,
@@ -314,24 +250,6 @@ class ReviewStep implements PipelineStage<ReviewInput, ReviewOutput> {
     final doubled = normalizedTarget * 2;
     final floor = normalizedTarget + 400;
     return doubled > floor ? doubled : floor;
-  }
-
-  SceneReviewResult? _reviewStyleDeficit({
-    required SceneBrief brief,
-    required SceneProseDraft prose,
-  }) {
-    final reason = sceneDialogueRatioViolationText(prose.text);
-    if (reason == null) return null;
-
-    return _buildRewriteReview(
-      reason: reason,
-      judgeCategories: const [SceneReviewCategory.prose],
-      consistencyPassReason: 'style gate 未进入一致性审查。',
-      consistencyCategories: const [
-        SceneReviewCategory.chapterPlan,
-        SceneReviewCategory.continuity,
-      ],
-    );
   }
 
   // ---------------------------------------------------------------------------
@@ -439,10 +357,6 @@ class ReviewStep implements PipelineStage<ReviewInput, ReviewOutput> {
       reason: reason,
       judgeCategories: const [SceneReviewCategory.worldState],
       consistencyPassReason: 'prop consistency gate 未进入一致性审查。',
-      consistencyCategories: const [
-        SceneReviewCategory.chapterPlan,
-        SceneReviewCategory.continuity,
-      ],
     );
   }
 
@@ -532,7 +446,10 @@ class ReviewStep implements PipelineStage<ReviewInput, ReviewOutput> {
         '2）前100字内必须加入悬念词(突然/竟然/意外/发现/秘密/失踪)或疑问句；'
         '3）用短句开头增加冲击力（前20字内出现句号或省略号）；'
         '4）参考好开头：角色直接行动+悬念，如「苏薇冲进办公室，手里攥着一份失踪报告」。';
-    return _buildHookGateReview(reason: reason);
+    return _buildRewriteReview(
+      reason: reason,
+      consistencyPassReason: 'hook gate 未进入一致性审查。',
+    );
   }
 
   SceneReviewResult? _reviewClosingHookDeficit({
@@ -549,18 +466,24 @@ class ReviewStep implements PipelineStage<ReviewInput, ReviewOutput> {
 
     final violation = sceneChapterEndingHookViolationText(text);
     if (violation == null) return null;
-    return _buildHookGateReview(
+    return _buildRewriteReview(
       reason:
           '$violation。请在最后一段留下未回答问题、未完成动作或具体威胁，'
           '并删除“恢复平静/已经解决”式收口。',
+      consistencyPassReason: 'hook gate 未进入一致性审查。',
     );
   }
 
   SceneReviewResult _buildRewriteReview({
     required String reason,
-    required List<SceneReviewCategory> judgeCategories,
+    List<SceneReviewCategory> judgeCategories = const [
+      SceneReviewCategory.prose,
+    ],
     required String consistencyPassReason,
-    required List<SceneReviewCategory> consistencyCategories,
+    List<SceneReviewCategory> consistencyCategories = const [
+      SceneReviewCategory.chapterPlan,
+      SceneReviewCategory.continuity,
+    ],
   }) {
     final judge = SceneReviewPassResult(
       status: SceneReviewStatus.rewriteProse,
@@ -573,35 +496,6 @@ class ReviewStep implements PipelineStage<ReviewInput, ReviewOutput> {
       reason: '',
       rawText: '决定：PASS\n原因：$consistencyPassReason',
       categories: consistencyCategories,
-    );
-    final review = SceneReviewResult(
-      judge: judge,
-      consistency: consistency,
-      decision: SceneReviewDecision.rewriteProse,
-    );
-    return SceneReviewResult(
-      judge: review.judge,
-      consistency: review.consistency,
-      decision: review.decision,
-      refinementGuidance: review.synthesizeGuidance(),
-    );
-  }
-
-  SceneReviewResult _buildHookGateReview({required String reason}) {
-    final judge = SceneReviewPassResult(
-      status: SceneReviewStatus.rewriteProse,
-      reason: reason,
-      rawText: '决定：REWRITE_PROSE\n原因：$reason',
-      categories: const [SceneReviewCategory.prose],
-    );
-    const consistency = SceneReviewPassResult(
-      status: SceneReviewStatus.pass,
-      reason: '',
-      rawText: '决定：PASS\n原因：hook gate 未进入一致性审查。',
-      categories: [
-        SceneReviewCategory.chapterPlan,
-        SceneReviewCategory.continuity,
-      ],
     );
     final review = SceneReviewResult(
       judge: judge,

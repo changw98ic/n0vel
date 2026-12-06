@@ -5,7 +5,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/di/app_providers.dart';
 import '../../../app/llm/acp/acp_process_manager.dart';
-import '../../../app/plugins/workbench_plugin_host.dart';
 import '../../../app/state/app_settings_storage.dart';
 import '../../../app/state/app_settings_store.dart';
 import '../../../app/state/app_settings_store_validation.dart';
@@ -13,6 +12,7 @@ import '../../../app/theme/app_design_tokens.dart';
 import '../../../app/widgets/desktop_shell.dart';
 import '../../account/domain/account_models.dart';
 import '../../account/presentation/account_auth_sheet.dart';
+import '../../story_generation/plugin/multi_agent_story_studio_plugin.dart';
 
 class SettingsFieldInputBox extends StatelessWidget {
   const SettingsFieldInputBox({
@@ -545,33 +545,36 @@ Future<void> _saveSettingsPreference(
 }
 
 class SettingsPluginManagement extends StatelessWidget {
-  const SettingsPluginManagement({required this.host, super.key});
+  const SettingsPluginManagement({required this.settings, super.key});
 
-  final WorkbenchPluginHost host;
+  final AppSettingsStore settings;
+  static const _pluginId = MultiAgentStoryStudioPlugin.pluginId;
 
   @override
   Widget build(BuildContext context) => SettingsGroup(
     title: '插件管理',
     children: [
-      for (final plugin in host.plugins)
-        SwitchListTile(
-          key: ValueKey('settings-plugin-${plugin.id}'),
-          contentPadding: EdgeInsets.zero,
-          title: Text(plugin.displayName),
-          subtitle: Text(plugin.description),
-          value: host.isEnabled(plugin.id),
-          onChanged: (enabled) async {
-            try {
-              await host.setPluginEnabled(plugin.id, enabled);
-            } catch (error) {
-              if (context.mounted) {
-                ScaffoldMessenger.of(
-                  context,
-                ).showSnackBar(SnackBar(content: Text('无法保存插件设置。$error')));
-              }
+      SwitchListTile(
+        key: const ValueKey('settings-plugin-$_pluginId'),
+        contentPadding: EdgeInsets.zero,
+        title: const Text('多角色扮演与试写工作室'),
+        subtitle: const Text('模拟角色对话，生成场景试写稿并审阅候选稿。'),
+        value: MultiAgentStoryStudioPlugin.isEnabled(settings),
+        onChanged: (enabled) async {
+          try {
+            final result = await settings.setPluginEnabled(_pluginId, enabled);
+            if (!result.succeededWithoutWarnings) {
+              throw StateError(result.detail ?? '无法保存插件设置。');
             }
-          },
-        ),
+          } catch (error) {
+            if (context.mounted) {
+              ScaffoldMessenger.of(
+                context,
+              ).showSnackBar(SnackBar(content: Text('无法保存插件设置。$error')));
+            }
+          }
+        },
+      ),
     ],
   );
 }

@@ -553,11 +553,16 @@ final class SceneLiteraryQualityOutputParser {
         path,
         tolerant: tolerant,
       );
-      final contractRefs = _uniqueStrings(
+      final rawContractRefs = _uniqueStrings(
         _requiredList(json, 'contractRefs', path),
         '$path.contractRefs',
       );
-      if (!input.contractRefAllowlist.containsAll(contractRefs)) {
+      final contractRefs = tolerant
+          ? List<String>.unmodifiable(
+              rawContractRefs.where(input.contractRefAllowlist.contains),
+            )
+          : rawContractRefs;
+      if (!tolerant && !input.contractRefAllowlist.containsAll(contractRefs)) {
         throw FormatException('$path contains an unknown contractRef');
       }
       final authorizations = _parseAuthorizations(

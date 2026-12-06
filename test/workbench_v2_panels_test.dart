@@ -555,6 +555,62 @@ void main() {
         expect(find.text('本场暂无故事上下文'), findsOneWidget);
       });
 
+      testWidgets(
+        'story drawer keeps project-library entities collapsed and deduplicates authorBible source label',
+        (tester) async {
+          const ch1Char = ContextEntityCard(
+            id: 'ch1-char',
+            kind: ContextEntityKind.character,
+            title: '本章角色',
+            provenance: ContextEntityProvenance(
+              sourceSceneLabel: '作者设定',
+              kind: ContextProvenanceKind.authorBible,
+            ),
+            scope: ContextEntityScope.currentScene,
+          );
+          const ch2OnlyChar = ContextEntityCard(
+            id: 'ch2-only',
+            kind: ContextEntityKind.character,
+            title: '次章独有角色',
+            provenance: ContextEntityProvenance(
+              sourceSceneLabel: '作者设定',
+              kind: ContextProvenanceKind.authorBible,
+            ),
+            scope: ContextEntityScope.projectLibrary,
+          );
+          const scopedStory = PointInTimeStoryContext(
+            sceneId: 'scene-1',
+            sceneIndex: 0,
+            entities: [ch1Char, ch2OnlyChar],
+          );
+
+          await tester.pumpWidget(
+            _host(
+              theme,
+              WorkbenchStoryContextDrawer(
+                contextData: scopedStory,
+                onClose: () {},
+              ),
+            ),
+          );
+          await _tap(tester, find.text('人物与设定'));
+
+          expect(find.text('本章角色'), findsOneWidget);
+          expect(find.text('次章独有角色'), findsNothing);
+          expect(find.text('来源：作者设定'), findsOneWidget);
+          expect(find.text('来源：作者设定 · 作者设定'), findsNothing);
+          expect(find.text('项目资料（全书 · 1）'), findsOneWidget);
+
+          await _tap(
+            tester,
+            find.byKey(
+              const ValueKey<String>('story-context-project-library-toggle'),
+            ),
+          );
+          expect(find.text('次章独有角色'), findsOneWidget);
+        },
+      );
+
       testWidgets('foreshadowing hint is compact, actionable and dismissible', (
         tester,
       ) async {

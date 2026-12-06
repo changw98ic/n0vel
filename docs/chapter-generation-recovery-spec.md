@@ -1,14 +1,14 @@
 # 章节生成生产闭环修复 Spec
 
 - 状态：Consensus approved
-- 关联 Issue：[#90](https://github.com/changw98ic/n0vel/issues/90)
+- 关联 Issue：[#90](https://github.com/changw98ic/n0vel/issues/90)、[#123](https://github.com/changw98ic/n0vel/issues/123)
 - 范围：规划文档；本 Spec 不代表实现已经完成
 
 ## 1. 背景
 
 当前仓库同时存在工作台单次 AI 请求和 `StoryPipeline` 两套章节生成语义。正常工作台生成没有经过完整流水线；完整流水线缺少首次启动入口，生产 `SceneBrief` 丢失角色与场景结构，最终 `prose` 没有进入可采纳候选；未采纳内容可能提前写入长期记忆；跨章摘要、Canon、RAG admission、质量门禁、取消、恢复与修订状态也没有形成一致闭环。
 
-本 Spec 将生产章节生成收敛为一个可持久化、可恢复、可审查、作者明确采纳后才提交权威状态的场景级流程。
+本 Spec 将生产章节生成收敛为可持久化、可恢复、可审查的场景级流程。作者可以逐场采纳，也可以在提交批次时授权自动采纳通过质量检查的候选稿。
 
 ## 2. 目标与非目标
 
@@ -17,22 +17,23 @@
 1. 工作台“AI 写本场”统一进入 `StoryPipeline`；行内改写保留为独立轻量功能，但不得冒充章节生成。
 2. 从纲要、角色、世界设定和当前场景构造完整 `SceneBrief`。
 3. 最终正文持久化为不可变候选证明，重启后仍可查看、拒绝或采纳。
-4. 作者采纳是正文、版本、反馈、角色记忆、thought、章节摘要等权威状态的唯一提交边界。
-5. 质量门默认总分不低于 95，关键维度不低于 90；失败、缺分或解析异常一律 fail closed。
+4. 正文、版本、反馈、角色记忆、thought 和章节摘要统一通过采纳事务提交。采纳授权来自单场确认或批次确认。
+5. 作者试写要求各适用评分维度不低于 90，质量报告记录综合分。正式发布评估另要求综合分不低于 95。评分失败、缺分或解析异常时阻止候选生成。
 6. 支持全链路取消、受限重试、原子预算、typed checkpoint 和逐阶段恢复。
 7. 让 Canon、visibility、scope、owner 和 tags 在 SQLite 候选截断前完成 admission。
 8. 提供可机械验证的迁移、并发、崩溃恢复、真实模型质量和可观测性门禁。
+9. 作者可从工作台章节抽屉或大纲规划页一次提交多章正文生成。每章有独立进度和失败原因。
 
-### 2.2 非目标
+### 2.2 范围约束
 
-- 本轮不提供“一键生成整章”或同章多场并发。每次 run 只生成当前场景。
+- 每次 run 生成一个目标场景。批次按作品中的章节和场景顺序逐场生成。
 - 本轮不引入外部向量数据库或分布式事务。
 - 本轮不允许 fake、固定分数或 mock responder 代替真实 provider 质量结论。
-- 本轮不自动提交候选；作者没有明确采纳时，权威正文和长期记忆必须保持不变。
+- 单场试写需要作者采纳。批次确认授权自动采纳通过质量检查的候选稿。
 
 ## 3. 核心原则
 
-1. **作者意图是 commit boundary。** AI 评审通过不等于作者采纳。
+1. **作者授权采纳。** 单场试写在查看候选稿后确认，批量生成在提交前确认。
 2. **一个动作只有一条生产语义路径。** “AI 写本场”只能走完整 `StoryPipeline`。
 3. **最终文本拥有最终证据。** Hard gate、终审和质量分都必须绑定同一正文 hash。
 4. **权威状态与恢复缓存分离。** Checkpoint 可丢弃、可重算，不得决定候选或提交真相。
@@ -57,6 +58,16 @@
 - 采纳必须经过单个共享 SQLite 事务和 CAS 校验。
 - 拒绝、取消、失败或过期候选不得写入权威正文、角色记忆、thought 或章节摘要。
 - 重复提交同一 idempotency key 和同一候选返回原 receipt；同 key 不同候选必须冲突。
+
+### 4.4 多章批量生成
+
+- 在工作台章节抽屉选择「批量生成」，或在大纲规划页选择「多章批量生成」。勾选章节后，点击「开始批量生成」。
+- 批次按作品顺序执行。每场通过质量检查后，采纳事务将正文、版本和连续性记录一起写入 SQLite。下一场读取已保存的前文。切换当前编辑场景时，批次继续处理原目标场景。切换项目后，批次暂停在下一场需要读取原项目资料的位置。
+- 每个项目在 SQLite 保存最近一次批次。各章分别记录排队中、生成中、已完成、失败或已取消，以及开始和结束时间、运行编号与失败原因。
+- 一章失败时，批次保留已完成章，后续章继续排队。「续跑失败章节」从失败章继续。系统沿用仍有效的阶段记录，或直接采纳已经通过质量检查且已保存的候选稿。已成功提交的场景会跳过。
+- 应用重启后，先前正在运行的章节显示为失败并注明中断。已完成章和排队章保留，可在同一面板续跑。显式取消会停止当前生成，并将剩余排队章标记为已取消。此前已采纳的正文和已完成章会保留。
+- 章节中每个场景都已标为完成、生成状态已通过，或存在采纳凭据时，选择器禁用本章，并显示「已完成 · 不可重复提交」。若提交请求包含已完成场景，批次入口会拒绝该请求并列出对应章节。部分完成的章节可生成剩余场景。
+- 整章的生成状态由该章所有场景共同决定。尚有场景待生成、失败或失效时，整章保持对应的未完成状态。
 
 ## 5. 流水线
 
@@ -129,7 +140,7 @@ V9 需要至少覆盖以下逻辑实体：
 
 1. Preliminary reviewer 与 final council 必须是独立 provider 调用，不能复制同一次 combined review。
 2. Final council 必须在 polish 和 deterministic gates 之后执行。
-3. 默认 `overallScore >= 95`，每个 critical dimension `>= 90`。
+3. 各适用评分维度必须 `>= 90`。作者试写记录综合分，正式发布评估另要求 `overallScore >= 95`。
 4. 缺失分数、解析失败、scorer 异常、证据 hash 不匹配或 evaluator 不可用都进入阻断状态。
 5. 手工编辑产生新 `proseRevision`，必须重新执行 deterministic gate → final review → extraction → quality。
 6. `CandidateProof` 和 accept CAS 必须包含 exact prose hash、gate evidence hash、final council hash 和 quality hash。
@@ -170,7 +181,7 @@ SQLite 事务完成后才允许 UI 显示已采纳。RAG 处理失败时显示 `
 
 1. V9 schema、repository 和双读兼容；不切生产入口。
 2. 完整 `SceneBrief` 与统一工作台入口，保留 feature flag 回退。
-3. 纯 pipeline stages、独立 review、95 分质量门和 staged writes。
+3. 纯 pipeline stages、独立 review、分项质量门和 staged writes。
 4. Candidate proof、author accept coordinator、receipt、反馈 lease 和 outbox。
 5. RAG admission、Canon 分层、chapter summary revisions。
 6. Cancellation、budget ledger、typed recovery、event ledger 和 retention worker。
@@ -193,12 +204,12 @@ SQLite 事务完成后才允许 UI 显示已采纳。RAG 处理失败时显示 `
 9. 手工改稿重跑 hard gate、终审、extraction 和质量门。
 10. Candidate N+1 的 manifest 中同时存在 N+1 preProse 与 proseDerived rows，且提升零条 N rows。
 11. Finalization 期间 provider 调用数严格为 0。
-12. 质量总分低于 95、关键维度低于 90、缺分或解析异常均不能产生 `candidateReady`。
+12. 各项达标时，低于 95 的综合分可以产生作者候选。评分维度低于 90、缺分或解析异常仍阻止 `candidateReady`。正式发布评估另外检查综合分 95。
 13. Preliminary/final reviewers 是独立调用；polish 后正文必须重新终审。
 14. RAG visibility/scope/tag admission 在候选截断前生效，并通过 4,096 starvation 用例。
 15. 章节完成后重新采纳某场会生成新 summary revision，下一章读取新 head。
 16. FK 开启时 retention cleanup 保留 proof/receipt/tombstone，清除允许过期的子数据。
-17. 真实 provider benchmark 通过正常 DI、完整 pipeline 和 accept coordinator，质量门默认 95；fake 不得替代。
+17. 真实 provider benchmark 通过正常 DI、完整 pipeline 和 accept coordinator。正式发布评估执行综合分 95 的要求，使用真实 provider。
 18. `flutter analyze --no-pub`、目标测试、全量离线测试、迁移测试和文档校验全部通过。
 
 完整测试矩阵见本地规划产物：
@@ -222,7 +233,7 @@ Team 关闭前必须提供 schema migration、事务失败注入、全阶段恢�
 
 - V9 schema 和事务协调器改动面大，必须按共享文件所有权分阶段合并。
 - 真实 provider benchmark 受凭证、费用和模型波动影响；未获得真实证据时不得宣称完整完成。
-- 95 分门槛可能提高 `qualityBlocked` 比例和延迟，需要观察分数、重试、预算和人工采纳率。
+- 评分门槛可能提高 `qualityBlocked` 比例和延迟，需要观察分数、重试、预算和人工采纳率。
 - SQLite 写锁和 outbox 延迟仍是运行风险，需通过短事务、lease recovery 和故障注入控制。
 - Checkpoint/pending payload 的落盘与加密策略需要在实现安全审查中确认。
 

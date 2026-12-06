@@ -7,8 +7,7 @@ import 'scene_hard_gates.dart';
 class SceneQualityReporter {
   const SceneQualityReporter._();
 
-  static const int overallMinimum = 95;
-  static const int criticalMinimum = 90;
+  static const int criticalMinimum = SceneQualityScore.dimensionMinimum;
 
   static String toMarkdown(List<SceneRuntimeOutput> outputs) {
     final repetitionReport = _repetitionReport(outputs);
@@ -67,7 +66,8 @@ class SceneQualityReporter {
         )
         ..writeln(
           '- Quality gate: ${_passesSceneQualityGate(output) ? 'PASS' : 'BLOCKED'} '
-          '(overall >= $overallMinimum, critical >= $criticalMinimum, '
+          '(${SceneQualityScore.requiresOverallMinimum(output.brief) ? 'overall >= ${SceneQualityScore.formalOverallMinimum}, ' : ''}'
+          'critical >= $criticalMinimum, '
           'attractiveness=${attractiveness['passed'] == true ? 'PASS' : 'BLOCKED'})',
         )
         ..writeln('- Soft failures: ${output.softFailureCount}')
@@ -120,7 +120,12 @@ class SceneQualityReporter {
             sceneScoreGatePassed &&
             sceneAttractivenessGatePassed &&
             blockingRepetition.isEmpty,
-        'overallMinimum': overallMinimum,
+        if (outputs.isNotEmpty &&
+            outputs.every(
+              (output) =>
+                  SceneQualityScore.requiresOverallMinimum(output.brief),
+            ))
+          'overallMinimum': SceneQualityScore.formalOverallMinimum,
         'criticalMinimum': criticalMinimum,
         'sceneScoreGatePassed': sceneScoreGatePassed,
         'sceneAttractivenessGatePassed': sceneAttractivenessGatePassed,
@@ -156,7 +161,8 @@ class SceneQualityReporter {
       'characterCount': output.prose.text.trim().length,
       'qualityGate': <String, Object?>{
         'passed': _passesSceneQualityGate(output),
-        'overallMinimum': overallMinimum,
+        if (SceneQualityScore.requiresOverallMinimum(output.brief))
+          'overallMinimum': SceneQualityScore.formalOverallMinimum,
         'criticalMinimum': criticalMinimum,
         'scorePassed': _passesQualityGate(output),
         'attractivenessPassed': attractiveness['passed'],
@@ -208,30 +214,7 @@ class SceneQualityReporter {
   static bool _passesQualityGate(SceneRuntimeOutput output) {
     final score = output.qualityScore;
     if (score == null) return false;
-    final requiresExtendedRubric =
-        output.brief.formalExecution ||
-        output.brief.metadata['requireExtendedQualityRubric'] == true;
-    final scoreValues = <double>[
-      score.overall,
-      score.prose,
-      score.coherence,
-      score.character,
-      score.completeness,
-      if (score.hasExtendedRubric) ...[
-        score.styleScore,
-        score.imageryScore,
-        score.rhythmScore,
-        score.faithfulnessScore,
-      ],
-    ];
-    return score.warning == null &&
-        score.summary.trim().isNotEmpty &&
-        scoreValues.every(
-          (value) => value.isFinite && value >= 0 && value <= 100,
-        ) &&
-        (!requiresExtendedRubric || score.hasExtendedRubric) &&
-        score.overall >= overallMinimum &&
-        scoreValues.skip(1).every((value) => value >= criticalMinimum);
+    return score.passesGateFor(output.brief);
   }
 
   static bool _passesSceneQualityGate(SceneRuntimeOutput output) =>

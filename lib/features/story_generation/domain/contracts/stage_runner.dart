@@ -79,12 +79,6 @@ abstract class PipelineEventLog {
   Future<void> flush();
 }
 
-/// Declarative pipeline stage runner — the only entry point for scene
-/// generation after the hard cutover.
-///
-/// Replaces the legacy orchestrator with an event-log-driven
-/// stage execution model. Stages are executed sequentially; each stage
-/// receives typed artifacts from the previous stage.
 abstract class PipelineStageRunner {
   const PipelineStageRunner();
 
@@ -102,36 +96,4 @@ abstract class PipelineStageRunner {
 
   /// Maximum global retries across all stages before aborting.
   int get maxGlobalRetries => 3;
-
-  /// Run the full pipeline for a scene.
-  ///
-  /// Iterates through [stages], passing typed artifacts between stages,
-  /// emitting events, and handling failures via [FailureCode].
-  Future<PipelineRunResult> run(SceneBriefRef brief, PipelineContext context);
-}
-
-/// Result of a complete pipeline run.
-class PipelineRunResult {
-  const PipelineRunResult({
-    required this.success,
-    required this.events,
-    this.finalArtifact,
-    this.failureCode,
-    this.failedStageId,
-  });
-
-  /// Whether the pipeline completed all stages successfully.
-  final bool success;
-
-  /// All events emitted during the run.
-  final List<PipelineEvent> events;
-
-  /// The final output artifact (null on failure).
-  final TypedArtifact? finalArtifact;
-
-  /// The failure code if the pipeline failed.
-  final FailureCode? failureCode;
-
-  /// The stage that failed (if any).
-  final String? failedStageId;
 }

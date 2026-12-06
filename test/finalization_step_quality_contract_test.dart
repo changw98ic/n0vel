@@ -13,30 +13,27 @@ import 'package:novel_writer/features/story_generation/domain/contracts/rag_retr
 import 'package:novel_writer/features/story_generation/domain/scene_models.dart';
 
 void main() {
-  test(
-    'finalization accepts only a precomputed passing quality gate',
-    () async {
-      const step = FinalizationStep();
-      final input = _input();
+  test('author finalization accepts a valid sub-95 overall score', () async {
+    const step = FinalizationStep();
+    final input = _input();
 
-      final output = await step.execute(
-        input,
-        _context(
-          const SceneQualityScore(
-            overall: 95,
-            prose: 90,
-            coherence: 90,
-            character: 90,
-            completeness: 90,
-            summary: '满足门槛。',
-          ),
+    final output = await step.execute(
+      input,
+      _context(
+        const SceneQualityScore(
+          overall: 87,
+          prose: 90,
+          coherence: 90,
+          character: 90,
+          completeness: 90,
+          summary: '满足门槛。',
         ),
-      );
+      ),
+    );
 
-      expect(output.output.qualityScore!.overall, 95);
-      expect(output.retrievalTrace.thoughtCreationCount, 0);
-    },
-  );
+    expect(output.output.qualityScore!.overall, 87);
+    expect(output.retrievalTrace.thoughtCreationCount, 0);
+  });
 
   test(
     'finalization fails closed without precomputed quality evidence',
@@ -50,29 +47,30 @@ void main() {
     },
   );
 
-  test(
-    'finalization rejects below-threshold evidence even when called directly',
-    () async {
-      const step = FinalizationStep();
+  test('formal finalization rejects a sub-95 overall score', () async {
+    const step = FinalizationStep();
 
-      await expectLater(
-        step.execute(
-          _input(),
-          _context(
-            const SceneQualityScore(
-              overall: 94.9,
-              prose: 100,
-              coherence: 100,
-              character: 100,
-              completeness: 100,
-              summary: '看似不错。',
-            ),
+    await expectLater(
+      step.execute(
+        _input(formalExecution: true),
+        _context(
+          const SceneQualityScore(
+            overall: 94.9,
+            prose: 100,
+            coherence: 100,
+            character: 100,
+            completeness: 100,
+            style: 100,
+            imagery: 100,
+            rhythm: 100,
+            faithfulness: 100,
+            summary: '看似不错。',
           ),
         ),
-        throwsA(isA<StateError>()),
-      );
-    },
-  );
+      ),
+      throwsA(isA<StateError>()),
+    );
+  });
   test(
     'finalization rejects an extended rubric faithfulness failure',
     () async {

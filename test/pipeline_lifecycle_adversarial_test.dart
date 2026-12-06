@@ -181,6 +181,9 @@ void main() {
           completed.map((value) => value.ordinal),
           containsAll(List<int>.generate(13, (ordinal) => ordinal)),
         );
+        final quality = completed.singleWhere((value) => value.ordinal == 11);
+        final qualityPayload = quality.artifactJson['payload']! as Map;
+        expect(qualityPayload['threshold'], {'critical': 90});
       },
     );
 
@@ -854,7 +857,7 @@ void main() {
 
     for (final blocked in [false, true]) {
       test(
-        'typed no-redraw ${blocked ? 'failure' : 'success'} returns its durable evidence envelope',
+        'no-redraw ${blocked ? 'failure' : 'success'} writes its durable evidence envelope',
         () async {
           final directory = await Directory.systemTemp.createTemp(
             'pipeline-result-evidence-',
@@ -887,22 +890,37 @@ void main() {
             qualityScorer: const _PassingQuality(),
           );
           final brief = _brief().copyWith(metadata: const {});
-          final context = _pipelineContextFor(runner, brief);
-
-          final result = await runner.run(context.sceneBrief, context);
-
-          expect(result.success, !blocked);
           if (blocked) {
-            expect(result.failureCode, FailureCode.blocked);
-            expect(result.failedStageId, 'editorial');
+            await expectLater(
+              runner.runScene(brief),
+              throwsA(
+                isA<ContentRedrawBlocked>().having(
+                  (error) => runner.failureStageFor(error),
+                  'failed stage',
+                  'editorial',
+                ),
+              ),
+            );
+            expect(
+              runner.eventLog.query(
+                stageId: 'editorial',
+                eventType: 'content_redraw_blocked',
+              ),
+              hasLength(1),
+            );
+          } else {
+            final output = await runner.runScene(brief);
+            expect(output.generationEvidenceReceipt, isNotNull);
           }
-          final returnedEnvelopes = result.events.where(
+
+          final events = runner.eventLog.query();
+          final recordedEnvelopes = events.where(
             (event) =>
                 event.eventType ==
                 'story_generation_attempt_evidence_envelope_recorded',
           );
-          expect(returnedEnvelopes, hasLength(1));
-          expect(result.events.last, same(returnedEnvelopes.single));
+          expect(recordedEnvelopes, hasLength(1));
+          expect(events.last, same(recordedEnvelopes.single));
 
           final persistedEnvelopes = (await eventLog.readPersistedEvents())
               .where(
@@ -913,7 +931,7 @@ void main() {
           expect(persistedEnvelopes, hasLength(1));
           expect(
             persistedEnvelopes.single.metadata,
-            returnedEnvelopes.single.metadata,
+            recordedEnvelopes.single.metadata,
           );
         },
       );
@@ -1140,23 +1158,6 @@ SceneBrief _brief() => SceneBrief(
     'localPolishOnly': true,
   },
 );
-
-PipelineContext _pipelineContextFor(
-  PipelineStageRunnerImpl runner,
-  SceneBrief brief,
-) {
-  final sceneBrief = SceneBriefRef(
-    projectId: brief.projectId ?? brief.chapterId,
-    sceneId: brief.sceneId,
-  );
-  return PipelineContext(
-    eventLog: runner.eventLog,
-    retrievalPolicy: runner.defaultRetrievalPolicy,
-    writebackGate: runner.writebackGate,
-    sceneBrief: sceneBrief,
-    metadata: <String, Object?>{'sceneBrief': brief},
-  );
-}
 
 class _MemoryCheckpointStore implements PipelineCheckpointStore {
   _MemoryCheckpointStore([Iterable<PipelineStageCheckpoint> initial = const []])

@@ -98,6 +98,7 @@ void main() {
 
       final firstProjectId = workspaceStore.currentProjectId;
       generationStore.importJson({
+        'downstreamReviewSceneIds': ['scene-01'],
         'chapters': [
           {
             'chapterId': 'chapter-01',
@@ -233,6 +234,10 @@ void main() {
       }
 
       expect(restoredGenerationStore.snapshot.projectId, secondProjectId);
+      expect(
+        restoredGenerationStore.snapshot.downstreamReviewSceneIds,
+        isEmpty,
+      );
       final restoredSecondChapter =
           restoredGenerationStore.snapshot.chapters.single;
       final restoredSecondScene = restoredSecondChapter.scenes.single;
@@ -262,6 +267,9 @@ void main() {
       await restoredGenerationStore.waitUntilReady();
 
       expect(restoredGenerationStore.snapshot.projectId, firstProjectId);
+      expect(restoredGenerationStore.snapshot.downstreamReviewSceneIds, {
+        'scene-01',
+      });
       final restoredFirstChapter =
           restoredGenerationStore.snapshot.chapters.single;
       final restoredFirstScene = restoredFirstChapter.scenes.single;

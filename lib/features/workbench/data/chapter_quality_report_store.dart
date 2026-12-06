@@ -17,6 +17,7 @@ final class ChapterQualityReportStore extends AppProjectScopedStore {
 
   final ChapterQualityReportStorage _storage;
   List<ChapterQualityReportRecord> _reports = const [];
+  final _unsavedFailures = <String, ChapterQualityReportRecord>{};
   final Map<(String, PublishingPlatformTrack), int> _streamingCharsByKey = {};
 
   List<ChapterQualityReportRecord> get reports => _reports;
@@ -111,12 +112,24 @@ final class ChapterQualityReportStore extends AppProjectScopedStore {
     bool requireExisting = false,
   }) {
     final saved = _storage.save(report, requireExisting: requireExisting);
-    if (saved && report.sceneScopeId == activeProjectId) _reload();
+    if (saved) {
+      _unsavedFailures.remove(report.id);
+      if (report.sceneScopeId == activeProjectId) _reload();
+    }
     return saved;
+  }
+
+  void publishUnsavedFailure(ChapterQualityReportRecord report) {
+    _unsavedFailures[report.id] = report;
+    if (report.sceneScopeId == activeProjectId) {
+      _reports = _withUnsavedFailures(_reports);
+      notifyListeners();
+    }
   }
 
   void removeReport(String sceneScopeId, String id) {
     _storage.deleteById(sceneScopeId, id);
+    _unsavedFailures.remove(id);
     if (sceneScopeId == activeProjectId) _reload();
   }
 
@@ -135,8 +148,14 @@ final class ChapterQualityReportStore extends AppProjectScopedStore {
   void _load() {
     _reports = activeProjectId.isEmpty
         ? const []
-        : List.unmodifiable(_storage.loadForScene(activeProjectId));
+        : _withUnsavedFailures(_storage.loadForScene(activeProjectId));
   }
+
+  List<ChapterQualityReportRecord> _withUnsavedFailures(
+    List<ChapterQualityReportRecord> reports,
+  ) => List.unmodifiable(
+    reports.map((report) => _unsavedFailures[report.id] ?? report),
+  );
 
   void _reload() {
     _load();
@@ -154,6 +173,7 @@ final class ChapterQualityReportStore extends AppProjectScopedStore {
   @override
   Future<void> clearDeletedProjectScope(String projectId) async {
     _storage.clearProject(projectId);
+    _unsavedFailures.removeWhere((_, report) => report.projectId == projectId);
     if (activeProjectId.startsWith('$projectId::')) _reload();
   }
 }

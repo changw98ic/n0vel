@@ -20,7 +20,10 @@ enum QualityRepairCategory {
 abstract final class QualityRepairPolicy {
   static const releaseId = 'quality-targeted-repair-v3';
 
-  static String feedbackFor(SceneQualityScore score) {
+  static String feedbackFor(
+    SceneQualityScore score, {
+    required bool requiresOverallMinimum,
+  }) {
     final summary = score.summary.trim();
     final categories = <QualityRepairCategory>{
       if (score.prose < 95) QualityRepairCategory.prose,
@@ -101,7 +104,8 @@ abstract final class QualityRepairPolicy {
               '必须重验=${repairPlan.revalidationStages.join(',')}；'
               'repairPlanHash=${repairPlan.planHash}。\n';
     return '【质量定向修订协议：$releaseId】上一版不得进入候选。'
-        '综合${score.overall}（需≥95），文笔${score.prose}、连贯${score.coherence}、'
+        '综合${score.overall}${requiresOverallMinimum ? '（需≥${SceneQualityScore.formalOverallMinimum}）' : ''}，'
+        '文笔${score.prose}、连贯${score.coherence}、'
         '角色${score.character}、完整${score.completeness}、文风${score.styleScore}、'
         '修辞${score.imageryScore}、节奏${score.rhythmScore}、忠实${score.faithfulnessScore}（每项需≥90）。'
         '独立评分意见：$summary\n'

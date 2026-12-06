@@ -1,12 +1,10 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:novel_writer/app/di/app_providers.dart';
-import 'package:novel_writer/app/di/service_registry.dart';
-import 'package:novel_writer/app/plugins/n0vel_plugin.dart';
-import 'package:novel_writer/app/plugins/workbench_plugin_host.dart';
 import 'package:novel_writer/app/state/app_settings_storage.dart';
 import 'package:novel_writer/app/state/app_settings_store.dart';
 import 'package:novel_writer/app/state/app_workspace_store.dart';
@@ -14,6 +12,7 @@ import 'package:novel_writer/app/state/story_generation_run_store.dart';
 import 'package:novel_writer/app/theme/app_theme.dart';
 import 'package:novel_writer/features/settings/presentation/settings_shell_page.dart';
 import 'package:novel_writer/features/story_generation/plugin/multi_agent_story_studio_plugin.dart';
+import 'package:novel_writer/features/workbench/presentation/workbench_command_palette.dart';
 import 'package:novel_writer/features/workbench/presentation/workbench_shell_page.dart';
 
 import 'test_support/test_registry.dart';
@@ -105,53 +104,38 @@ void main() {
     },
   );
 
-  test(
-    'registry disposal detaches the host from a borrowed settings store',
-    () async {
-      final registry = ServiceRegistry();
-      final settings = AppSettingsStore(storage: InMemoryAppSettingsStorage());
-      addTearDown(settings.dispose);
-      registry.registerSingleton(settings, owned: false);
-
-      final plugin = _DefaultOnPlugin();
-      final host = WorkbenchPluginHost(
-        settingsStore: settings,
-        registry: registry,
-        plugins: [plugin],
-      );
-      registry.registerSingleton(host);
-      registry.disposeAll();
-
-      await settings.setPluginEnabled(plugin.id, true);
-      expect(host.isEnabled(plugin.id), isFalse);
-      expect(plugin.serviceRegistrations, 0);
-      expect(plugin.routeRegistrations, 0);
-    },
-  );
-
-  test('a failed enable never registers a plugin', () async {
-    final registry = ServiceRegistry();
-    addTearDown(registry.disposeAll);
+  testWidgets('failed enable keeps the studio switch off', (tester) async {
+    final registry = createTestRegistry();
     final storage = _RejectingPluginSettingsStorage();
-    final plugin = _DefaultOnPlugin();
     await storage.save({
-      'disabledPluginIds': [plugin.id],
+      'disabledPluginIds': [_pluginId],
     });
-    final settings = AppSettingsStore(storage: storage);
-    registry.registerSingleton(settings);
-    final host = WorkbenchPluginHost(
-      settingsStore: settings,
-      registry: registry,
-      plugins: [plugin],
+    registry.registerFactory<AppSettingsStore>(
+      (_) => AppSettingsStore(storage: storage),
     );
-    registry.registerSingleton(host);
+    addTearDown(registry.disposeAll);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [serviceRegistryProvider.overrideWithValue(registry)],
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: const SettingsShellPage(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(SettingsShellPage.tabPluginsKey));
+    await tester.pumpAndSettle();
 
+    final toggle = find.byKey(const ValueKey('settings-plugin-$_pluginId'));
+    expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
     storage.rejectWrites = true;
-    await expectLater(host.setPluginEnabled(plugin.id, true), throwsStateError);
-    expect(host.isEnabled(plugin.id), isFalse);
-    expect(settings.snapshot.disabledPluginIds, {plugin.id});
-    expect(plugin.serviceRegistrations, 0);
-    expect(plugin.routeRegistrations, 0);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+
+    expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
+    expect(find.textContaining('无法保存插件设置。'), findsOneWidget);
+    expect((await storage.load())!['disabledPluginIds'], [_pluginId]);
   });
 
   test('a preference change during startup preserves saved settings', () async {
@@ -168,82 +152,43 @@ void main() {
     expect(saved.defaultFocusTier, 'deep');
   });
 
-  test(
-    'default-on plugins can be disabled and register once per host',
-    () async {
-      final registry = ServiceRegistry();
-      final storage = InMemoryAppSettingsStorage();
-      final settings = AppSettingsStore(storage: storage);
-      final plugin = _DefaultOnPlugin();
-      final host = WorkbenchPluginHost(
-        settingsStore: settings,
-        registry: registry,
-        plugins: [plugin],
-      );
-      addTearDown(settings.dispose);
-      addTearDown(host.dispose);
-
-      expect(host.isEnabled(plugin.id), isFalse);
-      expect(plugin.serviceRegistrations, 0);
-      await Future<void>.delayed(Duration.zero);
-      expect(host.isEnabled(plugin.id), isTrue);
-      await host.setPluginEnabled(plugin.id, false);
-      expect(host.isEnabled(plugin.id), isFalse);
-
-      final restoredSettings = AppSettingsStore(storage: storage);
-      final restoredPlugin = _DefaultOnPlugin();
-      final restoredHost = WorkbenchPluginHost(
-        settingsStore: restoredSettings,
-        registry: registry,
-        plugins: [restoredPlugin],
-      );
-      addTearDown(restoredSettings.dispose);
-      addTearDown(restoredHost.dispose);
-      await Future<void>.delayed(Duration.zero);
-      expect(restoredHost.isEnabled(plugin.id), isFalse);
-      expect(restoredPlugin.serviceRegistrations, 0);
-      expect(restoredPlugin.routeRegistrations, 0);
-
-      await host.setPluginEnabled(plugin.id, true);
-      expect(host.isEnabled(plugin.id), isTrue);
-      expect(plugin.serviceRegistrations, 1);
-      expect(plugin.routeRegistrations, 1);
-    },
-  );
-
-  testWidgets('the default-off studio exposes no contributions', (
+  testWidgets('the default-off studio never loads its run store', (
     tester,
   ) async {
     final registry = createTestRegistry();
+    final workspace = registry.resolve<AppWorkspaceStore>();
+    workspace.createProject(projectName: '试写工作室默认关闭');
     // The disabled plugin must not resolve the run store.
     registry.registerFactory<StoryGenerationRunStore>(
       (_) => throw StateError('The disabled plugin resolved its run store.'),
     );
     addTearDown(registry.disposeAll);
-    final host = registry.resolve<WorkbenchPluginHost>();
-
     await tester.pumpWidget(
-      MaterialApp(
-        home: Consumer(
-          builder: (context, ref, _) {
-            expect(host.plugins.single.id, _pluginId);
-            expect(host.isEnabled(_pluginId), isFalse);
-            expect(host.enabledPlugins, isEmpty);
-            expect(host.activeWorkbenchPanels(), isEmpty);
-            expect(host.buildWorkbenchOverlayBanners(context, ref), isEmpty);
-            expect(host.activeCommandPaletteEntries(context, ref), isEmpty);
-            return const SizedBox.shrink();
-          },
+      ProviderScope(
+        overrides: [serviceRegistryProvider.overrideWithValue(registry)],
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: const WorkbenchShellPage(),
         ),
       ),
     );
+    await tester.pumpAndSettle();
+    await _openStudioCommands(tester);
+
+    expect(find.byKey(WorkbenchShellPage.runRecoveryPromptKey), findsNothing);
+    expect(find.text('打开沙盒监控'), findsNothing);
+    expect(find.text('在右侧打开多 Agent 试写'), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets(
-    'enables, restores a run banner, and removes all contributions on disable',
+    'restores the studio and removes its workbench entries on disable',
     (tester) async {
       final registry = createTestRegistry();
       final storage = InMemoryAppSettingsStorage();
+      await storage.save({
+        'enabledPluginIds': [_pluginId],
+      });
       registry.registerFactory<AppSettingsStore>(
         (_) => AppSettingsStore(storage: storage),
       );
@@ -266,77 +211,58 @@ void main() {
       });
       await runStore.waitUntilReady();
 
-      final host = registry.resolve<WorkbenchPluginHost>();
-      final settings = registry.resolve<AppSettingsStore>();
-      late List<WorkbenchPluginCommand> commands;
+      tester.view.physicalSize = const Size(1280, 820);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
       await tester.pumpWidget(
         ProviderScope(
           overrides: [serviceRegistryProvider.overrideWithValue(registry)],
           child: MaterialApp(
             theme: AppTheme.light(),
-            home: Consumer(
-              builder: (context, ref, _) {
-                final host = ref.watch(workbenchPluginHostProvider);
-                commands = host.activeCommandPaletteEntries(context, ref);
-                final panels = host.activeWorkbenchPanels();
-                return Scaffold(
-                  body: Column(
-                    children: [
-                      ...host.buildWorkbenchOverlayBanners(context, ref),
-                      for (final panel in panels)
-                        Expanded(child: panel.builder(context, ref)),
-                    ],
-                  ),
-                );
-              },
-            ),
+            home: const WorkbenchShellPage(),
           ),
         ),
       );
-      expect(find.byKey(WorkbenchShellPage.runRecoveryPromptKey), findsNothing);
-
-      await host.setPluginEnabled(_pluginId, true);
-      await tester.pump();
-      expect(host.enabledPlugins.single.id, _pluginId);
-      expect(settings.snapshot.enabledPluginIds.contains(_pluginId), isTrue);
-      expect((await storage.load())!['enabledPluginIds'], [_pluginId]);
-      expect(host.activeWorkbenchPanels().single.id, 'multi_agent_studio');
-      expect(commands.map((command) => command.title), ['打开沙盒监控']);
-      expect(
-        find.byKey(WorkbenchShellPage.runRecoveryPromptKey),
-        findsOneWidget,
+      await tester.pumpAndSettle();
+      final settings = registry.resolve<AppSettingsStore>();
+      final recoveryBanner = find.byKey(
+        WorkbenchShellPage.runRecoveryPromptKey,
       );
+      final recoveryDiscard = find.byKey(
+        WorkbenchShellPage.runRecoveryDiscardButtonKey,
+      );
+      expect(recoveryBanner, findsOneWidget);
       expect(
         find.byKey(WorkbenchShellPage.runRecoveryRetryButtonKey),
         findsOneWidget,
       );
-      expect(
-        find.byKey(WorkbenchShellPage.runRecoveryDiscardButtonKey),
-        findsOneWidget,
-      );
+      expect(recoveryDiscard, findsOneWidget);
       expect(find.text('检测到未完成的 AI 试写'), findsOneWidget);
 
+      await _openStudioCommands(tester);
+      expect(find.text('打开沙盒监控'), findsOneWidget);
+      await tester.tap(find.text('在右侧打开多 Agent 试写'));
+      await tester.pumpAndSettle();
       expect(find.text('启动多 Agent 试写'), findsOneWidget);
 
-      final pendingDisable = host.setPluginEnabled(_pluginId, false);
-      expect(host.activeWorkbenchPanels(), isEmpty);
-      await pendingDisable;
+      final disable = await settings.setPluginEnabled(_pluginId, false);
+      expect(disable.succeededWithoutWarnings, isTrue);
       await tester.pumpAndSettle();
-      expect(settings.snapshot.enabledPluginIds.contains(_pluginId), isFalse);
       expect((await storage.load())!['enabledPluginIds'], isEmpty);
-      expect(host.enabledPlugins, isEmpty);
-      expect(commands, isEmpty);
-      expect(find.byKey(WorkbenchShellPage.runRecoveryPromptKey), findsNothing);
+      expect((await storage.load())!['disabledPluginIds'], [_pluginId]);
+      expect(recoveryBanner, findsNothing);
       expect(find.text('启动多 Agent 试写'), findsNothing);
       expect(find.text('多 Agent 试写'), findsNothing);
 
-      await host.setPluginEnabled(_pluginId, true);
-      await tester.pump();
-      await tester.tap(
-        find.byKey(WorkbenchShellPage.runRecoveryDiscardButtonKey),
-      );
+      final enable = await settings.setPluginEnabled(_pluginId, true);
+      expect(enable.succeededWithoutWarnings, isTrue);
       await tester.pumpAndSettle();
-      expect(find.byKey(WorkbenchShellPage.runRecoveryPromptKey), findsNothing);
+      expect((await storage.load())!['enabledPluginIds'], [_pluginId]);
+      expect(find.text('多 Agent 试写'), findsNothing);
+      await tester.tap(recoveryDiscard);
+      await tester.pumpAndSettle();
+      expect(recoveryBanner, findsNothing);
       expect(runStore.snapshot.phase, StoryGenerationRunPhase.cancel);
 
       await tester.pumpWidget(const SizedBox.shrink());
@@ -393,21 +319,18 @@ void main() {
   });
 }
 
-class _DefaultOnPlugin extends MultiAgentStoryStudioPlugin {
-  int serviceRegistrations = 0;
-  int routeRegistrations = 0;
-
-  @override
-  String get id => 'default_on';
-
-  @override
-  bool get defaultEnabled => true;
-
-  @override
-  void registerServices(ServiceRegistry registry) => serviceRegistrations++;
-
-  @override
-  void registerRoutes() => routeRegistrations++;
+Future<void> _openStudioCommands(WidgetTester tester) async {
+  await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+  await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+  await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+  await tester.pumpAndSettle();
+  final palette = find.byType(WorkbenchCommandPalette);
+  expect(palette, findsOneWidget);
+  await tester.enterText(
+    find.descendant(of: palette, matching: find.byType(TextField)),
+    '插件',
+  );
+  await tester.pumpAndSettle();
 }
 
 class _RejectingPluginSettingsStorage extends InMemoryAppSettingsStorage {

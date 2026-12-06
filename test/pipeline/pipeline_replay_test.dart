@@ -156,11 +156,16 @@ class _ReplayPipelineRunner extends PipelineStageRunner {
   @override
   MemoryWritebackGate get writebackGate => const BasicMemoryWritebackGate();
 
-  @override
-  Future<PipelineRunResult> run(
-    SceneBriefRef brief,
-    PipelineContext context,
-  ) async {
+  Future<
+    ({
+      bool success,
+      List<PipelineEvent> events,
+      TypedArtifact? finalArtifact,
+      FailureCode? failureCode,
+      String? failedStageId,
+    })
+  >
+  run(SceneBriefRef brief, PipelineContext context) async {
     TypedArtifact artifact = _ReplayArtifact(
       type: ArtifactType.retrievalPack,
       content: 'seed:${brief.sceneId}',
@@ -178,9 +183,10 @@ class _ReplayPipelineRunner extends PipelineStageRunner {
           stage.outputType,
           failureCode: FailureCode.recoverable,
         );
-        return PipelineRunResult(
+        return (
           success: false,
           events: _eventLog.query(),
+          finalArtifact: null,
           failureCode: FailureCode.recoverable,
           failedStageId: stage.roleId,
         );
@@ -188,10 +194,12 @@ class _ReplayPipelineRunner extends PipelineStageRunner {
       _emit(brief, stage.roleId, 'completed', stage.outputType);
     }
 
-    return PipelineRunResult(
+    return (
       success: true,
       events: _eventLog.query(),
       finalArtifact: artifact,
+      failureCode: null,
+      failedStageId: null,
     );
   }
 

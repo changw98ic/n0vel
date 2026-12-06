@@ -121,7 +121,6 @@ class StoryPromptTemplates {
   // Scene prose generation
   // ---------------------------------------------------------------------------
 
-  /// [SceneProseGenerator] system instruction.
   static String get sysSceneProse => locale.sysSceneProse;
 
   // ---------------------------------------------------------------------------

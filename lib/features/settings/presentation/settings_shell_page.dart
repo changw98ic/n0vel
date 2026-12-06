@@ -246,7 +246,6 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
       }
       _hydratedFromStore = true;
     }
-    final pluginHost = ref.watch(workbenchPluginHostProvider);
     final feedback = settingsStore.feedback;
     final connectionTestState = settingsStore.connectionTestState;
     final diagnosticReport = settingsStore.diagnosticReport;
@@ -310,7 +309,7 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
       ),
       _SettingsTab.plugins => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [SettingsPluginManagement(host: pluginHost)],
+        children: [SettingsPluginManagement(settings: settingsStore)],
       ),
     };
 

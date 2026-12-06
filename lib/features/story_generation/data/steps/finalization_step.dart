@@ -42,34 +42,8 @@ class FinalizationStep
         'Finalization requires a passing final council review for the exact prose revision.',
       );
     }
-    final scoreValues = [
-      qualityScore.overall,
-      qualityScore.prose,
-      qualityScore.coherence,
-      qualityScore.character,
-      qualityScore.completeness,
-      if (qualityScore.hasExtendedRubric) ...[
-        qualityScore.styleScore,
-        qualityScore.imageryScore,
-        qualityScore.rhythmScore,
-        qualityScore.faithfulnessScore,
-      ],
-    ];
-    final requiresExtendedRubric =
-        brief.formalExecution ||
-        brief.metadata['requireExtendedQualityRubric'] == true;
-    if (qualityScore.warning != null ||
-        qualityScore.summary.trim().isEmpty ||
-        scoreValues.any(
-          (value) => !value.isFinite || value < 0 || value > 100,
-        ) ||
-        (requiresExtendedRubric && !qualityScore.hasExtendedRubric) ||
-        qualityScore.overall < 95 ||
-        scoreValues.skip(1).any((value) => value < 90)) {
-      throw StateError(
-        'Finalization requires overall>=95, all critical dimensions>=90, '
-        'and the extended formal rubric when required.',
-      );
+    if (!qualityScore.passesGateFor(brief)) {
+      throw StateError('Finalization requires a passing quality score.');
     }
 
     // 1. Build RetrievalTrace from context data.

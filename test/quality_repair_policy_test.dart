@@ -13,7 +13,10 @@ void main() {
       summary: '人物转折缺少把他推过临界点的对白，目标落地偏软。',
     );
 
-    final feedback = QualityRepairPolicy.feedbackFor(score);
+    final feedback = QualityRepairPolicy.feedbackFor(
+      score,
+      requiresOverallMinimum: false,
+    );
 
     expect(feedback, contains(QualityRepairPolicy.releaseId));
     expect(feedback, contains('planner.missing_required_beat'));
@@ -23,6 +26,7 @@ void main() {
     expect(feedback, contains('不可逆的选择或行动'));
     expect(feedback, contains('实际交出、说出、打开、带路或拒绝'));
     expect(feedback, contains(score.summary));
+    expect(feedback, isNot(contains('需≥95')));
     expect(feedback, isNot(contains('必须整体重写')));
   });
 }

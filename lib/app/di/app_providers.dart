@@ -17,7 +17,6 @@ import '../llm/acp/acp_process_manager.dart';
 import 'acp_process_managers.dart';
 import '../llm/app_llm_client.dart';
 import '../llm/app_llm_request_pool.dart';
-import '../plugins/workbench_plugin_host.dart';
 import '../state/app_ai_history_store.dart';
 import '../state/app_draft_store.dart';
 import '../state/app_scene_context_store.dart';
@@ -69,7 +68,7 @@ final appLlmRequestPoolProvider = Provider<AppLlmRequestPool>((ref) {
 /// Exposes a registry-owned [Listenable] store through [NotifierProvider].
 /// The store mutates in place, so its notifications propagate even when the
 /// instance stays the same.
-abstract class RegistryStoreNotifier<T extends Listenable> extends Notifier<T> {
+class RegistryStoreNotifier<T extends Listenable> extends Notifier<T> {
   @override
   T build() {
     final store = ref.watch(serviceRegistryProvider).resolve<T>();
@@ -83,157 +82,51 @@ abstract class RegistryStoreNotifier<T extends Listenable> extends Notifier<T> {
   bool updateShouldNotify(T previous, T next) => true;
 }
 
-class AppWorkspaceStoreNotifier
-    extends RegistryStoreNotifier<AppWorkspaceStore> {}
+NotifierProvider<RegistryStoreNotifier<T>, T>
+_storeProvider<T extends Listenable>() =>
+    NotifierProvider(RegistryStoreNotifier<T>.new);
 
-class AppSettingsStoreNotifier
-    extends RegistryStoreNotifier<AppSettingsStore> {}
+final appWorkspaceStoreProvider = _storeProvider<AppWorkspaceStore>();
 
-class AccountSessionStoreNotifier
-    extends RegistryStoreNotifier<AccountSessionStore> {}
+final appSettingsStoreProvider = _storeProvider<AppSettingsStore>();
 
-class AppDraftStoreNotifier extends RegistryStoreNotifier<AppDraftStore> {}
+final accountSessionStoreProvider = _storeProvider<AccountSessionStore>();
 
-class AppVersionStoreNotifier extends RegistryStoreNotifier<AppVersionStore> {}
+final appDraftStoreProvider = _storeProvider<AppDraftStore>();
 
-class AppAiHistoryStoreNotifier
-    extends RegistryStoreNotifier<AppAiHistoryStore> {}
+final appVersionStoreProvider = _storeProvider<AppVersionStore>();
 
-class AppSceneContextStoreNotifier
-    extends RegistryStoreNotifier<AppSceneContextStore> {}
+final appAiHistoryStoreProvider = _storeProvider<AppAiHistoryStore>();
 
-class AppSimulationStoreNotifier
-    extends RegistryStoreNotifier<AppSimulationStore> {}
+final appSceneContextStoreProvider = _storeProvider<AppSceneContextStore>();
 
-class StoryOutlineStoreNotifier
-    extends RegistryStoreNotifier<StoryOutlineStore> {}
+final appSimulationStoreProvider = _storeProvider<AppSimulationStore>();
 
-class StoryGenerationStoreNotifier
-    extends RegistryStoreNotifier<StoryGenerationStore> {}
+final storyOutlineStoreProvider = _storeProvider<StoryOutlineStore>();
 
-class StoryArcStoreNotifier extends RegistryStoreNotifier<StoryArcStore> {}
+final storyGenerationStoreProvider = _storeProvider<StoryGenerationStore>();
 
-final appWorkspaceStoreProvider =
-    NotifierProvider<AppWorkspaceStoreNotifier, AppWorkspaceStore>(
-      AppWorkspaceStoreNotifier.new,
-    );
-
-final appSettingsStoreProvider =
-    NotifierProvider<AppSettingsStoreNotifier, AppSettingsStore>(
-      AppSettingsStoreNotifier.new,
-    );
-
-final accountSessionStoreProvider =
-    NotifierProvider<AccountSessionStoreNotifier, AccountSessionStore>(
-      AccountSessionStoreNotifier.new,
-    );
-
-final appDraftStoreProvider =
-    NotifierProvider<AppDraftStoreNotifier, AppDraftStore>(
-      AppDraftStoreNotifier.new,
-    );
-
-final appVersionStoreProvider =
-    NotifierProvider<AppVersionStoreNotifier, AppVersionStore>(
-      AppVersionStoreNotifier.new,
-    );
-
-final appAiHistoryStoreProvider =
-    NotifierProvider<AppAiHistoryStoreNotifier, AppAiHistoryStore>(
-      AppAiHistoryStoreNotifier.new,
-    );
-
-final appSceneContextStoreProvider =
-    NotifierProvider<AppSceneContextStoreNotifier, AppSceneContextStore>(
-      AppSceneContextStoreNotifier.new,
-    );
-
-final appSimulationStoreProvider =
-    NotifierProvider<AppSimulationStoreNotifier, AppSimulationStore>(
-      AppSimulationStoreNotifier.new,
-    );
-
-final storyOutlineStoreProvider =
-    NotifierProvider<StoryOutlineStoreNotifier, StoryOutlineStore>(
-      StoryOutlineStoreNotifier.new,
-    );
-
-final storyGenerationStoreProvider =
-    NotifierProvider<StoryGenerationStoreNotifier, StoryGenerationStore>(
-      StoryGenerationStoreNotifier.new,
-    );
-
-final storyArcStoreProvider =
-    NotifierProvider<StoryArcStoreNotifier, StoryArcStore>(
-      StoryArcStoreNotifier.new,
-    );
+final storyArcStoreProvider = _storeProvider<StoryArcStore>();
 
 // -- Feature store providers --
 
-class AuthorFeedbackStoreNotifier
-    extends RegistryStoreNotifier<AuthorFeedbackStore> {}
+final authorFeedbackStoreProvider = _storeProvider<AuthorFeedbackStore>();
 
-class ReviewTaskStoreNotifier extends RegistryStoreNotifier<ReviewTaskStore> {}
-
-class StoryGenerationRunStoreNotifier
-    extends RegistryStoreNotifier<StoryGenerationRunStore> {}
-
-class WorkbenchPluginHostNotifier
-    extends RegistryStoreNotifier<WorkbenchPluginHost> {}
-
-final workbenchPluginHostProvider =
-    NotifierProvider<WorkbenchPluginHostNotifier, WorkbenchPluginHost>(
-      WorkbenchPluginHostNotifier.new,
-    );
-
-final authorFeedbackStoreProvider =
-    NotifierProvider<AuthorFeedbackStoreNotifier, AuthorFeedbackStore>(
-      AuthorFeedbackStoreNotifier.new,
-    );
-
-final reviewTaskStoreProvider =
-    NotifierProvider<ReviewTaskStoreNotifier, ReviewTaskStore>(
-      ReviewTaskStoreNotifier.new,
-    );
+final reviewTaskStoreProvider = _storeProvider<ReviewTaskStore>();
 
 final storyGenerationRunStoreProvider =
-    NotifierProvider<StoryGenerationRunStoreNotifier, StoryGenerationRunStore>(
-      StoryGenerationRunStoreNotifier.new,
-    );
+    _storeProvider<StoryGenerationRunStore>();
 
 // -- Writing stats store provider --
 
-class WritingStatsStoreNotifier
-    extends RegistryStoreNotifier<WritingStatsStore> {}
+final writingStatsStoreProvider = _storeProvider<WritingStatsStore>();
 
-final writingStatsStoreProvider =
-    NotifierProvider<WritingStatsStoreNotifier, WritingStatsStore>(
-      WritingStatsStoreNotifier.new,
-    );
+final quickMarkStoreProvider = _storeProvider<QuickMarkStore>();
 
-class QuickMarkStoreNotifier extends RegistryStoreNotifier<QuickMarkStore> {}
-
-final quickMarkStoreProvider =
-    NotifierProvider<QuickMarkStoreNotifier, QuickMarkStore>(
-      QuickMarkStoreNotifier.new,
-    );
-
-class DialogueSpeakerStoreNotifier
-    extends RegistryStoreNotifier<DialogueSpeakerStore> {}
-
-final dialogueSpeakerStoreProvider =
-    NotifierProvider<DialogueSpeakerStoreNotifier, DialogueSpeakerStore>(
-      DialogueSpeakerStoreNotifier.new,
-    );
-
-class ChapterQualityReportStoreNotifier
-    extends RegistryStoreNotifier<ChapterQualityReportStore> {}
+final dialogueSpeakerStoreProvider = _storeProvider<DialogueSpeakerStore>();
 
 final chapterQualityReportStoreProvider =
-    NotifierProvider<
-      ChapterQualityReportStoreNotifier,
-      ChapterQualityReportStore
-    >(ChapterQualityReportStoreNotifier.new);
+    _storeProvider<ChapterQualityReportStore>();
 
 final localFastProofreaderProvider = Provider<LocalFastProofreader>(
   (ref) => ref.watch(serviceRegistryProvider).resolve<LocalFastProofreader>(),

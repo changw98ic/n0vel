@@ -430,6 +430,71 @@ void main() {
       expect(character.provenance.kind, ContextProvenanceKind.authorBible);
     },
   );
+
+  test(
+    'separates current-scene bound or mentioned entities from project-library entities',
+    () {
+      const ch1Char = CharacterRecord(
+        id: 'ch1-char',
+        name: '林默',
+        linkedSceneIds: ['scene-1'],
+      );
+      const ch2OnlyChar = CharacterRecord(
+        id: 'ch2-only',
+        name: '周岚',
+        linkedSceneIds: ['scene-2'],
+      );
+      const mentionedChar = CharacterRecord(id: 'mentioned', name: '沈青');
+      const ch1World = WorldNodeRecord(
+        id: 'dock',
+        title: '旧码头',
+        type: '地点',
+        linkedSceneIds: ['scene-1'],
+      );
+      const otherWorld = WorldNodeRecord(
+        id: 'tower',
+        title: '白塔禁令',
+        type: '规则',
+        linkedSceneIds: ['scene-3'],
+      );
+
+      final scene1 = _service.buildPointInTimeContext(
+        orderedScenes: _scenes,
+        targetSceneId: 'scene-1',
+        characters: const [ch1Char, ch2OnlyChar, mentionedChar],
+        relations: const [],
+        worldNodes: const [ch1World, otherWorld],
+        committedPropsUpToScene: const [],
+        committedMemoriesUpToScene: const [],
+        foreshadowings: const [],
+        priorSummaries: const [],
+        currentSceneText: '雨落下来时，沈青停在石阶口。',
+      );
+
+      expect(
+        scene1.currentSceneEntities.map((card) => card.id).toSet(),
+        {'ch1-char', 'mentioned', 'dock'},
+      );
+      expect(
+        scene1.projectLibraryEntities.map((card) => card.id).toSet(),
+        {'ch2-only', 'tower'},
+      );
+
+      final scene2 = _service.buildPointInTimeContext(
+        orderedScenes: _scenes,
+        targetSceneId: 'scene-2',
+        characters: const [ch1Char, ch2OnlyChar, mentionedChar],
+        relations: const [],
+        worldNodes: const [ch1World, otherWorld],
+        committedPropsUpToScene: const [],
+        committedMemoriesUpToScene: const [],
+        foreshadowings: const [],
+        priorSummaries: const [],
+        currentSceneText: '',
+      );
+      expect(scene2.currentSceneEntities.map((card) => card.id), ['ch2-only']);
+    },
+  );
 }
 
 ContextEntityCard _card(PointInTimeStoryContext context, String id) =>

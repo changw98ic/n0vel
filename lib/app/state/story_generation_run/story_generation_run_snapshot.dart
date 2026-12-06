@@ -282,20 +282,8 @@ class StoryGenerationRunSnapshot {
     this.turnLabel = '',
     this.errorDetail = '',
     this.candidateProse = '',
-    this.candidateRevision,
-    this.candidateHash = '',
-    this.candidateFinalProseHash = '',
-    this.candidateDeterministicGateEvidenceHash = '',
-    this.candidateFinalCouncilEvidenceHash = '',
-    this.candidateQualityEvidenceHash = '',
-    this.candidatePendingWriteSetHash = '',
-    this.candidateMaterialDigest = '',
-    this.candidateInputDigest = '',
-    this.candidateBaseDraftHash = '',
-    this.candidateGenerationBundleHash = '',
+    this.candidateProof,
     this.runId = '',
-    this.checkpointSchemaVersion = 1,
-    this.checkpoints = const [],
     this.participants = const [],
     this.messages = const [],
   });
@@ -320,31 +308,31 @@ class StoryGenerationRunSnapshot {
   /// Presentation pointer to the ledger proof.  The prose above is a cached
   /// preview only; acceptance reads the database proof/payload by this exact
   /// identity and never trusts the snapshot text.
-  final int? candidateRevision;
-  final String candidateHash;
-  final String candidateFinalProseHash;
-  final String candidateDeterministicGateEvidenceHash;
-  final String candidateFinalCouncilEvidenceHash;
-  final String candidateQualityEvidenceHash;
-  final String candidatePendingWriteSetHash;
-  final String candidateMaterialDigest;
-  final String candidateInputDigest;
-  final String candidateBaseDraftHash;
-  final String candidateGenerationBundleHash;
+  final DurableCandidateReference? candidateProof;
 
-  bool get hasDurableCandidateProof =>
-      runId.trim().isNotEmpty &&
-      candidateRevision != null &&
-      candidateHash.trim().isNotEmpty &&
-      candidateFinalProseHash.trim().isNotEmpty &&
-      candidateDeterministicGateEvidenceHash.trim().isNotEmpty &&
-      candidateFinalCouncilEvidenceHash.trim().isNotEmpty &&
-      candidateQualityEvidenceHash.trim().isNotEmpty &&
-      candidatePendingWriteSetHash.trim().isNotEmpty &&
-      candidateMaterialDigest.trim().isNotEmpty &&
-      candidateInputDigest.trim().isNotEmpty &&
-      candidateBaseDraftHash.trim().isNotEmpty &&
-      candidateGenerationBundleHash.trim().isNotEmpty;
+  int? get candidateRevision => candidateProof?.candidateRevision;
+  String get candidateHash => candidateProof?.candidateHash ?? '';
+  String get candidateGenerationBundleHash =>
+      candidateProof?.generationBundleHash ?? '';
+
+  bool get hasDurableCandidateProof {
+    final proof = candidateProof;
+    return proof != null &&
+        runId.trim().isNotEmpty &&
+        proof.runId == runId &&
+        [
+          proof.candidateHash,
+          proof.finalProseHash,
+          proof.deterministicGateEvidenceHash,
+          proof.finalCouncilEvidenceHash,
+          proof.qualityEvidenceHash,
+          proof.pendingWriteSetHash,
+          proof.materialDigest,
+          proof.inputDigest,
+          proof.baseDraftHash,
+          proof.generationBundleHash,
+        ].every((hash) => hash.trim().isNotEmpty);
+  }
 
   /// Whether this snapshot is allowed to expose its cached candidate payload
   /// to the authoring UI.  This cannot establish database truth by itself;
@@ -457,18 +445,7 @@ class StoryGenerationRunSnapshot {
       candidateProse.trim().isEmpty;
 
   bool get _containsCandidateMaterialWithoutProof =>
-      candidateProse.trim().isNotEmpty ||
-      candidateRevision != null ||
-      candidateHash.trim().isNotEmpty ||
-      candidateFinalProseHash.trim().isNotEmpty ||
-      candidateDeterministicGateEvidenceHash.trim().isNotEmpty ||
-      candidateFinalCouncilEvidenceHash.trim().isNotEmpty ||
-      candidateQualityEvidenceHash.trim().isNotEmpty ||
-      candidatePendingWriteSetHash.trim().isNotEmpty ||
-      candidateMaterialDigest.trim().isNotEmpty ||
-      candidateInputDigest.trim().isNotEmpty ||
-      candidateBaseDraftHash.trim().isNotEmpty ||
-      candidateGenerationBundleHash.trim().isNotEmpty;
+      candidateProse.trim().isNotEmpty || candidateProof != null;
 
   StoryGenerationCandidatePresentation _blockedPresentation(String detail) {
     final normalized = detail.toLowerCase();
@@ -513,9 +490,6 @@ class StoryGenerationRunSnapshot {
   /// only the ledger/finalization path can create a proof for author accept.
   final String runId;
 
-  /// Versioned checkpoint envelopes retained only to resume work safely.
-  final int checkpointSchemaVersion;
-  final List<StoryGenerationRunCheckpoint> checkpoints;
   final List<StoryGenerationRunParticipant> participants;
   final List<StoryGenerationRunMessage> messages;
 
@@ -533,23 +507,21 @@ class StoryGenerationRunSnapshot {
       'turnLabel': turnLabel,
       'errorDetail': errorDetail,
       'candidateProse': candidateProse,
-      'candidateRevision': candidateRevision,
-      'candidateHash': candidateHash,
-      'candidateFinalProseHash': candidateFinalProseHash,
-      'candidateDeterministicGateEvidenceHash':
-          candidateDeterministicGateEvidenceHash,
-      'candidateFinalCouncilEvidenceHash': candidateFinalCouncilEvidenceHash,
-      'candidateQualityEvidenceHash': candidateQualityEvidenceHash,
-      'candidatePendingWriteSetHash': candidatePendingWriteSetHash,
-      'candidateMaterialDigest': candidateMaterialDigest,
-      'candidateInputDigest': candidateInputDigest,
-      'candidateBaseDraftHash': candidateBaseDraftHash,
-      'candidateGenerationBundleHash': candidateGenerationBundleHash,
+      if (candidateProof case final proof?) ...{
+        'candidateRevision': proof.candidateRevision,
+        'candidateHash': proof.candidateHash,
+        'candidateFinalProseHash': proof.finalProseHash,
+        'candidateDeterministicGateEvidenceHash':
+            proof.deterministicGateEvidenceHash,
+        'candidateFinalCouncilEvidenceHash': proof.finalCouncilEvidenceHash,
+        'candidateQualityEvidenceHash': proof.qualityEvidenceHash,
+        'candidatePendingWriteSetHash': proof.pendingWriteSetHash,
+        'candidateMaterialDigest': proof.materialDigest,
+        'candidateInputDigest': proof.inputDigest,
+        'candidateBaseDraftHash': proof.baseDraftHash,
+        'candidateGenerationBundleHash': proof.generationBundleHash,
+      },
       'runId': runId,
-      'checkpointSchemaVersion': checkpointSchemaVersion,
-      'checkpoints': [
-        for (final checkpoint in checkpoints) checkpoint.toJson(),
-      ],
       'participants': [
         for (final participant in participants) participant.toJson(),
       ],
@@ -568,6 +540,8 @@ class StoryGenerationRunSnapshot {
       (candidate) => candidate.name == phaseName,
       orElse: () => _phaseForLegacyStatus(status),
     );
+    final runId = json['runId']?.toString() ?? '';
+    final revision = int.tryParse(json['candidateRevision']?.toString() ?? '');
     return StoryGenerationRunSnapshot(
       status: status,
       phase: phase,
@@ -579,30 +553,29 @@ class StoryGenerationRunSnapshot {
       turnLabel: json['turnLabel']?.toString() ?? '',
       errorDetail: json['errorDetail']?.toString() ?? '',
       candidateProse: json['candidateProse']?.toString() ?? '',
-      candidateRevision: int.tryParse(
-        json['candidateRevision']?.toString() ?? '',
-      ),
-      candidateHash: json['candidateHash']?.toString() ?? '',
-      candidateFinalProseHash:
-          json['candidateFinalProseHash']?.toString() ?? '',
-      candidateDeterministicGateEvidenceHash:
-          json['candidateDeterministicGateEvidenceHash']?.toString() ?? '',
-      candidateFinalCouncilEvidenceHash:
-          json['candidateFinalCouncilEvidenceHash']?.toString() ?? '',
-      candidateQualityEvidenceHash:
-          json['candidateQualityEvidenceHash']?.toString() ?? '',
-      candidatePendingWriteSetHash:
-          json['candidatePendingWriteSetHash']?.toString() ?? '',
-      candidateMaterialDigest:
-          json['candidateMaterialDigest']?.toString() ?? '',
-      candidateInputDigest: json['candidateInputDigest']?.toString() ?? '',
-      candidateBaseDraftHash: json['candidateBaseDraftHash']?.toString() ?? '',
-      candidateGenerationBundleHash:
-          json['candidateGenerationBundleHash']?.toString() ?? '',
-      runId: json['runId']?.toString() ?? '',
-      checkpointSchemaVersion:
-          int.tryParse(json['checkpointSchemaVersion']?.toString() ?? '') ?? 1,
-      checkpoints: _checkpointsFromJson(json['checkpoints']),
+      candidateProof: revision == null
+          ? null
+          : DurableCandidateReference(
+              runId: runId,
+              candidateRevision: revision,
+              candidateHash: json['candidateHash']?.toString() ?? '',
+              finalProseHash: json['candidateFinalProseHash']?.toString() ?? '',
+              deterministicGateEvidenceHash:
+                  json['candidateDeterministicGateEvidenceHash']?.toString() ??
+                  '',
+              finalCouncilEvidenceHash:
+                  json['candidateFinalCouncilEvidenceHash']?.toString() ?? '',
+              qualityEvidenceHash:
+                  json['candidateQualityEvidenceHash']?.toString() ?? '',
+              pendingWriteSetHash:
+                  json['candidatePendingWriteSetHash']?.toString() ?? '',
+              materialDigest: json['candidateMaterialDigest']?.toString() ?? '',
+              inputDigest: json['candidateInputDigest']?.toString() ?? '',
+              baseDraftHash: json['candidateBaseDraftHash']?.toString() ?? '',
+              generationBundleHash:
+                  json['candidateGenerationBundleHash']?.toString() ?? '',
+            ),
+      runId: runId,
       participants: [
         for (final raw in (json['participants'] as List<Object?>? ?? const []))
           if (raw is Map)
@@ -627,21 +600,7 @@ class StoryGenerationRunSnapshot {
     String? turnLabel,
     String? errorDetail,
     String? candidateProse,
-    int? candidateRevision,
-    bool clearCandidateRevision = false,
-    String? candidateHash,
-    String? candidateFinalProseHash,
-    String? candidateDeterministicGateEvidenceHash,
-    String? candidateFinalCouncilEvidenceHash,
-    String? candidateQualityEvidenceHash,
-    String? candidatePendingWriteSetHash,
-    String? candidateMaterialDigest,
-    String? candidateInputDigest,
-    String? candidateBaseDraftHash,
-    String? candidateGenerationBundleHash,
-    String? runId,
-    int? checkpointSchemaVersion,
-    List<StoryGenerationRunCheckpoint>? checkpoints,
+    bool clearCandidateProof = false,
     List<StoryGenerationRunParticipant>? participants,
     List<StoryGenerationRunMessage>? messages,
   }) {
@@ -656,113 +615,12 @@ class StoryGenerationRunSnapshot {
       turnLabel: turnLabel ?? this.turnLabel,
       errorDetail: errorDetail ?? this.errorDetail,
       candidateProse: candidateProse ?? this.candidateProse,
-      candidateRevision: clearCandidateRevision
-          ? null
-          : candidateRevision ?? this.candidateRevision,
-      candidateHash: candidateHash ?? this.candidateHash,
-      candidateFinalProseHash:
-          candidateFinalProseHash ?? this.candidateFinalProseHash,
-      candidateDeterministicGateEvidenceHash:
-          candidateDeterministicGateEvidenceHash ??
-          this.candidateDeterministicGateEvidenceHash,
-      candidateFinalCouncilEvidenceHash:
-          candidateFinalCouncilEvidenceHash ??
-          this.candidateFinalCouncilEvidenceHash,
-      candidateQualityEvidenceHash:
-          candidateQualityEvidenceHash ?? this.candidateQualityEvidenceHash,
-      candidatePendingWriteSetHash:
-          candidatePendingWriteSetHash ?? this.candidatePendingWriteSetHash,
-      candidateMaterialDigest:
-          candidateMaterialDigest ?? this.candidateMaterialDigest,
-      candidateInputDigest: candidateInputDigest ?? this.candidateInputDigest,
-      candidateBaseDraftHash:
-          candidateBaseDraftHash ?? this.candidateBaseDraftHash,
-      candidateGenerationBundleHash:
-          candidateGenerationBundleHash ?? this.candidateGenerationBundleHash,
-      runId: runId ?? this.runId,
-      checkpointSchemaVersion:
-          checkpointSchemaVersion ?? this.checkpointSchemaVersion,
-      checkpoints: checkpoints ?? this.checkpoints,
+      candidateProof: clearCandidateProof ? null : candidateProof,
+      runId: runId,
       participants: participants ?? this.participants,
       messages: messages ?? this.messages,
     );
   }
-}
-
-/// A local, typed stage checkpoint envelope. It is intentionally separate
-/// from a durable CandidateProof: a checkpoint may be discarded whenever its
-/// version, continuity or digest verification fails.
-class StoryGenerationRunCheckpoint {
-  const StoryGenerationRunCheckpoint({
-    required this.ordinal,
-    required this.stageId,
-    required this.stageAttempt,
-    required this.schemaVersion,
-    required this.inputDigest,
-    required this.artifactDigest,
-    required this.status,
-    required this.createdAtMs,
-    this.completedAtMs,
-    this.artifactType = '',
-    this.artifactJson = const {},
-  });
-
-  final int ordinal;
-  final String stageId;
-  final int stageAttempt;
-  final int schemaVersion;
-  final String inputDigest;
-  final String artifactDigest;
-  final String status;
-  final int createdAtMs;
-  final int? completedAtMs;
-  final String artifactType;
-  final Map<String, Object?> artifactJson;
-
-  bool get isCompleted => status == 'completed' && completedAtMs != null;
-
-  Map<String, Object?> toJson() => {
-    'ordinal': ordinal,
-    'stageId': stageId,
-    'stageAttempt': stageAttempt,
-    'schemaVersion': schemaVersion,
-    'inputDigest': inputDigest,
-    'artifactDigest': artifactDigest,
-    'status': status,
-    'createdAtMs': createdAtMs,
-    'completedAtMs': completedAtMs,
-    'artifactType': artifactType,
-    'artifactJson': artifactJson,
-  };
-
-  static StoryGenerationRunCheckpoint fromJson(Map<String, Object?> json) {
-    return StoryGenerationRunCheckpoint(
-      ordinal: int.tryParse(json['ordinal']?.toString() ?? '') ?? -1,
-      stageId: json['stageId']?.toString() ?? '',
-      stageAttempt: int.tryParse(json['stageAttempt']?.toString() ?? '') ?? 0,
-      schemaVersion: int.tryParse(json['schemaVersion']?.toString() ?? '') ?? 0,
-      inputDigest: json['inputDigest']?.toString() ?? '',
-      artifactDigest: json['artifactDigest']?.toString() ?? '',
-      status: json['status']?.toString() ?? '',
-      createdAtMs: int.tryParse(json['createdAtMs']?.toString() ?? '') ?? 0,
-      completedAtMs: int.tryParse(json['completedAtMs']?.toString() ?? ''),
-      artifactType: json['artifactType']?.toString() ?? '',
-      artifactJson: _asStringObjectMap(json['artifactJson']),
-    );
-  }
-}
-
-List<StoryGenerationRunCheckpoint> _checkpointsFromJson(Object? raw) {
-  if (raw is! List) return const [];
-  final checkpoints = <StoryGenerationRunCheckpoint>[];
-  for (final entry in raw) {
-    if (entry is Map) {
-      checkpoints.add(
-        StoryGenerationRunCheckpoint.fromJson(_asStringObjectMap(entry)),
-      );
-    }
-  }
-  return List.unmodifiable(checkpoints);
 }
 
 StoryGenerationRunPhase _phaseForLegacyStatus(StoryGenerationRunStatus status) {

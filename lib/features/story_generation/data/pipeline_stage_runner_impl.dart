@@ -17,6 +17,7 @@ import 'story_generation_pass_retry.dart';
 import 'material_reference_retriever.dart';
 import 'retrieval_controller.dart';
 import 'scene_cast_resolver.dart';
+import 'scene_pipeline_models.dart' show SceneEditorialDraft;
 import 'scene_context_assembler.dart';
 import 'scene_director_orchestrator.dart';
 import 'scene_editorial_generator.dart';
@@ -82,7 +83,7 @@ class PipelineRunCancelled implements Exception {
 /// A failed quality gate may be repaired into a new prose revision, but the
 /// failing revision itself can never reach finalization.
 class QualityGateFailure extends StateError {
-  QualityGateFailure(this.score)
+  QualityGateFailure(this.score, {required bool requiresOverallMinimum})
     : super(
         'Quality gate blocked: overall=${score.overall}; '
         'critical=${[
@@ -92,7 +93,8 @@ class QualityGateFailure extends StateError {
           score.completeness,
           if (score.hasExtendedRubric) ...[score.styleScore, score.imageryScore, score.rhythmScore, score.faithfulnessScore],
         ].join(',')}; '
-        'thresholds=overall>=95,critical>=90,extended>=90; '
+        'thresholds=${requiresOverallMinimum ? 'overall>=${SceneQualityScore.formalOverallMinimum},' : ''}'
+        'critical>=${SceneQualityScore.dimensionMinimum},extended>=${SceneQualityScore.dimensionMinimum}; '
         'summary=${score.summary.replaceAll(RegExp(r'\\s+'), ' ').trim()}.',
       );
 
@@ -642,6 +644,22 @@ class PipelineStageRunnerImpl
   }
 
   late final GenerationPipelineConfig _pipelineConfig;
+  ({String predecessorProse, String revisedProse})? authorRevision;
+  (Object, String)? _stageFailure;
+
+  String? failureStageFor(Object error) => switch (error) {
+    PipelineRunCancelled(:final stageId) ||
+    ContentRedrawBlocked(:final stageId) => stageId,
+    QualityGateFailure() => 'quality_gate',
+    PolishCanonViolation() ||
+    StoryMechanicsViolation() ||
+    ProductionPreQualityGateViolation() => 'deterministic_gate',
+    _ => switch (_stageFailure) {
+      (final failure, final stageId) when identical(failure, error) => stageId,
+      _ => null,
+    },
+  };
+
   int get maxProseRetries => _pipelineConfig.maxProseRetries;
   int get maxQualityRepairRetries => _pipelineConfig.maxQualityRepairRetries;
   int get maxSceneReplanRetries => _pipelineConfig.maxSceneReplanRetries;
@@ -781,15 +799,10 @@ class PipelineStageRunnerImpl
     );
   }
 
-  Future<R> _runWithRetryPolicy<R>({
-    required Future<R> Function() body,
+  Future<SceneRuntimeOutput> _runWithRetryPolicy({
+    required Future<SceneRuntimeOutput> Function() body,
     required String sceneId,
-    required String? preparedBriefDigest,
-    required bool Function(R value) runCompleted,
-    required String? Function(R value) finalArtifactText,
-    R Function(R value, GenerationEvidenceReceipt receipt)?
-    attachVerifiedEvidenceReceipt,
-    R Function(R value, List<PipelineEvent> events)? refreshResultEvents,
+    required String preparedBriefDigest,
   }) async {
     if (_contentRedrawAllowed) {
       return body();
@@ -808,11 +821,10 @@ class PipelineStageRunnerImpl
         'no-redraw pipeline requires a stable caller-owned evidenceRunId',
       );
     }
-    final normalizedPreparedBriefDigest = preparedBriefDigest?.trim();
-    if (normalizedPreparedBriefDigest == null ||
-        !RegExp(
-          r'^sha256:[0-9a-f]{64}$',
-        ).hasMatch(normalizedPreparedBriefDigest)) {
+    final normalizedPreparedBriefDigest = preparedBriefDigest.trim();
+    if (!RegExp(
+      r'^sha256:[0-9a-f]{64}$',
+    ).hasMatch(normalizedPreparedBriefDigest)) {
       throw StoryGenerationEvidencePreflightFailure(
         'no-redraw pipeline requires a prepared SceneBrief digest',
       );
@@ -828,11 +840,11 @@ class PipelineStageRunnerImpl
 
     var completed = false;
     ArtifactDigest? finalDigest;
-    late R value;
+    late SceneRuntimeOutput value;
     Object? bodyError;
     StackTrace? bodyStackTrace;
     try {
-      value = await StoryGenerationRetryScope.run<Future<R>>(
+      value = await StoryGenerationRetryScope.run<Future<SceneRuntimeOutput>>(
         policy: const StoryGenerationRetryPolicy.experimentNoContentRedraw(
           maxTotalAttempts: 3,
           maxNoProviderCompletionRetries: 2,
@@ -847,11 +859,8 @@ class PipelineStageRunnerImpl
         preparedBriefDigest: normalizedPreparedBriefDigest,
         body: body,
       );
-      completed = runCompleted(value);
-      final prose = finalArtifactText(value);
-      if (prose != null) {
-        finalDigest = ArtifactDigest.fromUtf8String(prose);
-      }
+      completed = true;
+      finalDigest = ArtifactDigest.fromUtf8String(value.prose.text);
     } on Object catch (error, stackTrace) {
       bodyError = error;
       bodyStackTrace = stackTrace;
@@ -890,7 +899,7 @@ class PipelineStageRunnerImpl
           evidenceJournal.verifiedAdmissionOrderedAdmissions;
       _FinalEvaluationManifestBinding? finalEvaluationBinding;
       _SealedMaterialBinding? sealedMaterialBinding;
-      if (_sealedProductionEligible && value is SceneRuntimeOutput) {
+      if (_sealedProductionEligible) {
         finalEvaluationBinding = _takeFinalEvaluationManifestBinding(
           output: value,
           runId: evidenceRunId,
@@ -941,11 +950,8 @@ class PipelineStageRunnerImpl
           'terminal receipt failed canonical reparse reconciliation',
         );
       }
-      final attach = attachVerifiedEvidenceReceipt;
-      if (attach != null) {
-        value = attach(value, receipt);
-      }
-      if (_sealedProductionEligible && value is SceneRuntimeOutput) {
+      value = value.withGenerationEvidenceReceipt(receipt);
+      if (_sealedProductionEligible) {
         final binding = finalEvaluationBinding;
         final materialBinding = sealedMaterialBinding;
         final qualityScore = value.qualityScore;
@@ -987,13 +993,6 @@ class PipelineStageRunnerImpl
           outputBindingHash: _pipelineOutputBindingHash(value),
         );
       }
-    }
-    final refresh = refreshResultEvents;
-    if (refresh != null) {
-      return refresh(
-        value,
-        List<PipelineEvent>.unmodifiable(_eventLog.query()),
-      );
     }
     return value;
   }
@@ -1130,121 +1129,6 @@ class PipelineStageRunnerImpl
   @override
   MemoryWritebackGate get writebackGate => _writebackGate;
 
-  @override
-  Future<PipelineRunResult> run(SceneBriefRef brief, PipelineContext context) {
-    final sourceBrief = context.metadata['sceneBrief'];
-    final sourceMaterials = context.metadata['materials'];
-    final prepared = sourceBrief is SceneBrief
-        ? prepareSceneBrief(
-            sourceBrief,
-            materials: sourceMaterials is ProjectMaterialSnapshot
-                ? sourceMaterials
-                : null,
-          )
-        : null;
-    return _runWithRetryPolicy<PipelineRunResult>(
-      body: () => _promptRegistry.runAsync(
-        () => _runPipeline(brief, context, prepared: prepared),
-      ),
-      sceneId: brief.sceneId,
-      preparedBriefDigest: prepared?.digest,
-      runCompleted: (value) => value.success,
-      finalArtifactText: (value) {
-        final artifact = value.finalArtifact;
-        return artifact is FinalizationOutput
-            ? artifact.output.prose.text
-            : null;
-      },
-      refreshResultEvents: (value, events) => PipelineRunResult(
-        success: value.success,
-        events: events,
-        finalArtifact: value.finalArtifact,
-        failureCode: value.failureCode,
-        failedStageId: value.failedStageId,
-      ),
-    );
-  }
-
-  Future<PipelineRunResult> _runPipeline(
-    SceneBriefRef brief,
-    PipelineContext context, {
-    required PreparedSceneBrief? prepared,
-  }) async {
-    final sceneBrief = prepared?.brief ?? context.metadata['sceneBrief'];
-    if (sceneBrief is SceneBrief) {
-      try {
-        final output = await StoryPromptTemplates.runWithLanguage(
-          _settingsStore.promptLanguage,
-          () => _runSceneFinalization(
-            prepared?.brief ?? _briefWithStyleReference(sceneBrief),
-            materials: prepared?.materials,
-            context: _runnerContextFor(brief, context),
-            providerFacingBriefPrepared: prepared != null,
-          ),
-        );
-        return PipelineRunResult(
-          success: true,
-          events: _eventLog.query(),
-          finalArtifact: output,
-        );
-      } on Object catch (error) {
-        final failureEvent = _lastFailureEvent();
-        var failureCode = failureEvent?.failureCode ?? FailureCode.fatal;
-        var failedStageId = failureEvent?.stageId ?? 'runner';
-        if (error is PipelineRunCancelled) {
-          failureCode = FailureCode.blocked;
-          failedStageId = error.stageId;
-        } else if (error is ContentRedrawBlocked) {
-          failureCode = FailureCode.blocked;
-          failedStageId = error.stageId;
-        } else if (error is QualityGateFailure) {
-          failureCode = FailureCode.qualityFail;
-          failedStageId = 'quality_gate';
-        } else if (error is PolishCanonViolation) {
-          failureCode = FailureCode.canonViolation;
-          failedStageId = 'deterministic_gate';
-        } else if (error is StoryMechanicsViolation) {
-          failureCode = FailureCode.qualityFail;
-          failedStageId = 'deterministic_gate';
-        } else if (error is ProductionPreQualityGateViolation) {
-          failureCode = FailureCode.qualityFail;
-          failedStageId = 'deterministic_gate';
-        } else if (error is GenerationBudgetUnavailable) {
-          failureCode = FailureCode.budgetExceeded;
-          failedStageId = 'budget';
-        } else if (error is GenerationLedgerInvariantViolation) {
-          failureCode = FailureCode.fatal;
-          failedStageId = 'ledger';
-        }
-        _eventLog.emit(
-          PipelineEvent(
-            timestampMs: DateTime.now().millisecondsSinceEpoch,
-            stageId: failedStageId,
-            eventType: 'pipeline_failed',
-            failureCode: failureCode,
-            metadata: <String, Object?>{
-              'sceneId': sceneBrief.sceneId,
-              'errorType': error.runtimeType.toString(),
-              'error': error.toString(),
-            },
-          ),
-        );
-        return PipelineRunResult(
-          success: false,
-          events: _eventLog.query(),
-          failureCode: failureCode,
-          failedStageId: failedStageId,
-        );
-      }
-    }
-    return PipelineRunResult(
-      success: false,
-      events: _eventLog.query(),
-      failureCode: FailureCode.blocked,
-      failedStageId: 'runner',
-    );
-  }
-
   // -- ChapterGenerationService contract members --
 
   @override
@@ -1290,6 +1174,7 @@ class PipelineStageRunnerImpl
     ProjectMaterialSnapshot? materials,
     void Function()? onSpeculationReady,
   }) {
+    _stageFailure = null;
     // Legacy callers may still supply materials at execution time. Snapshot
     // them synchronously before any await; prepared callers always win so a
     // second caller-owned object cannot replace the admitted material graph.
@@ -1305,18 +1190,13 @@ class PipelineStageRunnerImpl
           prepared.brief,
           materials: executionMaterials,
           onSpeculationReady: onSpeculationReady,
-          providerFacingBriefPrepared: true,
         ),
       ),
     );
-    return _runWithRetryPolicy<SceneRuntimeOutput>(
+    return _runWithRetryPolicy(
       body: execute,
       sceneId: prepared.brief.sceneId,
       preparedBriefDigest: prepared.digest,
-      runCompleted: (_) => true,
-      finalArtifactText: (value) => value.prose.text,
-      attachVerifiedEvidenceReceipt: (value, receipt) =>
-          value.withGenerationEvidenceReceipt(receipt),
     );
   }
 
@@ -1402,7 +1282,6 @@ class PipelineStageRunnerImpl
     SceneBrief brief, {
     ProjectMaterialSnapshot? materials,
     void Function()? onSpeculationReady,
-    bool providerFacingBriefPrepared = false,
   }) async {
     _globalRetryCount = 0;
     _throwIfCancelled('run_start');
@@ -1412,7 +1291,6 @@ class PipelineStageRunnerImpl
       materials: materials,
       onSpeculationReady: onSpeculationReady,
       context: _defaultContextFor(brief),
-      providerFacingBriefPrepared: providerFacingBriefPrepared,
     );
     return finalization.output;
   }
@@ -1422,7 +1300,6 @@ class PipelineStageRunnerImpl
     ProjectMaterialSnapshot? materials,
     void Function()? onSpeculationReady,
     required PipelineContext context,
-    bool providerFacingBriefPrepared = false,
   }) async {
     _globalRetryCount = 0;
     _throwIfCancelled('run_start');
@@ -1433,10 +1310,8 @@ class PipelineStageRunnerImpl
       ),
     );
     final narrativeArcBeforeScene = brief.narrativeArc ?? _narrativeArc;
-    if (!providerFacingBriefPrepared) {
-      brief = _briefWithNarrativeArc(brief, narrativeArcBeforeScene);
-    }
     var currentBrief = brief;
+    final revision = authorRevision;
     var sceneReplanCount = 0;
     var speculationReadySent = false;
     final reviewAttempts = <SceneReviewAttempt>[];
@@ -1454,6 +1329,17 @@ class PipelineStageRunnerImpl
       context,
       brief,
     );
+    final priorContext = brief.metadata['priorSceneContext'];
+    final retrieved = contextOutput.ragContext;
+    final sceneContext = priorContext is List && priorContext.isNotEmpty
+        ? RagSceneContext(
+            results: retrieved?.results ?? const [],
+            formattedContext: [
+              ...priorContext.cast<String>(),
+              if (retrieved != null) retrieved.formattedContext,
+            ].join('\n\n'),
+          )
+        : retrieved;
 
     // Outer loop: scene replan
     while (true) {
@@ -1462,7 +1348,7 @@ class PipelineStageRunnerImpl
         _scenePlanningStep,
         ScenePlanningInput(
           brief: currentBrief,
-          ragContext: contextOutput.ragContext,
+          ragContext: sceneContext,
           directorMemory: _directorMemory,
           narrativeArc: narrativeArcBeforeScene,
         ),
@@ -1475,7 +1361,7 @@ class PipelineStageRunnerImpl
         RoleplayInput(
           brief: currentBrief,
           plan: planOutput,
-          ragContext: contextOutput.ragContext,
+          ragContext: sceneContext,
         ),
         context,
         currentBrief,
@@ -1488,7 +1374,7 @@ class PipelineStageRunnerImpl
         StageNarrationInput(
           plan: planOutput,
           roleplay: roleplayOutput,
-          ragContext: contextOutput.ragContext,
+          ragContext: sceneContext,
         ),
         context,
         currentBrief,
@@ -1518,22 +1404,34 @@ class PipelineStageRunnerImpl
         _emitStatus(currentBrief, 'editorial attempt $attempt');
 
         // Step 6: Editorial
-        final editorialOutput = await _executeTypedStage(
-          _editorialStep,
-          EditorialInput(
-            brief: currentBrief,
-            plan: planOutput,
-            beats: beatsOutput,
-            roleplay: roleplayOutput,
-            stage: stageOutput,
-            attempt: attempt,
-            reviewFeedback: reviewFeedback,
-            previousProse: previousProse,
-          ),
-          context,
-          currentBrief,
-          checkpointAttemptGroup: attempt,
-        );
+        final editorialOutput = revision == null
+            ? await _executeTypedStage(
+                _editorialStep,
+                EditorialInput(
+                  brief: currentBrief,
+                  plan: planOutput,
+                  beats: beatsOutput,
+                  roleplay: roleplayOutput,
+                  stage: stageOutput,
+                  attempt: attempt,
+                  reviewFeedback: reviewFeedback,
+                  previousProse: previousProse,
+                ),
+                context,
+                currentBrief,
+                checkpointAttemptGroup: attempt,
+              )
+            : EditorialOutput(
+                draft: SceneEditorialDraft(
+                  text: revision.revisedProse,
+                  beatCount: beatsOutput.runtimeBeats.length,
+                  attempt: attempt,
+                ),
+                prose: SceneProseDraft(
+                  text: revision.revisedProse,
+                  attempt: attempt,
+                ),
+              );
 
         // Step 7: Review
         final reviewOutput =
@@ -1565,11 +1463,13 @@ class PipelineStageRunnerImpl
             reason: _reviewAttemptReason(reviewOutput),
             timestamp: DateTime.now().millisecondsSinceEpoch,
             proseHash: await _digestText(editorialOutput.prose.text),
-            repairScheduled: _preliminaryRepairWillRun(
-              reviewOutput: reviewOutput,
-              sceneReplanCount: sceneReplanCount,
-              softFailureCount: softFailureCount,
-            ),
+            repairScheduled:
+                revision == null &&
+                _preliminaryRepairWillRun(
+                  reviewOutput: reviewOutput,
+                  sceneReplanCount: sceneReplanCount,
+                  softFailureCount: softFailureCount,
+                ),
           ),
         );
 
@@ -1593,7 +1493,8 @@ class PipelineStageRunnerImpl
               ),
             );
 
-        if (!_contentRedrawAllowed &&
+        if (revision == null &&
+            !_contentRedrawAllowed &&
             reviewOutput.action == SceneReviewDecision.replanScene) {
           _blockContentRedraw(
             brief: currentBrief,
@@ -1603,7 +1504,8 @@ class PipelineStageRunnerImpl
         }
 
         // Replan: break inner, continue outer
-        if (!reviewOutput.wasLengthRetry &&
+        if (revision == null &&
+            !reviewOutput.wasLengthRetry &&
             reviewOutput.action == SceneReviewDecision.replanScene &&
             sceneReplanCount < maxSceneReplanRetries) {
           sceneReplanCount += 1;
@@ -1620,7 +1522,8 @@ class PipelineStageRunnerImpl
         }
 
         // Rewrite prose: continue inner loop
-        if (reviewOutput.action == SceneReviewDecision.rewriteProse) {
+        if (revision == null &&
+            reviewOutput.action == SceneReviewDecision.rewriteProse) {
           if (!_contentRedrawAllowed) {
             _blockContentRedraw(
               brief: currentBrief,
@@ -1646,27 +1549,31 @@ class PipelineStageRunnerImpl
         // No failed preliminary review may proceed as a candidate. Retry
         // exhaustion is a blocked run, not permission to polish/finalize it.
         if (reviewOutput.action != SceneReviewDecision.pass) {
-          throw StateError(
+          final error = StateError(
             'Preliminary review did not pass after $softFailureCount prose '
             'retries: ${_reviewAttemptReason(reviewOutput)}',
           );
+          _stageFailure = (error, 'preliminary_review');
+          throw error;
         }
 
         // Step 8: polish. It always yields the exact prose that must undergo
         // deterministic gates and an independent final council review.
-        final rawPolishOutput = await _executeTypedStage(
-          _polishStep,
-          PolishInput(
-            brief: currentBrief,
-            editorial: editorialOutput,
-            beats: beatsOutput,
-            review: reviewOutput,
-          ),
-          context,
-          currentBrief,
-          checkpointAttemptGroup: attempt,
-        );
-        if (!_contentRedrawAllowed) {
+        final rawPolishOutput = revision == null
+            ? await _executeTypedStage(
+                _polishStep,
+                PolishInput(
+                  brief: currentBrief,
+                  editorial: editorialOutput,
+                  beats: beatsOutput,
+                  review: reviewOutput,
+                ),
+                context,
+                currentBrief,
+                checkpointAttemptGroup: attempt,
+              )
+            : PolishOutput(prose: editorialOutput.prose);
+        if (revision == null && !_contentRedrawAllowed) {
           final sealArtifact =
               StoryGenerationRetryScope.currentArtifactEvidenceSealer;
           if (sealArtifact == null) {
@@ -1682,13 +1589,21 @@ class PipelineStageRunnerImpl
             sourceCallSiteId: rawPolishOutput.sourceCallSiteId ?? '',
           );
         }
-        final preQualityEvidence = _preQualityGate.verifyPipelinePolish(
-          prePolishProse: editorialOutput.prose.text,
-          finalProse: rawPolishOutput.prose.text,
-          brief: currentBrief,
-          materials: contextOutput.effectiveMaterials,
-          hardGatesEnabled: _pipelineConfig.hardGatesEnabled,
-        );
+        final preQualityEvidence = revision == null
+            ? _preQualityGate.verifyPipelinePolish(
+                prePolishProse: editorialOutput.prose.text,
+                finalProse: rawPolishOutput.prose.text,
+                brief: currentBrief,
+                materials: contextOutput.effectiveMaterials,
+                hardGatesEnabled: _pipelineConfig.hardGatesEnabled,
+              )
+            : _preQualityGate.verifyAuthorRevision(
+                brief: currentBrief,
+                materials: contextOutput.effectiveMaterials,
+                predecessorProse: revision.predecessorProse,
+                revisedProse: revision.revisedProse,
+                hardGatesEnabled: _pipelineConfig.hardGatesEnabled,
+              );
         final polishCanonEvidence = preQualityEvidence.polishCanonEvidence;
         if (!polishCanonEvidence.passed) {
           reviewAttempts.add(
@@ -1724,7 +1639,9 @@ class PipelineStageRunnerImpl
             preQualityEvidence.storyMechanicsEvidence;
         if (preQualityEvidence.hardGateViolations.isNotEmpty) {
           final repairScheduled =
-              _contentRedrawAllowed && softFailureCount < maxProseRetries;
+              revision == null &&
+              _contentRedrawAllowed &&
+              softFailureCount < maxProseRetries;
           final failureCodes = <String>['quality.pre_quality_hard_gate'];
           reviewAttempts.add(
             SceneReviewAttempt.snapshot(
@@ -1741,7 +1658,7 @@ class PipelineStageRunnerImpl
               repairScheduled: repairScheduled,
             ),
           );
-          if (!_contentRedrawAllowed) {
+          if (revision == null && !_contentRedrawAllowed) {
             _blockContentRedraw(
               brief: currentBrief,
               stageId: 'deterministic_gate',
@@ -1794,7 +1711,9 @@ class PipelineStageRunnerImpl
         }
         if (!storyMechanicsEvidence.passed) {
           final repairScheduled =
-              _contentRedrawAllowed && softFailureCount < maxProseRetries;
+              revision == null &&
+              _contentRedrawAllowed &&
+              softFailureCount < maxProseRetries;
           reviewAttempts.add(
             SceneReviewAttempt.snapshot(
               round: sceneReplanCount + 1,
@@ -1810,7 +1729,7 @@ class PipelineStageRunnerImpl
               repairScheduled: repairScheduled,
             ),
           );
-          if (!_contentRedrawAllowed) {
+          if (revision == null && !_contentRedrawAllowed) {
             _blockContentRedraw(
               brief: currentBrief,
               stageId: 'deterministic_gate',
@@ -1931,13 +1850,14 @@ class PipelineStageRunnerImpl
             timestamp: DateTime.now().millisecondsSinceEpoch,
             proseHash: await _digestText(polishOutput.prose.text),
             repairScheduled:
+                revision == null &&
                 _contentRedrawAllowed &&
                 finalReviewOutput.action != SceneReviewDecision.pass &&
                 softFailureCount < maxProseRetries,
           ),
         );
         if (finalReviewOutput.action != SceneReviewDecision.pass) {
-          if (!_contentRedrawAllowed) {
+          if (revision == null && !_contentRedrawAllowed) {
             _blockContentRedraw(
               brief: currentBrief,
               stageId: 'review',
@@ -1945,16 +1865,18 @@ class PipelineStageRunnerImpl
             );
           }
           softFailureCount += 1;
-          if (softFailureCount <= maxProseRetries) {
+          if (revision == null && softFailureCount <= maxProseRetries) {
             attempt += 1;
             reviewFeedback = _reviewRevisionFeedback(finalReviewOutput.review);
             previousProse = polishOutput.prose.text;
             _emitStatus(currentBrief, 'final review issue -> editorial retry');
             continue;
           }
-          throw StateError(
+          final error = StateError(
             'Final council review did not pass after $softFailureCount prose retries.',
           );
+          _stageFailure = (error, 'final_review');
+          throw error;
         }
 
         // Extraction writes remain staged and are materialized by the
@@ -1985,6 +1907,7 @@ class PipelineStageRunnerImpl
           );
         } on QualityGateFailure catch (failure) {
           final repairScheduled =
+              revision == null &&
               _contentRedrawAllowed &&
               qualityRepairCount < maxQualityRepairRetries;
           reviewAttempts.add(
@@ -2000,7 +1923,7 @@ class PipelineStageRunnerImpl
               repairScheduled: repairScheduled,
             ),
           );
-          if (!_contentRedrawAllowed) {
+          if (revision == null && !_contentRedrawAllowed) {
             _blockContentRedraw(
               brief: currentBrief,
               stageId: 'quality_gate',
@@ -2032,6 +1955,10 @@ class PipelineStageRunnerImpl
           );
           continue;
         }
+        final overallMinimum =
+            SceneQualityScore.requiresOverallMinimum(currentBrief)
+            ? SceneQualityScore.formalOverallMinimum
+            : null;
         reviewAttempts.add(
           SceneReviewAttempt.snapshot(
             round: sceneReplanCount + 1,
@@ -2040,8 +1967,9 @@ class PipelineStageRunnerImpl
             decision: SceneReviewDecision.pass,
             reason:
                 'Quality gate passed: overall '
-                '${qualityScore.overall.toStringAsFixed(1)} >= 95; '
-                'all critical dimensions >= 90.',
+                '${qualityScore.overall.toStringAsFixed(1)}'
+                '${overallMinimum == null ? '' : ' >= $overallMinimum'}; '
+                'all critical dimensions >= ${SceneQualityScore.dimensionMinimum}.',
             timestamp: DateTime.now().millisecondsSinceEpoch,
             proseHash: await _digestText(polishOutput.prose.text),
           ),
@@ -2058,7 +1986,10 @@ class PipelineStageRunnerImpl
             'finalProseHash': await _digestText(polishOutput.prose.text),
             'finalCouncilHash': await _digestReview(finalReviewOutput.review),
             'score': qualityScore.toJson(),
-            'threshold': const {'overall': 95, 'critical': 90},
+            'threshold': {
+              'overall': ?overallMinimum,
+              'critical': SceneQualityScore.dimensionMinimum,
+            },
           },
           stageAttempt: attempt,
         );
@@ -2117,19 +2048,6 @@ class PipelineStageRunnerImpl
       writebackGate: _writebackGate,
       sceneBrief: sceneRef,
       metadata: {'sceneBrief': brief},
-    );
-  }
-
-  PipelineContext _runnerContextFor(
-    SceneBriefRef brief,
-    PipelineContext context,
-  ) {
-    return PipelineContext(
-      eventLog: _eventLog,
-      retrievalPolicy: context.retrievalPolicy,
-      writebackGate: _writebackGate,
-      sceneBrief: brief,
-      metadata: context.metadata,
     );
   }
 
@@ -2203,38 +2121,13 @@ class PipelineStageRunnerImpl
           );
       _throwIfCancelled('quality_gate');
       _settleStageBudget(reservation: reservation, consumed: true);
-      final criticalScores = [
-        score.prose,
-        score.coherence,
-        score.character,
-        score.completeness,
-      ];
-      final requiresExtendedRubric =
-          brief.formalExecution ||
-          brief.metadata['requireExtendedQualityRubric'] == true;
-      final extendedScores = [
-        score.styleScore,
-        score.imageryScore,
-        score.rhythmScore,
-        score.faithfulnessScore,
-      ];
-      final hasInvalidScore =
-          score.warning != null ||
-          score.summary.trim().isEmpty ||
-          (requiresExtendedRubric && !score.hasExtendedRubric) ||
-          [
-            score.overall,
-            ...criticalScores,
-            if (score.hasExtendedRubric) ...extendedScores,
-          ].any((value) => !value.isFinite || value < 0 || value > 100);
-      final passes =
-          !hasInvalidScore &&
-          score.overall >= 95 &&
-          criticalScores.every((value) => value >= 90) &&
-          (!score.hasExtendedRubric ||
-              extendedScores.every((value) => value >= 90));
-      if (!passes) {
-        throw QualityGateFailure(score);
+      if (!score.passesGateFor(brief)) {
+        throw QualityGateFailure(
+          score,
+          requiresOverallMinimum: SceneQualityScore.requiresOverallMinimum(
+            brief,
+          ),
+        );
       }
       _eventLog.emit(
         PipelineEvent(
@@ -2286,6 +2179,7 @@ class PipelineStageRunnerImpl
       );
       rethrow;
     } on Object catch (error) {
+      _stageFailure = (error, 'quality_gate');
       _settleStageBudget(reservation: reservation, consumed: false);
       _eventLog.emit(
         PipelineEvent(
@@ -2315,7 +2209,11 @@ class PipelineStageRunnerImpl
               '新物件或新因果替换它们。场景概要：${brief.sceneSummary}；'
               '目标节拍：${brief.targetBeat}'
         : '';
-    return '${QualityRepairPolicy.feedbackFor(score)}$nameGuard$factGuard';
+    final feedback = QualityRepairPolicy.feedbackFor(
+      score,
+      requiresOverallMinimum: SceneQualityScore.requiresOverallMinimum(brief),
+    );
+    return '$feedback$nameGuard$factGuard';
   }
 
   List<String> _qualityFailureCodes(SceneQualityScore score, SceneBrief brief) {
@@ -2332,11 +2230,14 @@ class PipelineStageRunnerImpl
         'faithfulness': score.faithfulnessScore,
       },
     };
-    if (score.overall.isFinite && score.overall < 95) {
+    if (SceneQualityScore.requiresOverallMinimum(brief) &&
+        score.overall.isFinite &&
+        score.overall < SceneQualityScore.formalOverallMinimum) {
       codes.add('quality.overall_below_95');
     }
     for (final entry in values.entries) {
-      if (entry.value.isFinite && entry.value < 90) {
+      if (entry.value.isFinite &&
+          entry.value < SceneQualityScore.dimensionMinimum) {
         codes.add('quality.${entry.key}_below_90');
       }
     }
@@ -2423,30 +2324,8 @@ class PipelineStageRunnerImpl
           payload['score'] is! Map) {
         continue;
       }
-      final score = SceneQualityScore.fromJson(payload['score'] as Map);
-      final critical = [
-        score.prose,
-        score.coherence,
-        score.character,
-        score.completeness,
-      ];
-      final requiresExtendedRubric =
-          brief.formalExecution ||
-          brief.metadata['requireExtendedQualityRubric'] == true;
-      final extended = [
-        score.styleScore,
-        score.imageryScore,
-        score.rhythmScore,
-        score.faithfulnessScore,
-      ];
-      if (score.warning != null ||
-          score.summary.trim().isEmpty ||
-          (requiresExtendedRubric && !score.hasExtendedRubric) ||
-          score.overall < 95 ||
-          critical.any((value) => value < 90) ||
-          (score.hasExtendedRubric && extended.any((value) => value < 90))) {
-        continue;
-      }
+      final score = SceneQualityScore.tryFromJson(payload['score'] as Map);
+      if (score == null || !score.passesGateFor(brief)) continue;
       _eventLog.emit(
         PipelineEvent(
           timestampMs: DateTime.now().millisecondsSinceEpoch,
@@ -2629,7 +2508,8 @@ class PipelineStageRunnerImpl
         _globalRetryCount += 1;
       }
     }
-    Error.throwWithStackTrace(lastError!, lastStackTrace!);
+    _stageFailure = (lastError!, checkpointStageId);
+    Error.throwWithStackTrace(lastError, lastStackTrace!);
   }
 
   BudgetReservationRequest? _reserveStageBudget({
@@ -2840,7 +2720,12 @@ class PipelineStageRunnerImpl
     final store = checkpointStore;
     if (store == null || checkpoint.runId.isEmpty) return;
     _throwIfCancelled(checkpoint.stageId);
-    await store.save(checkpoint);
+    try {
+      await store.save(checkpoint);
+    } on Object catch (error) {
+      _stageFailure = (error, checkpoint.stageId);
+      rethrow;
+    }
   }
 
   void _throwIfCancelled(String stageId) {
@@ -3155,18 +3040,6 @@ class PipelineStageRunnerImpl
     );
   }
 
-  PipelineEvent? _lastFailureEvent() {
-    for (final event in _eventLog.query().reversed) {
-      if (event.failureCode != null ||
-          event.eventType == 'stage_failed' ||
-          event.eventType == 'stage_cancelled' ||
-          event.eventType.endsWith('_blocked')) {
-        return event;
-      }
-    }
-    return null;
-  }
-
   void _emitStatus(SceneBrief brief, String message) {
     _eventLog.emit(
       PipelineEvent(
@@ -3186,20 +3059,6 @@ class PipelineStageRunnerImpl
   // ---------------------------------------------------------------------------
 
   final NarrativeArcTracker _narrativeArcTracker = NarrativeArcTracker();
-
-  SceneBrief _briefWithNarrativeArc(SceneBrief brief, NarrativeArcState arc) {
-    if (brief.narrativeArc != null || !_hasNarrativeArcContent(arc)) {
-      return brief;
-    }
-    return brief.copyWith(narrativeArc: arc);
-  }
-
-  bool _hasNarrativeArcContent(NarrativeArcState arc) {
-    return arc.activeThreads.isNotEmpty ||
-        arc.closedThreads.isNotEmpty ||
-        arc.pendingForeshadowing.isNotEmpty ||
-        arc.thematicArcs.isNotEmpty;
-  }
 
   SceneBrief _briefWithReplanFeedback({
     required SceneBrief brief,

@@ -1,5 +1,111 @@
 const String fallbackStoryGenerationProjectId = 'project-yuechao';
 
+enum ChapterBatchItemStatus { queued, running, completed, failed, cancelled }
+
+class ChapterBatchItemState {
+  ChapterBatchItemState({
+    required this.chapterLabel,
+    required List<String> sceneIds,
+    this.status = ChapterBatchItemStatus.queued,
+    this.runId,
+    this.error,
+    this.startedAtMs,
+    this.finishedAtMs,
+  }) : sceneIds = List.unmodifiable(sceneIds);
+
+  final String chapterLabel;
+  final List<String> sceneIds;
+  final ChapterBatchItemStatus status;
+  final String? runId;
+  final String? error;
+  final int? startedAtMs;
+  final int? finishedAtMs;
+
+  bool get canResume =>
+      status == ChapterBatchItemStatus.failed ||
+      status == ChapterBatchItemStatus.queued;
+
+  ChapterBatchItemState transition(
+    ChapterBatchItemStatus next, {
+    String? runId,
+    String? error,
+  }) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final running = next == ChapterBatchItemStatus.running;
+    return ChapterBatchItemState(
+      chapterLabel: chapterLabel,
+      sceneIds: sceneIds,
+      status: next,
+      runId: runId ?? this.runId,
+      error: error,
+      startedAtMs: running && status != next ? now : startedAtMs,
+      finishedAtMs: running ? null : now,
+    );
+  }
+
+  Map<String, Object?> toJson() => {
+    'chapterLabel': chapterLabel,
+    'sceneIds': sceneIds,
+    'status': status.name,
+    'runId': runId,
+    'error': error,
+    'startedAtMs': startedAtMs,
+    'finishedAtMs': finishedAtMs,
+  };
+
+  factory ChapterBatchItemState.fromJson(Map<String, Object?> json) {
+    return ChapterBatchItemState(
+      chapterLabel: json['chapterLabel'] as String,
+      sceneIds: (json['sceneIds'] as List).cast<String>(),
+      status: ChapterBatchItemStatus.values.byName(json['status'] as String),
+      runId: json['runId'] as String?,
+      error: json['error'] as String?,
+      startedAtMs: json['startedAtMs'] as int?,
+      finishedAtMs: json['finishedAtMs'] as int?,
+    );
+  }
+}
+
+class ChapterBatchGenerationJob {
+  ChapterBatchGenerationJob({
+    required this.projectId,
+    required this.createdAtMs,
+    required List<ChapterBatchItemState> items,
+  }) : items = List.unmodifiable(items);
+
+  final String projectId;
+  final int createdAtMs;
+  final List<ChapterBatchItemState> items;
+
+  bool get canResume => items.any((item) => item.canResume);
+
+  ChapterBatchGenerationJob withItems(List<ChapterBatchItemState> items) =>
+      ChapterBatchGenerationJob(
+        projectId: projectId,
+        createdAtMs: createdAtMs,
+        items: items,
+      );
+
+  Map<String, Object?> toJson() => {
+    'projectId': projectId,
+    'createdAtMs': createdAtMs,
+    'items': [for (final item in items) item.toJson()],
+  };
+
+  factory ChapterBatchGenerationJob.fromJson(Map<String, Object?> json) {
+    return ChapterBatchGenerationJob(
+      projectId: json['projectId'] as String,
+      createdAtMs: json['createdAtMs'] as int,
+      items: [
+        for (final item in json['items'] as List)
+          ChapterBatchItemState.fromJson(
+            Map<String, Object?>.from(item as Map),
+          ),
+      ],
+    );
+  }
+}
+
 enum StorySceneGenerationStatus {
   pending,
   directing,
@@ -230,18 +336,24 @@ class StoryGenerationSnapshot {
   StoryGenerationSnapshot({
     required this.projectId,
     List<StoryChapterGenerationState> chapters = const [],
-  }) : chapters = List.unmodifiable([...chapters]);
+    Set<String> downstreamReviewSceneIds = const {},
+  }) : chapters = List.unmodifiable([...chapters]),
+       downstreamReviewSceneIds = Set.unmodifiable(downstreamReviewSceneIds);
 
   final String projectId;
   final List<StoryChapterGenerationState> chapters;
+  final Set<String> downstreamReviewSceneIds;
 
   StoryGenerationSnapshot copyWith({
     String? projectId,
     List<StoryChapterGenerationState>? chapters,
+    Set<String>? downstreamReviewSceneIds,
   }) {
     return StoryGenerationSnapshot(
       projectId: projectId ?? this.projectId,
       chapters: [...(chapters ?? this.chapters)],
+      downstreamReviewSceneIds:
+          downstreamReviewSceneIds ?? this.downstreamReviewSceneIds,
     );
   }
 
@@ -249,12 +361,15 @@ class StoryGenerationSnapshot {
     return {
       'projectId': projectId,
       'chapters': [for (final chapter in chapters) chapter.toJson()],
+      if (downstreamReviewSceneIds.isNotEmpty)
+        'downstreamReviewSceneIds': downstreamReviewSceneIds.toList(),
     };
   }
 
   StoryGenerationSnapshot deepCopy() => StoryGenerationSnapshot(
     projectId: projectId,
     chapters: [for (final chapter in chapters) chapter.deepCopy()],
+    downstreamReviewSceneIds: downstreamReviewSceneIds,
   );
 
   static StoryGenerationSnapshot empty(String projectId) {
@@ -271,6 +386,9 @@ class StoryGenerationSnapshot {
           if (chapter is Map)
             StoryChapterGenerationState.fromJson(asStringObjectMap(chapter)),
       ],
+      downstreamReviewSceneIds: stringListFromRaw(
+        json['downstreamReviewSceneIds'],
+      ).toSet(),
     );
   }
 }

@@ -992,6 +992,89 @@ void main() {
         expect(jjwxc!.overallScore, closeTo(94.0, 0.01));
       },
     );
+
+    test(
+      'tomato track workbench tolerant parser filters unknown contractRefs while strict parser rejects them',
+      () async {
+        final settings = _TestSettings(
+          (_) => throw StateError('unused'),
+        );
+        final helperEngine = _engine(store, settings);
+        final input = helperEngine.buildWorkbenchEvaluationInput(
+          projectId: _project,
+          sceneScopeId: _scope,
+          chapterKey: _chapter,
+          prose: _prose,
+          modelRelease: _model,
+          platformTrack: PublishingPlatformTrack.tomato,
+        );
+        final validRef = input.contractRefAllowlist.first;
+        final payload = cleanLiteraryQualityModelOutput();
+        payload['findings'] = [
+          {
+            'findingId': 'f-tomato-ref',
+            'findingClass': 'styleChoice',
+            'severity': 'note',
+            'axis': 'rhythm',
+            'code': 'tomato-opening-hook',
+            'claim': '前300字冲突节奏可再前置。',
+            'evidence': [
+              {'startOffset': 0, 'endOffset': 6, 'localExcerpt': '柳溪打开塔门'},
+            ],
+            'contractRefs': [validRef, 'tomato', '番茄小说-前300字冲突'],
+            'suggestedAction': 'acceptWithNote',
+            'effectiveFunction': null,
+            'expectedReturnCondition': null,
+            'deviationAuthorizationRefs': <Object?>[],
+          },
+        ];
+        final rawJson = jsonEncode(payload);
+
+        expect(
+          () => const SceneLiteraryQualityOutputParser().parse(
+            rawOutput: rawJson,
+            input: input,
+            promptReleaseHash: 'sha256:test-prompt-release',
+            providerModel: _model,
+            tolerant: false,
+          ),
+          throwsA(
+            isA<SceneLiteraryQualityEvaluationException>().having(
+              (e) => e.code,
+              'code',
+              'invalid_model_output',
+            ),
+          ),
+        );
+
+        final tomatoSettings = _TestSettings(
+          (_) => AppLlmChatResult.success(
+            text: rawJson,
+            promptTokens: 100,
+            completionTokens: 50,
+            totalTokens: 150,
+            providerModel: _model,
+          ),
+        );
+        final engine = _engine(store, tomatoSettings);
+        engine.enqueueEvaluation(
+          projectId: _project,
+          sceneScopeId: _scope,
+          chapterKey: _chapter,
+          prose: _prose,
+          platformTrack: PublishingPlatformTrack.tomato,
+          force: true,
+        );
+        await engine.waitForIdle();
+
+        final report = store.latestReadyReportForTrack(
+          PublishingPlatformTrack.tomato,
+        );
+        expect(report, isNotNull);
+        expect(report!.status, QualityReportStatus.ready);
+        expect(report.layeredResult!.findings.single.contractRefs, [validRef]);
+      },
+    );
   });
 }
 

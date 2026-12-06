@@ -11,7 +11,7 @@ import 'package:novel_writer/app/events/app_event_bus.dart';
 import 'package:novel_writer/app/llm/app_llm_client.dart';
 import 'package:novel_writer/app/logging/app_event_log.dart';
 import 'package:novel_writer/app/logging/app_event_log_storage.dart';
-import 'package:novel_writer/app/plugins/workbench_plugin_host.dart';
+import 'package:novel_writer/app/navigation/route_registration.dart';
 import 'package:novel_writer/app/state/app_ai_history_storage.dart';
 import 'package:novel_writer/app/state/app_ai_history_store.dart';
 import 'package:novel_writer/app/state/app_draft_storage.dart';
@@ -24,6 +24,7 @@ import 'package:novel_writer/app/state/app_version_storage.dart';
 import 'package:novel_writer/app/state/app_version_store.dart';
 import 'package:novel_writer/app/state/app_workspace_storage.dart';
 import 'package:novel_writer/app/state/app_workspace_store.dart';
+import 'package:novel_writer/app/state/fulltext_search_service.dart';
 import 'package:novel_writer/app/state/project_storage.dart';
 import 'package:novel_writer/app/state/story_generation_run_storage.dart';
 import 'package:novel_writer/app/state/story_generation_run_store.dart';
@@ -36,6 +37,8 @@ import 'package:novel_writer/features/author_feedback/data/author_feedback_stora
 import 'package:novel_writer/features/author_feedback/data/author_feedback_store.dart';
 import 'package:novel_writer/features/review_tasks/data/review_task_storage.dart';
 import 'package:novel_writer/features/review_tasks/data/review_task_store.dart';
+import 'package:novel_writer/features/scenes/presentation/scene_management_page.dart';
+import 'package:novel_writer/features/search/presentation/fulltext_search_page.dart';
 import 'package:novel_writer/features/story_generation/plugin/multi_agent_story_studio_plugin.dart';
 import 'package:novel_writer/features/workbench/editor/workbench_editor_controller.dart';
 import 'package:novel_writer/features/workbench/presentation/workbench_command_palette.dart';
@@ -43,8 +46,148 @@ import 'package:novel_writer/features/workbench/presentation/workbench_find_repl
 import 'package:novel_writer/features/workbench/presentation/workbench_shell_page.dart';
 import 'package:novel_writer/features/workbench/presentation/workbench_text_helpers.dart';
 import 'package:novel_writer/features/workbench/presentation/workbench_snapshot_drawer.dart';
+import 'test_support/authoring_search_fixture.dart';
 
 void main() {
+  for (final fromOutline in [false, true]) {
+    testWidgets(
+      'opens the batch selector from ${fromOutline ? 'outline' : 'workbench'}',
+      (tester) async {
+        final registry = ServiceRegistry();
+        addTearDown(registry.disposeAll);
+        _registerWorkbenchStores(registry);
+        final workspace = registry.resolve<AppWorkspaceStore>();
+        workspace.createProject(projectName: '批量入口测试');
+        workspace.createScene('归航', chapterLabel: '第 1 章 / 场景 01');
+        final first = workspace.currentScene;
+        workspace.updateSceneWritingStatus(
+          sceneId: first.id,
+          status: SceneWritingStatus.completed,
+        );
+        workspace.createScene('去信', chapterLabel: '第 2 章 / 场景 01');
+        final second = workspace.currentScene;
+        workspace.createScene('前路', chapterLabel: '第 3 章 / 场景 01');
+        final third = workspace.currentScene;
+        final storage = InMemoryStoryGenerationRunStorage();
+        final projectId = workspace.currentProjectId;
+        await storage.save(
+          ChapterBatchGenerationJob(
+            projectId: projectId,
+            createdAtMs: 1,
+            items: [
+              ChapterBatchItemState(
+                chapterLabel: first.chapterOnlyLabel,
+                sceneIds: [first.id],
+                status: ChapterBatchItemStatus.completed,
+              ),
+              ChapterBatchItemState(
+                chapterLabel: second.chapterOnlyLabel,
+                sceneIds: [second.id],
+                status: ChapterBatchItemStatus.failed,
+                error: '模型连接中断',
+              ),
+              ChapterBatchItemState(
+                chapterLabel: third.chapterOnlyLabel,
+                sceneIds: [third.id],
+              ),
+            ],
+          ).toJson(),
+          sceneScopeId: '$projectId::',
+        );
+        _registerStoryRunStore(registry, runStorage: storage);
+        await _pumpWorkbench(
+          tester,
+          registry,
+          home: fromOutline
+              ? const SceneManagementPage()
+              : const WorkbenchShellPage(),
+        );
+        if (!fromOutline) {
+          await tester.tap(find.byKey(WorkbenchShellPage.chapterListToggleKey));
+          await tester.pumpAndSettle();
+          expect(find.widgetWithText(Chip, '已完成'), findsOneWidget);
+          expect(find.widgetWithText(Chip, '失败'), findsOneWidget);
+        }
+        await tester.tap(
+          find.widgetWithText(OutlinedButton, fromOutline ? '多章批量生成' : '批量生成'),
+        );
+        await tester.pumpAndSettle();
+
+        final finished = tester.widget<CheckboxListTile>(
+          find.widgetWithText(CheckboxListTile, '第 1 章'),
+        );
+        expect(finished.onChanged, isNull);
+        expect(find.text('已完成 · 不可重复提交'), findsOneWidget);
+        expect(find.text('失败 · 模型连接中断'), findsOneWidget);
+        expect(
+          tester
+              .widget<OutlinedButton>(
+                find.widgetWithText(OutlinedButton, '续跑失败章节'),
+              )
+              .onPressed,
+          isNotNull,
+        );
+        for (final title in ['第 2 章', '第 3 章']) {
+          final tile = find.widgetWithText(CheckboxListTile, title);
+          await tester.tap(tile);
+          await tester.pumpAndSettle();
+          expect(tester.widget<CheckboxListTile>(tile).value, isTrue);
+        }
+        expect(
+          tester
+              .widget<FilledButton>(find.widgetWithText(FilledButton, '开始批量生成'))
+              .onPressed,
+          isNotNull,
+        );
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
+  testWidgets('opens project-wide search from the writing menu', (
+    tester,
+  ) async {
+    registerAppRoutes();
+    final db = openSearchFixtureDatabase();
+    addTearDown(db.dispose);
+    final registry = ServiceRegistry();
+    addTearDown(registry.disposeAll);
+    _registerWorkbenchStores(registry);
+    final workspace = registry.resolve<AppWorkspaceStore>();
+    final project = workspace.createProject(projectName: '搜索测试');
+    final character = workspace.createCharacter();
+    workspace.updateCharacter(characterId: character.id, name: '林岚');
+    registry.registerSingleton(FulltextSearchService.authoring(db: db));
+    seedSearchScene(
+      db,
+      project.id,
+      1,
+      'The lighthouse stood on the shore.',
+      sceneId: project.sceneId,
+      sceneTitle: '旧港',
+      characterNames: ['林岚'],
+    );
+
+    await _pumpWorkbench(tester, registry);
+    await _openWritingMenu(tester);
+    await tester.tap(find.text('全文搜索'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(DropdownButton<String?>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('林岚').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(FulltextSearchPage.searchFieldKey),
+      'lighthouse',
+    );
+    await tester.tap(find.byKey(FulltextSearchPage.searchButtonKey));
+    await tester.pumpAndSettle();
+
+    expect(find.text('旧港'), findsOneWidget);
+    expect(find.text('共 1 条结果，第 1/1 页'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   group('WorkbenchShellPage restored story runs', () {
     late ServiceRegistry registry;
     late AppWorkspaceStore workspaceStore;
@@ -62,7 +205,7 @@ void main() {
         final runStorage = InMemoryStoryGenerationRunStorage();
         _registerWorkbenchStores(registry);
         if (enabled) {
-          await registry.resolve<WorkbenchPluginHost>().setPluginEnabled(
+          await registry.resolve<AppSettingsStore>().setPluginEnabled(
             MultiAgentStoryStudioPlugin.pluginId,
             true,
           );
@@ -126,7 +269,7 @@ void main() {
         registry = ServiceRegistry();
         final runStorage = InMemoryStoryGenerationRunStorage();
         _registerWorkbenchStores(registry);
-        await registry.resolve<WorkbenchPluginHost>().setPluginEnabled(
+        await registry.resolve<AppSettingsStore>().setPluginEnabled(
           MultiAgentStoryStudioPlugin.pluginId,
           true,
         );
@@ -517,7 +660,7 @@ void main() {
       expect(find.text('改写'), findsNothing);
       expect(find.text('续写'), findsNothing);
       expect(find.textContaining('模拟摘要'), findsNothing);
-      expect(find.byKey(WorkbenchShellPage.runSnapshotPanelKey), findsNothing);
+      expect(find.text('启动多 Agent 试写'), findsNothing);
     });
 
     test('formats Chinese manuscript paragraphs and auto-indents newlines', () {
@@ -661,6 +804,60 @@ void main() {
       expect(field, findsNothing);
     });
   });
+
+  testWidgets(
+    'saving an earlier draft flags saved later prose until completion',
+    (tester) async {
+      final registry = ServiceRegistry();
+      addTearDown(registry.disposeAll);
+      final storage = InMemoryAppDraftStorage();
+      _registerWorkbenchStores(registry, draftStorage: storage);
+      final workspace = registry.resolve<AppWorkspaceStore>();
+      final project = workspace.createProject(projectName: '后文复核测试');
+      workspace.renameCurrentScene('交接');
+      final earlier = workspace.currentScene;
+      workspace.createScene('追查', selectNewScene: false);
+      final later = workspace.scenes.last;
+      workspace.createScene('待起草', selectNewScene: false);
+      await storage.save({
+        'text': '柳溪留着手机。',
+      }, projectId: '${project.id}::${earlier.id}');
+      await storage.save({
+        'text': '次日，柳溪把手机交出去。',
+      }, projectId: '${project.id}::${later.id}');
+      await _pumpWorkbench(tester, registry);
+
+      await tester.enterText(
+        find.byKey(WorkbenchShellPage.editorTextFieldKey),
+        '方微收起手机。',
+      );
+      await tester.pumpAndSettle();
+      final generation = registry.resolve<StoryGenerationStore>();
+      expect(generation.snapshot.downstreamReviewSceneIds, {later.id});
+      await tester.tap(find.byKey(WorkbenchShellPage.chapterListToggleKey));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('前文已改，待复核'), findsOneWidget);
+      await tester.tap(find.text('追查'));
+      await tester.pumpAndSettle();
+
+      await _shortcut(tester, LogicalKeyboardKey.keyK);
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(WorkbenchCommandPalette),
+          matching: find.byType(TextField),
+        ),
+        '标为已精校定稿',
+      );
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(
+        workspace.currentScene.writingStatus,
+        SceneWritingStatus.completed,
+      );
+      expect(generation.snapshot.downstreamReviewSceneIds, isEmpty);
+    },
+  );
 }
 
 Future<void> _pumpWorkbench(
@@ -669,6 +866,7 @@ Future<void> _pumpWorkbench(
   bool nested = false,
   Size size = const Size(1280, 820),
   ThemeData? theme,
+  Widget home = const WorkbenchShellPage(),
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1.0;
@@ -681,9 +879,7 @@ Future<void> _pumpWorkbench(
         theme: theme ?? AppTheme.light(),
         initialRoute: nested ? '/workbench' : '/',
         routes: {'/workbench': (_) => const WorkbenchShellPage()},
-        home: nested
-            ? const Scaffold(body: Text('书架测试页'))
-            : const WorkbenchShellPage(),
+        home: nested ? const Scaffold(body: Text('书架测试页')) : home,
       ),
     ),
   );
@@ -814,6 +1010,7 @@ void _registerWorkbenchStores(
   final draftStore = AppDraftStore(
     storage: draftStorage ?? InMemoryAppDraftStorage(),
     workspaceStore: workspaceStore,
+    eventBus: eventBus,
   );
   final versionStore = AppVersionStore(
     storage: versionStorage ?? InMemoryAppVersionStorage(),
@@ -856,12 +1053,6 @@ void _registerWorkbenchStores(
     ..registerSingleton<StoryOutlineStore>(outlineStore)
     ..registerSingleton<AuthorFeedbackStore>(authorFeedbackStore)
     ..registerSingleton<ReviewTaskStore>(reviewTaskStore);
-  final pluginHost = WorkbenchPluginHost(
-    settingsStore: settingsStore,
-    registry: registry,
-    plugins: [MultiAgentStoryStudioPlugin()],
-  );
-  registry.registerSingleton<WorkbenchPluginHost>(pluginHost);
 }
 
 StoryGenerationRunStore _registerStoryRunStore(

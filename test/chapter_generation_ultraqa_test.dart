@@ -8,6 +8,7 @@ import 'package:novel_writer/app/rag/vector_store.dart';
 import 'package:novel_writer/app/state/app_settings_storage.dart';
 import 'package:novel_writer/app/state/app_settings_store.dart';
 import 'package:novel_writer/app/state/story_generation_run_store.dart';
+import 'package:novel_writer/features/story_generation/data/generation_ledger_candidate_finalizer.dart';
 import 'package:novel_writer/features/story_generation/data/generation_commit_coordinator.dart';
 import 'package:novel_writer/features/story_generation/data/generation_ledger.dart';
 import 'package:novel_writer/features/story_generation/data/generation_ledger_models.dart';
@@ -431,18 +432,21 @@ void main() {
         stageSummary: '候选稿已生成',
         runId: 'run-ultraqa',
         candidateProse: injected,
-        candidateRevision: 0,
-        candidateHash: 'candidate-ultraqa-0',
-        candidateFinalProseHash: 'prose-hash',
-        candidateDeterministicGateEvidenceHash: 'gate-hash',
-        candidateFinalCouncilEvidenceHash: 'council-hash',
-        candidateQualityEvidenceHash: 'quality-hash',
-        candidatePendingWriteSetHash: 'writes-hash',
-        candidateMaterialDigest: 'material-hash',
-        candidateInputDigest: 'input-hash',
-        candidateBaseDraftHash: 'draft-hash',
-        candidateGenerationBundleHash:
-            'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        candidateProof: DurableCandidateReference(
+          runId: 'run-ultraqa',
+          candidateRevision: 0,
+          candidateHash: 'candidate-ultraqa-0',
+          finalProseHash: 'prose-hash',
+          deterministicGateEvidenceHash: 'gate-hash',
+          finalCouncilEvidenceHash: 'council-hash',
+          qualityEvidenceHash: 'quality-hash',
+          pendingWriteSetHash: 'writes-hash',
+          materialDigest: 'material-hash',
+          inputDigest: 'input-hash',
+          baseDraftHash: 'draft-hash',
+          generationBundleHash:
+              'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        ),
       );
       await tester.pumpWidget(
         MaterialApp(

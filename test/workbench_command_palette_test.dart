@@ -18,7 +18,6 @@ import 'package:novel_writer/features/versions/presentation/version_history_page
 import 'package:novel_writer/features/workbench/editor/workbench_editor_controller.dart';
 import 'package:novel_writer/features/workbench/editor/workbench_editor_models.dart';
 import 'package:novel_writer/features/workbench/presentation/workbench_command_palette.dart';
-import 'package:novel_writer/features/workbench/presentation/workbench_context_peek_bar.dart';
 import 'package:novel_writer/features/workbench/presentation/workbench_find_replace_bar.dart';
 import 'package:novel_writer/features/workbench/presentation/workbench_snapshot_drawer.dart';
 
@@ -524,39 +523,4 @@ void main() {
       },
     );
   }
-
-  testWidgets(
-    'context peek switches between the two pills and collapses on click',
-    (tester) async {
-      final tail = '${'甲' * 299}👩‍💻';
-      const goal = '找到线索';
-      const beat = '调查旧桥';
-      await tester.pumpWidget(
-        _subject(
-          Align(
-            alignment: Alignment.topCenter,
-            child: WorkbenchContextPeekBar(
-              previousSceneTail: tail,
-              sceneGoal: goal,
-              beatSummaries: const [beat],
-            ),
-          ),
-        ),
-      );
-
-      expect(find.byType(SelectableText), findsNothing);
-      await tester.tap(find.text('接续上文'));
-      await tester.pumpAndSettle();
-      expect(find.text(tail), findsOneWidget);
-
-      await tester.tap(find.text('本场目标'));
-      await tester.pumpAndSettle();
-      expect(find.text(tail), findsNothing);
-      expect(find.text('$goal\n• $beat'), findsOneWidget);
-
-      await tester.tap(find.text('本场目标'));
-      await tester.pumpAndSettle();
-      expect(find.byType(SelectableText), findsNothing);
-    },
-  );
 }

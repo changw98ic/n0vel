@@ -10,7 +10,7 @@ import '../../features/workbench/data/story_context_index_service.dart';
 import '../../features/workbench/domain/local_fast_proofreader.dart';
 import '../../features/story_generation/data/scene_literary_quality_evaluator.dart';
 import '../events/app_event_bus.dart';
-import '../plugins/workbench_plugin_host.dart';
+import '../logging/app_event_log.dart';
 import '../state/app_scene_context_store.dart';
 import '../state/app_settings_store.dart';
 import '../state/app_workspace_store.dart';
@@ -26,7 +26,6 @@ import '../../features/story_generation/data/generation_ledger.dart';
 import '../../features/story_generation/data/generation_ledger_candidate_finalizer.dart';
 import '../../features/story_generation/data/generation_outbox_worker.dart';
 import '../../features/story_generation/data/story_prompt_registry.dart';
-import '../../features/story_generation/plugin/multi_agent_story_studio_plugin.dart';
 import '../state/app_draft_store.dart';
 import '../state/story_generation_run_store.dart';
 import 'service_registry.dart';
@@ -56,13 +55,6 @@ void registerFeatureServices(ServiceRegistry registry) {
       (r) => CharacterRelationStorageIO(db: r.resolve<sqlite3.Database>()),
     );
   }
-  registry.registerFactory<WorkbenchPluginHost>(
-    (r) => WorkbenchPluginHost(
-      settingsStore: r.resolve<AppSettingsStore>(),
-      registry: r,
-      plugins: [MultiAgentStoryStudioPlugin()],
-    ),
-  );
   registry.registerFactory<StoryGenerationRunStore>(
     (r) => StoryGenerationRunStore(
       settingsStore: r.resolve<AppSettingsStore>(),
@@ -83,6 +75,7 @@ void registerFeatureServices(ServiceRegistry registry) {
       generationCommitCoordinator: r.resolve<GenerationCommitCoordinator>(),
       generationOutboxWorker: r.resolve<GenerationOutboxWorker>(),
       eventBus: r.resolve<AppEventBus>(),
+      eventLog: r.resolve<AppEventLog>(),
       lifecycleRunIdFactory:
           r.isRegistered<StoryGenerationLifecycleRunIdFactory>()
           ? r.resolve<StoryGenerationLifecycleRunIdFactory>()

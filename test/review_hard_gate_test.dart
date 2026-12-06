@@ -87,6 +87,47 @@ void main() {
       expect(sceneProseTruncationViolationText('他推开门。'), isNull);
     });
 
+    test('keeps the first gate feedback when prose retries run out', () async {
+      final brief = SceneBrief(
+        chapterId: 'ch-01',
+        chapterTitle: '测试章节',
+        sceneId: 'ch-01-sc-01',
+        sceneTitle: '测试场景',
+        sceneSummary: '测试',
+        targetLength: 1000,
+      );
+      const prose = '他伸手去按门把手，';
+      expect(sceneProseTruncationViolationText(prose), isNotNull);
+      ReviewInput input(int softFailureCount) => ReviewInput(
+        brief: brief,
+        plan: _stubPlan(brief),
+        roleplay: _stubRoleplay(),
+        editorial: _stubEditorial(prose),
+        context: _stubContext(),
+        attempt: softFailureCount + 1,
+        softFailureCount: softFailureCount,
+      );
+
+      final retry = await reviewStep.execute(input(1), eventLog);
+      expect(retry.action, SceneReviewDecision.rewriteProse);
+      expect(retry.wasLengthRetry, isTrue);
+      expect(retry.review.judge.reason, contains('最低长度'));
+      final events = eventLog.query(failureCode: FailureCode.qualityFail);
+      expect(
+        events.single.metadata['message'],
+        'prose below minimum length -> rewrite',
+      );
+
+      final exhausted = await reviewStep.execute(input(2), eventLog);
+      expect(exhausted.action, SceneReviewDecision.rewriteProse);
+      expect(exhausted.wasLengthRetry, isFalse);
+      expect(exhausted.review.judge.reason, retry.review.judge.reason);
+      expect(
+        eventLog.query(failureCode: FailureCode.qualityFail),
+        hasLength(1),
+      );
+    });
+
     test('enforces the lower bound for normal production scene targets', () {
       final brief = SceneBrief(
         chapterId: 'ch-01',

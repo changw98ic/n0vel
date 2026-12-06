@@ -13,12 +13,13 @@ import '../../../app/events/app_domain_events.dart';
 import '../../../app/keyboard/app_shortcuts.dart';
 import '../../../app/navigation/app_navigator.dart';
 import '../../../app/navigation/reading_route_data.dart';
-import '../../../app/plugins/n0vel_plugin.dart';
 import '../../../app/state/app_ai_history_store.dart';
 import '../../../app/state/app_draft_store.dart';
 import '../../../app/state/app_settings_store.dart';
 import '../../../app/state/app_workspace_store.dart';
 import '../../../app/state/app_version_store.dart';
+import '../../../app/state/fulltext_search_service.dart';
+import '../../../app/state/story_generation_run_store.dart';
 import '../../../app/state/story_outline_store.dart';
 import '../../../app/theme/app_design_tokens.dart';
 import '../../../app/widgets/app_dialog.dart';
@@ -33,6 +34,8 @@ import '../../story_generation/domain/contracts/memory_policy.dart';
 import '../../story_generation/domain/literary_quality_models.dart';
 import '../../story_generation/domain/memory_models.dart';
 import '../../story_generation/domain/story_pipeline_interfaces.dart';
+import '../../story_generation/plugin/multi_agent_story_studio_plugin.dart';
+import '../../story_generation/presentation/chapter_batch_dialog.dart';
 import '../domain/publishing_platform_rubric.dart';
 import '../../../app/state/story_arc_store.dart';
 import '../data/chapter_quality_engine.dart';
@@ -97,9 +100,6 @@ class WorkbenchShellPage extends ConsumerStatefulWidget {
     'workbench-chapter-list-toggle',
   );
   static const toolWindowKey = ValueKey<String>('workbench-tool-window');
-  static const runSnapshotPanelKey = ValueKey<String>(
-    'workbench-run-snapshot-panel',
-  );
   static const runRecoveryPromptKey = ValueKey<String>(
     'workbench-run-recovery-prompt',
   );
@@ -120,15 +120,6 @@ class WorkbenchShellPage extends ConsumerStatefulWidget {
     'workbench-ai-generate-button',
   );
   static const aiPromptFieldKey = ValueKey<String>('workbench-ai-prompt-field');
-  static const aiRewriteModeButtonKey = ValueKey<String>(
-    'workbench-ai-mode-rewrite',
-  );
-  static const aiContinueModeButtonKey = ValueKey<String>(
-    'workbench-ai-mode-continue',
-  );
-  static const aiAddSelectionButtonKey = ValueKey<String>(
-    'workbench-ai-add-selection-button',
-  );
   static const readingToolButtonKey = ValueKey<String>(
     'workbench-tool-button-reading',
   );
@@ -144,15 +135,6 @@ class WorkbenchShellPage extends ConsumerStatefulWidget {
   static const settingsCopyDiagnosticButtonKey = ValueKey<String>(
     'workbench-settings-copy-diagnostic-button',
   );
-
-  static ValueKey<String> aiHistoryReplayButtonKey(int sequence) =>
-      ValueKey<String>('workbench-ai-history-replay-$sequence');
-
-  static ValueKey<String> aiHistoryDeleteButtonKey(int sequence) =>
-      ValueKey<String>('workbench-ai-history-delete-$sequence');
-
-  static ValueKey<String> aiHistoryPromptKey(int sequence) =>
-      ValueKey<String>('workbench-ai-history-prompt-$sequence');
 
   final WorkbenchUiState uiState;
 
@@ -192,6 +174,7 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
   bool _decorationsScheduled = false;
   static const _draftReviewDelay = Duration(milliseconds: 300);
   StreamSubscription<DraftUpdatedEvent>? _draftUpdateSubscription;
+  ({String scopeId, String previousText})? _pendingDownstreamDraft;
   Timer? _draftReviewTimer;
   Timer? _ratingDraftTimer;
   DraftUpdatedEvent? _pendingRatingDraft;
@@ -261,25 +244,31 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
       _quickMarkStore = ref.read(quickMarkStoreProvider);
       ref.read(dialogueSpeakerStoreProvider);
       _chapterQualityEngine = ref.read(chapterQualityEngineProvider);
-      _draftUpdateSubscription = ref
-          .read(appEventBusProvider)
-          .listen<DraftUpdatedEvent>((event) {
-            if (event.previousText != event.currentText) {
-              if (event.sceneScopeId == _activeDraftScopeId &&
-                  event.currentText == _draftController.text) {
-                _pendingRatingDraft = event;
-                _ratingDraftTimer?.cancel();
-                _ratingDraftTimer = Timer(_draftReviewDelay, _flushRatingDraft);
-              } else {
-                _flushRatingDraft();
-                _chapterQualityEngine.onDraftContentChanged(
-                  event.sceneScopeId,
-                  event.currentText,
-                );
-              }
-            }
-          });
     }
+    _draftUpdateSubscription = ref
+        .read(appEventBusProvider)
+        .listen<DraftUpdatedEvent>((event) {
+          if (event.previousText == event.currentText) return;
+          if (event.sceneScopeId == _activeDraftScopeId) {
+            _pendingDownstreamDraft ??= (
+              scopeId: event.sceneScopeId,
+              previousText: event.previousText,
+            );
+          }
+          if (!_revisionToolsAvailable) return;
+          if (event.sceneScopeId == _activeDraftScopeId &&
+              event.currentText == _draftController.text) {
+            _pendingRatingDraft = event;
+            _ratingDraftTimer?.cancel();
+            _ratingDraftTimer = Timer(_draftReviewDelay, _flushRatingDraft);
+          } else {
+            _flushRatingDraft();
+            _chapterQualityEngine.onDraftContentChanged(
+              event.sceneScopeId,
+              event.currentText,
+            );
+          }
+        });
     final registry = ref.read(serviceRegistryProvider);
     _orb = WorkbenchOrchestrator(
       draftStore: _draftStore,
@@ -360,6 +349,27 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
     final scopeId = _draftStore.activeProjectId;
     final text = _draftStore.snapshot.text;
     final changedScene = scopeId != _activeDraftScopeId;
+    if (changedScene) {
+      _pendingDownstreamDraft = null;
+    } else if (_pendingDownstreamDraft case final edit?
+        when _draftStore.persistenceStatus == DraftPersistenceStatus.saved) {
+      _pendingDownstreamDraft = null;
+      if (edit.scopeId == scopeId && edit.previousText != text) {
+        final workspace = ref.read(appWorkspaceStoreProvider);
+        if (workspace.currentSceneOrNull case final scene?) {
+          unawaited(
+            ref
+                .read(storyGenerationStoreProvider)
+                .markFollowingScenesForReview(
+                  projectId: workspace.currentProjectId,
+                  scenes: workspace.scenes,
+                  changedSceneId: scene.id,
+                  draftStore: _draftStore,
+                ),
+          );
+        }
+      }
+    }
     if (!changedScene && text == _draftController.text) return;
 
     _syncingDraft = true;

@@ -614,7 +614,7 @@ craft 只能包含 dimensions；dimensions 必须且只能包含 prosePrecision�
 
 findings 中每项必须完整包含 findingId、findingClass、severity、axis、code、claim、evidence、contractRefs、suggestedAction、effectiveFunction、expectedReturnCondition、deviationAuthorizationRefs。findingId 全局唯一。findingClass 只能是 hardError、craftWeakness、styleChoice、effectiveDeviation；severity 只能是 blocker、major、minor、note；hardError 的 severity 只能为 blocker 或 major。suggestedAction 只能是 blockAndReplan、targetedRepair、alignVoice、accept、acceptWithNote、rescore、manualReview。
 
-finding.evidence 必须是 JSON 数组，数组元素必须且只能是 {"startOffset": integer, "endOffset": integer, "localExcerpt": string}；即使只有一条证据也必须以 [ 开头、] 结尾并包含一个证据对象，不得直接写单个对象。startOffset 与 endOffset 是输入正文的 UTF-16 code-unit 半开区间，必须满足 0 <= startOffset < endOffset；用该区间在本地回切正文必须逐字等于 localExcerpt，且 localExcerpt 不超过 240 个字符。优先逐项复制输入 evidenceSegments 中已经给出的精确区间；不得使用概述、字符数猜测或伪造引文替代证据。contractRefs 只能引用输入 allowlist。deviationAuthorizationRefs 中每项必须且只能包含 authorizedBy 与 referenceId，并且只能逐项复制输入中可信的授权引用。
+finding.evidence 必须是 JSON 数组，数组元素必须且只能是 {"startOffset": integer, "endOffset": integer, "localExcerpt": string}；即使只有一条证据也必须以 [ 开头、] 结尾并包含一个证据对象，不得直接写单个对象。startOffset 与 endOffset 是输入正文的 UTF-16 code-unit 半开区间，必须满足 0 <= startOffset < endOffset；用该区间在本地回切正文必须逐字等于 localExcerpt，且 localExcerpt 不超过 240 个字符。优先逐项复制输入 evidenceSegments 中已经给出的精确区间；不得使用概述、字符数猜测或伪造引文替代证据。contractRefs 只能逐字复制输入 JSON 中 contractRefAllowlist 数组里的精确条目，严禁填入平台名、赛道名、规则描述或字段名；若无精确匹配项，必须输出空数组 []。deviationAuthorizationRefs 中每项必须且只能包含 authorizedBy 与 referenceId，并且只能逐项复制输入中可信的授权引用。
 
 semanticHardReview 必须且只能包含 passed 与 hardFindingIds；hardFindingIds 必须恰好列出全部 hardError findingId，且只有列表为空时 passed 才为 true。
 

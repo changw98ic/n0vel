@@ -1,11 +1,51 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:novel_writer/app/state/app_workspace_storage.dart';
 import 'package:novel_writer/app/state/app_workspace_store.dart';
 import 'package:novel_writer/app/state/story_arc_storage.dart';
+import 'package:novel_writer/app/state/story_arc_storage_io.dart';
 import 'package:novel_writer/app/state/story_arc_store.dart';
 import 'package:novel_writer/features/story_generation/data/narrative_arc_models.dart';
+import 'package:sqlite3/sqlite3.dart';
 
 void main() {
+  test('SQLite arc storage reports a rejected write to the caller', () async {
+    final directory = Directory.systemTemp.createTempSync('novel_arc_write_');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final dbPath = '${directory.path}/authoring.db';
+    final storage = SqliteStoryArcStorage(dbPath: dbPath);
+    const projectId = 'project-arc';
+    const original = {
+      'projectId': projectId,
+      'sceneOrder': ['scene-01'],
+    };
+    await storage.save(original, projectId: projectId);
+
+    final database = sqlite3.open(dbPath);
+    addTearDown(database.dispose);
+    database.execute('''
+      CREATE TRIGGER reject_arc_update BEFORE UPDATE ON story_arc_states
+      BEGIN
+        SELECT RAISE(ABORT, 'arc update rejected');
+      END
+      ''');
+
+    await expectLater(
+      storage.save({
+        'sceneOrder': ['scene-02'],
+      }, projectId: projectId),
+      throwsA(
+        isA<SqliteException>().having(
+          (error) => error.message,
+          'message',
+          contains('arc update rejected'),
+        ),
+      ),
+    );
+    expect(await storage.load(projectId: projectId), original);
+  });
+
   group('StoryArcStore', () {
     late AppWorkspaceStore workspaceStore;
     late InMemoryStoryArcStorage arcStorage;

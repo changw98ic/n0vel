@@ -9,6 +9,8 @@ enum ContextEntityKind {
 
 enum ContextProvenanceKind { authorBible, committedProse }
 
+enum ContextEntityScope { currentScene, projectLibrary }
+
 class ContextEntityProvenance {
   const ContextEntityProvenance({
     required this.sourceSceneLabel,
@@ -31,6 +33,7 @@ class ContextEntityCard {
     required this.kind,
     required this.title,
     required this.provenance,
+    this.scope = ContextEntityScope.currentScene,
     this.subtitle = '',
     this.aliases = const [],
     this.summary = '',
@@ -49,6 +52,7 @@ class ContextEntityCard {
   final List<String> heldProps;
   final List<String> relatedForeshadowing;
   final ContextEntityProvenance provenance;
+  final ContextEntityScope scope;
 }
 
 class ContextEntityHoverMatch {
@@ -99,4 +103,14 @@ class PointInTimeStoryContext {
   final List<ContextEntityCard> unresolvedForeshadowing;
   final List<ContextEntityCard> resolvedForeshadowing;
   final List<ContextEntityCard> overdueForeshadowing;
+
+  List<ContextEntityCard> get currentSceneEntities => [
+    for (final card in entities)
+      if (card.scope == ContextEntityScope.currentScene) card,
+  ];
+
+  List<ContextEntityCard> get projectLibraryEntities => [
+    for (final card in entities)
+      if (card.scope == ContextEntityScope.projectLibrary) card,
+  ];
 }

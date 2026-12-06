@@ -10,10 +10,8 @@ import 'package:novel_writer/features/story_generation/data/generation_pipeline_
 import 'package:novel_writer/features/story_generation/data/dynamic_role_agent_runner.dart';
 import 'package:novel_writer/features/story_generation/data/scene_cast_resolver.dart';
 import 'package:novel_writer/features/story_generation/data/scene_context_models.dart';
-import 'package:novel_writer/features/story_generation/data/step_finalization_io.dart';
 import 'package:novel_writer/features/story_generation/data/scene_director_orchestrator.dart';
 import 'package:novel_writer/features/story_generation/domain/contracts/event_log.dart';
-import 'package:novel_writer/features/story_generation/domain/contracts/stage_runner.dart';
 import 'package:novel_writer/features/story_generation/domain/contracts/typed_artifact.dart';
 import 'package:novel_writer/features/story_generation/domain/contracts/structured_profile.dart';
 import 'package:novel_writer/features/story_generation/domain/scene_models.dart';
@@ -520,7 +518,7 @@ void main() {
       },
     );
 
-    test('typed run returns final artifact and stage timeline', () async {
+    test('runScene returns output and logs stages', () async {
       final fakeClient = FakeAppLlmClient(
         responder: (request) {
           final systemPrompt = request.messages.first.content;
@@ -570,27 +568,16 @@ void main() {
         pipelineConfig: const GenerationPipelineConfig(hardGatesEnabled: false),
       );
       final brief = _brief();
-      final context = PipelineContext(
-        eventLog: runner.eventLog,
-        retrievalPolicy: runner.defaultRetrievalPolicy,
-        writebackGate: runner.writebackGate,
-        sceneBrief: SceneBriefRef(
-          projectId: brief.projectId ?? brief.chapterId,
-          sceneId: brief.sceneId,
-        ),
-        metadata: {'sceneBrief': brief},
+      final output = await runner.runScene(brief);
+
+      expect(output.brief.sceneId, brief.sceneId);
+      expect(output.prose.text, contains('岳刃终于露出破绽'));
+      expect(output.qualityScore?.overall, 96);
+      expect(runner.eventLog.query(failureCode: FailureCode.fatal), isEmpty);
+
+      final completedStages = runner.eventLog.query(
+        eventType: 'stage_completed',
       );
-
-      final result = await runner.run(context.sceneBrief, context);
-
-      expect(result.success, isTrue);
-      expect(result.failureCode, isNull);
-      expect(result.finalArtifact, isA<FinalizationOutput>());
-      expect(result.finalArtifact!.type, ArtifactType.sceneOutput);
-
-      final completedStages = result.events
-          .where((event) => event.eventType == 'stage_completed')
-          .toList();
       expect(completedStages.map((event) => event.stageId), [
         ...runner.stages.take(8).map((stage) => stage.roleId),
         'review',
@@ -607,7 +594,7 @@ void main() {
       );
     });
 
-    test('typed run preserves a quality scorer failure', () async {
+    test('runScene records a quality scorer failure', () async {
       final fakeClient = FakeAppLlmClient(
         responder: (request) {
           final systemPrompt = request.messages.first.content;
@@ -649,30 +636,24 @@ void main() {
         pipelineConfig: const GenerationPipelineConfig(hardGatesEnabled: false),
         qualityScorer: _ThrowingQualityScorer(),
       );
-      final brief = _brief();
-      final context = PipelineContext(
-        eventLog: orchestrator.eventLog,
-        retrievalPolicy: orchestrator.defaultRetrievalPolicy,
-        writebackGate: orchestrator.writebackGate,
-        sceneBrief: SceneBriefRef(
-          projectId: brief.projectId ?? brief.chapterId,
-          sceneId: brief.sceneId,
+      await expectLater(
+        orchestrator.runScene(_brief()),
+        throwsA(
+          isA<StateError>()
+              .having((error) => error.message, 'message', 'scorer unavailable')
+              .having(
+                (error) => orchestrator.failureStageFor(error),
+                'failed stage',
+                'quality_gate',
+              ),
         ),
-        metadata: <String, Object?>{'sceneBrief': brief},
       );
 
-      final result = await orchestrator.run(context.sceneBrief, context);
-
-      expect(result.success, isFalse);
-      expect(result.failureCode, FailureCode.qualityFail);
-      expect(result.failedStageId, 'quality_gate');
-      expect(
-        orchestrator.eventLog.query(
-          stageId: 'quality_gate',
-          eventType: 'quality_blocked',
-        ),
-        hasLength(1),
-      );
+      final qualityFailure = orchestrator.eventLog
+          .query(stageId: 'quality_gate', eventType: 'quality_blocked')
+          .single;
+      expect(qualityFailure.failureCode, FailureCode.qualityFail);
+      expect(qualityFailure.metadata['error'], contains('scorer unavailable'));
       expect(
         orchestrator.eventLog.query(
           stageId: 'finalization',
@@ -680,12 +661,6 @@ void main() {
         ),
         isEmpty,
       );
-      final pipelineFailure = orchestrator.eventLog
-          .query(stageId: 'quality_gate', eventType: 'pipeline_failed')
-          .single;
-      expect(pipelineFailure.failureCode, FailureCode.qualityFail);
-      expect(pipelineFailure.metadata['errorType'], 'StateError');
-      expect(pipelineFailure.metadata['error'], contains('scorer unavailable'));
     });
 
     test(

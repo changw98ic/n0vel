@@ -156,7 +156,7 @@ void main() {
     test('keeps matching explicit evidence ahead of runtime summaries', () {
       final workspace = AppWorkspaceStore(
         storage: InMemoryAppWorkspaceStorage(),
-      );
+      )..createProject(projectName: '大纲忠实度');
       final outline = StoryOutlineStore(
         storage: InMemoryStoryOutlineStorage(),
         workspaceStore: workspace,
@@ -275,7 +275,7 @@ void main() {
     test('structures executable beats without inventing evidence aliases', () {
       final workspace = AppWorkspaceStore(
         storage: InMemoryAppWorkspaceStorage(),
-      );
+      )..createProject(projectName: '大纲节拍');
       final outline = StoryOutlineStore(
         storage: InMemoryStoryOutlineStorage(),
         workspaceStore: workspace,

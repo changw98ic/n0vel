@@ -36,6 +36,7 @@ class StoryContextIndexService {
     Map<String, String> memorySourceSceneIds = const {},
     Map<String, int> sceneConfirmedAtMs = const {},
     Set<String> authorForeshadowingIds = const {},
+    String currentSceneText = '',
   }) {
     final targetIndex = orderedScenes.indexWhere(
       (scene) => scene.id == targetSceneId,
@@ -191,6 +192,46 @@ class StoryContextIndexService {
       );
     }
 
+    final currentSceneCharacterIds = <String>{};
+    for (final character in characters) {
+      final memories = memoriesByCharacter[character.id] ?? [];
+      final hasTargetMemory = memories.any((m) => m.sceneIndex == targetIndex);
+      final hasTargetProp = propSourceByCharacter[character.id] == targetIndex;
+      if (character.linkedSceneIds.contains(targetSceneId) ||
+          _mentionsName(currentSceneText, character.name) ||
+          hasTargetMemory ||
+          hasTargetProp) {
+        currentSceneCharacterIds.add(character.id);
+      }
+    }
+    for (var i = 0; i < props.length; i++) {
+      final card = props[i];
+      final entry = latestProps[card.id]!.entry;
+      final sceneIndex = latestProps[card.id]!.sceneIndex;
+      final holder =
+          charactersById[entry.holder] ?? charactersByName[entry.holder];
+      final isCurrentProp =
+          sceneIndex == targetIndex ||
+          (holder != null && currentSceneCharacterIds.contains(holder.id)) ||
+          [card.title, ...card.aliases]
+              .any((name) => _mentionsName(currentSceneText, name));
+      if (!isCurrentProp) {
+        props[i] = ContextEntityCard(
+          id: card.id,
+          kind: card.kind,
+          title: card.title,
+          subtitle: card.subtitle,
+          aliases: card.aliases,
+          summary: card.summary,
+          details: card.details,
+          heldProps: card.heldProps,
+          relatedForeshadowing: card.relatedForeshadowing,
+          provenance: card.provenance,
+          scope: ContextEntityScope.projectLibrary,
+        );
+      }
+    }
+
     final characterCards = <ContextEntityCard>[];
     for (final character in characters) {
       final memories = memoriesByCharacter[character.id] ?? [];
@@ -252,6 +293,9 @@ class StoryContextIndexService {
           provenance: sourceIndex == -1
               ? _authorBible(conflictNote: conflictNote)
               : sceneProvenance(sourceIndex, conflictNote: conflictNote),
+          scope: currentSceneCharacterIds.contains(character.id)
+              ? ContextEntityScope.currentScene
+              : ContextEntityScope.projectLibrary,
         ),
       );
     }
@@ -264,6 +308,12 @@ class StoryContextIndexService {
         '道具' || '器物' || 'prop' => ContextEntityKind.prop,
         _ => ContextEntityKind.worldRule,
       };
+      final locationText = node.location.trim();
+      final isCurrentWorldNode =
+          node.linkedSceneIds.contains(targetSceneId) ||
+          _mentionsName(currentSceneText, node.title) ||
+          (locationText.length >= 2 &&
+              _mentionsName(currentSceneText, locationText));
       worldCards.add(
         ContextEntityCard(
           id: node.id,
@@ -281,6 +331,9 @@ class StoryContextIndexService {
                 ? _worldRuleConflict(node)
                 : null,
           ),
+          scope: isCurrentWorldNode
+              ? ContextEntityScope.currentScene
+              : ContextEntityScope.projectLibrary,
         ),
       );
     }

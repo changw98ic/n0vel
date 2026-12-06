@@ -18,7 +18,6 @@ import 'package:novel_writer/app/llm/app_llm_client.dart';
 import 'package:novel_writer/app/llm/app_llm_request_pool.dart';
 import 'package:novel_writer/app/logging/app_event_log.dart';
 import 'package:novel_writer/app/logging/app_event_log_storage.dart';
-import 'package:novel_writer/app/plugins/workbench_plugin_host.dart';
 import 'package:novel_writer/app/state/app_ai_history_storage.dart';
 import 'package:novel_writer/app/state/app_ai_history_store.dart';
 import 'package:novel_writer/app/state/app_draft_storage.dart';
@@ -45,7 +44,6 @@ import 'package:novel_writer/features/author_feedback/data/author_feedback_stora
 import 'package:novel_writer/features/author_feedback/data/author_feedback_store.dart';
 import 'package:novel_writer/features/review_tasks/data/review_task_storage.dart';
 import 'package:novel_writer/features/review_tasks/data/review_task_store.dart';
-import 'package:novel_writer/features/story_generation/plugin/multi_agent_story_studio_plugin.dart';
 
 import 'fake_app_llm_client.dart';
 
@@ -153,13 +151,6 @@ ServiceRegistry createTestRegistry({AppLlmClient? llmClient}) {
   );
 
   // Feature stores with in-memory storages
-  registry.registerFactory<WorkbenchPluginHost>(
-    (r) => WorkbenchPluginHost(
-      settingsStore: r.resolve<AppSettingsStore>(),
-      registry: r,
-      plugins: [MultiAgentStoryStudioPlugin()],
-    ),
-  );
   registry.registerFactory<AuthorFeedbackStore>(
     (r) => AuthorFeedbackStore(
       storage: InMemoryAuthorFeedbackStorage(),

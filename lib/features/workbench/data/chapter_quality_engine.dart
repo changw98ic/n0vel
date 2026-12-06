@@ -448,20 +448,21 @@ final class ChapterQualityEngine {
             requireExisting: true,
           );
         } catch (error) {
+          final failed = record.copyWith(
+            status: QualityReportStatus.failed,
+            errorSummary: error.toString(),
+            evaluatedAtMs: DateTime.now().millisecondsSinceEpoch,
+          );
           try {
-            reportStore.upsertReport(
-              record.copyWith(
-                status: QualityReportStatus.failed,
-                errorSummary: error.toString(),
-                evaluatedAtMs: DateTime.now().millisecondsSinceEpoch,
-              ),
-              requireExisting: true,
-            );
+            reportStore.upsertReport(failed, requireExisting: true);
           } catch (writeError) {
             AppLog.e(
               'Could not save failed quality report ${record.id} after $error',
               tag: 'ChapterQualityEngine',
               error: writeError,
+            );
+            reportStore.publishUnsavedFailure(
+              failed.copyWith(errorSummary: '评分状态未能保存，请重新评分。'),
             );
           }
         } finally {

@@ -1,5 +1,6 @@
 import 'memory_models.dart';
 
+import '../data/formal_evaluation_policy.dart';
 import '../data/scene_runtime_models.dart' show SceneBrief;
 
 export '../data/scene_context_models.dart'
@@ -27,6 +28,9 @@ export '../data/scene_review_models.dart'
 
 /// Multi-dimensional quality score for a generated scene.
 class SceneQualityScore {
+  static const formalOverallMinimum = 95;
+  static const dimensionMinimum = 90;
+
   const SceneQualityScore({
     required this.overall,
     required this.prose,
@@ -67,6 +71,41 @@ class SceneQualityScore {
       rhythm != null &&
       faithfulness != null;
 
+  static bool requiresOverallMinimum(SceneBrief brief) =>
+      FormalEvaluationPolicy.isActive(
+        brief.metadata,
+        formalExecution: brief.formalExecution,
+      );
+
+  bool passesGateFor(SceneBrief brief) {
+    final requiresExtendedRubric =
+        brief.formalExecution ||
+        brief.metadata['requireExtendedQualityRubric'] == true;
+    final dimensions = [
+      prose,
+      coherence,
+      character,
+      completeness,
+      if (hasExtendedRubric) ...[
+        styleScore,
+        imageryScore,
+        rhythmScore,
+        faithfulnessScore,
+      ],
+    ];
+    return warning == null &&
+        summary.trim().isNotEmpty &&
+        (!requiresExtendedRubric || hasExtendedRubric) &&
+        overall.isFinite &&
+        overall >= 0 &&
+        (!requiresOverallMinimum(brief) || overall >= formalOverallMinimum) &&
+        overall <= 100 &&
+        dimensions.every(
+          (value) =>
+              value.isFinite && value >= dimensionMinimum && value <= 100,
+        );
+  }
+
   Map<String, Object?> toJson() {
     return {
       'overall': overall,
@@ -83,17 +122,29 @@ class SceneQualityScore {
     };
   }
 
-  static SceneQualityScore fromJson(Map<Object?, Object?> json) {
+  static SceneQualityScore? tryFromJson(Map<Object?, Object?> json) {
+    final overall = _parseScore(json['overall']);
+    final prose = _parseScore(json['prose']);
+    final coherence = _parseScore(json['coherence']);
+    final character = _parseScore(json['character']);
+    final completeness = _parseScore(json['completeness']);
+    if (overall == null ||
+        prose == null ||
+        coherence == null ||
+        character == null ||
+        completeness == null) {
+      return null;
+    }
     return SceneQualityScore(
-      overall: _parseDouble(json['overall']),
-      prose: _parseDouble(json['prose']),
-      coherence: _parseDouble(json['coherence']),
-      character: _parseDouble(json['character']),
-      completeness: _parseDouble(json['completeness']),
-      style: _parseOptionalDouble(json['style']),
-      imagery: _parseOptionalDouble(json['imagery']),
-      rhythm: _parseOptionalDouble(json['rhythm']),
-      faithfulness: _parseOptionalDouble(json['faithfulness']),
+      overall: overall,
+      prose: prose,
+      coherence: coherence,
+      character: character,
+      completeness: completeness,
+      style: _parseScore(json['style']),
+      imagery: _parseScore(json['imagery']),
+      rhythm: _parseScore(json['rhythm']),
+      faithfulness: _parseScore(json['faithfulness']),
       summary: json['summary']?.toString() ?? '',
       warning: json['warning']?.toString(),
     );
@@ -132,12 +183,7 @@ class SceneQualityScore {
   );
 }
 
-double _parseDouble(Object? raw) {
-  if (raw is num) return raw.toDouble();
-  return double.tryParse(raw?.toString() ?? '') ?? 0.0;
-}
-
-double? _parseOptionalDouble(Object? raw) {
+double? _parseScore(Object? raw) {
   if (raw == null) return null;
   final parsed = raw is num ? raw.toDouble() : double.tryParse(raw.toString());
   return parsed?.isFinite == true ? parsed : null;

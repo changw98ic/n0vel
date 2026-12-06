@@ -36,6 +36,9 @@ extension _StoryGenerationRunSnapshotMapping on StoryGenerationRunStore {
 
   StoryGenerationRunSnapshot _snapshotFromOutput(
     SceneRuntimeOutput output, {
+    required String sceneScopeId,
+    required String sceneLabel,
+    required String runId,
     DurableCandidateReference? durableCandidate,
   }) {
     final candidateProse = output.prose.text.trim();
@@ -66,7 +69,7 @@ extension _StoryGenerationRunSnapshotMapping on StoryGenerationRunStore {
       status: StoryGenerationRunStatus.completed,
       phase: StoryGenerationRunPhase.feedback,
       sceneId: output.brief.sceneId,
-      sceneLabel: _sceneLabel(),
+      sceneLabel: sceneLabel,
       headline: 'AI 试写完成',
       summary:
           '${output.resolvedCast.length} 位出场人物完成本章，候选正文已保留为可恢复记录，检查结果：${output.review.decision.name}。',
@@ -77,26 +80,11 @@ extension _StoryGenerationRunSnapshotMapping on StoryGenerationRunStore {
           ? '第 0 回合'
           : '第 ${output.sceneState?.turnIndex ?? 1} 回合',
       candidateProse: candidateProse,
-      candidateRevision: durableCandidate?.candidateRevision,
-      candidateHash: durableCandidate?.candidateHash ?? '',
-      candidateFinalProseHash: durableCandidate?.finalProseHash ?? '',
-      candidateDeterministicGateEvidenceHash:
-          durableCandidate?.deterministicGateEvidenceHash ?? '',
-      candidateFinalCouncilEvidenceHash:
-          durableCandidate?.finalCouncilEvidenceHash ?? '',
-      candidateQualityEvidenceHash: durableCandidate?.qualityEvidenceHash ?? '',
-      candidatePendingWriteSetHash: durableCandidate?.pendingWriteSetHash ?? '',
-      candidateMaterialDigest: durableCandidate?.materialDigest ?? '',
-      candidateInputDigest: durableCandidate?.inputDigest ?? '',
-      candidateBaseDraftHash: durableCandidate?.baseDraftHash ?? '',
-      candidateGenerationBundleHash:
-          durableCandidate?.generationBundleHash ?? '',
-      runId: _snapshot.runId,
-      checkpointSchemaVersion: _snapshot.checkpointSchemaVersion,
-      checkpoints: _snapshot.checkpoints,
+      candidateProof: durableCandidate,
+      runId: runId,
       participants: participants,
       messages: [
-        ..._authorFeedbackMessages(),
+        ..._authorFeedbackMessages(sceneScopeId),
         StoryGenerationRunMessage(
           title: '写作任务',
           body: output.director.text,
@@ -150,11 +138,10 @@ extension _StoryGenerationRunSnapshotMapping on StoryGenerationRunStore {
     );
   }
 
-  List<StoryGenerationRunMessage> _authorFeedbackMessages() {
+  List<StoryGenerationRunMessage> _authorFeedbackMessages(String sceneScopeId) {
     return [
       for (final feedback
-          in _directorFeedbackBySceneScope[_activeSceneScopeId] ??
-              const <String>[])
+          in _directorFeedbackBySceneScope[sceneScopeId] ?? const <String>[])
         StoryGenerationRunMessage(
           title: '作者反馈',
           body: feedback,

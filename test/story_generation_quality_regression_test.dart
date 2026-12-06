@@ -175,7 +175,7 @@ void main() {
     });
   });
 
-  test('quality report exposes the 95 gate and preserves every replan', () {
+  test('author quality report preserves the score and every replan', () {
     const pass = SceneReviewPassResult(
       status: SceneReviewStatus.pass,
       reason: '最终版本通过。',
@@ -230,7 +230,7 @@ void main() {
         coherence: 95,
         character: 95,
         completeness: 95,
-        summary: '最终 council 通过，但未达到项目综合门槛。',
+        summary: '通过终审，各评分维度合格。',
       ),
     );
 
@@ -240,8 +240,9 @@ void main() {
                 .single
             as Map;
     final qualityGate = scene['qualityGate'] as Map;
-    expect(qualityGate['passed'], isFalse);
-    expect(qualityGate['overallMinimum'], 95);
+    expect(qualityGate['passed'], isTrue);
+    expect(qualityGate.containsKey('overallMinimum'), isFalse);
+    expect((scene['qualityScore'] as Map)['overall'], 94);
     expect(qualityGate['criticalMinimum'], 90);
 
     final history = scene['reviewAttempts'] as List;

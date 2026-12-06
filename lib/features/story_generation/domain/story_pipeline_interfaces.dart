@@ -34,17 +34,6 @@ abstract interface class DynamicRoleAgentService {
   });
 }
 
-/// Generates scene prose from director plan and role outputs.
-abstract interface class SceneProseService {
-  Future<SceneProseDraft> generate({
-    required SceneBrief brief,
-    required SceneDirectorOutput director,
-    required List<DynamicRoleAgentOutput> roleOutputs,
-    required int attempt,
-    String? reviewFeedback,
-  });
-}
-
 /// Reviews generated scene prose across multiple passes.
 abstract interface class SceneReviewService {
   Future<SceneReviewResult> review({

@@ -61,8 +61,8 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
     if (!_orb.isSnapshotDrawerOpen) _draftFocusNode.requestFocus();
   }
 
-  void _togglePluginPanel(String panelId) {
-    _orb.togglePluginPanel(panelId);
+  void _toggleStudioPanel() {
+    _orb.togglePluginPanel(MultiAgentStoryStudioPlugin.panelId);
     if (_orb.activePluginPanelId == null) _draftFocusNode.requestFocus();
   }
 
@@ -436,7 +436,8 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
 
   Future<void> _openCommandPalette() async {
     final workspace = ref.read(appWorkspaceStoreProvider);
-    final host = ref.read(workbenchPluginHostProvider);
+    final currentScene = workspace.currentSceneOrNull;
+    final studioEnabled = ref.read(multiAgentStoryStudioEnabledProvider);
     final modifier = defaultTargetPlatform == TargetPlatform.macOS
         ? '⌘'
         : 'Ctrl+';
@@ -477,6 +478,16 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
         ),
         command('new-scene', '新建章节', Icons.add, _createScene, keys: 'N'),
         command('save', '保存恢复点', Icons.save_outlined, _saveSnapshot, keys: 'S'),
+        if (currentScene != null)
+          command(
+            'complete-scene',
+            '标为已精校定稿',
+            Icons.task_alt,
+            () => _changeWritingStatus(
+              currentScene,
+              SceneWritingStatus.completed,
+            ),
+          ),
         command(
           'versions',
           '版本恢复点',
@@ -603,23 +614,25 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
           () => _openRoute(AppRoutes.settings),
           group: '导航',
         ),
-        for (final plugin in host.activeCommandPaletteEntries(context, ref))
+        if (studioEnabled) ...[
           WorkbenchPaletteAction(
-            id: plugin.id,
-            title: plugin.title,
-            subtitle: plugin.subtitle,
+            id: '${MultiAgentStoryStudioPlugin.pluginId}.open_sandbox',
+            title: '打开沙盒监控',
+            subtitle: '查看角色模拟与对话记录',
             group: '插件',
-            icon: plugin.icon,
-            onSelect: () => _navigateAfterSaving(plugin.onExecute),
+            icon: Icons.monitor_heart_outlined,
+            onSelect: () => _navigateAfterSaving(() {
+              unawaited(AppNavigator.push(context, AppRoutes.sandbox));
+            }),
           ),
-        for (final panel in host.activeWorkbenchPanels())
           command(
-            'panel/${panel.id}',
-            '在右侧打开${panel.label}',
-            panel.icon,
-            () => _togglePluginPanel(panel.id),
+            'panel/${MultiAgentStoryStudioPlugin.panelId}',
+            '在右侧打开${MultiAgentStoryStudioPlugin.panelLabel}',
+            Icons.groups_outlined,
+            _toggleStudioPanel,
             group: '插件',
           ),
+        ],
         for (final scene in workspace.scenes)
           WorkbenchPaletteAction(
             id: scene.id,
@@ -790,13 +803,40 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
     );
   }
 
-  Future<void> _generateAiSuggestion() async {
+  Future<void> _generateAiSuggestion() {
     final prompt = _aiPromptController.text.trim();
+    return _prepareAndShowAiReview(() => _orb.prepareAiGeneration(prompt));
+  }
+
+  Future<void> _replayAiHistory(AiHistoryEntry entry) {
+    _aiPromptController.text = entry.prompt;
+    _aiPromptController.selection = TextSelection.collapsed(
+      offset: entry.prompt.length,
+    );
+    return _prepareAndShowAiReview(() async {
+      return switch (await _orb.prepareAiReplay(entry)) {
+        final ShowAiReplayReview command => ShowAiReview(
+          reviewTitle: command.reviewTitle,
+          historyPrompt: command.historyPrompt,
+          blocks: command.blocks,
+          metadata: command.metadata,
+          continueMode: command.continueMode,
+          clearSelectionsOnAccept: false,
+          correlationId: command.correlationId,
+        ),
+        null => null,
+      };
+    });
+  }
+
+  Future<void> _prepareAndShowAiReview(
+    Future<AiGenerationCommand?> Function() prepare,
+  ) async {
     final scopeId = _draftStore.activeProjectId;
     final text = _draftController.text;
     if (_revisionToolsAvailable) _flushDraftReview();
     try {
-      final command = await _orb.prepareAiGeneration(prompt);
+      final command = await prepare();
       if (command == null ||
           !mounted ||
           _draftStore.activeProjectId != scopeId ||
@@ -856,64 +896,6 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
     }
   }
 
-  Future<void> _replayAiHistory(AiHistoryEntry entry) async {
-    final scopeId = _draftStore.activeProjectId;
-    final text = _draftController.text;
-    _aiPromptController.text = entry.prompt;
-    _aiPromptController.selection = TextSelection.collapsed(
-      offset: entry.prompt.length,
-    );
-    if (_revisionToolsAvailable) _flushDraftReview();
-    try {
-      final command = await _orb.prepareAiReplay(entry);
-      if (command == null ||
-          !mounted ||
-          _draftStore.activeProjectId != scopeId ||
-          ModalRoute.of(context)?.isCurrent != true) {
-        return;
-      }
-      if (_draftController.text != text) {
-        await _showMessageDialog(title: '正文已变化', message: '请用当前正文重新生成 AI 建议。');
-        return;
-      }
-      switch (command) {
-        case ShowAiReplayReview():
-          await showAiReviewDialog(
-            context: context,
-            reviewTitle: command.reviewTitle,
-            historyPrompt: command.historyPrompt,
-            blocks: command.blocks,
-            metadata: command.metadata,
-            continueMode: command.continueMode,
-            draftStore: ref.read(appDraftStoreProvider),
-            versionStore: ref.read(appVersionStoreProvider),
-            historyStore: ref.read(appAiHistoryStoreProvider),
-            aiController: _orb.aiController,
-            correlationId: command.correlationId,
-            onAccepted: () {
-              _orb.recordAiReviewDecision(
-                status: AuthorFeedbackStatus.accepted,
-                historyPrompt: command.historyPrompt,
-                correlationId: command.correlationId,
-              );
-              _draftFocusNode.requestFocus();
-            },
-            onRejected: () {
-              _orb.recordAiReviewDecision(
-                status: AuthorFeedbackStatus.rejected,
-                historyPrompt: command.historyPrompt,
-                correlationId: command.correlationId,
-              );
-            },
-          );
-      }
-    } on AiRequestException catch (error) {
-      if (mounted && _draftStore.activeProjectId == scopeId) {
-        await _showMessageDialog(title: error.title, message: error.message);
-      }
-    }
-  }
-
   void _toggleDialogueMode() {
     _activeDialogueIndex = null;
     _orb.toggleDialogueMode();
@@ -941,6 +923,9 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
         _draftReviewTimer = null;
         _relocateQuickMarks();
         _updateView(_refreshForeshadowingHints);
+        if (_orb.activeToolPanel == WorkbenchToolPanel.resources) {
+          unawaited(_refreshStoryContext());
+        }
       });
     } else {
       _draftReviewTimer = null;
@@ -1744,6 +1729,13 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
     final workspace = _orb.workspaceStore;
     workspace.updateSceneWritingStatus(sceneId: scene.id, status: status);
     _draftFocusNode.requestFocus();
+    if (status == SceneWritingStatus.completed) {
+      unawaited(
+        ref
+            .read(storyGenerationStoreProvider)
+            .clearDownstreamReview(workspace.currentProjectId, scene.id),
+      );
+    }
     if (status == SceneWritingStatus.completed && _revisionToolsAvailable) {
       ref
           .read(chapterQualityEngineProvider)
@@ -1864,6 +1856,7 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
             ? arc!.narrativeArcState.pendingForeshadowing
             : const [],
         priorSummaries: sources.summaries,
+        currentSceneText: _draftController.text,
       );
       _updateView(() {
         _storyContext = next;

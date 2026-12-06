@@ -16,12 +16,14 @@ class StoryMaterialSnapshotBuilder {
   /// or private-state records: those need their own authoritative stores.
   SceneBrief buildSceneBrief({
     required AppWorkspaceStore workspaceStore,
+    SceneRecord? targetScene,
     StoryOutlineStore? outlineStore,
     String? sceneSummaryOverride,
+    Iterable<String> savedProse = const [],
     Map<String, Object?> runtimeMetadata = const {},
     bool formalExecution = false,
   }) {
-    final scene = workspaceStore.currentScene;
+    final scene = targetScene ?? workspaceStore.currentScene;
     final outline = outlineStore?.snapshot;
     final planMatch = _findScenePlan(outline, scene.id);
     final chapterPlan = _findChapterPlan(outline, planMatch);
@@ -31,25 +33,25 @@ class StoryMaterialSnapshotBuilder {
       chapterLabel: scene.chapterLabel,
     );
     final planScenes = chapterPlan?.scenes;
-    final workspaceScenes = _workspaceChapterScenes(
-      workspaceStore,
-      scene.chapterLabel,
-    );
+    final workspaceScenes = _workspaceChapterScenes(workspaceStore, scene);
     final totalScenesInChapter = planScenes?.length ?? workspaceScenes.length;
     final sceneIndex = _sceneIndex(
       sceneId: scene.id,
       scenePlans: planScenes,
       scenes: workspaceScenes,
     );
+    final savedText = savedProse.join('\n');
     final castRecords = _castForScene(
       workspaceStore: workspaceStore,
       sceneId: scene.id,
       plan: planMatch,
+      savedText: savedText,
     );
     final worldRecords = _worldNodesForScene(
       workspaceStore: workspaceStore,
       sceneId: scene.id,
       plan: planMatch,
+      savedText: savedText,
     );
     final targetBeat = _targetBeat(
       planMatch,
@@ -395,12 +397,12 @@ class StoryMaterialSnapshotBuilder {
 
   List<SceneRecord> _workspaceChapterScenes(
     AppWorkspaceStore workspaceStore,
-    String chapterLabel,
+    SceneRecord target,
   ) {
     final matching = workspaceStore.scenes
-        .where((scene) => scene.chapterLabel == chapterLabel)
+        .where((scene) => scene.chapterOnlyLabel == target.chapterOnlyLabel)
         .toList(growable: false);
-    return matching.isEmpty ? [workspaceStore.currentScene] : matching;
+    return matching.isEmpty ? [target] : matching;
   }
 
   int _sceneIndex({
@@ -418,39 +420,46 @@ class StoryMaterialSnapshotBuilder {
     required AppWorkspaceStore workspaceStore,
     required String sceneId,
     required ScenePlan? plan,
+    required String savedText,
   }) {
     final byId = {
       for (final character in workspaceStore.characters)
         character.id: character,
     };
-    if (plan != null && plan.castIds.isNotEmpty) {
-      return [
-        for (final id in plan.castIds)
-          if (byId[id] != null) byId[id]!,
-      ];
-    }
-    final linked = workspaceStore.characters
-        .where((character) => character.linkedSceneIds.contains(sceneId))
-        .toList(growable: false);
-    return linked.isEmpty ? workspaceStore.characters : linked;
+    final ids = <String>{
+      ...?plan?.castIds,
+      for (final character in workspaceStore.characters)
+        if (character.linkedSceneIds.contains(sceneId) ||
+            _mentions(savedText, character.name))
+          character.id,
+    };
+    return ids.isEmpty
+        ? workspaceStore.characters
+        : [for (final id in ids) ?byId[id]];
   }
 
   List<WorldNodeRecord> _worldNodesForScene({
     required AppWorkspaceStore workspaceStore,
     required String sceneId,
     required ScenePlan? plan,
+    required String savedText,
   }) {
     final byId = {for (final node in workspaceStore.worldNodes) node.id: node};
-    if (plan != null && plan.worldNodeIds.isNotEmpty) {
-      return [
-        for (final id in plan.worldNodeIds)
-          if (byId[id] != null) byId[id]!,
-      ];
-    }
-    final linked = workspaceStore.worldNodes
-        .where((node) => node.linkedSceneIds.contains(sceneId))
-        .toList(growable: false);
-    return linked.isEmpty ? workspaceStore.worldNodes : linked;
+    final ids = <String>{
+      ...?plan?.worldNodeIds,
+      for (final node in workspaceStore.worldNodes)
+        if (node.linkedSceneIds.contains(sceneId) ||
+            _mentions(savedText, node.title))
+          node.id,
+    };
+    return ids.isEmpty
+        ? workspaceStore.worldNodes
+        : [for (final id in ids) ?byId[id]];
+  }
+
+  bool _mentions(String prose, String name) {
+    final label = name.trim();
+    return label.isNotEmpty && prose.contains(label);
   }
 
   String _targetBeat(ScenePlan? plan, String fallback) {

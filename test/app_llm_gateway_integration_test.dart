@@ -5,10 +5,32 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:novel_writer/app/llm/app_llm_client.dart';
-import 'package:novel_writer/app/llm/llm_gateway.dart';
 
 void main() {
-  group('LLM gateway integration', () {
+  group('AppLlmClient HTTP integration', () {
+    test('requires HTTPS for remote chat and streaming requests', () async {
+      const request = AppLlmChatRequest(
+        baseUrl: 'http://remote.example.invalid/v1',
+        apiKey: 'sk-test',
+        model: 'fixture',
+        messages: [AppLlmChatMessage(role: 'user', content: 'hello')],
+      );
+      final client = createDefaultAppLlmClient();
+
+      final result = await client.chat(request);
+      expect(result.failureKind, AppLlmFailureKind.insecureScheme);
+      await expectLater(
+        client.chatStream(request).toList(),
+        throwsA(
+          isA<AppLlmStreamException>().having(
+            (error) => error.failureKind,
+            'failureKind',
+            AppLlmFailureKind.insecureScheme,
+          ),
+        ),
+      );
+    });
+
     test('maps 403 forbidden to unauthorized failure', () async {
       final server = await _startServer((request) async {
         await utf8.decoder.bind(request).join();
@@ -340,42 +362,40 @@ void main() {
       expect(third.text, '回复：第三条');
     });
 
-    test('times out during response body streaming', () async {
+    test('closes the connection when a streaming response times out', () async {
+      final disconnected = Completer<void>();
       final server = await _startServer((request) async {
         await utf8.decoder.bind(request).join();
-        request.response.statusCode = HttpStatus.ok;
-        request.response.headers.set(
-          'Content-Type',
-          'text/event-stream; charset=utf-8',
+        final socket = await request.response.detachSocket(writeHeaders: false);
+        addTearDown(socket.destroy);
+        socket.write(
+          'HTTP/1.1 200 OK\r\n'
+          'Content-Type: text/event-stream\r\n'
+          'Content-Length: 1024\r\n\r\n'
+          'data: {"choices":[{"delta":{"content":"start"},"index":0}]}\n\n',
         );
-        request.response.add(
-          utf8.encode(
-            'data: {"choices":[{"delta":{"content":"start"},"index":0}]}\n\n',
-          ),
-        );
-        await request.response.flush();
-        await Future<void>.delayed(const Duration(milliseconds: 500));
-        request.response.add(
-          utf8.encode(
-            'data: {"choices":[{"delta":{"content":"too late"},"index":0}]}\n\n',
-          ),
-        );
-        await request.response.close();
+        await socket.flush();
+        await socket.drain<void>();
+        disconnected.complete();
       });
       addTearDown(() => server.close(force: true));
 
+      final chunks = <String>[];
       final result = await createDefaultAppLlmClient().chat(
         AppLlmChatRequest(
           baseUrl: _baseUrl(server),
           apiKey: 'sk-ok',
           model: 'gpt-5.4',
-          timeout: const AppLlmTimeoutConfig.uniform(150),
+          timeout: const AppLlmTimeoutConfig.uniform(1000),
+          onPartialText: chunks.add,
           messages: const [AppLlmChatMessage(role: 'user', content: '流式超时')],
         ),
       );
 
       expect(result.succeeded, isFalse);
       expect(result.failureKind, AppLlmFailureKind.timeout);
+      expect(chunks, ['start']);
+      await disconnected.future.timeout(const Duration(seconds: 2));
     });
 
     test('normalizes base URL paths for chat completions endpoint', () async {
@@ -550,7 +570,7 @@ void main() {
     });
 
     test(
-      'LlmGateway uses Anthropic adapter endpoint, headers, and body',
+      'sends Anthropic headers and body and reads text through message_stop',
       () async {
         late final Uri requestUri;
         late final String? authorization;
@@ -578,12 +598,15 @@ void main() {
           request.response.write(
             'data: {"type":"content_block_delta","delta":{"text":"reply"}}\n\n',
           );
-          request.response.write('data: [DONE]\n\n');
+          request.response.write('data: {"type":"message_stop"}\n\n');
+          request.response.write(
+            'data: {"type":"content_block_delta","delta":{"text":"late"}}\n\n',
+          );
           await request.response.close();
         });
         addTearDown(() => server.close(force: true));
 
-        final result = await LlmGateway().chat(
+        final result = await createDefaultAppLlmClient().chat(
           AppLlmChatRequest(
             baseUrl: _baseUrl(server),
             apiKey: '  sk-ant  ',
@@ -604,6 +627,8 @@ void main() {
         expect(authorization, isNull);
         expect(apiKey, 'sk-ant');
         expect(anthropicVersion, '2023-06-01');
+        expect(requestJson['model'], 'claude-3-5-sonnet');
+        expect(requestJson['stream'], isTrue);
         expect(requestJson['system'], 'system prompt');
         expect(requestJson['max_tokens'], 8192);
         expect(requestJson['messages'], [
@@ -612,7 +637,7 @@ void main() {
       },
     );
 
-    test('LlmGateway uses MiMo adapter auth and token field', () async {
+    test('sends MiMo auth and token field and reads the response', () async {
       late final Uri requestUri;
       late final String? authorization;
       late final String? apiKey;
@@ -635,7 +660,7 @@ void main() {
       });
       addTearDown(() => server.close(force: true));
 
-      final result = await LlmGateway().chat(
+      final result = await createDefaultAppLlmClient().chat(
         AppLlmChatRequest(
           baseUrl: '${_baseUrl(server)}/v1',
           apiKey: '  tp-key  ',
@@ -652,6 +677,11 @@ void main() {
       expect(requestUri.path, '/v1/chat/completions');
       expect(authorization, isNull);
       expect(apiKey, 'tp-key');
+      expect(requestJson['model'], 'mimo-v2.5-pro');
+      expect(requestJson['stream'], isTrue);
+      expect(requestJson['messages'], [
+        {'role': 'user', 'content': 'hello'},
+      ]);
       expect(requestJson['max_completion_tokens'], 8192);
       expect(requestJson.containsKey('max_tokens'), isFalse);
     });

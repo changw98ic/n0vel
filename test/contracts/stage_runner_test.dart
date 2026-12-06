@@ -40,27 +40,6 @@ void main() {
       expect(ref.totalScenesInChapter, 0);
     });
   });
-
-  group('PipelineRunResult', () {
-    test('success result', () {
-      const result = PipelineRunResult(success: true, events: []);
-      expect(result.success, isTrue);
-      expect(result.failureCode, isNull);
-      expect(result.finalArtifact, isNull);
-    });
-
-    test('failure result', () {
-      const result = PipelineRunResult(
-        success: false,
-        events: [],
-        failureCode: FailureCode.qualityFail,
-        failedStageId: 'review',
-      );
-      expect(result.success, isFalse);
-      expect(result.failureCode, FailureCode.qualityFail);
-      expect(result.failedStageId, 'review');
-    });
-  });
 }
 
 class _FakeEventLog extends PipelineEventLog {

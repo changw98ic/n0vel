@@ -3,6 +3,7 @@ import 'dart:async';
 import '../events/app_domain_events.dart';
 import 'app_draft_storage.dart';
 import 'app_project_scoped_store.dart';
+import 'cached_project_storage.dart';
 import 'project_storage.dart';
 
 const String _defaultDraftText = '';
@@ -66,6 +67,13 @@ class AppDraftStore extends AppProjectScopedStore {
   bool get hasPersistenceIssue =>
       _persistenceStatus == DraftPersistenceStatus.failed;
 
+  Future<void> flushForScope(String sceneScopeId) {
+    if (_storage case final CachedProjectStorage cachedStorage) {
+      return cachedStorage.flushProject(sceneScopeId);
+    }
+    return flushPersistence();
+  }
+
   Map<String, Object?> exportJson() => _snapshot.toJson();
 
   Future<String> readTextForScope(String sceneScopeId) async {
@@ -100,6 +108,7 @@ class AppDraftStore extends AppProjectScopedStore {
 
   Future<void> updateTextAndPersist(String text) async {
     final previousSnapshot = _snapshot;
+    final previousStatus = _persistenceStatus;
     final previousText = _snapshot.text;
     markMutated();
     _isRestoring = false;
@@ -124,13 +133,15 @@ class AppDraftStore extends AppProjectScopedStore {
         _snapshot = previousSnapshot;
         _persistenceStatus = DraftPersistenceStatus.failed;
         _persistenceError = error;
-        // Cached storage deliberately retains a failed write for a later
-        // retry. Replace that retained snapshot with the rolled-back value so
-        // a future flush cannot resurrect the rejected transaction.
-        try {
-          await _storage.save(previousSnapshot.toJson(), projectId: projectId);
-        } catch (_) {
-          // The original transaction error remains the actionable failure.
+        if (previousStatus != DraftPersistenceStatus.saved) {
+          try {
+            await _storage.save(
+              previousSnapshot.toJson(),
+              projectId: projectId,
+            );
+          } catch (_) {
+            // The original transaction error remains the actionable failure.
+          }
         }
         notifyListeners();
       }
@@ -149,13 +160,20 @@ class AppDraftStore extends AppProjectScopedStore {
     required String sceneScopeId,
     required String text,
   }) {
+    final committed = AppDraftSnapshot(text: text);
+    if (_storage case final CachedProjectStorage cachedStorage) {
+      cachedStorage.adoptCommitted(committed.toJson(), projectId: sceneScopeId);
+    }
     if (sceneScopeId != activeProjectId) {
       return;
     }
     final previousText = _snapshot.text;
     markMutated();
+    _persistRevision++;
     _isRestoring = false;
-    _snapshot = _snapshot.copyWith(text: text);
+    _snapshot = committed;
+    _persistenceStatus = DraftPersistenceStatus.saved;
+    _persistenceError = null;
     _publishDraftUpdated(previousText, text);
     notifyListeners();
   }
@@ -232,7 +250,15 @@ class AppDraftStore extends AppProjectScopedStore {
     StackTrace? lastStackTrace;
     for (var attempt = 0; attempt < 2; attempt++) {
       try {
-        await _storage.save(data, projectId: projectId);
+        if (_storage case final CachedProjectStorage cachedStorage) {
+          await cachedStorage.save(
+            data,
+            projectId: projectId,
+            retainOnFailure: !rethrowOnFailure,
+          );
+        } else {
+          await _storage.save(data, projectId: projectId);
+        }
         lastError = null;
         break;
       } catch (error, stackTrace) {
@@ -244,7 +270,7 @@ class AppDraftStore extends AppProjectScopedStore {
           // would enqueue it after the newer snapshot and could resurrect
           // stale text in the durable store.
           if (revision != _persistRevision || projectId != activeProjectId) {
-            return;
+            break;
           }
         }
       }
@@ -258,9 +284,9 @@ class AppDraftStore extends AppProjectScopedStore {
         _persistenceError = lastError;
         _notifyPersistenceFailure();
         if (notifyOnCompletion) notifyListeners();
-        if (rethrowOnFailure) {
-          Error.throwWithStackTrace(lastError, lastStackTrace!);
-        }
+      }
+      if (rethrowOnFailure) {
+        Error.throwWithStackTrace(lastError, lastStackTrace!);
       }
       // A newer revision owns the user-visible result. The stale write may
       // fail while the newer waiter is still retrying, but must not surface

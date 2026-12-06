@@ -10,7 +10,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:novel_writer/app/di/app_providers.dart';
 import 'package:novel_writer/app/di/service_registry.dart';
 import 'package:novel_writer/app/llm/app_llm_client.dart';
-import 'package:novel_writer/app/plugins/workbench_plugin_host.dart';
 import 'package:novel_writer/app/state/app_draft_store.dart';
 import 'package:novel_writer/app/state/app_settings_store.dart';
 import 'package:novel_writer/app/state/app_version_store.dart';
@@ -19,7 +18,6 @@ import 'package:novel_writer/app/state/story_arc_store.dart';
 import 'package:novel_writer/app/theme/app_theme.dart';
 import 'package:novel_writer/app/widgets/desktop_theme.dart';
 import 'package:novel_writer/features/story_generation/data/narrative_arc_models.dart';
-import 'package:novel_writer/features/story_generation/plugin/multi_agent_story_studio_plugin.dart';
 import 'package:novel_writer/features/workbench/data/chapter_quality_report_store.dart';
 import 'package:novel_writer/features/workbench/data/dialogue_speaker_store.dart';
 import 'package:novel_writer/features/workbench/data/quick_mark_store.dart';
@@ -55,13 +53,6 @@ void main() {
       final marks = registry.resolve<QuickMarkStore>();
       final draft = registry.resolve<AppDraftStore>();
       final versions = registry.resolve<AppVersionStore>();
-      final host = registry.resolve<WorkbenchPluginHost>();
-      expect(
-        host.activeWorkbenchPanels().any(
-          (panel) => panel.id.contains(MultiAgentStoryStudioPlugin.pluginId),
-        ),
-        isFalse,
-      );
 
       _controller(tester).selection = const TextSelection(
         baseOffset: 4,
@@ -206,7 +197,15 @@ void main() {
           _ => later.future,
         },
       );
-      final registry = await _start(tester, original, llm: llm, aiReady: true);
+      final registry = await _start(
+        tester,
+        original,
+        llm: llm,
+        aiReady: true,
+        prepare: (registry) => registry
+            .resolve<AppSettingsStore>()
+            .setAutoChapterRatingEnabled(false),
+      );
       final marks = registry.resolve<QuickMarkStore>();
       for (final excerpt in ['旧门', '椅背']) {
         final start = original.indexOf(excerpt);

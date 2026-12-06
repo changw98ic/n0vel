@@ -6,7 +6,6 @@ Widget _buildShellBody(_WorkbenchShellPageState state, BuildContext context) {
   final draftStore = ref.watch(appDraftStoreProvider);
   final versionStore = ref.watch(appVersionStoreProvider);
   final settingsStore = ref.watch(appSettingsStoreProvider);
-  final pluginHost = ref.watch(workbenchPluginHostProvider);
   final orb = state._orb;
   final scene = workspace.currentSceneOrNull;
   final reviewAvailable = state._revisionToolsAvailable;
@@ -44,21 +43,23 @@ Widget _buildShellBody(_WorkbenchShellPageState state, BuildContext context) {
       : state._foreshadowingCache?.hints ?? const <ForeshadowingTriggerHint>[];
   final isDeep = orb.focusTier == FocusTier.deep;
   final settings = settingsStore.snapshot;
-  final pluginPanel = pluginHost
-      .activeWorkbenchPanels()
-      .where((panel) => panel.id == orb.activePluginPanelId)
-      .firstOrNull;
-  final banners = pluginHost.buildWorkbenchOverlayBanners(context, ref);
-  ref.listen(workbenchPluginHostProvider, (_, host) {
-    final activeId = orb.activePluginPanelId;
-    if (activeId != null &&
-        !host.activeWorkbenchPanels().any((panel) => panel.id == activeId)) {
-      state._togglePluginPanel(activeId);
+  final studio = ref.watch(multiAgentStoryStudioEnabledProvider)
+      ? ref.watch(multiAgentStoryStudioProvider)
+      : null;
+  final studioPanel =
+      orb.activePluginPanelId == MultiAgentStoryStudioPlugin.panelId
+      ? studio
+      : null;
+  final recoveryBanner = studio?.buildRecoveryBanner(context, ref);
+  ref.listen(multiAgentStoryStudioEnabledProvider, (_, enabled) {
+    if (!enabled &&
+        orb.activePluginPanelId == MultiAgentStoryStudioPlugin.panelId) {
+      state._toggleStudioPanel();
     }
   });
   final palette = desktopPalette(context);
-  final toolDrawer = pluginPanel != null || orb.activeToolPanel != null
-      ? _buildRightDrawer(state, context, pluginPanel, settingsStore)
+  final toolDrawer = studioPanel != null || orb.activeToolPanel != null
+      ? _buildRightDrawer(state, context, studioPanel, settingsStore)
       : null;
 
   final hasRevisionBadge =
@@ -172,6 +173,9 @@ Widget _buildShellBody(_WorkbenchShellPageState state, BuildContext context) {
                         onAutoFormat: state._autoFormatManuscript,
                         onOpenTutorial: state._openOnboardingTutorial,
                         moreActions: {
+                          if (registry.isRegistered<FulltextSearchService>())
+                            '全文搜索': () =>
+                                state._openRoute(AppRoutes.fulltextSearch),
                           '大纲规划': () => state._openRoute(AppRoutes.scenes),
                           '作品资料': () =>
                               state._openRoute(AppRoutes.workSettingsHub),
@@ -253,7 +257,7 @@ Widget _buildShellBody(_WorkbenchShellPageState state, BuildContext context) {
                                   )
                                 : null,
                           ),
-                          if (banners.isNotEmpty)
+                          if (recoveryBanner != null)
                             Positioned(
                               top: 0,
                               left: AppDesignTokens.space12,
@@ -263,7 +267,7 @@ Widget _buildShellBody(_WorkbenchShellPageState state, BuildContext context) {
                                           chapterWidth)
                                   ? drawerWidth + AppDesignTokens.space12
                                   : AppDesignTokens.space12,
-                              child: Column(children: banners),
+                              child: Column(children: [recoveryBanner]),
                             ),
                           if (!dockRightPane)
                             _SmoothSlidingDrawerHost(
@@ -463,7 +467,7 @@ Widget _buildStoryContextDrawer(
 Widget _buildRightDrawer(
   _WorkbenchShellPageState state,
   BuildContext context,
-  WorkbenchPluginPanelSpec? pluginPanel,
+  MultiAgentStoryStudioPlugin? studioPanel,
   AppSettingsStore settingsStore,
 ) {
   final ref = state.ref;
@@ -500,16 +504,18 @@ Widget _buildRightDrawer(
     );
   }
 
-  final title =
-      pluginPanel?.label ??
-      switch (activePanel!) {
-        WorkbenchToolPanel.ai => 'AI 对话',
-        WorkbenchToolPanel.settings => '设置快捷面板',
-        _ => throw StateError('Unexpected workbench panel: $activePanel'),
-      };
+  final title = studioPanel != null
+      ? MultiAgentStoryStudioPlugin.panelLabel
+      : switch (activePanel!) {
+          WorkbenchToolPanel.ai => 'AI 对话',
+          WorkbenchToolPanel.settings => '设置快捷面板',
+          _ => throw StateError('Unexpected workbench panel: $activePanel'),
+        };
   final palette = desktopPalette(context);
   return KeyedSubtree(
-    key: ValueKey(pluginPanel?.id ?? activePanel),
+    key: ValueKey(
+      studioPanel != null ? MultiAgentStoryStudioPlugin.panelId : activePanel,
+    ),
     child: DecoratedBox(
       decoration: BoxDecoration(
         color: palette.sidebar,
@@ -542,8 +548,8 @@ Widget _buildRightDrawer(
                 ],
               ),
               Expanded(
-                child: pluginPanel != null
-                    ? pluginPanel.builder(context, ref)
+                child: studioPanel != null
+                    ? studioPanel.buildStudioPanel(context, ref)
                     : ToolWindowPanel(
                         activePanel: activePanel!,
                         settings: settingsStore.snapshot,

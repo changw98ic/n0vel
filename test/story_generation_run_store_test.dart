@@ -1,8 +1,13 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:novel_writer/app/events/app_domain_events.dart';
 import 'package:novel_writer/app/events/app_event_bus.dart';
+import 'package:novel_writer/app/logging/app_event_log.dart';
+import 'package:novel_writer/app/logging/app_event_log_storage.dart';
+import 'package:novel_writer/app/state/app_draft_storage.dart';
+import 'package:novel_writer/app/state/app_draft_store.dart';
 import 'package:novel_writer/app/state/app_settings_storage.dart';
 import 'package:novel_writer/app/state/app_settings_store.dart';
 import 'package:novel_writer/app/state/app_workspace_storage.dart';
@@ -19,6 +24,7 @@ import 'package:novel_writer/features/story_generation/data/character_memory_del
 import 'package:novel_writer/features/story_generation/data/character_memory_store.dart';
 import 'package:novel_writer/features/story_generation/data/generation_commit_coordinator.dart';
 import 'package:novel_writer/features/story_generation/data/generation_ledger.dart';
+import 'package:novel_writer/features/story_generation/data/generation_ledger_candidate_finalizer.dart';
 import 'package:novel_writer/features/story_generation/domain/contracts/memory_policy.dart';
 import 'package:novel_writer/features/story_generation/data/character_visible_context_models.dart';
 import 'package:novel_writer/features/story_generation/data/pipeline_stage_runner_impl.dart';
@@ -29,6 +35,7 @@ import 'package:novel_writer/features/story_generation/data/story_memory_storage
 import 'package:novel_writer/features/story_generation/domain/outline_plan_models.dart';
 import 'package:novel_writer/features/story_generation/domain/memory_models.dart';
 import 'package:novel_writer/features/story_generation/domain/scene_models.dart';
+import 'package:novel_writer/features/story_generation/domain/story_pipeline_interfaces.dart';
 import 'package:novel_writer/features/review_tasks/data/review_task_storage.dart';
 import 'package:novel_writer/features/review_tasks/data/review_task_store.dart';
 import 'package:novel_writer/features/review_tasks/domain/review_task_models.dart';
@@ -107,7 +114,127 @@ void main() {
       settingsStore.dispose();
     });
 
+    test(
+      'logs the director exception before failure-state persistence throws',
+      () async {
+        workspaceStore.loadSampleProject();
+        final logStorage = _RecordingEventLogStorage();
+        final runStorage = _FailingStoryGenerationRunStorage(
+          failOnStatus: StoryGenerationRunStatus.failed,
+        );
+        final runStore = StoryGenerationRunStore(
+          settingsStore: settingsStore,
+          workspaceStore: workspaceStore,
+          generationStore: generationStore,
+          storage: runStorage,
+          eventLog: AppEventLog(storage: logStorage),
+          orchestratorFactory: (_) => PipelineStageRunnerImpl(
+            settingsStore: settingsStore,
+            directorOrchestrator: _MalformedDirector(),
+          ),
+        );
+        addTearDown(runStore.dispose);
+        await runStore.ready;
+
+        await expectLater(
+          runStore.runCurrentScene(),
+          throwsA(same(runStorage.error)),
+        );
+
+        expect(runStore.snapshot.status, StoryGenerationRunStatus.running);
+        expect(runStore.snapshot.hasDurableCandidateProof, isFalse);
+        expect(logStorage.entries, hasLength(2));
+        final [entry, terminalWrite] = logStorage.entries;
+        expect(entry.action, 'ai.scene_pipeline.failed');
+        expect(entry.status, AppEventLogStatus.failed);
+        expect(entry.correlationId, runStore.snapshot.runId);
+        expect(entry.projectId, workspaceStore.currentProjectId);
+        expect(entry.sceneId, workspaceStore.currentScene.id);
+        expect(entry.errorCode, 'invalid_format');
+        expect(entry.metadata['operation'], 'execute_pipeline');
+        expect(entry.metadata['stageId'], 'director');
+        expect(
+          entry.metadata['chapterId'],
+          workspaceStore.currentScene.chapterLabel,
+        );
+        expect(
+          entry.metadata['sceneScopeId'],
+          workspaceStore.currentSceneScopeId,
+        );
+        expect(entry.metadata['exceptionType'], 'FormatException');
+        expect(
+          entry.metadata['stackTrace'],
+          contains('_MalformedDirector.run'),
+        );
+        expect(
+          jsonEncode(entry.toJson()),
+          isNot(contains('PRIVATE_SCENE_CONTENT')),
+        );
+        expect(terminalWrite.correlationId, entry.correlationId);
+        expect(terminalWrite.errorCode, 'persist_terminal_snapshot_failed');
+        expect(
+          terminalWrite.metadata['operation'],
+          'persist_terminal_snapshot',
+        );
+        expect(
+          terminalWrite.metadata['stackTrace'],
+          contains('_FailingStoryGenerationRunStorage.save'),
+        );
+      },
+    );
+
+    test(
+      'resumes a failed run from the ledger after reopening the scene',
+      () async {
+        workspaceStore.loadSampleProject();
+        final db = sqlite3.openInMemory();
+        addTearDown(db.dispose);
+        DatabaseSchemaManager(
+          migrations: authoringSchemaMigrations,
+        ).ensureSchema(db);
+        final ledger = GenerationLedgerSqliteStore(db: db);
+        final storage = InMemoryStoryGenerationRunStorage();
+
+        StoryGenerationRunStore openRunStore() => StoryGenerationRunStore(
+          settingsStore: settingsStore,
+          workspaceStore: workspaceStore,
+          generationStore: generationStore,
+          storage: storage,
+          generationLedger: ledger,
+          generationCandidateFinalizer: GenerationLedgerCandidateFinalizer(
+            ledger: ledger,
+          ),
+          orchestratorFactory: (_) => PipelineStageRunnerImpl(
+            settingsStore: settingsStore,
+            directorOrchestrator: _MalformedDirector(),
+          ),
+        );
+
+        final first = openRunStore();
+        addTearDown(first.dispose);
+        await first.ready;
+        await first.runCurrentScene();
+        expect(first.snapshot.status, StoryGenerationRunStatus.failed);
+        final runId = first.snapshot.runId;
+        expect(ledger.loadStageCheckpoints(runId: runId), isNotEmpty);
+        expect(first.snapshot.toJson().containsKey('checkpoints'), isFalse);
+
+        final reopened = openRunStore();
+        addTearDown(reopened.dispose);
+        await reopened.ready;
+        await reopened.runCurrentScene();
+
+        expect(reopened.snapshot.status, StoryGenerationRunStatus.failed);
+        expect(reopened.snapshot.runId, runId);
+        expect(
+          db.select('SELECT run_id FROM story_generation_runs'),
+          hasLength(1),
+        );
+      },
+    );
+
     test('passes current project materials into every pipeline run', () async {
+      workspaceStore.loadSampleProject();
       final orchestrator = _ControlledOrchestrator(
         settingsStore: settingsStore,
       );
@@ -167,6 +294,7 @@ void main() {
     test(
       'reloads committed prior-scene continuity into brief and materials',
       () async {
+        workspaceStore.loadSampleProject();
         final db = sqlite3.openInMemory();
         addTearDown(db.dispose);
         DatabaseSchemaManager(
@@ -184,6 +312,15 @@ void main() {
           sceneId: priorScene.id,
           sourceSceneId: '${priorScene.chapterLabel}/${priorScene.id}',
         );
+        final draftStorage = InMemoryAppDraftStorage();
+        await draftStorage.save({
+          'text': '柳溪取得证据手机。',
+        }, projectId: '${workspaceStore.currentProjectId}::${priorScene.id}');
+        final drafts = AppDraftStore(
+          storage: draftStorage,
+          workspaceStore: workspaceStore,
+        );
+        addTearDown(drafts.dispose);
 
         final orchestrator = _ControlledOrchestrator(
           settingsStore: settingsStore,
@@ -194,6 +331,7 @@ void main() {
           generationStore: generationStore,
           storage: InMemoryStoryGenerationRunStorage(),
           generationLedger: ledger,
+          draftStore: drafts,
           orchestratorFactory: (_) => orchestrator,
         );
         addTearDown(runStore.dispose);
@@ -208,17 +346,143 @@ void main() {
         expect((rawLedger.single as Map)['entityId'], 'evidence-phone');
         expect((rawLedger.single as Map)['holder'], 'character-liuxi');
         expect(
+          orchestrator.receivedBrief!.metadata['revisedPriorSceneIds'],
+          isEmpty,
+        );
+        expect(
           orchestrator.receivedMaterials!.acceptedStates,
-          contains(
+          containsAll([
+            contains('柳溪取得证据手机。'),
             contains(
               '[连续性状态] evidence-phone（证据手机/手机）'
               '持有人：character-liuxi；地点：蓝色柜机；状态：held',
             ),
-          ),
+          ]),
         );
 
         orchestrator.release.complete();
         await runFuture;
+      },
+    );
+
+    test(
+      'uses saved author prose and drops superseded continuity in the next brief',
+      () async {
+        workspaceStore.loadSampleProject();
+        final db = sqlite3.openInMemory();
+        addTearDown(db.dispose);
+        DatabaseSchemaManager(
+          migrations: authoringSchemaMigrations,
+        ).ensureSchema(db);
+        final ledger = GenerationLedgerSqliteStore(db: db)..ensureTables();
+        final current = workspaceStore.currentScene;
+        final prior = workspaceStore.scenes.first;
+        final projectId = workspaceStore.currentProjectId;
+        _commitPriorContinuity(
+          ledger: ledger,
+          db: db,
+          projectId: projectId,
+          chapterId: prior.chapterLabel,
+          sceneId: prior.id,
+          sourceSceneId: '${prior.chapterLabel}/${prior.id}',
+        );
+        final planned = workspaceStore.characters.first;
+        final plannedWorld = workspaceStore.worldNodes.first;
+        final newHolder = workspaceStore.createCharacter(name: '方微');
+        final linked = workspaceStore.createCharacter(name: '陈岭');
+        final inCurrentDraft = workspaceStore.createCharacter(name: '卢明');
+        workspaceStore.setCharacterSceneLinked(
+          characterId: linked.id,
+          sceneId: current.id,
+          linked: true,
+        );
+        final newWorld = workspaceStore.createWorldNode(title: '北站储物柜')!;
+        final outline = StoryOutlineStore(
+          storage: InMemoryStoryOutlineStorage(),
+          workspaceStore: workspaceStore,
+        );
+        addTearDown(outline.dispose);
+        outline.replaceSnapshot(
+          StoryOutlineSnapshot(
+            projectId: projectId,
+            executablePlan: NovelPlan(
+              id: 'plan',
+              projectId: projectId,
+              title: '试写计划',
+              premise: '接续证据手机的去向',
+              chapters: [
+                ChapterPlan(
+                  id: 'chapter',
+                  novelPlanId: 'plan',
+                  title: '本章',
+                  summary: current.summary,
+                  scenes: [
+                    ScenePlan(
+                      id: current.id,
+                      chapterPlanId: 'chapter',
+                      title: current.title,
+                      summary: current.summary,
+                      povCharacterId: planned.id,
+                      castIds: [planned.id],
+                      worldNodeIds: [plannedWorld.id],
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+        const revisedProse = '方微从北站储物柜取走证据手机，贴身保管。';
+        final drafts = InMemoryAppDraftStorage();
+        await drafts.save({
+          'text': revisedProse,
+        }, projectId: '$projectId::${prior.id}');
+        await drafts.save({
+          'text': '卢明向外看了一眼。',
+        }, projectId: '$projectId::${current.id}');
+        final draftStore = AppDraftStore(
+          storage: drafts,
+          workspaceStore: workspaceStore,
+        );
+        addTearDown(draftStore.dispose);
+        final orchestrator = _ControlledOrchestrator(
+          settingsStore: settingsStore,
+        );
+        final runStore = StoryGenerationRunStore(
+          settingsStore: settingsStore,
+          workspaceStore: workspaceStore,
+          generationStore: generationStore,
+          outlineStore: outline,
+          draftStore: draftStore,
+          storage: InMemoryStoryGenerationRunStorage(),
+          generationLedger: ledger,
+          orchestratorFactory: (_) => orchestrator,
+        );
+        addTearDown(runStore.dispose);
+        await runStore.waitUntilReady();
+
+        final runFuture = runStore.runCurrentScene();
+        await orchestrator.started.future;
+        orchestrator.release.complete();
+        await runFuture;
+
+        final brief = orchestrator.receivedBrief!;
+        expect(brief.cast.first.characterId, planned.id);
+        expect(
+          brief.cast.map((member) => member.characterId),
+          containsAll([newHolder.id, linked.id, inCurrentDraft.id]),
+        );
+        expect(brief.worldNodeIds, containsAll([plannedWorld.id, newWorld.id]));
+        expect(brief.metadata['revisedPriorSceneIds'], [prior.id]);
+        expect(brief.metadata['continuityLedger'], isEmpty);
+        expect(
+          orchestrator.receivedMaterials!.acceptedStates,
+          contains(contains(revisedProse)),
+        );
+        expect(
+          orchestrator.receivedMaterials!.acceptedStates.join(),
+          isNot(contains('character-liuxi')),
+        );
       },
     );
 
@@ -358,6 +622,7 @@ void main() {
     test(
       'builds a complete production SceneBrief and persists exact candidate prose',
       () async {
+        workspaceStore.loadSampleProject();
         final currentScene = workspaceStore.currentScene;
         final character = workspaceStore.characters.first;
         final worldNode = workspaceStore.worldNodes.first;
@@ -440,9 +705,9 @@ void main() {
         expect(brief.totalScenesInChapter, 1);
         expect(brief.targetLength, 1200);
         expect(brief.targetBeat, '主角必须拿到钥匙。');
-        expect(brief.cast.single.characterId, character.id);
-        expect(brief.characterProfiles.single.id, character.id);
-        expect(brief.worldNodeIds, [worldNode.id]);
+        expect(brief.cast.first.characterId, character.id);
+        expect(brief.characterProfiles.first.id, character.id);
+        expect(brief.worldNodeIds.first, worldNode.id);
         expect(
           brief.knowledgeAtoms.map((atom) => atom.id),
           containsAll(['world:${worldNode.id}', 'character:${character.id}']),
@@ -648,11 +913,14 @@ void main() {
       'does not advance the visible snapshot when persistence fails',
       () async {
         final storage = _FailingStoryGenerationRunStorage();
+        final logStorage = _RecordingEventLogStorage();
         final runStore = StoryGenerationRunStore(
           settingsStore: settingsStore,
           workspaceStore: workspaceStore,
           generationStore: generationStore,
           storage: storage,
+          eventLog: AppEventLog(storage: logStorage),
+          lifecycleRunIdFactory: (_) => 'failed-snapshot-1',
         );
         addTearDown(runStore.dispose);
         await runStore.waitUntilReady();
@@ -661,11 +929,15 @@ void main() {
 
         await expectLater(
           runStore.runCurrentScene(forceFailure: true),
-          throwsA(isA<StateError>()),
+          throwsA(same(storage.error)),
         );
 
         expect(runStore.snapshot, same(initialSnapshot));
         expect(runStore.snapshot.status, StoryGenerationRunStatus.idle);
+        final entry = logStorage.entries.single;
+        expect(entry.correlationId, 'failed-snapshot-1');
+        expect(entry.errorCode, 'persist_running_snapshot_failed');
+        expect(entry.metadata['operation'], 'persist_running_snapshot');
       },
     );
 
@@ -1243,12 +1515,40 @@ void _commitPriorContinuity({
 
 class _FailingStoryGenerationRunStorage
     extends InMemoryStoryGenerationRunStorage {
+  _FailingStoryGenerationRunStorage({this.failOnStatus});
+
+  final StoryGenerationRunStatus? failOnStatus;
+  final error = StateError('snapshot persistence failed');
+
   @override
   Future<void> save(
     Map<String, Object?> data, {
     required String sceneScopeId,
   }) async {
-    throw StateError('snapshot persistence failed');
+    if (failOnStatus == null || data['status'] == failOnStatus?.name) {
+      throw error;
+    }
+    await super.save(data, sceneScopeId: sceneScopeId);
+  }
+}
+
+class _RecordingEventLogStorage implements AppEventLogStorage {
+  final entries = <AppEventLogEntry>[];
+
+  @override
+  Future<void> write(AppEventLogEntry entry) async {
+    entries.add(entry);
+  }
+}
+
+class _MalformedDirector implements SceneDirectorService {
+  @override
+  Future<SceneDirectorOutput> run({
+    required SceneBrief brief,
+    required List<ResolvedSceneCastMember> cast,
+    String? ragContext,
+  }) async {
+    throw const FormatException('Malformed plan', 'PRIVATE_SCENE_CONTENT');
   }
 }
 

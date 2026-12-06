@@ -1,15 +1,32 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:novel_writer/app/di/app_providers.dart';
+import 'package:novel_writer/app/di/service_registry.dart';
+import 'package:novel_writer/app/events/app_event_bus.dart';
+import 'package:novel_writer/app/llm/app_llm_client.dart';
 import 'package:novel_writer/app/llm/app_llm_canonical_hash.dart';
+import 'package:novel_writer/app/logging/app_event_log.dart';
+import 'package:novel_writer/app/logging/app_event_log_storage_io.dart';
+import 'package:novel_writer/app/logging/app_event_log_storage_stub.dart'
+    as stub_log_storage;
 import 'package:novel_writer/app/state/app_draft_storage.dart';
 import 'package:novel_writer/app/state/app_draft_store.dart';
 import 'package:novel_writer/app/state/app_settings_storage.dart';
 import 'package:novel_writer/app/state/app_settings_store.dart';
 import 'package:novel_writer/app/state/app_workspace_storage.dart';
 import 'package:novel_writer/app/state/app_workspace_store.dart';
+import 'package:novel_writer/app/state/cached_project_storage.dart';
 import 'package:novel_writer/app/state/story_generation_run_storage.dart';
+import 'package:novel_writer/app/state/story_generation_run_storage_io.dart';
 import 'package:novel_writer/app/state/story_generation_run_store.dart';
 import 'package:novel_writer/app/state/story_generation_storage.dart';
 import 'package:novel_writer/app/state/story_generation_store.dart';
+import 'package:novel_writer/app/theme/app_theme.dart';
 import 'package:novel_writer/features/story_generation/data/generation_commit_coordinator.dart';
 import 'package:novel_writer/features/story_generation/data/generation_candidate_identity.dart';
 import 'package:novel_writer/features/story_generation/data/generation_ledger.dart';
@@ -24,7 +41,10 @@ import 'package:novel_writer/features/story_generation/domain/contracts/memory_p
 import 'package:novel_writer/features/story_generation/data/character_memory_delta_models.dart';
 import 'package:novel_writer/features/story_generation/data/character_visible_context_models.dart';
 import 'package:novel_writer/features/story_generation/domain/scene_models.dart';
+import 'package:novel_writer/features/story_generation/plugin/multi_agent_story_studio_plugin.dart';
 import 'package:sqlite3/sqlite3.dart';
+
+import 'test_support/fake_app_llm_client.dart';
 
 void main() {
   late Database db;
@@ -32,8 +52,11 @@ void main() {
   late GenerationCommitCoordinator coordinator;
   late AppSettingsStore settings;
   late AppWorkspaceStore workspace;
+  late AppEventBus eventBus;
   late StoryGenerationStore generation;
+  late InMemoryStoryGenerationStorage generationStorage;
   late AppDraftStore draft;
+  late InMemoryAppDraftStorage draftStorage;
   late InMemoryStoryGenerationRunStorage runStorage;
 
   setUp(() async {
@@ -42,17 +65,20 @@ void main() {
     ledger = GenerationLedgerSqliteStore(db: db)..ensureTables();
     coordinator = GenerationCommitCoordinator(db: db)..ensureTables();
     settings = AppSettingsStore(storage: InMemoryAppSettingsStorage());
-    workspace = AppWorkspaceStore(storage: InMemoryAppWorkspaceStorage());
+    eventBus = AppEventBus();
+    workspace = AppWorkspaceStore(
+      storage: InMemoryAppWorkspaceStorage(),
+      eventBus: eventBus,
+    );
     workspace.loadSampleProject();
+    generationStorage = InMemoryStoryGenerationStorage();
     generation = StoryGenerationStore(
-      storage: InMemoryStoryGenerationStorage(),
+      storage: generationStorage,
       workspaceStore: workspace,
     );
     await generation.waitUntilReady();
-    draft = AppDraftStore(
-      storage: InMemoryAppDraftStorage(),
-      workspaceStore: workspace,
-    );
+    draftStorage = InMemoryAppDraftStorage();
+    draft = AppDraftStore(storage: draftStorage, workspaceStore: workspace);
     draft.updateText('作者原稿');
     runStorage = InMemoryStoryGenerationRunStorage();
     db.execute(
@@ -65,13 +91,19 @@ void main() {
     draft.dispose();
     generation.dispose();
     workspace.dispose();
+    eventBus.dispose();
     settings.dispose();
     db.dispose();
   });
 
   StoryGenerationRunStore buildStore({
     bool failProof = false,
-    String Function()? proseFactory,
+    PipelineStageRunnerImpl Function(AppSettingsStore)? runnerFactory,
+    AppSettingsStore? reviewSettings,
+    AppEventLog? eventLog,
+    StoryGenerationRunStorage? storage,
+    AppDraftStore? batchDraft,
+    GenerationCommitFaultInjector? commitFault,
   }) {
     if (failProof) {
       db.execute('''
@@ -81,22 +113,410 @@ void main() {
       ''');
     }
     return StoryGenerationRunStore(
-      settingsStore: settings,
+      settingsStore: reviewSettings ?? settings,
       workspaceStore: workspace,
       generationStore: generation,
-      draftStore: draft,
-      storage: runStorage,
+      draftStore: batchDraft ?? draft,
+      storage: storage ?? runStorage,
+      eventBus: batchDraft == null ? null : eventBus,
+      eventLog: eventLog,
       generationLedger: ledger,
       generationCandidateFinalizer: GenerationLedgerCandidateFinalizer(
         ledger: ledger,
       ),
-      generationCommitCoordinator: coordinator,
-      orchestratorFactory: (_) => _PassingRunner(
-        settingsStore: settings,
-        prose: proseFactory?.call() ?? _passingProse,
-      ),
+      generationCommitCoordinator: batchDraft == null
+          ? coordinator
+          : GenerationCommitCoordinator(
+              db: db,
+              draftStore: batchDraft,
+              faultInjector: commitFault,
+            ),
+      orchestratorFactory:
+          runnerFactory ??
+          (settings) =>
+              _PassingRunner(settingsStore: settings, prose: _passingProse),
     );
   }
+
+  List<SceneRecord> createBatchProject({bool multipleScenes = false}) {
+    workspace.createProject(projectName: '批量测试');
+    workspace.createScene('开门', chapterLabel: '第 1 章 / 场景 01');
+    if (multipleScenes) {
+      workspace.createScene('入港', chapterLabel: '第 1 章 / 场景 02');
+    }
+    workspace.createScene('问路', chapterLabel: '第 2 章 / 场景 01');
+    workspace.createScene('到家', chapterLabel: '第 3 章 / 场景 01');
+    return workspace.scenes;
+  }
+
+  AppDraftStore createBatchDraft() {
+    final batchDraft = AppDraftStore(
+      storage: _BatchDraftStorage(),
+      workspaceStore: workspace,
+      eventBus: eventBus,
+    );
+    addTearDown(batchDraft.dispose);
+    return batchDraft;
+  }
+
+  test(
+    'cancelling a batch preserves its earlier commit and stops queued chapters',
+    () async {
+      final [first, second, third] = createBatchProject();
+      final entered = Completer<void>();
+      final release = Completer<void>();
+      final calls = <String>[];
+      final batchDraft = createBatchDraft();
+      final store = buildStore(
+        batchDraft: batchDraft,
+        runnerFactory: (settings) => _PassingRunner(
+          settingsStore: settings,
+          prose: _passingProse,
+          beforeOutput: (prepared) async {
+            final id = prepared.brief.sceneId;
+            calls.add(id);
+            if (id == second.id) {
+              entered.complete();
+              await release.future;
+            }
+          },
+        ),
+      );
+      addTearDown(store.dispose);
+      final running = store.startBatchGeneration([
+        first.id,
+        second.id,
+        third.id,
+      ]);
+      await entered.future;
+      final cancellation = store.cancelBatchGeneration();
+      release.complete();
+      await cancellation;
+      await running;
+      expect(calls, [first.id, second.id]);
+      expect(store.batchJob!.items.map((item) => item.status), [
+        ChapterBatchItemStatus.completed,
+        ChapterBatchItemStatus.cancelled,
+        ChapterBatchItemStatus.cancelled,
+      ]);
+      expect(store.batchJob!.canResume, isFalse);
+      expect(
+        db
+            .select(
+              'SELECT scene_scope_id FROM story_generation_commit_receipts',
+            )
+            .single['scene_scope_id'],
+        '${workspace.currentProjectId}::${first.id}',
+      );
+      for (final scene in [second, third]) {
+        expect(
+          await batchDraft.readTextForScope(
+            '${workspace.currentProjectId}::${scene.id}',
+          ),
+          isEmpty,
+        );
+      }
+    },
+  );
+
+  test(
+    'resuming a batch accepts its saved candidate after a failed commit',
+    () async {
+      final [first, second, third] = createBatchProject();
+      final calls = <String>[];
+      var failCommit = true;
+      final store = buildStore(
+        batchDraft: createBatchDraft(),
+        commitFault: (step) {
+          if (step == GenerationCommitStep.draftWritten && failCommit) {
+            throw StateError('正文保存失败');
+          }
+        },
+        runnerFactory: (settings) => _PassingRunner(
+          settingsStore: settings,
+          prose: _passingProse,
+          beforeOutput: (prepared) async {
+            calls.add(prepared.brief.sceneId);
+          },
+        ),
+      );
+      addTearDown(store.dispose);
+      await store.startBatchGeneration([first.id, second.id, third.id]);
+      final failed = store.batchJob!.items.first;
+      expect(failed.status, ChapterBatchItemStatus.failed);
+      expect(failed.error, '正文保存失败');
+      expect(
+        db.select('SELECT 1 FROM story_generation_commit_receipts'),
+        isEmpty,
+      );
+
+      failCommit = false;
+      await store.resumeBatchGeneration();
+      expect(calls, [first.id, second.id, third.id]);
+      expect(store.batchJob!.items.first.runId, failed.runId);
+      expect(
+        store.batchJob!.items.map((item) => item.status),
+        everyElement(ChapterBatchItemStatus.completed),
+      );
+    },
+  );
+
+  test(
+    'resuming a batch uses the receipt if saving progress failed after commit',
+    () async {
+      final [first, second, third] = createBatchProject();
+      final storage = SqliteStoryGenerationRunStorage.borrowed(db);
+      addTearDown(storage.dispose);
+      db.execute(r'''
+      CREATE TEMP TRIGGER fail_batch_progress
+      BEFORE INSERT ON story_generation_run_state
+      WHEN json_extract(NEW.payload_json, '$.phase') = 'commit'
+      BEGIN SELECT RAISE(ABORT, 'progress save failed'); END
+    ''');
+      final calls = <String>[];
+      final store = buildStore(
+        storage: storage,
+        batchDraft: createBatchDraft(),
+        runnerFactory: (settings) => _PassingRunner(
+          settingsStore: settings,
+          prose: _passingProse,
+          beforeOutput: (prepared) async {
+            calls.add(prepared.brief.sceneId);
+          },
+        ),
+      );
+      addTearDown(store.dispose);
+      await store.startBatchGeneration([first.id, second.id, third.id]);
+      final failed = store.batchJob!.items.first;
+      expect(failed.status, ChapterBatchItemStatus.failed);
+      expect(failed.error, contains('progress save failed'));
+      expect(
+        db.select('SELECT 1 FROM story_generation_commit_receipts'),
+        hasLength(1),
+      );
+
+      db.execute('DROP TRIGGER fail_batch_progress');
+      await store.resumeBatchGeneration();
+      expect(calls, [first.id, second.id, third.id]);
+      expect(store.batchJob!.items.first.runId, failed.runId);
+      expect(
+        store.batchJob!.items.map((item) => item.status),
+        everyElement(ChapterBatchItemStatus.completed),
+      );
+      final persisted = await storage.load(
+        sceneScopeId: '${workspace.currentProjectId}::${first.id}',
+      );
+      expect(persisted?['phase'], StoryGenerationRunPhase.commit.name);
+    },
+  );
+
+  test(
+    'batch commits in chapter order, survives scene selection and resumes at the failed chapter',
+    () async {
+      final [opening, harbor, second, third] = createBatchProject(
+        multipleScenes: true,
+      );
+      final batchDraft = createBatchDraft();
+      final entered = Completer<void>();
+      final release = Completer<void>();
+      final calls = <String>[];
+      final store = buildStore(
+        batchDraft: batchDraft,
+        runnerFactory: (settings) => _PassingRunner(
+          settingsStore: settings,
+          prose: _passingProse,
+          beforeOutput: (prepared) async {
+            final id = prepared.brief.sceneId;
+            calls.add(id);
+            if (id == opening.id) {
+              expect(prepared.brief.totalScenesInChapter, 2);
+              entered.complete();
+              await release.future;
+            }
+            if (id == harbor.id) {
+              expect(prepared.brief.sceneIndex, 1);
+              final chapters = generation.snapshot.chapters;
+              expect(
+                chapters
+                    .where((chapter) => chapter.chapterId.startsWith('第 1 章'))
+                    .map((chapter) => chapter.status),
+                everyElement(StoryChapterGenerationStatus.inProgress),
+              );
+            }
+            if (id == second.id) {
+              final earlier =
+                  prepared.brief.metadata['priorSceneContext'] as List;
+              expect(earlier.single, contains(_passingProse));
+              if (calls.where((id) => id == second.id).length == 1) {
+                throw StateError('模型连接中断');
+              }
+            }
+          },
+        ),
+      );
+      addTearDown(store.dispose);
+      final started = store.startBatchGeneration([
+        third.id,
+        second.id,
+        opening.id,
+      ]);
+      await entered.future;
+      expect(store.batchJob!.items.map((item) => item.status), [
+        ChapterBatchItemStatus.running,
+        ChapterBatchItemStatus.queued,
+        ChapterBatchItemStatus.queued,
+      ]);
+      await expectLater(
+        store.startBatchGeneration([third.id]),
+        throwsA(
+          isA<StateError>().having(
+            (error) => error.message,
+            'message',
+            contains('已有生成'),
+          ),
+        ),
+      );
+      workspace.updateCurrentScene(
+        sceneId: opening.id,
+        recentLocation: opening.displayLocation,
+      );
+      expect(store.activeSceneScopeId, endsWith('::${opening.id}'));
+      workspace.updateCurrentScene(
+        sceneId: third.id,
+        recentLocation: third.displayLocation,
+      );
+      release.complete();
+      await started;
+
+      final paused = store.batchJob!;
+      expect(calls, [opening.id, harbor.id, second.id]);
+      expect(paused.items.map((item) => item.status), [
+        ChapterBatchItemStatus.completed,
+        ChapterBatchItemStatus.failed,
+        ChapterBatchItemStatus.queued,
+      ]);
+      expect(paused.items[1].error, contains('模型连接中断'));
+      expect(paused.items.first.runId, isNotNull);
+      expect(paused.items.first.startedAtMs, isNotNull);
+      expect(paused.items.first.finishedAtMs, isNotNull);
+      expect(paused.items.last.runId, isNull);
+      expect(
+        generation.snapshot.chapters
+            .where((chapter) => chapter.chapterId.startsWith('第 1 章'))
+            .map((chapter) => chapter.status),
+        everyElement(StoryChapterGenerationStatus.passed),
+      );
+      await expectLater(
+        store.startBatchGeneration([third.id, opening.id]),
+        throwsA(
+          isA<StateError>().having(
+            (error) => error.message,
+            'message',
+            contains('第 1 章'),
+          ),
+        ),
+      );
+      expect(store.batchJob, same(paused));
+
+      await store.resumeBatchGeneration();
+      expect(calls, [opening.id, harbor.id, second.id, second.id, third.id]);
+      expect(
+        store.batchJob!.items.map((item) => item.status),
+        everyElement(ChapterBatchItemStatus.completed),
+      );
+      expect(store.batchJob!.items[1].error, isNull);
+      for (final scene in [opening, harbor, second, third]) {
+        final scope = '${workspace.currentProjectId}::${scene.id}';
+        expect(await batchDraft.readTextForScope(scope), _passingProse);
+        expect(
+          db.select(
+            'SELECT text_body FROM draft_documents WHERE project_id = ?',
+            [scope],
+          ).single['text_body'],
+          _passingProse,
+        );
+      }
+      expect(
+        workspace.scenes.map((scene) => scene.writingStatus),
+        everyElement(SceneWritingStatus.aiDraft),
+      );
+      expect(store.snapshot.sceneId, third.id);
+      expect(store.snapshot.phase, StoryGenerationRunPhase.commit);
+    },
+  );
+
+  test(
+    'restores an interrupted SQLite batch and keeps the committed chapter',
+    () async {
+      final [first, second, third] = createBatchProject();
+      final batchDraft = createBatchDraft();
+      final entered = Completer<void>();
+      final release = Completer<void>();
+      final calls = <String>[];
+      final storage = SqliteStoryGenerationRunStorage.borrowed(db);
+      final interrupted = buildStore(
+        batchDraft: batchDraft,
+        storage: storage,
+        runnerFactory: (settings) => _PassingRunner(
+          settingsStore: settings,
+          prose: _passingProse,
+          beforeOutput: (prepared) async {
+            final id = prepared.brief.sceneId;
+            calls.add(id);
+            if (id == second.id) {
+              entered.complete();
+              await release.future;
+            }
+          },
+        ),
+      );
+      final batch = interrupted.startBatchGeneration([
+        first.id,
+        second.id,
+        third.id,
+      ]);
+      await entered.future;
+      final before = interrupted.batchJob!;
+      interrupted.dispose();
+      release.complete();
+      await batch;
+      storage.dispose();
+
+      final reopenedStorage = SqliteStoryGenerationRunStorage.borrowed(db);
+      addTearDown(reopenedStorage.dispose);
+      final restored = buildStore(
+        batchDraft: batchDraft,
+        storage: reopenedStorage,
+        runnerFactory: (settings) => _PassingRunner(
+          settingsStore: settings,
+          prose: _passingProse,
+          beforeOutput: (prepared) async {
+            calls.add(prepared.brief.sceneId);
+          },
+        ),
+      );
+      addTearDown(restored.dispose);
+      await restored.waitUntilReady();
+      final recovered = restored.batchJob!;
+      expect(recovered.canResume, isTrue);
+      expect(recovered.items.map((item) => item.status), [
+        ChapterBatchItemStatus.completed,
+        ChapterBatchItemStatus.failed,
+        ChapterBatchItemStatus.queued,
+      ]);
+      expect(recovered.items.first.toJson(), before.items.first.toJson());
+      expect(recovered.items[1].error, contains('中断'));
+      expect(recovered.items[1].runId, before.items[1].runId);
+
+      await restored.resumeBatchGeneration();
+      expect(calls, [first.id, second.id, second.id, third.id]);
+      expect(
+        restored.batchJob!.items.map((item) => item.status),
+        everyElement(ChapterBatchItemStatus.completed),
+      );
+      expect(restored.batchJob!.items[1].runId, before.items[1].runId);
+    },
+  );
 
   test(
     'pipeline success creates proof, payload, and same-namespace manifest',
@@ -199,44 +619,73 @@ void main() {
     },
   );
 
-  test(
-    'proof/payload failure cannot be rendered as a successful candidate',
-    () async {
-      final store = buildStore(failProof: true);
-      addTearDown(store.dispose);
-      await store.ready;
+  test('candidate proof failure rolls back and logs the failed write', () async {
+    final directory = await Directory.systemTemp.createTemp('scene-log-test');
+    addTearDown(() => directory.delete(recursive: true));
+    final logsDirectory = Directory('${directory.path}/logs');
+    final eventLog = AppEventLog(
+      storage: IoAppEventLogStorage(
+        sqlitePath: '${directory.path}/telemetry.db',
+        logsDirectory: logsDirectory,
+      ),
+    );
+    addTearDown(eventLog.dispose);
+    final store = buildStore(failProof: true, eventLog: eventLog);
+    addTearDown(store.dispose);
+    await store.ready;
 
-      await store.runCurrentScene();
+    await store.runCurrentScene();
 
-      expect(store.snapshot.status, StoryGenerationRunStatus.failed);
-      expect(store.snapshot.hasDurableCandidateProof, isFalse);
-      expect(store.snapshot.candidateProse, isEmpty);
-      expect(
-        db.select('SELECT * FROM story_generation_candidate_proofs'),
-        isEmpty,
-      );
-      expect(
-        db.select('SELECT * FROM story_generation_candidate_payloads'),
-        isEmpty,
-      );
-      expect(
-        db.select('''
+    expect(store.snapshot.status, StoryGenerationRunStatus.failed);
+    expect(store.snapshot.hasDurableCandidateProof, isFalse);
+    expect(store.snapshot.candidateProse, isEmpty);
+    expect(
+      db.select('SELECT * FROM story_generation_candidate_proofs'),
+      isEmpty,
+    );
+    expect(
+      db.select('SELECT * FROM story_generation_candidate_payloads'),
+      isEmpty,
+    );
+    expect(
+      db.select('''
           SELECT * FROM story_generation_stage_checkpoints
           WHERE ordinal = 12 AND stage_id = 'finalization'
         '''),
-        isEmpty,
-        reason:
-            'ordinal 12 must not become visible before the proof/payload/run pointer transaction succeeds',
-      );
-      final run = db.select('''
+      isEmpty,
+      reason:
+          'ordinal 12 must not become visible before the proof/payload/run pointer transaction succeeds',
+    );
+    final run = db.select('''
         SELECT status, phase, last_error_code
         FROM story_generation_runs
       ''').single;
-      expect(run['status'], 'failed');
-      expect(run['phase'], 'fail');
-      expect(run['last_error_code'], 'pipeline_failed');
-    },
-  );
+    expect(run['status'], 'failed');
+    expect(run['phase'], 'fail');
+    expect(run['last_error_code'], 'pipeline_failed');
+
+    await eventLog.flushPersistence();
+    final logFile = await logsDirectory.list().cast<File>().single;
+    final jsonLine = (await logFile.readAsLines()).single;
+    final entry = jsonDecode(jsonLine) as Map<String, dynamic>;
+    final metadata = entry['metadata'] as Map<String, dynamic>;
+    expect(entry['action'], 'ai.scene_pipeline.failed');
+    expect(entry['status'], 'failed');
+    expect(entry['correlationId'], store.snapshot.runId);
+    expect(entry['projectId'], workspace.currentProjectId);
+    expect(entry['sceneId'], workspace.currentScene.id);
+    expect(entry['errorCode'], 'sqlite_1811');
+    expect(entry['errorDetail'], contains('injected proof failure'));
+    expect(metadata['chapterId'], workspace.currentScene.chapterLabel);
+    expect(metadata['operation'], 'persist_candidate');
+    expect(metadata['runStatus'], 'failed');
+    expect(
+      metadata['stackTrace'],
+      contains('GenerationLedgerCandidateFinalizer.finalize'),
+    );
+    expect(jsonLine, isNot(contains(_passingProse)));
+    expect(jsonLine, isNot(contains('作者原稿')));
+  });
 
   test('restart refuses a snapshot whose proof payload was removed', () async {
     final first = buildStore();
@@ -364,7 +813,7 @@ void main() {
   );
 
   test(
-    'accept commits the exact proof after restart and keeps one receipt',
+    'accept commits the 94-point candidate after restart and keeps one receipt',
     () async {
       final first = buildStore();
       addTearDown(first.dispose);
@@ -472,144 +921,294 @@ void main() {
     },
   );
 
-  test('author edit re-finalizes N+1 and accepts only its namespace', () async {
-    var invocation = 0;
-    final store = buildStore(
-      proseFactory: () =>
-          invocation++ == 0 ? _initialRevisionProse : _editedRevisionProse,
-    );
-    addTearDown(store.dispose);
-    await store.ready;
+  testWidgets(
+    'studio re-reviews exact author prose and accepts only its revision',
+    (tester) async {
+      final client = FakeAppLlmClient(
+        responder: (request) {
+          final system = request.messages.first.content;
+          final user = request.messages.last.content;
+          if (system.contains('scene plan polisher')) {
+            return const AppLlmChatResult.success(
+              text: '目标：交出证据\n冲突：追兵逼近\n推进：确认门外是谁\n约束：保持场景空间',
+            );
+          }
+          if (user.contains('任务：scene_roleplay_turn')) {
+            return const AppLlmChatResult.success(
+              text: '意图：送出证据\n可见动作：他推开文件\n对白：追兵到了\n内心：必须抓紧',
+            );
+          }
+          if (user.contains('任务：scene_roleplay_arbitrate')) {
+            return const AppLlmChatResult.success(
+              text: '事实：文件可以交出\n状态：门外有人\n压力：追兵逼近\n收束：是',
+            );
+          }
+          if (system.contains('scene stage narrator')) {
+            return const AppLlmChatResult.success(
+              text: '舞台事实：门外有人\n环境氛围：警报响起\n可见证据：文件在桌上\n边界：不替角色决定',
+            );
+          }
+          if (system.contains('scene beat resolver')) {
+            return const AppLlmChatResult.success(
+              text: '[动作] @narrator 他推开文件\n[事实] @narrator 门外警报响起',
+            );
+          }
+          if (system.contains('scene') && system.contains('review')) {
+            return const AppLlmChatResult.success(
+              text: '决定：PASS\n原因：冲突清晰，正文连贯。',
+            );
+          }
+          if (system.contains('quality scorer for Chinese novel scenes')) {
+            expect(user, contains(_editedRevisionProse));
+            return const AppLlmChatResult.success(
+              text: '文笔：96\n连贯：96\n角色：96\n完整：96\n综合：96\n总结：质量门通过。',
+            );
+          }
+          throw StateError('Unexpected prompt: $system');
+        },
+      );
+      final reviewSettings = AppSettingsStore(
+        storage: InMemoryAppSettingsStorage(),
+        llmClient: client,
+        eventLog: AppEventLog(
+          storage: stub_log_storage.createAppEventLogStorage(),
+        ),
+      );
+      addTearDown(reviewSettings.dispose);
+      await reviewSettings.save(
+        providerName: '测试',
+        baseUrl: 'https://api.example.com/v1',
+        model: 'gpt-4.1-mini',
+        apiKey: 'test-key',
+      );
+      workspace.createScene('后续已写作场景', selectNewScene: false);
+      final followingScene = workspace.scenes.last;
+      await draftStorage.save({
+        'text': '后续已保存的正文。',
+      }, projectId: '${workspace.currentProjectId}::${followingScene.id}');
+      var invocation = 0;
+      final store = buildStore(
+        reviewSettings: reviewSettings,
+        runnerFactory: (settings) => invocation++ == 0
+            ? _PassingRunner(
+                settingsStore: settings,
+                prose: _initialRevisionProse,
+              )
+            : PipelineStageRunnerImpl(settingsStore: settings),
+      );
+      addTearDown(store.dispose);
+      await store.ready;
 
-    await store.runCurrentScene();
-    final runId = store.snapshot.runId;
-    expect(store.snapshot.candidateRevision, 0);
-    expect(store.snapshot.candidateProse, _initialRevisionProse);
+      await tester.runAsync(store.runCurrentScene);
+      final runId = store.snapshot.runId;
+      expect(store.snapshot.candidateRevision, 0);
+      expect(store.snapshot.candidateProse, _initialRevisionProse);
 
-    await store.beginEditedCandidateRevision(_editedRevisionProse);
-    await store.runCurrentScene();
+      final registry = ServiceRegistry()
+        ..registerSingleton(workspace, owned: false)
+        ..registerSingleton(reviewSettings, owned: false)
+        ..registerSingleton(store, owned: false);
+      addTearDown(registry.disposeAll);
+      final studio = MultiAgentStoryStudioPlugin();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [serviceRegistryProvider.overrideWithValue(registry)],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(
+              body: Consumer(
+                builder: (context, ref, _) =>
+                    studio.buildStudioPanel(context, ref),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.runAsync(() => tester.tap(find.text('修改候选稿并重新复审')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextFormField), _editedRevisionProse);
+      await tester.pump();
+      await tester.runAsync(() async {
+        final result = Completer<void>();
+        void onReviewUpdated() {
+          final snapshot = store.snapshot;
+          if (snapshot.candidateRevision != 0 &&
+              snapshot.status != StoryGenerationRunStatus.running) {
+            result.complete();
+          }
+        }
 
-    expect(store.snapshot.errorDetail, isEmpty);
-    expect(store.snapshot.status, StoryGenerationRunStatus.completed);
-    expect(store.snapshot.candidateRevision, 1);
-    expect(store.snapshot.candidateProse, _editedRevisionProse);
-    final proofs = db.select(
-      '''
+        store.addListener(onReviewUpdated);
+        try {
+          await tester.tap(find.text('提交复审'));
+          await result.future;
+        } finally {
+          store.removeListener(onReviewUpdated);
+        }
+      });
+      await tester.pumpAndSettle();
+
+      expect(store.snapshot.errorDetail, isEmpty);
+      expect(store.snapshot.status, StoryGenerationRunStatus.completed);
+      expect(store.snapshot.candidateRevision, 1);
+      expect(store.snapshot.candidateProse, _editedRevisionProse);
+      expect(client.requests, isNotEmpty);
+      expect(
+        db
+            .select(
+              'SELECT stage_id FROM story_generation_stage_checkpoints '
+              'WHERE run_id = ? AND prose_revision = '
+              '(SELECT current_prose_revision FROM story_generation_runs WHERE run_id = ?)',
+              [runId, runId],
+            )
+            .map((row) => row['stage_id']),
+        allOf(
+          contains('final_review'),
+          isNot(contains('editorial')),
+          isNot(contains('polish')),
+        ),
+      );
+      final proofs = db.select(
+        '''
         SELECT candidate_revision, final_prose_hash
         FROM story_generation_candidate_proofs
         WHERE run_id = ? ORDER BY candidate_revision
       ''',
-      [runId],
-    );
-    expect(proofs, hasLength(2));
-    expect(proofs.map((row) => row['candidate_revision']), [0, 1]);
-    expect(
-      proofs.last['final_prose_hash'],
-      GenerationCommitDigest.text(_editedRevisionProse),
-    );
-    expect(
-      db
-          .select(
-            '''
+        [runId],
+      );
+      expect(proofs, hasLength(2));
+      expect(proofs.map((row) => row['candidate_revision']), [0, 1]);
+      expect(
+        proofs.last['final_prose_hash'],
+        GenerationCommitDigest.text(_editedRevisionProse),
+      );
+      expect(
+        db
+            .select(
+              '''
           SELECT stage_attempt FROM story_generation_stage_checkpoints
           WHERE run_id = ? AND ordinal = 12 AND stage_id = 'finalization'
           ORDER BY stage_attempt
         ''',
-            [runId],
-          )
-          .map((row) => row['stage_attempt']),
-      [1, 2],
-    );
+              [runId],
+            )
+            .map((row) => row['stage_attempt']),
+        [1, 2],
+      );
 
-    await store.acceptCurrentCandidate();
-    expect(
-      db
-          .select(
-            '''
+      await tester.runAsync(store.acceptCurrentCandidate);
+      expect(
+        db.select('SELECT text_body FROM draft_documents').single['text_body'],
+        _editedRevisionProse,
+      );
+      final restored = StoryGenerationStore(
+        storage: generationStorage,
+        workspaceStore: workspace,
+      );
+      addTearDown(restored.dispose);
+      await restored.waitUntilReady();
+      expect(restored.snapshot.downstreamReviewSceneIds, {followingScene.id});
+      expect(
+        db
+            .select(
+              '''
           SELECT candidate_revision FROM story_generation_pending_writes
           WHERE run_id = ? AND state = 'committed'
           ORDER BY candidate_revision, write_id
         ''',
-            [runId],
-          )
-          .map((row) => row['candidate_revision']),
-      everyElement(1),
-    );
-    final revisionOneWrites = db.select(
-      '''
+              [runId],
+            )
+            .map((row) => row['candidate_revision']),
+        everyElement(1),
+      );
+      final revisionOneWrites = db.select(
+        '''
         SELECT derivation_class, payload_json
         FROM story_generation_pending_writes
         WHERE run_id = ? AND candidate_revision = 1
       ''',
-      [runId],
-    );
-    expect(
-      revisionOneWrites.map((row) => row['derivation_class']),
-      containsAll(<String>['preProse', 'proseDerived']),
-    );
-    expect(
-      revisionOneWrites
-          .map((row) => row['payload_json'] as String)
-          .where((payload) => payload.contains('sceneSummaryContribution')),
-      everyElement(contains(_editedRevisionProse)),
-    );
-    expect(
-      db
-          .select(
-            '''
+        [runId],
+      );
+      expect(
+        revisionOneWrites.map((row) => row['derivation_class']),
+        containsAll(<String>['preProse', 'proseDerived']),
+      );
+      expect(
+        revisionOneWrites
+            .map((row) => row['payload_json'] as String)
+            .where((payload) => payload.contains('sceneSummaryContribution')),
+        everyElement(contains(_editedRevisionProse)),
+      );
+      expect(
+        db
+            .select(
+              '''
           SELECT state FROM story_generation_pending_writes
           WHERE run_id = ? AND candidate_revision = 0
         ''',
-            [runId],
-          )
-          .map((row) => row['state']),
-      everyElement('staged'),
-    );
-    expect(
-      db
-          .select(
-            '''
+              [runId],
+            )
+            .map((row) => row['state']),
+        everyElement('staged'),
+      );
+      expect(
+        db
+            .select(
+              '''
           SELECT candidate_revision FROM story_generation_commit_receipts
           WHERE run_id = ?
         ''',
-            [runId],
-          )
-          .single['candidate_revision'],
-      1,
-    );
-  });
+              [runId],
+            )
+            .single['candidate_revision'],
+        1,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 }
 
 const _passingProse = '「证据就在这里，追兵已经到了。」他把文件压在桌上，门外的脚步声正在逼近。';
 const _initialRevisionProse = '「证据先别交出去，追兵已经到了。」他扣住文件，门外的脚步声正在逼近。';
-const _editedRevisionProse = '「证据现在交出去，追兵已经到了。」他推开文件，门外的警报骤然响起。';
+const _editedRevisionProse =
+    '「谁把门锁上了？」他推开文件。'
+    '「证据现在交出去，追兵已经到了。」门外的警报骤然响起。'
+    '他还没碰到门把，门缝里已经伸进来一只手。';
 
 GenerationCommitRequest _requestFor(
   StoryGenerationRunSnapshot snapshot,
   AppWorkspaceStore workspace,
-) => GenerationCommitRequest(
-  acceptIdempotencyKey: 'direct-retry:${snapshot.runId}',
-  runId: snapshot.runId,
-  candidateRevision: snapshot.candidateRevision!,
-  projectId: workspace.currentProjectId,
-  sceneScopeId: workspace.currentSceneScopeId,
-  candidateHash: snapshot.candidateHash,
-  expectedBaseDraftHash: snapshot.candidateBaseDraftHash,
-  expectedMaterialDigest: snapshot.candidateMaterialDigest,
-  expectedInputDigest: snapshot.candidateInputDigest,
-  expectedFinalProseHash: snapshot.candidateFinalProseHash,
-  expectedDeterministicGateEvidenceHash:
-      snapshot.candidateDeterministicGateEvidenceHash,
-  expectedFinalCouncilEvidenceHash: snapshot.candidateFinalCouncilEvidenceHash,
-  expectedQualityEvidenceHash: snapshot.candidateQualityEvidenceHash,
-  expectedPendingWriteSetHash: snapshot.candidatePendingWriteSetHash,
-  committedAtMs: 100,
-);
+) {
+  final proof = snapshot.candidateProof!;
+  return GenerationCommitRequest(
+    acceptIdempotencyKey: 'direct-retry:${snapshot.runId}',
+    runId: snapshot.runId,
+    candidateRevision: proof.candidateRevision,
+    projectId: workspace.currentProjectId,
+    sceneScopeId: workspace.currentSceneScopeId,
+    candidateHash: proof.candidateHash,
+    expectedBaseDraftHash: proof.baseDraftHash,
+    expectedMaterialDigest: proof.materialDigest,
+    expectedInputDigest: proof.inputDigest,
+    expectedFinalProseHash: proof.finalProseHash,
+    expectedDeterministicGateEvidenceHash: proof.deterministicGateEvidenceHash,
+    expectedFinalCouncilEvidenceHash: proof.finalCouncilEvidenceHash,
+    expectedQualityEvidenceHash: proof.qualityEvidenceHash,
+    expectedPendingWriteSetHash: proof.pendingWriteSetHash,
+    committedAtMs: 100,
+  );
+}
 
 class _PassingRunner extends PipelineStageRunnerImpl {
-  _PassingRunner({required super.settingsStore, required this.prose});
+  _PassingRunner({
+    required super.settingsStore,
+    required this.prose,
+    this.beforeOutput,
+  });
 
   final String prose;
+  final Future<void> Function(PreparedSceneBrief)? beforeOutput;
 
   @override
   Future<SceneRuntimeOutput> runPreparedScene(
@@ -617,6 +1216,7 @@ class _PassingRunner extends PipelineStageRunnerImpl {
     ProjectMaterialSnapshot? materials,
     void Function()? onSpeculationReady,
   }) async {
+    await beforeOutput?.call(prepared);
     final brief = prepared.brief;
     final measuredPreQuality = ProductionPreQualityGate.standard
         .verifyPipelinePolish(
@@ -694,7 +1294,7 @@ class _PassingRunner extends PipelineStageRunnerImpl {
       proseAttempts: 1,
       softFailureCount: 0,
       qualityScore: const SceneQualityScore(
-        overall: 96,
+        overall: 94,
         prose: 96,
         coherence: 96,
         character: 96,
@@ -706,4 +1306,9 @@ class _PassingRunner extends PipelineStageRunnerImpl {
       productionPreQualityEvidence: preQuality.toJson(),
     );
   }
+}
+
+class _BatchDraftStorage extends CachedProjectStorage
+    implements AppDraftStorage {
+  _BatchDraftStorage() : super(InMemoryAppDraftStorage());
 }

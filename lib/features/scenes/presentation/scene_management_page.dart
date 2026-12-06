@@ -4,9 +4,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../app/di/app_providers.dart';
 import '../../../app/navigation/app_navigator.dart';
 import '../../../app/state/app_workspace_store.dart';
+import '../../../app/state/story_generation_run_store.dart';
 import '../../../app/widgets/app_empty_state.dart';
 import '../../../app/widgets/app_scrollbar.dart';
 import '../../../app/widgets/desktop_shell.dart';
+import '../../story_generation/presentation/chapter_batch_dialog.dart';
 import 'scene_management_dialogs.dart';
 import 'scene_management_widgets.dart';
 
@@ -77,6 +79,9 @@ class _SceneManagementPageState extends ConsumerState<SceneManagementPage> {
     final scenes = _visibleScenes(store.scenes);
     final groupedScenes = _groupScenesByChapter(scenes);
     final currentScene = store.currentScene;
+    final batchAvailable = ref
+        .watch(serviceRegistryProvider)
+        .isRegistered<StoryGenerationRunStore>();
 
     return DesktopShellFrame(
       header: DesktopHeaderBar(
@@ -84,6 +89,12 @@ class _SceneManagementPageState extends ConsumerState<SceneManagementPage> {
         subtitle: '共 ${store.scenes.length} 章 · 按卷章排布主线与本场目标',
         showBackButton: true,
         actions: [
+          if (batchAvailable)
+            OutlinedButton.icon(
+              onPressed: () => showChapterBatchDialog(context),
+              icon: const Icon(Icons.playlist_play, size: 16),
+              label: const Text('多章批量生成'),
+            ),
           OutlinedButton.icon(
             onPressed: () => AppNavigator.push(context, AppRoutes.workbench),
             icon: const Icon(Icons.edit_note_outlined, size: 16),
