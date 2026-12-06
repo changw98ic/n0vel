@@ -125,7 +125,7 @@ mixin AppSettingsStoreSave on AppStoreListenable, AppSettingsStoreLogging {
       correlationId: correlationId,
       metadata: metadata,
     );
-    final validationFeedback = validateInputs(
+    final validation = validateInputs(
       baseUrl: baseUrl,
       model: normalizedModel,
       apiKey: apiKey,
@@ -137,28 +137,18 @@ mixin AppSettingsStoreSave on AppStoreListenable, AppSettingsStoreLogging {
           storeAiRequestService.isLocalCompatibleEndpoint,
       isSupportedModel: storeIsSupportedModel,
     );
-    if (validationFeedback != null) {
+    if (validation != null) {
       storeActivePersistenceIssue = AppSettingsPersistenceIssue.none;
       storeActivePersistenceSummary = null;
       storeActivePersistenceDetail = null;
-      storeFeedback = validationFeedback;
+      storeFeedback = validation.feedback;
       scheduleSettingsLog(
         action: 'settings.save.warning',
         status: AppEventLogStatus.warning,
         message: 'Settings save blocked by validation.',
         correlationId: correlationId,
         level: AppEventLogLevel.warn,
-        errorCode: validationOutcomeFor(
-          baseUrl: baseUrl,
-          model: normalizedModel,
-          apiKey: apiKey,
-          maxConcurrentRequests:
-              maxConcurrentRequests ?? storeSnapshot.maxConcurrentRequests,
-          fallbackMaxConcurrentRequests: storeSnapshot.maxConcurrentRequests,
-          isLocalCompatibleEndpoint:
-              storeAiRequestService.isLocalCompatibleEndpoint,
-          isSupportedModel: storeIsSupportedModel,
-        ).name,
+        errorCode: validation.outcome.name,
         metadata: metadata,
       );
       notifyListeners();
@@ -239,7 +229,7 @@ mixin AppSettingsStoreSave on AppStoreListenable, AppSettingsStoreLogging {
       correlationId: correlationId,
       metadata: metadata,
     );
-    final validationFeedback = validateInputs(
+    final validation = validateInputs(
       baseUrl: baseUrl,
       model: normalizedModel,
       apiKey: apiKey,
@@ -251,24 +241,14 @@ mixin AppSettingsStoreSave on AppStoreListenable, AppSettingsStoreLogging {
           storeAiRequestService.isLocalCompatibleEndpoint,
       isSupportedModel: storeIsSupportedModel,
     );
-    if (validationFeedback != null) {
+    if (validation != null) {
       clearPersistenceIssueState();
-      storeFeedback = validationFeedback;
+      storeFeedback = validation.feedback;
       storeConnectionTestState = AppSettingsConnectionTestState(
         status: AppSettingsConnectionTestStatus.error,
-        outcome: validationOutcomeFor(
-          baseUrl: baseUrl,
-          model: normalizedModel,
-          apiKey: apiKey,
-          maxConcurrentRequests:
-              maxConcurrentRequests ?? storeSnapshot.maxConcurrentRequests,
-          fallbackMaxConcurrentRequests: storeSnapshot.maxConcurrentRequests,
-          isLocalCompatibleEndpoint:
-              storeAiRequestService.isLocalCompatibleEndpoint,
-          isSupportedModel: storeIsSupportedModel,
-        ),
-        title: validationFeedback.title,
-        message: validationFeedback.message,
+        outcome: validation.outcome,
+        title: validation.feedback.title,
+        message: validation.feedback.message,
       );
       scheduleSettingsLog(
         action: 'settings.connection_test.failed',

@@ -257,6 +257,30 @@ void main() {
       );
     });
 
+    test('backups without tables cannot replace the live database', () async {
+      await writeSampleData();
+      final service = FileAutoBackupService(dbPath: dbPath);
+      final entry = await service.createBackup();
+      final backup = File('${tempDir.path}/backups/authoring_${entry.id}.db');
+      await backup.writeAsBytes([], flush: true);
+
+      await expectLater(service.restoreBackup(entry.id), throwsStateError);
+      final empty = sqlite3.open(backup.path);
+      try {
+        empty.execute('VACUUM');
+      } finally {
+        empty.dispose();
+      }
+      expect(await backup.length(), greaterThan(0));
+      await expectLater(service.restoreBackup(entry.id), throwsStateError);
+      final live = sqlite3.open(dbPath, mode: OpenMode.readOnly);
+      addTearDown(live.dispose);
+      expect(
+        live.select('SELECT title FROM workspace_projects').single['title'],
+        '月潮回声',
+      );
+    });
+
     test('deleteBackup removes a specific backup file', () async {
       await writeSampleData();
       final service = FileAutoBackupService(dbPath: dbPath);

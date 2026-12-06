@@ -5,11 +5,14 @@ import 'package:novel_writer/app/state/app_settings_store_validation.dart';
 
 void main() {
   group('validateInputs timeout guardrails', () {
-    AppSettingsFeedback? validateWithTimeout(AppLlmTimeoutConfig timeout) {
+    AppSettingsValidationFailure? validateWithTimeout(
+      AppLlmTimeoutConfig timeout, {
+      String apiKey = 'sk-test',
+    }) {
       return validateInputs(
         baseUrl: 'https://api.example.com/v1',
         model: 'gpt-5.4',
-        apiKey: 'sk-test',
+        apiKey: apiKey,
         timeout: timeout,
         maxConcurrentRequests: 1,
         forConnectionTest: false,
@@ -19,17 +22,19 @@ void main() {
     }
 
     test('rejects receive timeout large enough to cause long idle waits', () {
-      final feedback = validateWithTimeout(
+      final failure = validateWithTimeout(
         const AppLlmTimeoutConfig(
           connectTimeoutMs: 10000,
           sendTimeoutMs: 30000,
           receiveTimeoutMs: 3480000,
           idleTimeoutMs: 60000,
         ),
+        apiKey: '',
       );
 
-      expect(feedback, isNotNull);
-      expect(feedback!.tone, AppSettingsFeedbackTone.error);
+      expect(failure?.outcome, AppSettingsConnectionTestOutcome.timeout);
+      final feedback = failure!.feedback;
+      expect(feedback.tone, AppSettingsFeedbackTone.error);
       expect(feedback.title, contains('接收超时'));
       expect(feedback.message, contains('10 分钟'));
     });
@@ -75,7 +80,7 @@ void main() {
       ];
 
       for (final entry in cases) {
-        final feedback = validateWithTimeout(entry.timeout);
+        final feedback = validateWithTimeout(entry.timeout)?.feedback;
 
         expect(feedback, isNotNull, reason: entry.label);
         expect(feedback!.tone, AppSettingsFeedbackTone.error);

@@ -4,7 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'package:novel_writer/app/state/app_workspace_storage_io.dart';
-import 'package:novel_writer/app/state/workspace_storage_schema.dart';
+import 'package:novel_writer/app/state/authoring_db_schema.dart';
+import 'package:novel_writer/app/state/db_schema_manager.dart';
 
 void main() {
   test('workspace schema defaults scene status on creation and upgrade', () {
@@ -31,7 +32,9 @@ void main() {
           ''');
         db.execute(insertScene);
       }
-      WorkspaceSchema.ensureSchema(db);
+      DatabaseSchemaManager(
+        migrations: authoringSchemaMigrations,
+      ).ensureSchema(db);
       if (!existingTable) db.execute(insertScene);
 
       expect(

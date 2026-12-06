@@ -92,11 +92,15 @@ class CachedProjectStorage
 
   @override
   Future<Map<String, Object?>?> load({required String projectId}) async {
-    if (_cache.containsKey(projectId)) {
-      final cached = _cache[projectId]!;
+    final cached = _cache[projectId];
+    if (cached != null) {
       return cloneStorageMap(cached);
     }
     final data = await _delegate.load(projectId: projectId);
+    final current = _cache[projectId];
+    if (current != null) {
+      return cloneStorageMap(current);
+    }
     if (data == null) {
       return null;
     }
@@ -105,7 +109,11 @@ class CachedProjectStorage
   }
 
   @override
-  Future<void> save(Map<String, Object?> data, {required String projectId}) {
+  Future<void> save(
+    Map<String, Object?> data, {
+    required String projectId,
+    bool retainOnFailure = true,
+  }) {
     if (_disposed) {
       return Future<void>.error(
         StateError('CachedProjectStorage has already been disposed'),
@@ -126,6 +134,7 @@ class CachedProjectStorage
       revision: revision,
       data: cloned,
       generation: state.generation,
+      retainOnFailure: retainOnFailure,
     );
     state.lastFailure = null;
     // A new revision starts a fresh bounded retry budget.  This also makes a
@@ -137,6 +146,20 @@ class CachedProjectStorage
     state.waiters.add(waiter);
     _scheduleFlush(state);
     return waiter.future;
+  }
+
+  void adoptCommitted(Map<String, Object?> data, {required String projectId}) {
+    final state = _states[projectId];
+    if (state != null) {
+      state.generation++;
+      state.timer?.cancel();
+      state.timer = null;
+      state.pending = null;
+      state.lastFailure = null;
+      state.durableRevision = ++state.requestedRevision;
+      _completeSuccessfulWaiters(state);
+    }
+    _cache[projectId] = cloneStorageMap(data);
   }
 
   @override
@@ -210,15 +233,20 @@ class CachedProjectStorage
   /// [CachedProjectStorageWriteException].  Calling [flush] again retries the
   /// retained snapshot with a fresh bounded retry budget.
   @override
-  Future<void> flush() async {
+  Future<void> flush() => _flushStates(_states.values);
+
+  Future<void> flushProject(String projectId) =>
+      _flushStates([?_states[projectId]]);
+
+  Future<void> _flushStates(Iterable<_ProjectWriteState> selected) async {
     if (_disposed) return;
 
-    for (final state in _states.values) {
+    for (final state in selected) {
       state.timer?.cancel();
       state.timer = null;
     }
 
-    final states = _states.values
+    final states = selected
         .where((state) => state.pending != null || state.inFlight != null)
         .toList(growable: false);
     await Future.wait(states.map(_flushState));
@@ -360,7 +388,11 @@ class CachedProjectStorage
             // queued while this older batch was in flight.
             final pending = state.pending;
             if (pending == null || pending.revision < batch.revision) {
-              state.pending = batch;
+              if (batch.retainOnFailure) {
+                state.pending = batch;
+              } else {
+                _cache.remove(batch.projectId);
+              }
             }
             final failure = _DrainFailure(
               exception: CachedProjectStorageWriteException(
@@ -479,12 +511,14 @@ class _PendingProjectWrite {
     required this.revision,
     required this.data,
     required this.generation,
+    required this.retainOnFailure,
   });
 
   final String projectId;
   final int revision;
   final Map<String, Object?> data;
   final int generation;
+  final bool retainOnFailure;
 }
 
 class _RevisionWaiter {

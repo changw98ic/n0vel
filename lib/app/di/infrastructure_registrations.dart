@@ -105,6 +105,6 @@ void registerInfrastructureServices(ServiceRegistry registry) {
     ),
   );
   registry.registerFactory<FulltextSearchService>(
-    (r) => FulltextSearchService(db: r.resolve<sqlite3.Database>()),
+    (r) => FulltextSearchService.authoring(db: r.resolve<sqlite3.Database>()),
   );
 }

@@ -5,6 +5,8 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'app_auto_backup.dart';
 import 'app_authoring_storage_io_support.dart';
+import 'authoring_db_schema.dart';
+import 'db_schema_manager.dart';
 import 'storage_lock.dart';
 
 class FileAutoBackupService implements AutoBackupService {
@@ -97,17 +99,17 @@ class FileAutoBackupService implements AutoBackupService {
       StorageLock().synchronized(_dbPath, () => _restoreBackupLocked(id));
 
   Future<void> _restoreBackupLocked(String id) async {
-    await _recoverInterruptedRestore();
     _requireValidId(id);
     final dir = _backupDirectory;
     final backupFile = File('${dir.path}/authoring_$id.db');
     if (!await backupFile.exists()) {
       throw StateError('backup not found: $id');
     }
+    _validateSnapshot(backupFile.path, requireRestorableSchema: true);
+    await _recoverInterruptedRestore();
 
     final target = File(_dbPath).absolute;
     await target.parent.create(recursive: true);
-    _validateSnapshot(backupFile.path);
 
     final operationId = '$pid-${DateTime.now().toUtc().microsecondsSinceEpoch}';
     final stage = File('${target.path}.restore-$operationId.tmp');
@@ -119,13 +121,19 @@ class FileAutoBackupService implements AutoBackupService {
     );
     if (await stage.exists()) await stage.delete();
     if (await previous.exists()) await previous.delete();
-    final backupDb = sqlite3.open(backupFile.path, mode: OpenMode.readOnly);
+    var stageValidated = false;
     try {
-      backupDb.execute('VACUUM INTO ?', <Object?>[stage.path]);
+      final backupDb = sqlite3.open(backupFile.path, mode: OpenMode.readOnly);
+      try {
+        backupDb.execute('VACUUM INTO ?', <Object?>[stage.path]);
+      } finally {
+        backupDb.dispose();
+      }
+      _validateSnapshot(stage.path, requireRestorableSchema: true);
+      stageValidated = true;
     } finally {
-      backupDb.dispose();
+      if (!stageValidated) await _deleteIfExists(stage);
     }
-    _validateSnapshot(stage.path);
 
     // Refuse to replace a busy live database and checkpoint committed WAL
     // pages before moving the old inode aside. A corrupt target is the one
@@ -170,7 +178,7 @@ class FileAutoBackupService implements AutoBackupService {
       newInstalled = true;
       await _writeRestoreJournal(journal.withPhase(_RestorePhase.newInstalled));
 
-      _validateSnapshot(target.path);
+      _validateSnapshot(target.path, requireRestorableSchema: true);
       verified = true;
       await _writeRestoreJournal(journal.withPhase(_RestorePhase.verified));
 
@@ -400,11 +408,27 @@ class FileAutoBackupService implements AutoBackupService {
     }
   }
 
-  static void _validateSnapshot(String path) {
+  static void _validateSnapshot(
+    String path, {
+    bool requireRestorableSchema = false,
+  }) {
     final db = sqlite3.open(path, mode: OpenMode.readOnly);
     try {
       final result = db.select('PRAGMA integrity_check').single.values.single;
       if (result != 'ok') throw StateError('backup integrity check failed');
+      if (requireRestorableSchema) {
+        DatabaseSchemaManager(
+          migrations: authoringSchemaMigrations,
+        ).requireSupportedVersion(db);
+        if (db
+            .select(
+              "SELECT 1 FROM sqlite_master WHERE type = 'table' "
+              "AND name NOT GLOB 'sqlite_*' LIMIT 1",
+            )
+            .isEmpty) {
+          throw StateError('backup does not contain any application tables');
+        }
+      }
     } finally {
       db.dispose();
     }

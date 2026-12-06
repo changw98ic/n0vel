@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -7,6 +8,7 @@ import '../../../app/navigation/reading_route_data.dart';
 import '../../../app/state/fulltext_search_service.dart';
 import '../../../app/state/fulltext_search_storage.dart';
 import '../../../app/widgets/desktop_shell.dart';
+import '../../../domain/workspace_models.dart';
 
 /// 全文搜索 Riverpod 状态。
 class FulltextSearchState {
@@ -53,6 +55,7 @@ class FulltextSearchState {
     (int, int)? chapterRange,
     bool clearCharacterFilter = false,
     bool clearChapterRange = false,
+    bool clearResults = false,
     bool clearError = false,
   }) {
     return FulltextSearchState(
@@ -69,7 +72,7 @@ class FulltextSearchState {
       page: page ?? this.page,
       pageSize: pageSize ?? this.pageSize,
       sortOrder: sortOrder ?? this.sortOrder,
-      results: results ?? this.results,
+      results: clearResults ? null : results ?? this.results,
       isLoading: isLoading ?? this.isLoading,
       error: clearError ? null : (error ?? this.error),
       availableCharacters: availableCharacters ?? this.availableCharacters,
@@ -80,9 +83,42 @@ class FulltextSearchState {
 
 /// 全文搜索状态管理 Notifier。
 class FulltextSearchNotifier extends Notifier<FulltextSearchState> {
+  int _requestVersion = 0;
+
   @override
   FulltextSearchState build() {
-    return const FulltextSearchState();
+    final initialWorkspace = ref.read(appWorkspaceStoreProvider);
+    var projectId = initialWorkspace.currentProjectId;
+    ref.listen(appWorkspaceStoreProvider, (_, workspace) {
+      final availableCharacters = _characterNames(workspace.characters);
+      if (workspace.currentProjectId != projectId) {
+        projectId = workspace.currentProjectId;
+        _changeSearch(
+          state.copyWith(
+            page: 0,
+            clearCharacterFilter: true,
+            clearChapterRange: true,
+            availableCharacters: availableCharacters,
+          ),
+        );
+      } else if (!listEquals(availableCharacters, state.availableCharacters)) {
+        final filter = state.characterFilter;
+        if (filter != null && !availableCharacters.contains(filter)) {
+          _changeSearch(
+            state.copyWith(
+              page: 0,
+              clearCharacterFilter: true,
+              availableCharacters: availableCharacters,
+            ),
+          );
+        } else {
+          state = state.copyWith(availableCharacters: availableCharacters);
+        }
+      }
+    });
+    return FulltextSearchState(
+      availableCharacters: _characterNames(initialWorkspace.characters),
+    );
   }
 
   FulltextSearchService get _service {
@@ -94,98 +130,106 @@ class FulltextSearchNotifier extends Notifier<FulltextSearchState> {
 
   /// 执行搜索。
   Future<void> search() async {
-    final query = state.query.trim();
+    final options = state;
+    final query = options.query.trim();
     if (query.isEmpty) {
-      state = state.copyWith(results: null, clearError: true);
+      _changeSearch(options.copyWith(page: 0));
       return;
     }
 
+    final projectId = _projectId;
+    final request = ++_requestVersion;
     state = state.copyWith(isLoading: true, clearError: true);
 
     try {
       final result = await _service.search(
-        projectId: _projectId,
+        projectId: projectId,
         query: query,
-        characterFilter: state.characterFilter,
-        chapterRangeStart: state.chapterRangeStart,
-        chapterRangeEnd: state.chapterRangeEnd,
-        page: state.page,
-        pageSize: state.pageSize,
-        sortOrder: state.sortOrder,
+        characterFilter: options.characterFilter,
+        chapterRangeStart: options.chapterRangeStart,
+        chapterRangeEnd: options.chapterRangeEnd,
+        page: options.page,
+        pageSize: options.pageSize,
+        sortOrder: options.sortOrder,
       );
+      if (!_isCurrentSearch(request, projectId)) return;
       state = state.copyWith(results: result, isLoading: false);
     } on Object catch (e) {
-      state = state.copyWith(isLoading: false, error: '搜索失败: $e');
+      if (!_isCurrentSearch(request, projectId)) return;
+      state = state.copyWith(
+        clearResults: true,
+        isLoading: false,
+        error: '搜索失败: $e',
+      );
     }
+  }
+
+  bool _isCurrentSearch(int request, String projectId) =>
+      request == _requestVersion && ref.mounted && _projectId == projectId;
+
+  void _changeSearch(FulltextSearchState options) {
+    _requestVersion++;
+    state = options.copyWith(
+      clearResults: true,
+      clearError: true,
+      isLoading: false,
+    );
   }
 
   /// 更新搜索关键词。
   void updateQuery(String query) {
-    state = state.copyWith(query: query, page: 0);
+    _changeSearch(state.copyWith(query: query, page: 0));
   }
 
   /// 更新角色过滤。
   void updateCharacterFilter(String? filter) {
-    state = state.copyWith(
-      characterFilter: filter,
-      clearCharacterFilter: filter == null,
-      page: 0,
+    _changeSearch(
+      state.copyWith(
+        characterFilter: filter,
+        clearCharacterFilter: filter == null,
+        page: 0,
+      ),
     );
   }
 
   /// 更新章节范围。
   void updateChapterRange({int? start, int? end}) {
-    state = state.copyWith(
-      chapterRangeStart: start,
-      chapterRangeEnd: end,
-      clearChapterRange: start == null && end == null,
-      page: 0,
+    _changeSearch(
+      state.copyWith(
+        chapterRangeStart: start,
+        chapterRangeEnd: end,
+        clearChapterRange: start == null && end == null,
+        page: 0,
+      ),
     );
   }
 
   /// 更新排序策略。
   void updateSortOrder(FulltextSortOrder order) {
-    state = state.copyWith(sortOrder: order, page: 0);
+    _changeSearch(state.copyWith(sortOrder: order, page: 0));
   }
 
   /// 跳转到指定页。
   void goToPage(int page) {
-    state = state.copyWith(page: page);
+    _changeSearch(state.copyWith(page: page));
   }
 
   /// 上一页。
   void previousPage() {
     if (state.page > 0) {
-      state = state.copyWith(page: state.page - 1);
+      goToPage(state.page - 1);
     }
   }
 
   /// 下一页。
   void nextPage() {
     if (state.results != null && state.results!.hasNextPage) {
-      state = state.copyWith(page: state.page + 1);
+      goToPage(state.page + 1);
     }
   }
 
-  /// 加载可用角色名列表。
-  Future<void> loadCharacterNames() async {
-    try {
-      final names = await _service.indexedCharacterNames(_projectId);
-      state = state.copyWith(availableCharacters: names);
-    } on Object {
-      // 静默失败
-    }
-  }
-
-  /// 加载已索引的章节范围。
-  Future<void> loadChapterRange() async {
-    try {
-      final range = await _service.indexedChapterRange(_projectId);
-      state = state.copyWith(chapterRange: range);
-    } on Object {
-      // 静默失败
-    }
-  }
+  List<String> _characterNames(List<CharacterRecord> characters) =>
+      {for (final character in characters) character.name}.toList()..sort();
 }
 
 final fulltextSearchProvider =
@@ -209,8 +253,16 @@ class FulltextSearchPage extends ConsumerStatefulWidget {
 }
 
 class _FulltextSearchPageState extends ConsumerState<FulltextSearchPage> {
-  final TextEditingController _queryController = TextEditingController();
+  late final TextEditingController _queryController;
   final FocusNode _searchFocus = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    _queryController = TextEditingController(
+      text: ref.read(fulltextSearchProvider).query,
+    );
+  }
 
   @override
   void dispose() {
@@ -364,7 +416,7 @@ class _SearchCriteriaPanel extends StatelessWidget {
                   focusNode: searchFocus,
                   autofocus: true,
                   decoration: const InputDecoration(
-                    hintText: '输入关键词搜索章节内容...',
+                    hintText: '输入关键词搜索章节正文或伏笔...',
                     prefixIcon: Icon(Icons.search),
                     border: OutlineInputBorder(),
                     isDense: true,

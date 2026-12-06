@@ -4,7 +4,6 @@ import 'dart:isolate';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'app_authoring_storage_io_support.dart';
-import 'storage_write_verification.dart';
 
 /// Generic SQLite storage that persists a single JSON blob per project.
 ///
@@ -55,19 +54,6 @@ class SqliteJsonBlobStorage {
   }
 
   Future<void> save(Map<String, Object?> data, {required String projectId}) {
-    return verifyAfterWrite(
-      label: '$_tableName:$projectId',
-      save: (d) async => _writeToDb(d, projectId: projectId),
-      reload: () => load(projectId: projectId),
-      data: data,
-    );
-  }
-
-  /// Writes [data] to the database without verification.
-  Future<void> _writeToDb(
-    Map<String, Object?> data, {
-    required String projectId,
-  }) {
     return Isolate.run(() {
       void write(Database db) {
         db.execute(

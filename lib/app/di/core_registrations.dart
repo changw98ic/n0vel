@@ -1,7 +1,4 @@
 import '../../features/account/data/account_session_store.dart';
-import '../../features/workbench/data/chapter_quality_report_store.dart';
-import '../../features/workbench/data/dialogue_speaker_store.dart';
-import '../../features/workbench/data/quick_mark_store.dart';
 import '../logging/app_event_log.dart';
 import '../events/app_event_bus.dart';
 import '../llm/app_llm_client.dart';
@@ -23,11 +20,7 @@ import '../state/story_arc_store.dart';
 import '../../features/writing_stats/data/writing_stats_store.dart';
 import '../../features/author_feedback/data/author_feedback_store.dart';
 import '../../features/review_tasks/data/review_task_store.dart';
-import '../../features/story_generation/data/character_memory_store.dart';
-import '../../features/story_generation/data/roleplay_session_store.dart';
-import '../../features/story_generation/data/story_memory_storage.dart';
 import '../../features/story_generation/data/story_context_cache.dart';
-import '../rag/hybrid_retriever.dart';
 import 'service_registry.dart';
 import 'acp_process_managers.dart';
 
@@ -51,40 +44,7 @@ void registerCoreServices(ServiceRegistry registry) {
       },
       projectDeletionCleaners: [
         (projectId) async {
-          if (r.isRegistered<QuickMarkStore>()) {
-            await r.resolve<QuickMarkStore>().clearDeletedProjectScope(
-              projectId,
-            );
-          }
-        },
-        (projectId) async {
-          if (r.isRegistered<DialogueSpeakerStore>()) {
-            await r.resolve<DialogueSpeakerStore>().clearDeletedProjectScope(
-              projectId,
-            );
-          }
-        },
-        (projectId) async {
-          if (r.isRegistered<ChapterQualityReportStore>()) {
-            await r
-                .resolve<ChapterQualityReportStore>()
-                .clearDeletedProjectScope(projectId);
-          }
-        },
-        (projectId) =>
-            r.resolve<RoleplaySessionStore>().clearProject(projectId),
-        (projectId) =>
-            r.resolve<CharacterMemoryStore>().clearProject(projectId),
-        (projectId) => r.resolve<StoryMemoryStorage>().clearProject(projectId),
-        (projectId) async {
           r.resolve<StoryContextCache>().invalidateProject(projectId);
-        },
-        (projectId) async {
-          final retriever = r.resolve<HybridRetriever>();
-          await Future.wait([
-            retriever.ftsStorage.clearProject(projectId),
-            retriever.vectorStore.clearProject(projectId),
-          ]);
         },
       ],
       prepareProjectDeletionBackup: () async {

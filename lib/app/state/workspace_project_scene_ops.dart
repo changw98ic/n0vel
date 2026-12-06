@@ -151,7 +151,6 @@ mixin _ProjectSceneOps on _WorkspaceFields {
       );
     }
 
-    final projectionBeforeDelete = _ProjectProjectionSnapshot.capture(this);
     final startedAtMs = DateTime.now().millisecondsSinceEpoch;
     final existingTombstone = _projectDeletionTombstones[project.id];
     try {
@@ -170,6 +169,18 @@ mixin _ProjectSceneOps on _WorkspaceFields {
       await Future.wait([
         for (final cleaner in _projectDeletionCleaners) cleaner(project.id),
       ]);
+      await _queueWorkspaceWrite(
+        () async {
+          await _storage.deleteProject(
+            project.id,
+            _exportWorkspaceJson(withoutProject: project.id),
+          );
+          _removeProjectProjection(project);
+          _projectDeletionTombstones.remove(project.id);
+        },
+        failureAction: 'workspace.delete.failed',
+        projectId: project.id,
+      );
     } catch (error, stackTrace) {
       _projectDeletionTombstones[project.id] = {
         ...?existingTombstone,
@@ -179,7 +190,6 @@ mixin _ProjectSceneOps on _WorkspaceFields {
         'lastError': error.toString(),
       };
       _commitMutation();
-      unawaited(flushPersistence());
       return DeleteProjectResult(
         status: DeleteProjectStatus.failed,
         projectId: project.id,
@@ -188,28 +198,7 @@ mixin _ProjectSceneOps on _WorkspaceFields {
       );
     }
 
-    _removeProjectProjection(project);
-    _projectDeletionTombstones.remove(project.id);
-    _commitMutation();
-    try {
-      await flushPersistence();
-    } catch (error, stackTrace) {
-      _restoreProjectProjection(projectionBeforeDelete);
-      _projectDeletionTombstones[project.id] = {
-        ...?existingTombstone,
-        'status': 'failed',
-        'startedAtMs': existingTombstone?['startedAtMs'] ?? startedAtMs,
-        'lastAttemptAtMs': DateTime.now().millisecondsSinceEpoch,
-        'lastError': error.toString(),
-      };
-      _commitMutation();
-      return DeleteProjectResult(
-        status: DeleteProjectStatus.failed,
-        projectId: project.id,
-        error: error,
-        stackTrace: stackTrace,
-      );
-    }
+    notifyListeners();
     _publishWorkspaceEvent(ProjectDeletedEvent(projectId: project.id));
     return DeleteProjectResult(
       status: DeleteProjectStatus.deleted,
@@ -233,17 +222,6 @@ mixin _ProjectSceneOps on _WorkspaceFields {
           : _currentProjectId,
       projects: _projects,
     );
-  }
-
-  void _restoreProjectProjection(_ProjectProjectionSnapshot snapshot) {
-    _projects = snapshot.projects;
-    _charactersByProjectId = snapshot.charactersByProjectId;
-    _scenesByProjectId = snapshot.scenesByProjectId;
-    _worldNodesByProjectId = snapshot.worldNodesByProjectId;
-    _auditIssuesByProjectId = snapshot.auditIssuesByProjectId;
-    _styleByProjectId = snapshot.styleByProjectId;
-    _auditUiByProjectId = snapshot.auditUiByProjectId;
-    _currentProjectId = snapshot.currentProjectId;
   }
 
   void selectProject(String projectId) {
@@ -582,56 +560,5 @@ mixin _ProjectSceneOps on _WorkspaceFields {
 
   bool _titleLooksLikeChapterHeading(String title) {
     return RegExp(r'^第[一二三四五六七八九十百千万零〇两0-9]+章').hasMatch(title.trim());
-  }
-}
-
-class _ProjectProjectionSnapshot {
-  const _ProjectProjectionSnapshot({
-    required this.projects,
-    required this.charactersByProjectId,
-    required this.scenesByProjectId,
-    required this.worldNodesByProjectId,
-    required this.auditIssuesByProjectId,
-    required this.styleByProjectId,
-    required this.auditUiByProjectId,
-    required this.currentProjectId,
-  });
-
-  final List<ProjectRecord> projects;
-  final Map<String, List<CharacterRecord>> charactersByProjectId;
-  final Map<String, List<SceneRecord>> scenesByProjectId;
-  final Map<String, List<WorldNodeRecord>> worldNodesByProjectId;
-  final Map<String, List<AuditIssueRecord>> auditIssuesByProjectId;
-  final Map<String, ProjectStyleState> styleByProjectId;
-  final Map<String, ProjectAuditUiState> auditUiByProjectId;
-  final String currentProjectId;
-
-  static _ProjectProjectionSnapshot capture(_WorkspaceFields fields) {
-    return _ProjectProjectionSnapshot(
-      projects: List<ProjectRecord>.of(fields._projects),
-      charactersByProjectId: {
-        for (final entry in fields._charactersByProjectId.entries)
-          entry.key: List<CharacterRecord>.of(entry.value),
-      },
-      scenesByProjectId: {
-        for (final entry in fields._scenesByProjectId.entries)
-          entry.key: List<SceneRecord>.of(entry.value),
-      },
-      worldNodesByProjectId: {
-        for (final entry in fields._worldNodesByProjectId.entries)
-          entry.key: List<WorldNodeRecord>.of(entry.value),
-      },
-      auditIssuesByProjectId: {
-        for (final entry in fields._auditIssuesByProjectId.entries)
-          entry.key: List<AuditIssueRecord>.of(entry.value),
-      },
-      styleByProjectId: Map<String, ProjectStyleState>.of(
-        fields._styleByProjectId,
-      ),
-      auditUiByProjectId: Map<String, ProjectAuditUiState>.of(
-        fields._auditUiByProjectId,
-      ),
-      currentProjectId: fields._currentProjectId,
-    );
   }
 }

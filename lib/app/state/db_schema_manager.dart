@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:sqlite3/sqlite3.dart';
 
 /// A single named migration step targeting schema [version].
@@ -26,31 +28,30 @@ class DatabaseSchemaManager {
 
   final List<SchemaMigration> migrations;
 
-  /// Executes all migrations whose version exceeds the stored `user_version`.
-  ///
-  /// Migrations run inside a single transaction. On failure the transaction is
-  /// rolled back and the `user_version` is left unchanged.
-  void ensureSchema(Database db) {
-    final current = _readVersion(db);
-    final sorted = List<SchemaMigration>.from(migrations)
-      ..sort((a, b) => a.version.compareTo(b.version));
-    if (sorted.isEmpty) {
-      if (current != 0) {
-        throw UnsupportedDatabaseSchemaVersion(
-          databaseVersion: current,
-          maximumSupportedVersion: 0,
-        );
-      }
-      return;
-    }
-    final maximumSupported = sorted.last.version;
-    if (current > maximumSupported) {
+  int requireSupportedVersion(Database db) {
+    final current =
+        db.select('PRAGMA user_version').single['user_version'] as int;
+    final maximumSupported = migrations.isEmpty
+        ? 0
+        : migrations.map((migration) => migration.version).reduce(math.max);
+    if (current > maximumSupported || (migrations.isEmpty && current != 0)) {
       throw UnsupportedDatabaseSchemaVersion(
         databaseVersion: current,
         maximumSupportedVersion: maximumSupported,
       );
     }
-    final pending = sorted.where((m) => m.version > current).toList();
+    return current;
+  }
+
+  /// Executes all migrations whose version exceeds the stored `user_version`.
+  ///
+  /// Migrations run inside a single transaction. On failure the transaction is
+  /// rolled back and the `user_version` is left unchanged.
+  void ensureSchema(Database db) {
+    final current = requireSupportedVersion(db);
+    final pending =
+        migrations.where((migration) => migration.version > current).toList()
+          ..sort((a, b) => a.version.compareTo(b.version));
     if (pending.isEmpty) return;
 
     db.execute('BEGIN TRANSACTION');
@@ -65,9 +66,6 @@ class DatabaseSchemaManager {
       rethrow;
     }
   }
-
-  int _readVersion(Database db) =>
-      db.select('PRAGMA user_version').first['user_version'] as int;
 }
 
 /// Raised before any write when an older binary opens a newer database.

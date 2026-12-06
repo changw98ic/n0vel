@@ -1,7 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:novel_writer/app/events/app_domain_events.dart';
+import 'package:novel_writer/app/events/app_event_bus.dart';
 import 'package:novel_writer/app/state/app_authoring_storage_io_support.dart';
 import 'package:novel_writer/app/state/app_workspace_storage_io.dart';
 import 'package:novel_writer/app/state/app_workspace_store.dart';
@@ -318,6 +321,64 @@ void main() {
       SceneRecord.fromJson({'id': 'legacy'}).writingStatus,
       SceneWritingStatus.drafting,
     );
+  });
+
+  test('reports a workspace database write that SQLite rejects', () async {
+    final storage = SqliteAppWorkspaceStorage(dbPath: dbPath);
+    final eventBus = AppEventBus();
+    addTearDown(eventBus.dispose);
+    final store = AppWorkspaceStore(storage: storage, eventBus: eventBus);
+    addTearDown(store.dispose);
+    store.createProject();
+    await store.flushPersistence();
+    final previousSnapshot = await storage.load();
+
+    final database = sqlite3.open(dbPath);
+    addTearDown(database.dispose);
+    database.execute('''
+      CREATE TRIGGER simulate_workspace_failure BEFORE INSERT ON workspace_scenes
+      BEGIN
+        SELECT RAISE(ABORT, 'simulated workspace scene write rejected');
+      END;
+    ''');
+    final console = <String?>[];
+    final previousDebugPrint = debugPrint;
+    debugPrint = (message, {wrapWidth}) => console.add(message);
+    addTearDown(() => debugPrint = previousDebugPrint);
+    final notification = eventBus.on<NotificationRequestedEvent>().first;
+
+    store.renameCurrentScene('private-scene-title');
+    await store.flushPersistence().then<void>(
+      (_) =>
+          fail('Expected the workspace save to report the SQLite rejection.'),
+      onError: (Object error, StackTrace stackTrace) {
+        expect(error, isA<SqliteException>());
+        final sqliteError = error as SqliteException;
+        final failure = jsonDecode(console.single!) as Map<String, Object?>;
+        expect(failure, containsPair('action', 'workspace.save.failed'));
+        expect(failure, containsPair('attempts', 1));
+        expect(failure, containsPair('errorType', 'SqliteException'));
+        expect(
+          failure,
+          containsPair('errorCode', sqliteError.extendedResultCode),
+        );
+        expect(failure, containsPair('errorDetail', sqliteError.message));
+        expect(failure['errorDetail'], contains('scene write rejected'));
+        expect(failure['stackTrace'], stackTrace.toString());
+        expect(
+          failure['stackTrace'],
+          contains('SqliteAppWorkspaceStorage._writeToDatabase'),
+        );
+        expect(console.single, isNot(contains('private-scene-title')));
+        expect(console.single, isNot(contains('INSERT INTO')));
+      },
+    );
+    expect((await notification).title, '数据保存失败');
+    expect(await storage.load(), previousSnapshot);
+
+    database.execute('DROP TRIGGER simulate_workspace_failure');
+    await store.saveCurrentWorkspace();
+    expect(jsonEncode(await storage.load()), contains('private-scene-title'));
   });
 
   group('DatabaseCorruptedException', () {

@@ -19,10 +19,14 @@ import 'package:novel_writer/app/state/app_version_storage_io.dart';
 import 'package:novel_writer/app/state/app_workspace_store.dart';
 import 'package:novel_writer/app/state/app_workspace_storage.dart';
 import 'package:novel_writer/app/state/app_workspace_storage_io.dart';
+import 'package:novel_writer/app/state/workspace_codec_utils.dart'
+    show defaultAuditIssues;
 import 'package:novel_writer/app/theme/app_theme.dart';
 import 'package:novel_writer/features/workbench/data/workbench_ai_controller.dart';
 import 'package:novel_writer/features/workbench/presentation/workbench_ai_review_dialog.dart';
 import 'package:novel_writer/features/workbench/presentation/workbench_ai_revision_helpers.dart';
+
+import 'test_support/workspace_seed.dart';
 
 class _MemoryEventLogStorage implements AppEventLogStorage {
   @override
@@ -293,7 +297,13 @@ void main() {
     final store = AppWorkspaceStore(storage: storage);
     addTearDown(store.dispose);
 
-    store.createProject();
+    final project = store.createProject();
+    store.importJson({
+      ...store.exportJson(),
+      'auditIssuesByProject': {
+        project.id: [for (final issue in defaultAuditIssues) issue.toJson()],
+      },
+    });
     store.createCharacter();
     store.createWorldNode();
     store.setStyleInputMode(StyleInputMode.json);
@@ -395,8 +405,8 @@ void main() {
       final store = AppWorkspaceStore(storage: storage);
       addTearDown(store.dispose);
 
+      store.importJson(seededWorkspaceJson());
       final originalProjectId = store.projects.last.id;
-      store.createProject();
       final newestProjectId = store.projects.first.id;
       store.openProject(originalProjectId);
       await store.flushPersistence();

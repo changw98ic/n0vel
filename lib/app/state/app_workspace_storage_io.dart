@@ -4,6 +4,7 @@ import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
 import '../../domain/workspace_models.dart';
 import '../../features/story_generation/data/generation_material_manifest_repository.dart';
+import '../rag/vector_store_schema.dart';
 
 import 'app_authoring_storage_io_support.dart';
 import 'app_workspace_storage.dart';
@@ -254,9 +255,21 @@ class SqliteAppWorkspaceStorage implements AppWorkspaceStorage {
   Future<void> save(Map<String, Object?> data) =>
       StorageLock().synchronized(_dbPath, () => _writeToDatabase(data));
 
-  Future<void> _writeToDatabase(Map<String, Object?> data) async {
+  @override
+  Future<void> deleteProject(
+    String projectId,
+    Map<String, Object?> workspace,
+  ) => StorageLock().synchronized(
+    _dbPath,
+    () => _writeToDatabase(workspace, deletedProjectId: projectId),
+  );
+
+  Future<void> _writeToDatabase(
+    Map<String, Object?> data, {
+    String? deletedProjectId,
+  }) async {
     final fingerprint = _fingerprint(data);
-    if (_lastPersistedFingerprint == fingerprint) {
+    if (deletedProjectId == null && _lastPersistedFingerprint == fingerprint) {
       return;
     }
     final database = _openDatabase();
@@ -284,6 +297,9 @@ class SqliteAppWorkspaceStorage implements AppWorkspaceStorage {
       };
 
       runInTransaction(database, () {
+        if (deletedProjectId != null) {
+          _deleteProjectArtifacts(database, deletedProjectId);
+        }
         database.execute('DELETE FROM workspace_projects WHERE scope_key = ?', [
           _scopeKey,
         ]);
@@ -481,6 +497,104 @@ class SqliteAppWorkspaceStorage implements AppWorkspaceStorage {
     }
   }
 
+  static void _deleteProjectArtifacts(
+    sqlite3.Database database,
+    String projectId,
+  ) {
+    final scopeStart = '$projectId::';
+    final scopeEnd = '$projectId:;';
+    for (final table in const [
+      'workbench_annotations',
+      'workbench_dialogue_speakers',
+    ]) {
+      database.execute(
+        'DELETE FROM $table WHERE scene_scope_id >= ? AND scene_scope_id < ?',
+        [scopeStart, scopeEnd],
+      );
+    }
+    for (final table in const [
+      'draft_documents',
+      'version_entries',
+      'ai_history_entries',
+      'scene_context_snapshots',
+      'story_outline_snapshots',
+      'story_generation_state',
+      'story_arc_states',
+    ]) {
+      database.execute(
+        'DELETE FROM $table WHERE project_id = ? OR (project_id >= ? AND project_id < ?)',
+        [projectId, scopeStart, scopeEnd],
+      );
+    }
+    for (final table in const [
+      'roleplay_committed_facts',
+      'roleplay_arbitrations',
+      'roleplay_turns',
+      'roleplay_rounds',
+    ]) {
+      database.execute(
+        'DELETE FROM $table WHERE session_id IN '
+        '(SELECT id FROM roleplay_sessions WHERE project_id = ?)',
+        [projectId],
+      );
+    }
+    for (final table in const [
+      'workbench_quality_reports',
+      'roleplay_sessions',
+      'character_memories',
+      'story_memory_sources',
+      'story_memory_chunks',
+      'story_thought_atoms',
+      'vector_embedding_tags',
+      vectorLshBucketsTable,
+      vectorEmbeddingsTable,
+      'fulltext_chapter_contents',
+      'writing_daily_stats',
+      'writing_project_stats',
+      'writing_goals',
+    ]) {
+      database.execute('DELETE FROM $table WHERE project_id = ?', [projectId]);
+    }
+    database.execute(
+      'DELETE FROM story_generation_material_sources WHERE project_id = ? '
+      "AND source_kind IN ('workspace', 'sceneContext')",
+      [projectId],
+    );
+    final optionalTables = database
+        .select(
+          "SELECT name FROM sqlite_schema WHERE type = 'table' "
+          "AND name IN ('rag_document_tags', 'rag_documents', "
+          "'author_feedback_projects', 'review_task_projects', 'story_generation_run_state')",
+        )
+        .map((row) => row['name'])
+        .toSet();
+    for (final table in const ['rag_document_tags', 'rag_documents']) {
+      if (optionalTables.contains(table)) {
+        database.execute('DELETE FROM $table WHERE project_id = ?', [
+          projectId,
+        ]);
+      }
+    }
+    for (final table in const [
+      'author_feedback_projects',
+      'review_task_projects',
+    ]) {
+      if (optionalTables.contains(table)) {
+        database.execute(
+          'DELETE FROM $table WHERE project_id = ? OR (project_id >= ? AND project_id < ?)',
+          [projectId, scopeStart, scopeEnd],
+        );
+      }
+    }
+    if (optionalTables.contains('story_generation_run_state')) {
+      database.execute(
+        'DELETE FROM story_generation_run_state WHERE scene_scope_id = ? '
+        'OR (scene_scope_id >= ? AND scene_scope_id < ?)',
+        [projectId, scopeStart, scopeEnd],
+      );
+    }
+  }
+
   @override
   Future<void> clear() async {
     _lastPersistedFingerprint = null;
@@ -518,10 +632,7 @@ class SqliteAppWorkspaceStorage implements AppWorkspaceStorage {
 
   sqlite3.Database _openDatabase() {
     final database = openAuthoringDatabase(_dbPath, verifyIntegrity: false);
-    WorkspaceSchema.migrateLegacyProjectSchema(database, _scopeKey);
-    WorkspaceSchema.migrateLegacyScopedTables(database, _scopeKey);
     WorkspaceSchema.ensureSchema(database);
-    WorkspaceSchema.migrateLegacyProjectPreferences(database, _scopeKey);
     return database;
   }
 

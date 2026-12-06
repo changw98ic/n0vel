@@ -253,39 +253,56 @@ mixin _WorkspaceFields on AppStoreListenable {
   // Export
   // -------------------------------------------------------------------------
 
-  Map<String, Object?> exportJson() {
+  Map<String, Object?> exportJson() => _exportWorkspaceJson();
+
+  Map<String, Object?> _exportWorkspaceJson({String? withoutProject}) {
+    final projects = withoutProject == null
+        ? _projects
+        : _projects.where((project) => project.id != withoutProject).toList();
     return {
-      'projects': [for (final project in _projects) project.toJson()],
+      'projects': [for (final project in projects) project.toJson()],
       'charactersByProject': {
         for (final entry in _charactersByProjectId.entries)
-          entry.key: [for (final character in entry.value) character.toJson()],
+          if (entry.key != withoutProject)
+            entry.key: [
+              for (final character in entry.value) character.toJson(),
+            ],
       },
       'scenesByProject': {
         for (final entry in _scenesByProjectId.entries)
-          entry.key: [for (final scene in entry.value) scene.toJson()],
+          if (entry.key != withoutProject)
+            entry.key: [for (final scene in entry.value) scene.toJson()],
       },
       'worldNodesByProject': {
         for (final entry in _worldNodesByProjectId.entries)
-          entry.key: [for (final node in entry.value) node.toJson()],
+          if (entry.key != withoutProject)
+            entry.key: [for (final node in entry.value) node.toJson()],
       },
       'auditIssuesByProject': {
         for (final entry in _auditIssuesByProjectId.entries)
-          entry.key: [for (final issue in entry.value) issue.toJson()],
+          if (entry.key != withoutProject)
+            entry.key: [for (final issue in entry.value) issue.toJson()],
       },
       'projectStyles': {
         for (final entry in _styleByProjectId.entries)
-          entry.key: entry.value.toJson(),
+          if (entry.key != withoutProject) entry.key: entry.value.toJson(),
       },
       'projectAuditStates': {
         for (final entry in _auditUiByProjectId.entries)
-          entry.key: entry.value.toJson(),
+          if (entry.key != withoutProject) entry.key: entry.value.toJson(),
       },
       'projectDeletionTombstones': {
         for (final entry in _projectDeletionTombstones.entries)
-          entry.key: Map<String, Object?>.from(entry.value),
+          if (entry.key != withoutProject)
+            entry.key: Map<String, Object?>.from(entry.value),
       },
       'projectTransferState': _projectTransferState.name,
-      'currentProjectId': _currentProjectId,
+      'currentProjectId': _currentProjectId == withoutProject
+          ? _normalizeCurrentProjectId(
+              preferredProjectId: null,
+              projects: projects,
+            )
+          : _currentProjectId,
     };
   }
 
@@ -330,11 +347,18 @@ mixin _WorkspaceFields on AppStoreListenable {
 
   void _commitMutation() {
     _hasLocalMutations = true;
-    unawaited(saveCurrentWorkspace());
+    saveCurrentWorkspace().ignore();
     notifyListeners();
   }
 
-  Future<void> saveCurrentWorkspace() {
+  Future<void> saveCurrentWorkspace() =>
+      _queueWorkspaceWrite(_persist, failureAction: 'workspace.save.failed');
+
+  Future<void> _queueWorkspaceWrite(
+    Future<void> Function() write, {
+    required String failureAction,
+    String? projectId,
+  }) {
     // A failed write must not poison the serial queue permanently. The next
     // user mutation is an explicit retry and should be allowed to persist the
     // newest full snapshot after the failure notification has been emitted.
@@ -342,9 +366,11 @@ mixin _WorkspaceFields on AppStoreListenable {
         .catchError((Object _) {})
         .then(
           (_) => safePersist(
-            _persist,
+            write,
             eventBus: _eventBus,
             rethrowOnFailure: true,
+            failureAction: failureAction,
+            projectId: projectId,
           ),
         );
     return _persistenceTail = next;
@@ -465,7 +491,12 @@ class AppWorkspaceStore extends AppStoreListenable
         _WorkspaceCodec,
         _ProjectSceneOps,
         _ResourceStyleOps,
-        _AuditTransferOps {
+        _AuditTransferOps
+    implements
+        WorkspaceProjectSceneFacade,
+        WorkspaceResourceLibraryFacade,
+        WorkspaceStyleFacade,
+        WorkspaceAuditFacade {
   AppWorkspaceStore({
     AppWorkspaceStorage? storage,
     AppEventBus? eventBus,
@@ -498,16 +529,15 @@ class AppWorkspaceStore extends AppStoreListenable
     _restore();
   }
 
-  WorkspaceProjectSceneFacade get projectSceneFacade =>
-      _AppWorkspaceProjectSceneFacade(this);
+  WorkspaceProjectSceneFacade get projectSceneFacade => this;
 
-  WorkspaceResourceLibraryFacade get resourceLibraryFacade =>
-      _AppWorkspaceResourceLibraryFacade(this);
+  WorkspaceResourceLibraryFacade get resourceLibraryFacade => this;
 
-  WorkspaceStyleFacade get styleFacade => _AppWorkspaceStyleFacade(this);
+  WorkspaceStyleFacade get styleFacade => this;
 
-  WorkspaceAuditFacade get auditFacade => _AppWorkspaceAuditFacade(this);
+  WorkspaceAuditFacade get auditFacade => this;
 
+  @override
   void updateSceneWritingStatus({
     required String sceneId,
     required SceneWritingStatus status,

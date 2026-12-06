@@ -3,6 +3,7 @@ import 'dart:io';
 
 import '../events/app_domain_events.dart';
 import '../events/app_event_bus.dart';
+import '../logging/app_log_io.dart';
 
 /// Wraps a persistence operation with one retry and failure notification.
 ///
@@ -13,21 +14,41 @@ Future<void> safePersist(
   Future<void> Function() persistFn, {
   AppEventBus? eventBus,
   bool rethrowOnFailure = false,
+  String? failureAction,
+  String? projectId,
 }) async {
+  final Object failure;
+  final StackTrace failureStackTrace;
+  var attempts = 1;
   try {
     await persistFn();
-  } on FileSystemException catch (_) {
+    return;
+  } on FileSystemException {
     try {
       await Future<void>.delayed(const Duration(milliseconds: 500));
+      attempts++;
       await persistFn();
+      return;
     } catch (error, stackTrace) {
-      _notifyFailure(eventBus);
-      if (rethrowOnFailure) {
-        Error.throwWithStackTrace(error, stackTrace);
-      }
+      failure = error;
+      failureStackTrace = stackTrace;
     }
-  } catch (_) {
-    _notifyFailure(eventBus);
+  } catch (error, stackTrace) {
+    failure = error;
+    failureStackTrace = stackTrace;
+  }
+
+  if (failureAction != null) {
+    logStorageFailure(
+      failureAction,
+      error: failure,
+      stackTrace: failureStackTrace,
+      fields: {'attempts': attempts, 'projectId': ?projectId},
+    );
+  }
+  _notifyFailure(eventBus);
+  if (rethrowOnFailure) {
+    Error.throwWithStackTrace(failure, failureStackTrace);
   }
 }
 

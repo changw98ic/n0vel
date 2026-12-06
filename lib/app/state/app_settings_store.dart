@@ -127,6 +127,7 @@ class AppSettingsStore extends AppStoreListenable
       isReady &&
       supportsAcpConnection &&
       !hasConfiguredAi &&
+      _activePersistenceIssue != AppSettingsPersistenceIssue.fileReadFailed &&
       !_manualSettingsChanged &&
       !_discoveryStopped;
   bool _discoveryStopped = false;
@@ -619,13 +620,12 @@ class AppSettingsStore extends AppStoreListenable
 
   Future<void> _restore() async {
     final restored = await _storage.load();
-    if (restored == null) {
-      return;
-    }
-
     var loadIssue = _storage.lastLoadIssue;
     var loadDetail = _storage.lastLoadDetail;
-    if (!_hasLocalMutations) {
+    if (restored == null && loadIssue == AppSettingsPersistenceIssue.none) {
+      return;
+    }
+    if (restored != null && !_hasLocalMutations) {
       _snapshot = AppSettingsSnapshot.fromJson(restored);
       _syncRequestPoolLimits();
       final account = _accountSessionStore;

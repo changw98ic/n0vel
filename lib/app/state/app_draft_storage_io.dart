@@ -1,6 +1,7 @@
 import 'app_authoring_storage_io_support.dart';
 import 'app_draft_storage.dart';
 import 'cached_project_storage.dart';
+import 'fulltext_search_storage.dart';
 
 class SqliteAppDraftStorage implements AppDraftStorage {
   SqliteAppDraftStorage({String? dbPath})
@@ -29,6 +30,7 @@ class SqliteAppDraftStorage implements AppDraftStorage {
 
   @override
   Future<void> save(Map<String, Object?> data, {required String projectId}) {
+    final textBody = data['text']?.toString() ?? '';
     withAuthoringDb(_dbPath, (database) {
       database.execute(
         '''
@@ -40,9 +42,14 @@ class SqliteAppDraftStorage implements AppDraftStorage {
         ''',
         [
           projectId,
-          data['text']?.toString() ?? '',
+          textBody,
           DateTime.now().millisecondsSinceEpoch,
         ],
+      );
+      FulltextSearchStorage.syncAuthoringDraftRow(
+        database,
+        projectId,
+        textBody,
       );
     });
     return Future.value();

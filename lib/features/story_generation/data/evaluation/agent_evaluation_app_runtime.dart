@@ -537,6 +537,15 @@ final class _FencedWorkspaceStorage implements AppWorkspaceStorage {
       _fence.guard('$_storageId.save', () => _delegate.save(data));
 
   @override
+  Future<void> deleteProject(
+    String projectId,
+    Map<String, Object?> workspace,
+  ) => _fence.guard(
+    '$_storageId.delete-project',
+    () => _delegate.deleteProject(projectId, workspace),
+  );
+
+  @override
   Future<void> clear() => _fence.guard('$_storageId.clear', _delegate.clear);
 }
 

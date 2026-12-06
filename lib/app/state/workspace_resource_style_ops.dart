@@ -5,7 +5,14 @@ mixin _ResourceStyleOps on _WorkspaceFields {
   // Character Management
   // ---------------------------------------------------------------------------
 
-  CharacterRecord createCharacter() {
+  CharacterRecord createCharacter({
+    String? name,
+    String? role,
+    String? note,
+    String? need,
+    String? summary,
+    String? referenceSummary,
+  }) {
     final projectId = _currentProjectId;
     final existing = _charactersForProject(projectId);
     final nextIndex = _nextNumberedIndex(
@@ -14,12 +21,12 @@ mixin _ResourceStyleOps on _WorkspaceFields {
     );
     final character = CharacterRecord(
       id: generateScopedRecordId('character'),
-      name: '新角色 $nextIndex',
-      role: '待定义角色',
-      note: '等待补充人物背景与驱动',
-      need: '等待明确目标与风险',
-      summary: '新角色已创建，可继续补充设定、关系和场景引用。',
-      referenceSummary: '创建后可补充角色引用摘要与关联场景。',
+      name: name ?? '新角色 $nextIndex',
+      role: role ?? '待定义角色',
+      note: note ?? '等待补充人物背景与驱动',
+      need: need ?? '等待明确目标与风险',
+      summary: summary ?? '新角色已创建，可继续补充设定、关系和场景引用。',
+      referenceSummary: referenceSummary ?? '创建后可补充角色引用摘要与关联场景。',
     );
     _charactersByProjectId[projectId] = [character, ...existing];
     _commitMutation();
@@ -108,7 +115,15 @@ mixin _ResourceStyleOps on _WorkspaceFields {
   // World Node Management
   // ---------------------------------------------------------------------------
 
-  WorldNodeRecord? createWorldNode() {
+  WorldNodeRecord? createWorldNode({
+    String? title,
+    String? location,
+    String? type,
+    String? detail,
+    String? summary,
+    String? ruleSummary,
+    String? referenceSummary,
+  }) {
     final projectId = _currentProjectId;
     if (projectId.isEmpty) {
       return null;
@@ -120,13 +135,13 @@ mixin _ResourceStyleOps on _WorkspaceFields {
     );
     final created = WorldNodeRecord(
       id: generateScopedRecordId('world'),
-      title: '新节点 $nextIndex',
-      location: '',
-      type: '设定',
-      detail: '',
-      summary: '',
-      ruleSummary: '',
-      referenceSummary: '',
+      title: title ?? '新节点 $nextIndex',
+      location: location ?? '',
+      type: type ?? '设定',
+      detail: detail ?? '',
+      summary: summary ?? '',
+      ruleSummary: ruleSummary ?? '',
+      referenceSummary: referenceSummary ?? '',
     );
     _worldNodesByProjectId[projectId] = [created, ...existing];
     _commitMutation();

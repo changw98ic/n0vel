@@ -6,8 +6,25 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:novel_writer/app/state/app_workspace_storage.dart';
 import 'package:novel_writer/app/state/app_workspace_store.dart';
 
+import 'test_support/workspace_seed.dart';
+
 void main() {
   group('workspace store module logic', () {
+    test('restore uses latest project when the saved ID is unknown', () async {
+      final storage = InMemoryAppWorkspaceStorage();
+      await storage.save({
+        ...seededWorkspaceJson(),
+        'currentProjectId': 'unknown-project',
+      });
+      final store = AppWorkspaceStore(storage: storage);
+      addTearDown(store.dispose);
+      final restored = Completer<void>();
+      store.addListener(restored.complete);
+      await restored.future;
+
+      expect(store.currentProjectId, seededProjectId);
+    });
+
     test('editing a scene summary and naming a lone scene preserve status', () {
       final store = AppWorkspaceStore(storage: InMemoryAppWorkspaceStorage());
       addTearDown(store.dispose);
