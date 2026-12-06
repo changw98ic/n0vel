@@ -712,7 +712,7 @@ class GenerationLedgerSqliteStore {
       );
     }
     final byRequest = db.select(
-      '''SELECT run_id, project_id, chapter_id, scene_id, scene_scope_id
+      '''SELECT run_id, project_id, chapter_id, scene_id, scene_scope_id, status
          FROM story_generation_runs WHERE request_id = ?''',
       [run.requestId],
     );
@@ -723,6 +723,15 @@ class GenerationLedgerSqliteStore {
           existing['chapter_id'] == run.chapterId &&
           existing['scene_id'] == run.sceneId &&
           existing['scene_scope_id'] == run.sceneScopeId) {
+        if (existing['status'] == 'failed' && run.status == 'running') {
+          db.execute(
+            '''UPDATE story_generation_runs
+               SET status = 'running', phase = ?, blocked_stage = NULL,
+                   last_error_code = NULL, updated_at_ms = ?
+               WHERE run_id = ? AND status = 'failed' ''',
+            [run.phase, run.updatedAtMs, run.runId],
+          );
+        }
         return run;
       }
       throw const GenerationLedgerInvariantViolation(
@@ -845,6 +854,28 @@ class GenerationLedgerSqliteStore {
     } on GenerationLedgerInvariantViolation {
       return false;
     }
+  }
+
+  void markInterruptedProjectRuns({
+    required String projectId,
+    required int updatedAtMs,
+  }) {
+    _inImmediateTransaction(() {
+      final interrupted = db.select(
+        '''SELECT run_id FROM story_generation_runs
+           WHERE project_id = ? AND status = 'running' ''',
+        [projectId],
+      );
+      for (final run in interrupted) {
+        markRunTerminal(
+          runId: run['run_id'] as String,
+          status: 'failed',
+          phase: 'fail',
+          errorCode: 'app_interrupted',
+          updatedAtMs: updatedAtMs,
+        );
+      }
+    });
   }
 
   /// Persists a terminal or blocked run state independently of the UI

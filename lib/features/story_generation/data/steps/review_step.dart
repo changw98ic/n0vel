@@ -2,6 +2,7 @@ import '../character_consistency_verifier.dart';
 import '../scene_hard_gates.dart';
 import '../scene_review_models.dart';
 import '../scene_runtime_models.dart';
+import '../story_generation_pass_retry.dart';
 import '../../domain/contracts/event_log.dart';
 import '../../domain/contracts/memory_policy.dart';
 import '../../domain/contracts/stage_runner.dart';
@@ -78,12 +79,14 @@ class ReviewStep implements PipelineStage<ReviewInput, ReviewOutput> {
     // 3. Post-generation consistency check (only when review passed).
     if (_consistencyVerifier != null &&
         review.decision == SceneReviewDecision.pass) {
-      final consistencyReport = await _consistencyVerifier.postGenerationCheck(
-        brief: brief,
-        director: input.plan.director,
-        roleOutputs: input.roleplay.roleOutputs,
-        prose: prose,
-        cast: input.plan.resolvedCast,
+      final consistencyReport = await StoryGenerationEvaluationScope.runOutside(
+        () => _consistencyVerifier.postGenerationCheck(
+          brief: brief,
+          director: input.plan.director,
+          roleOutputs: input.roleplay.roleOutputs,
+          prose: prose,
+          cast: input.plan.resolvedCast,
+        ),
       );
       if (consistencyReport.hasBlockingIssues) {
         _emitGateEvent(

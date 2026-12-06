@@ -262,6 +262,9 @@ final class StoryGenerationEvaluationScope {
   static StoryGenerationEvaluationScope? get current =>
       Zone.current[_zoneKey] as StoryGenerationEvaluationScope?;
 
+  static R runOutside<R>(R Function() body) =>
+      runZoned(body, zoneValues: <Object, Object?>{_zoneKey: null});
+
   static R run<R>({
     required StoryGenerationEvaluationPhase phase,
     required String artifactText,

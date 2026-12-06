@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:novel_writer/app/llm/app_llm_client.dart';
 import 'package:novel_writer/app/llm/app_llm_prompt_invocation.dart';
 import 'package:novel_writer/app/llm/app_llm_prompt_release.dart';
+import 'package:novel_writer/app/rag/hybrid_retriever.dart';
 import 'package:novel_writer/app/state/app_settings_storage.dart';
 import 'package:novel_writer/app/state/app_settings_store.dart';
 import 'package:novel_writer/domain/prompt_language.dart';
@@ -21,6 +22,7 @@ import 'package:novel_writer/features/story_generation/data/scene_generation_ide
 import 'package:novel_writer/features/story_generation/data/scene_pipeline_models.dart';
 import 'package:novel_writer/features/story_generation/data/scene_roleplay_session_models.dart';
 import 'package:novel_writer/features/story_generation/data/story_generation_pass_retry.dart';
+import 'package:novel_writer/features/story_generation/data/story_memory_storage_io.dart';
 import 'package:novel_writer/features/story_generation/domain/contracts/event_log.dart';
 import 'package:novel_writer/features/story_generation/domain/contracts/settings_contract.dart';
 import 'package:novel_writer/features/story_generation/domain/contracts/soul_contract.dart';
@@ -30,6 +32,9 @@ import 'package:novel_writer/features/story_generation/domain/memory_models.dart
 import 'package:novel_writer/features/story_generation/domain/scene_models.dart';
 import 'package:novel_writer/features/story_generation/domain/story_pipeline_interfaces.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
+
+import 'test_support/checkpoint_recovery_provider.dart';
+import 'test_support/fake_app_llm_client.dart';
 
 void main() {
   group('pipeline lifecycle adversarial boundaries', () {
@@ -1000,6 +1005,222 @@ void main() {
       );
       expect(director.calls, 0);
     });
+
+    test(
+      'reopened SQLite preserves non-replayable checkpoints and evidence',
+      () async {
+        final directory = Directory.systemTemp.createTempSync(
+          'pipeline-resume-',
+        );
+        addTearDown(() => directory.deleteSync(recursive: true));
+        final path = '${directory.path}/resume.db';
+        const runId = 'run-non-replayable';
+        const provenance = GenerationCheckpointProvenance(
+          baseDraftDigest:
+              'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+          materialDigest:
+              'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+          promptDigest:
+              'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
+          modelDigest:
+              'dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd',
+        );
+        const run = GenerationRunRecord(
+          runId: runId,
+          requestId: runId,
+          projectId: 'project',
+          chapterId: 'chapter',
+          sceneId: 'scene',
+          sceneScopeId: 'project::scene',
+          status: 'running',
+          phase: 'preparing',
+          schemaVersion: 10,
+          createdAtMs: 1,
+          updatedAtMs: 1,
+        );
+        final brief = _brief().copyWith(
+          projectId: 'project',
+          metadata: const {'roleplayRounds': 1},
+          cast: [
+            SceneCastCandidate(
+              characterId: 'alan',
+              name: '阿岚',
+              role: '主角',
+              participation: const SceneCastParticipation(action: '压住账页'),
+            ),
+          ],
+          characterProfiles: const [
+            StructuredProfile(
+              id: 'alan',
+              name: '阿岚',
+              personality: PersonalityVector(),
+              voicePrint: VoicePrint(),
+              behaviorBounds: BehaviorBounds(),
+            ),
+          ],
+        );
+        var prose = checkpointRecoveryProse;
+        final client = FakeAppLlmClient(
+          responder: (request) =>
+              checkpointRecoveryResponse(request, prose: prose),
+        );
+        final settings = await checkpointRecoverySettings(client);
+        addTearDown(settings.dispose);
+
+        PipelineStageRunnerImpl runner(
+          GenerationLedgerSqliteStore ledger,
+          PipelineCheckpointStore store,
+        ) {
+          final retriever = HybridRetriever.local(db: ledger.db);
+          return PipelineStageRunnerImpl(
+              settingsStore: settings,
+              pipelineConfig: const GenerationPipelineConfig(
+                hardGatesEnabled: false,
+              ),
+              hybridRetriever: retriever,
+              memoryRetriever: retriever,
+              memoryStorage: StoryMemoryStorageIO(db: ledger.db),
+            )
+            ..generationLedger = ledger
+            ..checkpointRunId = runId
+            ..checkpointStore = store
+            ..checkpointProvenance = provenance;
+        }
+
+        List<Map<String, Object?>> firstAttempts(sqlite3.Database db) => db
+            .select(
+              '''SELECT * FROM story_generation_stage_checkpoints
+           WHERE run_id = ? AND stage_attempt = 1 AND status = 'completed' AND ordinal < 12
+           ORDER BY ordinal''',
+              [runId],
+            )
+            .map((row) => Map<String, Object?>.of(row))
+            .toList();
+
+        final firstDb = sqlite3.sqlite3.open(path);
+        late final List<Map<String, Object?>> original;
+        try {
+          firstDb.execute('PRAGMA foreign_keys = ON');
+          final ledger = GenerationLedgerSqliteStore(db: firstDb)
+            ..ensureTables();
+          ledger.createRun(run);
+          ledger.createWorkingProseRevision(
+            const WorkingProseRevisionRecord(
+              runId: runId,
+              proseRevision: 0,
+              proseHash: 'sha256:base-draft',
+              proseText: '',
+              sourceKind: 'baseDraft',
+              createdAtMs: 1,
+            ),
+          );
+          ledger.initializeBudget(
+            const RunBudgetRecord(
+              runId: runId,
+              maxCalls: 48,
+              maxTokens: 160000,
+              maxCostMicrousd: 5000000,
+              updatedAtMs: 1,
+            ),
+          );
+          final store = GenerationLedgerCheckpointStore(
+            ledger: ledger,
+            provenance: provenance,
+          );
+          await expectLater(
+            runner(
+              ledger,
+              _CrashAfterCompletedCheckpointStore(delegate: store, ordinal: 11),
+            ).runScene(brief),
+            throwsA(
+              isA<PipelineRunCancelled>().having(
+                (error) => error.stageId,
+                'stage',
+                'file-crash-after-11',
+              ),
+            ),
+          );
+          original = firstAttempts(firstDb);
+          expect(
+            original.map((row) => row['ordinal']),
+            orderedEquals(List<int>.generate(12, (ordinal) => ordinal)),
+          );
+          for (final row in original.take(5)) {
+            final artifact = jsonDecode(row['artifact_json'] as String) as Map;
+            expect(
+              artifact['payload']['resumeSafe'],
+              isFalse,
+              reason: 'ordinal ${row['ordinal']}',
+            );
+          }
+          ledger.reserveBudget(
+            const BudgetReservationRequest(
+              runId: runId,
+              providerRequestId: '$runId:11:quality_gate:2',
+              reservationId: '$runId:11:quality_gate:2',
+              reservedCalls: 1,
+              reservedTokens: 4000,
+              reservedCostMicrousd: 100000,
+              leaseOwner: 'pipeline-stage',
+              leaseExpiresAtMs: 1000,
+              createdAtMs: 2,
+            ),
+          );
+        } finally {
+          firstDb.dispose();
+        }
+
+        final reopenedDb = sqlite3.sqlite3.open(path);
+        addTearDown(reopenedDb.dispose);
+        reopenedDb.execute('PRAGMA foreign_keys = ON');
+        final ledger = GenerationLedgerSqliteStore(db: reopenedDb);
+        final store = GenerationLedgerCheckpointStore(
+          ledger: ledger,
+          provenance: provenance,
+        );
+        client.requests.clear();
+        prose = '$checkpointRecoveryProse 阿岚把编号抄在账页背面。';
+        final output = await runner(
+          ledger,
+          store,
+        ).runScene(brief.copyWith(sceneSummary: '线人把仓库编号写在账页上。'));
+
+        expect(output.prose.text, prose);
+        expect(
+          client.requests.map(checkpointRecoveryTask),
+          containsAll([
+            '任务：scene_director_polish',
+            '任务：scene_roleplay_turn',
+            '任务：scene_editorial',
+            '任务：scene_quality_scoring',
+          ]),
+        );
+        expect(firstAttempts(reopenedDb), original);
+        final completed = (await store.load(
+          runId: runId,
+        )).where((checkpoint) => checkpoint.isCompleted);
+        for (final ordinal in [0, 1, 2, 3, 4, 8, 9, 10, 11]) {
+          expect(
+            completed.where(
+              (checkpoint) =>
+                  checkpoint.ordinal == ordinal && checkpoint.stageAttempt >= 2,
+            ),
+            hasLength(1),
+            reason: 'ordinal $ordinal',
+          );
+        }
+        expect(
+          reopenedDb
+              .select(
+                '''SELECT state FROM story_generation_budget_reservations
+               WHERE provider_request_id IN (?, ?) ORDER BY provider_request_id''',
+                ['$runId:11:quality_gate:2', '$runId:11:quality_gate:3'],
+              )
+              .map((row) => row['state']),
+          ['reserved', 'settled'],
+        );
+      },
+    );
 
     test(
       'file-backed completed provider checkpoint survives reopen without replay',

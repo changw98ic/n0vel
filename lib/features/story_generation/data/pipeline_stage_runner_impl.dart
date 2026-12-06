@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:cryptography/cryptography.dart';
 import 'package:novel_writer/app/llm/app_llm_canonical_hash.dart';
@@ -2101,12 +2102,13 @@ class PipelineStageRunnerImpl
       review: review,
     );
     if (restored != null) return restored;
+    final existingMaxAttempt = await _maxSavedStageAttempt(11);
     BudgetReservationRequest? reservation;
     try {
       reservation = _reserveStageBudget(
         ordinal: 11,
         stageId: 'quality_gate',
-        attempt: qualityAttempt,
+        attempt: math.max(qualityAttempt, existingMaxAttempt + 1),
       );
       final score =
           await StoryGenerationEvaluationScope.run<Future<SceneQualityScore>>(
@@ -2392,11 +2394,14 @@ class PipelineStageRunnerImpl
     // sample with unknowable completion state, so frozen experiments fail
     // closed at this outer lifecycle boundary.
     final maximumAttempts = _contentRedrawAllowed ? stage.maxRetries + 1 : 1;
+    final attemptOffset = math.max(
+      (checkpointAttemptGroup - 1) * maximumAttempts,
+      persistCheckpoint ? await _maxSavedStageAttempt(ordinal) : 0,
+    );
     Object? lastError;
     StackTrace? lastStackTrace;
     for (var attempt = 1; attempt <= maximumAttempts; attempt++) {
-      final checkpointAttempt =
-          (checkpointAttemptGroup - 1) * maximumAttempts + attempt;
+      final checkpointAttempt = attemptOffset + attempt;
       _throwIfCancelled(stage.roleId);
       final startedAtMs = DateTime.now().millisecondsSinceEpoch;
       if (persistCheckpoint) {
@@ -2525,11 +2530,26 @@ class PipelineStageRunnerImpl
         !_providerOrdinal(ordinal)) {
       return null;
     }
+    final requestPrefix = '$runId:$ordinal:$stageId:';
+    var budgetAttempt = attempt;
+    if (ordinal == 11) {
+      final latest =
+          ledger.db
+                  .select(
+                    '''SELECT MAX(CAST(substr(provider_request_id, length(?) + 1) AS INTEGER)) AS attempt
+           FROM story_generation_budget_reservations
+           WHERE run_id = ? AND substr(provider_request_id, 1, length(?)) = ?''',
+                    [requestPrefix, runId, requestPrefix, requestPrefix],
+                  )
+                  .single['attempt']
+              as int?;
+      if (latest != null) budgetAttempt = math.max(attempt, latest + 1);
+    }
     final now = DateTime.now().millisecondsSinceEpoch;
     final request = BudgetReservationRequest(
       runId: runId,
-      providerRequestId: '$runId:$ordinal:$stageId:$attempt',
-      reservationId: '$runId:$ordinal:$stageId:$attempt',
+      providerRequestId: '$requestPrefix$budgetAttempt',
+      reservationId: '$requestPrefix$budgetAttempt',
       reservedCalls: 1,
       reservedTokens: 4000,
       reservedCostMicrousd: 100000,
@@ -2726,6 +2746,20 @@ class PipelineStageRunnerImpl
       _stageFailure = (error, checkpoint.stageId);
       rethrow;
     }
+  }
+
+  Future<int> _maxSavedStageAttempt(int ordinal) async {
+    final store = checkpointStore;
+    final runId = checkpointRunId;
+    if (store == null || runId == null || runId.isEmpty) return 0;
+    var maximum = 0;
+    for (final checkpoint in await store.load(runId: runId)) {
+      if (checkpoint.proseRevision == checkpointProseRevision &&
+          checkpoint.ordinal == ordinal) {
+        maximum = math.max(maximum, checkpoint.stageAttempt);
+      }
+    }
+    return maximum;
   }
 
   void _throwIfCancelled(String stageId) {
@@ -2945,6 +2979,7 @@ class PipelineStageRunnerImpl
         'unknown evidence ordinal',
       );
     }
+    final existingMaxAttempt = await _maxSavedStageAttempt(ordinal);
     final now = DateTime.now().millisecondsSinceEpoch;
     final artifact = await _checkpointCodec.encode(
       ordinal: ordinal,
@@ -2958,7 +2993,7 @@ class PipelineStageRunnerImpl
         proseRevision: checkpointProseRevision,
         ordinal: ordinal,
         stageId: stageId,
-        stageAttempt: stageAttempt,
+        stageAttempt: math.max(stageAttempt, existingMaxAttempt + 1),
         schemaVersion: PipelineStageCheckpoint.currentSchemaVersion,
         inputDigest: await _digestJson(input ?? payload),
         artifactDigest: await _digestJson(artifact),

@@ -307,6 +307,9 @@ class StoryGenerationRunStore extends AppStoreListenable {
     String? rulesOverride,
   }) async {
     final sceneScopeId = _activeSceneScopeId;
+    if (_batchRestores.containsKey(_workspaceStore.currentProjectId)) {
+      await waitUntilReady();
+    }
     await _generationStore.waitUntilReady();
     await _authorFeedbackStore?.waitUntilReady();
     await _reviewTaskStore?.waitUntilReady();

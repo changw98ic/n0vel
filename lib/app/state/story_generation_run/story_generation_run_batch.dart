@@ -456,13 +456,19 @@ extension StoryGenerationRunBatch on StoryGenerationRunStore {
     if (!_workspaceStore.projects.any((project) => project.id == projectId)) {
       return;
     }
-    if (stored == null) {
+    final job = stored == null
+        ? null
+        : ChapterBatchGenerationJob.fromJson(stored);
+    if (job != null && job.projectId != projectId) {
+      throw StateError('批次记录与项目不匹配。');
+    }
+    _generationLedger?.markInterruptedProjectRuns(
+      projectId: projectId,
+      updatedAtMs: DateTime.now().millisecondsSinceEpoch,
+    );
+    if (job == null) {
       _batchesByProject[projectId] = null;
       return;
-    }
-    final job = ChapterBatchGenerationJob.fromJson(stored);
-    if (job.projectId != projectId) {
-      throw StateError('批次记录与项目不匹配。');
     }
     if (job.items.any(
       (item) => item.status == ChapterBatchItemStatus.running,

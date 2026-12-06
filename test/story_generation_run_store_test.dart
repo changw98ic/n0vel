@@ -1,27 +1,37 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:novel_writer/app/llm/app_llm_client.dart';
+import 'package:novel_writer/app/rag/hybrid_retriever.dart';
 import 'package:novel_writer/app/events/app_domain_events.dart';
 import 'package:novel_writer/app/events/app_event_bus.dart';
 import 'package:novel_writer/app/logging/app_event_log.dart';
 import 'package:novel_writer/app/logging/app_event_log_storage.dart';
 import 'package:novel_writer/app/state/app_draft_storage.dart';
+import 'package:novel_writer/app/state/app_draft_storage_io.dart';
 import 'package:novel_writer/app/state/app_draft_store.dart';
+import 'package:novel_writer/app/state/app_authoring_storage_io_support.dart';
 import 'package:novel_writer/app/state/app_settings_storage.dart';
 import 'package:novel_writer/app/state/app_settings_store.dart';
 import 'package:novel_writer/app/state/app_workspace_storage.dart';
+import 'package:novel_writer/app/state/app_workspace_storage_io.dart';
 import 'package:novel_writer/app/state/app_workspace_store.dart';
 import 'package:novel_writer/app/state/authoring_db_schema.dart';
 import 'package:novel_writer/app/state/db_schema_manager.dart';
 import 'package:novel_writer/app/state/story_generation_run_storage.dart';
+import 'package:novel_writer/app/state/story_generation_run_storage_io.dart';
 import 'package:novel_writer/app/state/story_generation_run_store.dart';
 import 'package:novel_writer/app/state/story_generation_storage.dart';
+import 'package:novel_writer/app/state/story_generation_storage_io.dart';
 import 'package:novel_writer/app/state/story_generation_store.dart';
 import 'package:novel_writer/app/state/story_outline_storage.dart';
 import 'package:novel_writer/app/state/story_outline_store.dart';
+import 'package:novel_writer/features/story_generation/data/character_consistency_verifier.dart';
 import 'package:novel_writer/features/story_generation/data/character_memory_delta_models.dart';
 import 'package:novel_writer/features/story_generation/data/character_memory_store.dart';
+import 'package:novel_writer/features/story_generation/data/dynamic_role_agent_runner.dart';
 import 'package:novel_writer/features/story_generation/data/generation_commit_coordinator.dart';
 import 'package:novel_writer/features/story_generation/data/generation_ledger.dart';
 import 'package:novel_writer/features/story_generation/data/generation_ledger_candidate_finalizer.dart';
@@ -29,9 +39,12 @@ import 'package:novel_writer/features/story_generation/domain/contracts/memory_p
 import 'package:novel_writer/features/story_generation/data/character_visible_context_models.dart';
 import 'package:novel_writer/features/story_generation/data/pipeline_stage_runner_impl.dart';
 import 'package:novel_writer/features/story_generation/data/generation_ledger_models.dart';
+import 'package:novel_writer/features/story_generation/data/scene_pipeline_models.dart'
+    show SceneTaskCard;
 
 import 'test_support/legacy_generation_candidate_seed.dart';
 import 'package:novel_writer/features/story_generation/data/story_memory_storage.dart';
+import 'package:novel_writer/features/story_generation/data/story_memory_storage_io.dart';
 import 'package:novel_writer/features/story_generation/domain/outline_plan_models.dart';
 import 'package:novel_writer/features/story_generation/domain/memory_models.dart';
 import 'package:novel_writer/features/story_generation/domain/scene_models.dart';
@@ -40,6 +53,9 @@ import 'package:novel_writer/features/review_tasks/data/review_task_storage.dart
 import 'package:novel_writer/features/review_tasks/data/review_task_store.dart';
 import 'package:novel_writer/features/review_tasks/domain/review_task_models.dart';
 import 'package:sqlite3/sqlite3.dart';
+
+import 'test_support/checkpoint_recovery_provider.dart';
+import 'test_support/fake_app_llm_client.dart';
 
 void main() {
   group('StoryGenerationRunSnapshot lifecycle phase', () {
@@ -1119,6 +1135,382 @@ void main() {
     );
   });
 
+  group('StoryGenerationRunStore SQLite batch recovery', () {
+    const projectId = 'project-batch-recovery';
+    const sceneTitles = ['码头盘问', '仓库搜查', '旧账追查'];
+    late Database db;
+    late GenerationLedgerSqliteStore ledger;
+    late StoryGenerationRunStore runStore;
+    late List<String> sceneIds;
+    late String path;
+    late Future<void> Function() closeStores;
+
+    Future<void> openStores(
+      FakeAppLlmClient client, {
+      bool create = false,
+      bool verifyCharacterConsistency = false,
+    }) async {
+      db = openAuthoringDatabase(path);
+      ledger = GenerationLedgerSqliteStore(db: db);
+      final runStorage = SqliteStoryGenerationRunStorage.borrowed(db);
+      final workspace = AppWorkspaceStore(
+        storage: SqliteAppWorkspaceStorage(dbPath: path),
+      );
+      final settings = await checkpointRecoverySettings(client);
+      if (create) {
+        workspace.createProject(projectId: projectId, projectName: '雨夜线索');
+        for (final (index, title) in sceneTitles.indexed) {
+          workspace.createScene(
+            title,
+            chapterLabel: '第 ${index + 1} 章',
+            summary: '阿岚追查仓库编号。',
+            selectNewScene: index == 0,
+          );
+        }
+        workspace.createCharacter(name: '阿岚', role: '主角', summary: '追查仓库线索。');
+        await workspace.flushPersistence();
+      } else if (workspace.currentProjectId != projectId) {
+        final restored = Completer<void>();
+        void onRestore() {
+          if (workspace.currentProjectId == projectId) restored.complete();
+        }
+
+        workspace.addListener(onRestore);
+        await restored.future;
+        workspace.removeListener(onRestore);
+      }
+      expect(workspace.scenes.map((scene) => scene.title), sceneTitles);
+      sceneIds = workspace.scenes.map((scene) => scene.id).toList();
+      final generation = StoryGenerationStore(
+        storage: SqliteStoryGenerationStorage(dbPath: path),
+        workspaceStore: workspace,
+      );
+      final draft = AppDraftStore(
+        storage: SqliteAppDraftStorage(dbPath: path),
+        workspaceStore: workspace,
+      );
+      runStore = StoryGenerationRunStore(
+        settingsStore: settings,
+        workspaceStore: workspace,
+        generationStore: generation,
+        draftStore: draft,
+        storage: runStorage,
+        generationLedger: ledger,
+        generationCandidateFinalizer: GenerationLedgerCandidateFinalizer(
+          ledger: ledger,
+        ),
+        generationCommitCoordinator: GenerationCommitCoordinator(db: db)
+          ..ensureTables(),
+        orchestratorFactory: (settings) {
+          final retriever = HybridRetriever.local(db: db);
+          return PipelineStageRunnerImpl(
+            settingsStore: settings,
+            castResolver: const _BatchRecoveryCastResolver(),
+            dynamicRoleAgentRunner: verifyCharacterConsistency
+                ? null
+                : _BatchRecoveryRoleplay(settingsStore: settings),
+            consistencyVerifier: verifyCharacterConsistency
+                ? CharacterConsistencyVerifier(settingsStore: settings)
+                : null,
+            hybridRetriever: retriever,
+            memoryRetriever: retriever,
+            memoryStorage: StoryMemoryStorageIO(db: db),
+          );
+        },
+      );
+      closeStores = () async {
+        await workspace.flushPersistence();
+        await generation.flushPersistence();
+        await draft.flushPersistence();
+        runStore.dispose();
+        runStorage.dispose();
+        draft.dispose();
+        generation.dispose();
+        workspace.dispose();
+        settings.dispose();
+        db.dispose();
+      };
+      await runStore.waitUntilReady();
+    }
+
+    List<ChapterBatchItemStatus> statuses() =>
+        runStore.batchJob!.items.map((item) => item.status).toList();
+
+    Row runRow(String runId) => db.select(
+      'SELECT status, phase, blocked_stage, last_error_code FROM story_generation_runs WHERE run_id = ?',
+      [runId],
+    ).single;
+
+    void expectInitialCheckpoints(String runId) {
+      final completed = ledger
+          .loadStageCheckpoints(runId: runId)
+          .where((stage) => stage.isCompleted)
+          .toList();
+      expect(completed.map((stage) => stage.ordinal), [0, 1, 2, 3, 4]);
+      for (final stage in completed) {
+        expect(stage.stageAttempt, 1);
+        final artifact = jsonDecode(stage.artifactJson) as Map;
+        expect(
+          artifact['payload']['resumeSafe'],
+          isFalse,
+          reason: 'ordinal ${stage.ordinal}',
+        );
+      }
+    }
+
+    void expectCommitted(FakeAppLlmClient client, List<String> expectedIds) {
+      expect(
+        statuses(),
+        List.filled(expectedIds.length, ChapterBatchItemStatus.completed),
+        reason: runStore.batchJob!.items.map((item) => item.error).join('\n'),
+      );
+      final edits = client.requests.where(
+        (request) => checkpointRecoveryTask(request) == '任务：scene_editorial',
+      );
+      expect(
+        edits.map((request) => request.messages.last.content.split('\n')[1]),
+        [
+          for (final sceneId in expectedIds)
+            '场：${sceneTitles[sceneIds.indexOf(sceneId)]}',
+        ],
+      );
+      final receipts = db.select('''SELECT run.scene_id, run.status
+        FROM story_generation_commit_receipts AS receipt
+        JOIN story_generation_runs AS run ON run.run_id = receipt.run_id
+        ORDER BY receipt.rowid''');
+      expect(receipts.map((row) => row['scene_id']), expectedIds);
+      expect(receipts.map((row) => row['status']), everyElement('committed'));
+      for (final sceneId in expectedIds) {
+        final saved = db.select(
+          'SELECT text_body FROM draft_documents WHERE project_id = ?',
+          ['$projectId::$sceneId'],
+        ).single;
+        expect(saved['text_body'], checkpointRecoveryProse);
+      }
+    }
+
+    setUp(() {
+      final directory = Directory.systemTemp.createTempSync(
+        'chapter-batch-recovery-',
+      );
+      path = '${directory.path}/authoring.db';
+      addTearDown(() => directory.deleteSync(recursive: true));
+    });
+
+    test(
+      'commits participating cast after council and character checks',
+      () async {
+        final client = FakeAppLlmClient(
+          responder: (request) {
+            if (request.messages.last.content.endsWith('请检查角色一致性：')) {
+              return const AppLlmChatResult.success(text: 'PASS');
+            }
+            return checkpointRecoveryResponse(request);
+          },
+        );
+        await openStores(
+          client,
+          create: true,
+          verifyCharacterConsistency: true,
+        );
+        addTearDown(closeStores);
+
+        final sceneId = sceneIds.first;
+        await runStore.startBatchGeneration([sceneId]);
+
+        expectCommitted(client, [sceneId]);
+        expect(
+          client.requests.map(checkpointRecoveryTask),
+          containsAllInOrder([
+            '任务：scene_roleplay_turn',
+            '任务：scene_roleplay_arbitrate',
+            '任务：scene_judge_review:preliminaryReview',
+            '场景: ${sceneTitles.first}',
+            '任务：scene_judge_review:finalCouncil',
+            '任务：scene_quality_scoring',
+          ]),
+        );
+        final memories = db.select(
+          'SELECT character_id, data FROM character_memories WHERE project_id = ? AND scene_id = ?',
+          [projectId, sceneId],
+        );
+        expect(
+          memories.where((row) => (row['character_id'] as String).isNotEmpty),
+          isNotEmpty,
+        );
+        expect(
+          memories.where(
+            (row) =>
+                row['character_id'] == '' &&
+                jsonDecode(row['data'] as String)['acl']['isPublic'] == true,
+          ),
+          hasLength(1),
+        );
+      },
+    );
+
+    for (final resume in [true, false]) {
+      test(
+        resume
+            ? 'resumes three chapters in order after restart during editorial'
+            : 'starts a new batch after restart during editorial',
+        () async {
+          final enteredEditorial = Completer<void>();
+          final releaseEditorial = Completer<void>();
+          final interruptedClient = FakeAppLlmClient(
+            responder: (request) async {
+              if (checkpointRecoveryTask(request) == '任务：scene_editorial') {
+                enteredEditorial.complete();
+                await releaseEditorial.future;
+              }
+              return checkpointRecoveryResponse(request);
+            },
+          );
+          await openStores(interruptedClient, create: true);
+          final batch = runStore.startBatchGeneration(sceneIds);
+          addTearDown(() async {
+            if (!releaseEditorial.isCompleted) {
+              runStore.dispose();
+              releaseEditorial.complete();
+              await batch;
+            }
+            await closeStores();
+          });
+          await Future.any([enteredEditorial.future, batch]);
+          expect(
+            enteredEditorial.isCompleted,
+            isTrue,
+            reason: runStore.batchJob?.items.first.error,
+          );
+          expect(statuses(), [
+            ChapterBatchItemStatus.running,
+            ChapterBatchItemStatus.queued,
+            ChapterBatchItemStatus.queued,
+          ]);
+          final runId = runStore.batchJob!.items.first.runId!;
+          expectInitialCheckpoints(runId);
+          runStore.dispose();
+          releaseEditorial.complete();
+          await batch;
+          expect(runRow(runId)['status'], 'running');
+          await closeStores();
+
+          final resumedClient = FakeAppLlmClient(
+            responder: checkpointRecoveryResponse,
+          );
+          await openStores(resumedClient);
+          expect(statuses(), [
+            ChapterBatchItemStatus.failed,
+            ChapterBatchItemStatus.queued,
+            ChapterBatchItemStatus.queued,
+          ]);
+          expect(runStore.batchJob!.items.first.error, contains('中断'));
+          expect(
+            runRow(runId),
+            containsPair('last_error_code', 'app_interrupted'),
+          );
+          expect(runRow(runId)['status'], 'failed');
+          expect(runRow(runId)['phase'], 'fail');
+
+          if (resume) {
+            await runStore.resumeBatchGeneration();
+            expectCommitted(resumedClient, sceneIds);
+            expect(runStore.batchJob!.items.first.runId, runId);
+            expect(runRow(runId)['last_error_code'], isNull);
+          } else {
+            await runStore.startBatchGeneration([sceneIds.first]);
+            expectCommitted(resumedClient, [sceneIds.first]);
+            expect(runStore.batchJob!.items.first.runId, isNot(runId));
+            expect(runRow(runId)['status'], 'failed');
+          }
+        },
+      );
+    }
+
+    test(
+      'starts a batch after a standalone run is interrupted before its first checkpoint',
+      () async {
+        final client = FakeAppLlmClient(responder: checkpointRecoveryResponse);
+        await openStores(client, create: true);
+        final sceneId = sceneIds.first;
+        const runId = 'standalone-interrupted';
+        ledger.createRun(
+          GenerationRunRecord(
+            runId: runId,
+            requestId: runId,
+            projectId: projectId,
+            chapterId: '第 1 章',
+            sceneId: sceneId,
+            sceneScopeId: '$projectId::$sceneId',
+            status: 'running',
+            phase: 'preparing',
+            schemaVersion: 9,
+            createdAtMs: 1,
+            updatedAtMs: 1,
+          ),
+        );
+        await closeStores();
+
+        await openStores(client);
+        addTearDown(closeStores);
+        expect(runStore.batchJob, isNull);
+        expect(runRow(runId)['last_error_code'], 'app_interrupted');
+        await runStore.startBatchGeneration([sceneId]);
+
+        expectCommitted(client, [sceneId]);
+        expect(runStore.batchJob!.items.first.runId, isNot(runId));
+      },
+    );
+
+    test(
+      'resumes the same batch run after an in-process editorial failure',
+      () async {
+        var failEditorial = true;
+        late String runId;
+        final client = FakeAppLlmClient(
+          responder: (request) {
+            if (checkpointRecoveryTask(request) == '任务：scene_editorial') {
+              if (failEditorial) {
+                return const AppLlmChatResult.failure(
+                  failureKind: AppLlmFailureKind.unauthorized,
+                  detail: 'injected editorial failure',
+                );
+              }
+              if (request.messages.last.content.contains(
+                '场：${sceneTitles.first}',
+              )) {
+                expect(runRow(runId), containsPair('status', 'running'));
+                expect(runRow(runId)['last_error_code'], isNull);
+              }
+            }
+            return checkpointRecoveryResponse(request);
+          },
+        );
+        await openStores(client, create: true);
+        addTearDown(closeStores);
+        await runStore.startBatchGeneration(sceneIds);
+        expect(statuses(), [
+          ChapterBatchItemStatus.failed,
+          ChapterBatchItemStatus.queued,
+          ChapterBatchItemStatus.queued,
+        ]);
+        expect(
+          runStore.batchJob!.items.first.error,
+          contains('injected editorial failure'),
+        );
+        runId = runStore.batchJob!.items.first.runId!;
+        expectInitialCheckpoints(runId);
+        expect(runRow(runId)['status'], 'failed');
+
+        failEditorial = false;
+        client.requests.clear();
+        await runStore.resumeBatchGeneration();
+        expectCommitted(client, sceneIds);
+        expect(runStore.batchJob!.items.first.runId, runId);
+      },
+    );
+  });
+
   group('StoryGenerationRunStore review task integration', () {
     late AppSettingsStore settingsStore;
     late AppWorkspaceStore workspaceStore;
@@ -1340,6 +1732,43 @@ void main() {
       },
     );
   });
+}
+
+class _BatchRecoveryCastResolver implements SceneCastResolverService {
+  const _BatchRecoveryCastResolver();
+
+  @override
+  List<ResolvedSceneCastMember> resolve(SceneBrief brief) => [
+    for (final profile in brief.characterProfiles)
+      ResolvedSceneCastMember(
+        characterId: profile.id,
+        name: profile.name,
+        role: '主角',
+        contributions: const [SceneCastContribution.action],
+        profile: profile,
+      ),
+  ];
+}
+
+class _BatchRecoveryRoleplay extends DynamicRoleAgentRunner {
+  _BatchRecoveryRoleplay({required super.settingsStore});
+
+  @override
+  Future<DynamicRoleAgentResult> run({
+    required SceneBrief brief,
+    required List<ResolvedSceneCastMember> cast,
+    required SceneDirectorOutput director,
+    SceneTaskCard? taskCard,
+    String? ragContext,
+  }) => super.run(
+    brief: brief.copyWith(
+      metadata: {...brief.metadata, 'localStructuredRoleplayOnly': true},
+    ),
+    cast: cast,
+    director: director,
+    taskCard: taskCard,
+    ragContext: ragContext,
+  );
 }
 
 void _commitPriorContinuity({

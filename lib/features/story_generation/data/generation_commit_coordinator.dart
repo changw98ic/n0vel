@@ -1202,8 +1202,14 @@ class GenerationCommitCoordinator {
   void _projectCharacterDelta(Map<String, Object?> payload, Row row) {
     final target = payload['target'] as Map;
     final delta = payload['delta'];
-    if (target['characterId'] is! String ||
-        (target['characterId'] as String).trim().isEmpty ||
+    final targetCharacterId = target['characterId'];
+    final isPublicFact =
+        targetCharacterId == '' &&
+        delta is Map &&
+        delta['acl'] is Map &&
+        (delta['acl'] as Map)['isPublic'] == true;
+    if (targetCharacterId is! String ||
+        (!isPublicFact && targetCharacterId.trim().isEmpty) ||
         delta is! Map ||
         !_hasStrings(delta, const [
           'deltaId',
@@ -1212,7 +1218,7 @@ class GenerationCommitCoordinator {
           'content',
           'sourceTurnId',
         ]) ||
-        delta['characterId'] != target['characterId'] ||
+        delta['characterId'] != targetCharacterId ||
         delta['acl'] is! Map ||
         delta['sourceRound'] is! num ||
         delta['confidence'] is! num ||

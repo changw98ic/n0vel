@@ -507,6 +507,13 @@ void main() {
       expect(recovered.items.first.toJson(), before.items.first.toJson());
       expect(recovered.items[1].error, contains('中断'));
       expect(recovered.items[1].runId, before.items[1].runId);
+      expect(
+        db.select(
+          'SELECT last_error_code FROM story_generation_runs WHERE run_id = ?',
+          [before.items[1].runId],
+        ).single['last_error_code'],
+        'app_interrupted',
+      );
 
       await restored.resumeBatchGeneration();
       expect(calls, [first.id, second.id, second.id, third.id]);
@@ -514,7 +521,7 @@ void main() {
         restored.batchJob!.items.map((item) => item.status),
         everyElement(ChapterBatchItemStatus.completed),
       );
-      expect(restored.batchJob!.items[1].runId, before.items[1].runId);
+      expect(restored.batchJob!.items[1].runId, isNot(before.items[1].runId));
     },
   );
 
