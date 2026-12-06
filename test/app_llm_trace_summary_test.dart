@@ -3,42 +3,49 @@ import 'package:novel_writer/app/llm/app_llm_trace_summary.dart';
 
 void main() {
   group('AppLlmTraceSummary', () {
-    test('reports configured and observed concurrency separately', () {
+    test('reports configured and observed concurrency separately', () async {
+      const entries = <Map<String, Object?>>[
+        <String, Object?>{
+          'startedAtMs': 100,
+          'completedAtMs': 300,
+          'timestampMs': 300,
+          'traceName': 'scene_roleplay',
+          'stageId': 'roleplay',
+          'succeeded': true,
+          'promptTokens': 10,
+          'completionTokens': 20,
+        },
+        <String, Object?>{
+          'startedAtMs': 200,
+          'completedAtMs': 400,
+          'timestampMs': 400,
+          'traceName': 'scene_review',
+          'stageId': 'review',
+          'succeeded': true,
+          'promptTokens': 30,
+          'completionTokens': 40,
+        },
+        <String, Object?>{
+          'startedAtMs': 400,
+          'completedAtMs': 450,
+          'timestampMs': 450,
+          'traceName': 'scene_review',
+          'stageId': 'review',
+          'succeeded': false,
+        },
+      ];
       final summary = AppLlmTraceSummary.fromJsonEntries(
-        const <Map<String, Object?>>[
-          <String, Object?>{
-            'startedAtMs': 100,
-            'completedAtMs': 300,
-            'timestampMs': 300,
-            'traceName': 'scene_roleplay',
-            'stageId': 'roleplay',
-            'succeeded': true,
-            'promptTokens': 10,
-            'completionTokens': 20,
-          },
-          <String, Object?>{
-            'startedAtMs': 200,
-            'completedAtMs': 400,
-            'timestampMs': 400,
-            'traceName': 'scene_review',
-            'stageId': 'review',
-            'succeeded': true,
-            'promptTokens': 30,
-            'completionTokens': 40,
-          },
-          <String, Object?>{
-            'startedAtMs': 400,
-            'completedAtMs': 450,
-            'timestampMs': 450,
-            'traceName': 'scene_review',
-            'stageId': 'review',
-            'succeeded': false,
-          },
-        ],
+        entries,
+        configuredSceneConcurrency: 3,
+        configuredRequestConcurrency: 8,
+      );
+      final streamed = await AppLlmTraceSummary.fromJsonStream(
+        Stream.fromIterable(entries),
         configuredSceneConcurrency: 3,
         configuredRequestConcurrency: 8,
       );
 
+      expect(streamed.toJson(), summary.toJson());
       expect(summary.configuredSceneConcurrency, 3);
       expect(summary.configuredRequestConcurrency, 8);
       expect(summary.observedMaxConcurrency, 2);

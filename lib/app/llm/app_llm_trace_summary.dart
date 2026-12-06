@@ -49,6 +49,31 @@ final class AppLlmTraceSummary {
     required int configuredSceneConcurrency,
     required int configuredRequestConcurrency,
   }) {
+    final (add, finish) = _collect(
+      configuredSceneConcurrency,
+      configuredRequestConcurrency,
+    );
+    entries.forEach(add);
+    return finish();
+  }
+
+  static Future<AppLlmTraceSummary> fromJsonStream(
+    Stream<Map<String, Object?>> entries, {
+    required int configuredSceneConcurrency,
+    required int configuredRequestConcurrency,
+  }) async {
+    final (add, finish) = _collect(
+      configuredSceneConcurrency,
+      configuredRequestConcurrency,
+    );
+    await for (final entry in entries) {
+      add(entry);
+    }
+    return finish();
+  }
+
+  static (void Function(Map<String, Object?>), AppLlmTraceSummary Function())
+  _collect(int configuredSceneConcurrency, int configuredRequestConcurrency) {
     if (configuredSceneConcurrency <= 0) {
       throw ArgumentError.value(
         configuredSceneConcurrency,
@@ -94,7 +119,7 @@ final class AppLlmTraceSummary {
     var stageTaggedCalls = 0;
     var agentTaggedCalls = 0;
 
-    for (final entry in entries) {
+    void add(Map<String, Object?> entry) {
       totalCalls++;
 
       final prompt = _nonNegativeInt(entry['promptTokens']) ?? 0;
@@ -173,47 +198,51 @@ final class AppLlmTraceSummary {
       }
     }
 
-    final timingEvidence = switch ((exactTimingCalls, inferredTimingCalls)) {
-      (> 0, > 0) => AppLlmTraceTimingEvidence.mixed,
-      (> 0, _) => AppLlmTraceTimingEvidence.exact,
-      (_, > 0) => AppLlmTraceTimingEvidence.inferred,
-      _ => AppLlmTraceTimingEvidence.none,
-    };
+    AppLlmTraceSummary finish() {
+      final timingEvidence = switch ((exactTimingCalls, inferredTimingCalls)) {
+        (> 0, > 0) => AppLlmTraceTimingEvidence.mixed,
+        (> 0, _) => AppLlmTraceTimingEvidence.exact,
+        (_, > 0) => AppLlmTraceTimingEvidence.inferred,
+        _ => AppLlmTraceTimingEvidence.none,
+      };
 
-    return AppLlmTraceSummary._(
-      configuredSceneConcurrency: configuredSceneConcurrency,
-      configuredRequestConcurrency: configuredRequestConcurrency,
-      observedMaxConcurrency: _observedMaxConcurrency(intervals),
-      timingEvidence: timingEvidence,
-      exactTimingCalls: exactTimingCalls,
-      inferredTimingCalls: inferredTimingCalls,
-      malformedTimingCalls: malformedTimingCalls,
-      untimedCalls: untimedCalls,
-      totalCalls: totalCalls,
-      succeededCalls: succeededCalls,
-      failedCalls: failedCalls,
-      unknownOutcomeCalls: unknownOutcomeCalls,
-      promptTokens: promptTokens,
-      completionTokens: completionTokens,
-      totalTokens: totalTokens,
-      succeededTokens: succeededTokens,
-      failedTokens: failedTokens,
-      unknownOutcomeTokens: unknownOutcomeTokens,
-      retryCalls: retryCalls,
-      retryMetadataCalls: retryMetadataCalls,
-      physicalDispatchCalls: physicalDispatchCalls,
-      gatewayRetryCalls: gatewayRetryCalls,
-      fallbackCalls: fallbackCalls,
-      replanDecisions: replanDecisions,
-      reviewDecisionMetadataCalls: reviewDecisionMetadataCalls,
-      stageTaggedCalls: stageTaggedCalls,
-      agentTaggedCalls: agentTaggedCalls,
-      stageCounts: _sortedImmutable(stageCounts),
-      agentCounts: _sortedImmutable(agentCounts),
-      traceNameCounts: _sortedImmutable(traceNameCounts),
-      stageTokenTotals: _sortedImmutable(stageTokenTotals),
-      traceNameTokenTotals: _sortedImmutable(traceNameTokenTotals),
-    );
+      return AppLlmTraceSummary._(
+        configuredSceneConcurrency: configuredSceneConcurrency,
+        configuredRequestConcurrency: configuredRequestConcurrency,
+        observedMaxConcurrency: _observedMaxConcurrency(intervals),
+        timingEvidence: timingEvidence,
+        exactTimingCalls: exactTimingCalls,
+        inferredTimingCalls: inferredTimingCalls,
+        malformedTimingCalls: malformedTimingCalls,
+        untimedCalls: untimedCalls,
+        totalCalls: totalCalls,
+        succeededCalls: succeededCalls,
+        failedCalls: failedCalls,
+        unknownOutcomeCalls: unknownOutcomeCalls,
+        promptTokens: promptTokens,
+        completionTokens: completionTokens,
+        totalTokens: totalTokens,
+        succeededTokens: succeededTokens,
+        failedTokens: failedTokens,
+        unknownOutcomeTokens: unknownOutcomeTokens,
+        retryCalls: retryCalls,
+        retryMetadataCalls: retryMetadataCalls,
+        physicalDispatchCalls: physicalDispatchCalls,
+        gatewayRetryCalls: gatewayRetryCalls,
+        fallbackCalls: fallbackCalls,
+        replanDecisions: replanDecisions,
+        reviewDecisionMetadataCalls: reviewDecisionMetadataCalls,
+        stageTaggedCalls: stageTaggedCalls,
+        agentTaggedCalls: agentTaggedCalls,
+        stageCounts: _sortedImmutable(stageCounts),
+        agentCounts: _sortedImmutable(agentCounts),
+        traceNameCounts: _sortedImmutable(traceNameCounts),
+        stageTokenTotals: _sortedImmutable(stageTokenTotals),
+        traceNameTokenTotals: _sortedImmutable(traceNameTokenTotals),
+      );
+    }
+
+    return (add, finish);
   }
 
   final int configuredSceneConcurrency;

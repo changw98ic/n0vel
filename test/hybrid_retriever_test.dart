@@ -390,6 +390,38 @@ void main() {
       expect(pack.spentTokenEstimate, 0);
       expect(pack.deferredHitCount, 1);
     });
+
+    test('charges the stored estimate at the 200-rune boundary', () async {
+      final content = '${'📘' * 194}dragon';
+      await retriever.indexChunks([
+        _chunk(id: 'exact-window', content: content, tokenCostEstimate: 7),
+        _chunk(
+          id: 'longer-window',
+          content: '📘$content',
+          tokenCostEstimate: 7,
+        ),
+      ]);
+
+      final pack = await retriever.retrieve(
+        const StoryMemoryQuery(
+          projectId: 'proj1',
+          queryType: StoryMemoryQueryType.sceneContinuity,
+          text: 'dragon',
+          tokenBudget: 57,
+        ),
+        const RagRetrievalPolicy(
+          roleId: 'prompt-budget-test',
+          rankingStrategy: RankingStrategy.keyword,
+        ),
+      );
+
+      expect(
+        pack.hits.map((hit) => hit.chunk.id),
+        unorderedEquals(['exact-window', 'longer-window']),
+      );
+      expect(pack.spentTokenEstimate, 57);
+      expect(pack.deferredHitCount, 0);
+    });
   });
 
   group('project isolation', () {

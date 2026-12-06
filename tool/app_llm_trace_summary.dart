@@ -23,27 +23,8 @@ Future<void> main(List<String> arguments) async {
     throw ArgumentError.value(inputPath, '--input', 'file does not exist');
   }
 
-  final entries = <Map<String, Object?>>[];
-  var lineNumber = 0;
-  await for (final line
-      in file
-          .openRead()
-          .transform(utf8.decoder)
-          .transform(const LineSplitter())) {
-    lineNumber++;
-    if (line.trim().isEmpty) continue;
-    final decoded = jsonDecode(line);
-    if (decoded is! Map) {
-      throw FormatException('trace line $lineNumber is not a JSON object');
-    }
-    entries.add(<String, Object?>{
-      for (final entry in decoded.entries)
-        if (entry.key is String) entry.key as String: entry.value,
-    });
-  }
-
-  final summary = AppLlmTraceSummary.fromJsonEntries(
-    entries,
+  final summary = await AppLlmTraceSummary.fromJsonStream(
+    _readEntries(file),
     configuredSceneConcurrency: configuredSceneConcurrency,
     configuredRequestConcurrency: configuredRequestConcurrency,
   );
@@ -53,6 +34,23 @@ Future<void> main(List<String> arguments) async {
       'summary': summary.toJson(),
     }),
   );
+}
+
+Stream<Map<String, Object?>> _readEntries(File file) async* {
+  var lineNumber = 0;
+  await for (final line
+      in file
+          .openRead()
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())) {
+    lineNumber++;
+    if (line.trim().isEmpty) continue;
+    final decoded = jsonDecode(line);
+    if (decoded is! Map<String, Object?>) {
+      throw FormatException('trace line $lineNumber is not a JSON object');
+    }
+    yield decoded;
+  }
 }
 
 String _requiredFlag(List<String> arguments, String name) {

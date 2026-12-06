@@ -232,6 +232,23 @@ void main() {
       expect(decoded.toTextEvidenceSpan()!.localExcerpt, edited);
     });
 
+    test(
+      'finds a quote edited at the budget despite earlier repeated seeds',
+      () {
+        const quote = '甲乙丙丁戊己庚辛壬癸';
+        const edited = '甲乙木丁土己庚辛壬癸';
+        const prefix = '庚辛壬癸藏在书信里。灯光微微亮起，';
+        const suffix = '直到远处钟鸣响起。';
+        const updated = '$prefix$edited$suffix';
+        final result = _relocator.relocate(
+          _select('$prefix$quote$suffix', quote),
+          currentText: updated,
+        );
+        expect(result.strategy, AnchorRelocationStrategy.fuzzy);
+        _expectRelocated(result, updated, edited, prefix.length);
+      },
+    );
+
     test('finds a long Chinese quote edited and moved far from its origin', () {
       const quote =
           '等到江面最后一道渔火熄灭，她才敢离开码头，沿着石阶走回镇上。'

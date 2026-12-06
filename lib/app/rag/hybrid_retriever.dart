@@ -603,6 +603,32 @@ class HybridRetriever implements StoryMemoryRetrievalService {
     StoryMemoryQuery query, [
     RagRetrievalPolicy policy = const RagRetrievalPolicy(roleId: 'default'),
   ]) async {
+    final strategy = policy.rankingStrategy;
+    final embedding = strategy == RankingStrategy.keyword
+        ? null
+        : await embeddingForText(query.text);
+    final readsOneConnection =
+        strategy == RankingStrategy.keyword || usesDatabase(ftsStorage.db);
+
+    // A shared connection can see updates inside an open savepoint.
+    final result = readsOneConnection
+        ? await writeCoordinator.synchronized((lease) async {
+            if (strategy != RankingStrategy.semantic) {
+              await ftsStorage.ensureTables(lease: lease);
+            }
+            return _retrieveFromIndexes(query, policy, embedding);
+          })
+        : await _retrieveFromIndexes(query, policy, embedding);
+    onDiagnostics?.call(result.diagnostics);
+    return result.pack;
+  }
+
+  Future<({StoryRetrievalPack pack, HybridRetrievalDiagnostics diagnostics})>
+  _retrieveFromIndexes(
+    StoryMemoryQuery query,
+    RagRetrievalPolicy policy,
+    List<double>? embedding,
+  ) async {
     final tierSet = _effectiveTierSet(policy);
     final requiredCanon = query.mustIncludeCanon || policy.mustIncludeCanon;
     final retrievalTiers = requiredCanon
@@ -610,9 +636,6 @@ class HybridRetriever implements StoryMemoryRetrievalService {
         : tierSet;
     final admission = _admissionFor(query, retrievalTiers);
     final strategy = policy.rankingStrategy;
-    final embedding = strategy == RankingStrategy.keyword
-        ? null
-        : await embeddingForText(query.text);
     var candidateLimit = max(0, query.maxResults * 3);
     var cachedFtsHits = const <LocalRagFtsResult>[];
     var cachedVectorHits = const <VectorSearchHit>[];
@@ -735,6 +758,13 @@ class HybridRetriever implements StoryMemoryRetrievalService {
       candidateLimit *= 2;
     }
     final reranked = ranked.hits;
+    final diagnostics = HybridRetrievalDiagnostics(
+      expansionRounds: expansionRounds,
+      candidateLimits: candidateLimits,
+      ftsSearches: ftsSearches,
+      vectorSearches: vectorSearches,
+      nearDuplicateComparisons: nearDuplicateComparisons,
+    );
 
     final hits = <StoryMemoryHit>[];
     final mandatoryCanon = requiredCanon
@@ -749,7 +779,7 @@ class HybridRetriever implements StoryMemoryRetrievalService {
     var spent = 0;
     if (mandatoryCanon != null) {
       final canon = _reconstructChunk(mandatoryCanon.candidate);
-      final canonCost = _promptInjectionTokenEstimate(canon, query.text);
+      final canonCost = _promptInjectionTokenEstimate(canon);
       if (query.maxResults <= 0 || canonCost > query.tokenBudget) {
         final pack = StoryRetrievalPack(
           query: query,
@@ -760,31 +790,19 @@ class HybridRetriever implements StoryMemoryRetrievalService {
           canonRequired: requiredCanon,
           canonAvailable: true,
         );
-        onDiagnostics?.call(
-          HybridRetrievalDiagnostics(
-            expansionRounds: expansionRounds,
-            candidateLimits: candidateLimits,
-            ftsSearches: ftsSearches,
-            vectorSearches: vectorSearches,
-            nearDuplicateComparisons: nearDuplicateComparisons,
-          ),
-        );
-        return pack;
+        return (pack: pack, diagnostics: diagnostics);
       }
       hits.add(StoryMemoryHit(chunk: canon, score: mandatoryCanon.score));
       spent = canonCost;
     }
-    final selectedOrder = [
-      for (final hit in reranked)
-        if (!identical(hit, mandatoryCanon)) hit,
-    ];
-    for (final scoredHit in selectedOrder) {
-      final chunk = _reconstructChunk(scoredHit.candidate);
-      final cost = _promptInjectionTokenEstimate(chunk, query.text);
+    for (final scoredHit in reranked) {
+      if (identical(scoredHit, mandatoryCanon)) continue;
       if (hits.length >= query.maxResults) {
         deferred++;
         continue;
       }
+      final chunk = _reconstructChunk(scoredHit.candidate);
+      final cost = _promptInjectionTokenEstimate(chunk);
       if (spent + cost > query.tokenBudget) {
         deferred++;
         continue;
@@ -808,16 +826,7 @@ class HybridRetriever implements StoryMemoryRetrievalService {
       canonRequired: requiredCanon,
       canonAvailable: mandatoryCanon != null,
     );
-    onDiagnostics?.call(
-      HybridRetrievalDiagnostics(
-        expansionRounds: expansionRounds,
-        candidateLimits: candidateLimits,
-        ftsSearches: ftsSearches,
-        vectorSearches: vectorSearches,
-        nearDuplicateComparisons: nearDuplicateComparisons,
-      ),
-    );
-    return pack;
+    return (pack: pack, diagnostics: diagnostics);
   }
 
   Future<void> _indexIntoFts(
@@ -1334,19 +1343,15 @@ class HybridRetriever implements StoryMemoryRetrievalService {
     return chunk.content.length ~/ 4;
   }
 
-  static int _promptInjectionTokenEstimate(
-    StoryMemoryChunk chunk,
-    String query,
-  ) {
-    if (chunk.content.runes.length <= RagSceneContext._promptExcerptMaxRunes) {
+  static int _promptInjectionTokenEstimate(StoryMemoryChunk chunk) {
+    const maxRunes = RagSceneContext._promptExcerptMaxRunes;
+    final content = chunk.content;
+    if (content.length <= maxRunes || content.runes.skip(maxRunes).isEmpty) {
       return _tokenEstimate(chunk);
     }
-    final excerpt = RagSceneContext._queryAwareExcerpt(
-      chunk.content,
-      query,
-      maxRunes: RagSceneContext._promptExcerptMaxRunes,
-    );
-    return (excerpt.runes.length / 4).ceil();
+    // Long excerpts reserve up to two runes for ellipses in a 200-rune
+    // window. Both 199 and 200 runes round to the same 50-token estimate.
+    return (maxRunes / 4).ceil();
   }
 
   static _RankedCandidates _rankCandidates(
@@ -1455,12 +1460,12 @@ class HybridRetriever implements StoryMemoryRetrievalService {
     final prioritized = <_Scored>[];
     final deferred = <_Scored>[];
     final prioritizedChunks = <StoryMemoryChunk>[];
-    final prioritizedFeatures = <Set<String>>[];
+    final prioritizedFeatures = <Set<String>?>[];
     var comparisons = 0;
 
     for (final scoredHit in scored) {
       final chunk = _reconstructChunk(scoredHit.candidate);
-      final features = _orderedLocalFeatures(chunk.content);
+      Set<String>? features;
       var isNearDuplicate = false;
       for (var i = 0; i < prioritizedChunks.length; i++) {
         comparisons++;
@@ -1468,8 +1473,10 @@ class HybridRetriever implements StoryMemoryRetrievalService {
         if (!_sameRetrievalBoundary(selected, chunk)) {
           continue;
         }
-        if (_jaccard(features, prioritizedFeatures[i]) >=
-            nearDuplicateThreshold) {
+        features ??= _orderedLocalFeatures(chunk.content);
+        final selectedFeatures = prioritizedFeatures[i] ??=
+            _orderedLocalFeatures(selected.content);
+        if (_jaccard(features, selectedFeatures) >= nearDuplicateThreshold) {
           isNearDuplicate = true;
           break;
         }

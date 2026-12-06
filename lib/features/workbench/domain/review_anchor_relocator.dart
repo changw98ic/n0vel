@@ -103,13 +103,7 @@ final class ReviewAnchorRelocator {
     }
 
     final fuzzy = _bestCandidate(
-      _fuzzyCandidates(
-        quote,
-        currentText,
-        context,
-        0,
-        currentText.length,
-      ).toList(),
+      _fuzzyCandidates(quote, currentText, context).toList(),
       quote.length,
       fuzzy: true,
     );
@@ -198,19 +192,80 @@ final class ReviewAnchorRelocator {
     return best;
   }
 
+  static Iterable<_Candidate> _fuzzyCandidates(
+    String quote,
+    String text,
+    _ContextMatcher context,
+  ) sync* {
+    final length = quote.length;
+    final maxEdits = length * _maximumEditPercent ~/ 100;
+    final minimumEnd = length - maxEdits;
+    if (text.length < minimumEnd) return;
+
+    // Each edit touches at most one partition, so at least seedCount -
+    // maxEdits partitions still match exactly. Extra hits only widen the scan.
+    final boundaries = List<int>.filled(text.length + 2, 0);
+    final seedCount = 2 * maxEdits + 1;
+    final requiredSeeds = seedCount - maxEdits;
+    for (var index = 0; index < seedCount; index++) {
+      final seedStart = length * index ~/ seedCount;
+      final seedEnd = length * (index + 1) ~/ seedCount;
+      final seed = quote.substring(seedStart, seedEnd);
+      final remainingLength = length - seedStart;
+      for (
+        var hit = text.indexOf(seed);
+        hit >= 0;
+        hit = text.indexOf(seed, hit + 1)
+      ) {
+        final earliestEnd = math.max(
+          minimumEnd,
+          hit + remainingLength - maxEdits,
+        );
+        final latestEnd = math.min(
+          text.length,
+          hit + remainingLength + maxEdits,
+        );
+        if (earliestEnd <= latestEnd) {
+          boundaries[earliestEnd]++;
+          boundaries[latestEnd + 1]--;
+        }
+      }
+    }
+
+    // Merge windows whose required lookbehind overlaps so each part of the
+    // manuscript is scanned once, even when many seeds point to it.
+    final lookbehind = length + maxEdits;
+    var covered = 0;
+    int? from;
+    var to = 0;
+    for (var end = minimumEnd; end <= text.length; end++) {
+      covered += boundaries[end];
+      if (covered < requiredSeeds) continue;
+      if (from == null || end - 1 - lookbehind > to) {
+        if (from != null) {
+          yield* _scanFuzzyCandidates(quote, text, context, from, to, maxEdits);
+        }
+        from = end - 1;
+      }
+      to = end;
+    }
+    if (from != null) {
+      yield* _scanFuzzyCandidates(quote, text, context, from, to, maxEdits);
+    }
+  }
+
   /// Align the quote to substrings ending in (from, to] using edit distance.
   /// A rolling row tracks the start of each best alignment. This also handles
   /// quotes longer than the bit-width of diff_match_patch's match algorithm.
-  static Iterable<_Candidate> _fuzzyCandidates(
+  static Iterable<_Candidate> _scanFuzzyCandidates(
     String quote,
     String text,
     _ContextMatcher context,
     int from,
     int to,
+    int maxEdits,
   ) sync* {
-    if (from == to) return;
     final length = quote.length;
-    final maxEdits = (length * _maximumEditPercent) ~/ 100;
     final scanStart = math.max(0, from - length - maxEdits);
     var previousEdits = List<int>.generate(length + 1, (index) => index);
     var previousStarts = List<int>.filled(length + 1, scanStart);
