@@ -93,6 +93,7 @@ abstract final class StoryMechanicsGateAuthority {
       );
       if (!preQuality.passed ||
           !preQuality.hardGatesEnabled ||
+          !preQuality.strictProseGates ||
           preQuality.sourceMode !=
               ProductionPreQualitySourceMode.pipelinePolish ||
           !preQuality.candidateFinalizationEligible ||

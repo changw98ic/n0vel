@@ -1145,6 +1145,7 @@ void main() {
     late GenerationLedgerSqliteStore ledger;
     late StoryGenerationRunStore runStore;
     late AppWorkspaceStore workspace;
+    late AppDraftStore draft;
     late String projectId;
     late List<String> sceneIds;
     late String path;
@@ -1164,7 +1165,7 @@ void main() {
       workspace = AppWorkspaceStore(
         storage: SqliteAppWorkspaceStorage(dbPath: path),
       );
-      final draft = AppDraftStore(
+      draft = AppDraftStore(
         storage: SqliteAppDraftStorage(dbPath: path),
         workspaceStore: workspace,
       );
@@ -1293,7 +1294,11 @@ void main() {
       }
     }
 
-    void expectCommitted(FakeAppLlmClient client, List<String> expectedIds) {
+    void expectCommitted(
+      FakeAppLlmClient client,
+      List<String> expectedIds, {
+      String expectedProse = checkpointRecoveryProse,
+    }) {
       expect(
         statuses(),
         List.filled(expectedIds.length, ChapterBatchItemStatus.completed),
@@ -1320,7 +1325,7 @@ void main() {
           'SELECT text_body FROM draft_documents WHERE project_id = ?',
           ['$projectId::$sceneId'],
         ).single;
-        expect(saved['text_body'], checkpointRecoveryProse);
+        expect(saved['text_body'], expectedProse);
       }
     }
 
@@ -1333,8 +1338,13 @@ void main() {
     });
 
     test(
-      'default batch commits after council and character checks without scoring',
+      'default batch commits after review despite mechanical style findings',
       () async {
+        const prose =
+            '细雨沾湿了铁棚檐下折叠整齐的几张旧报纸。'
+            '阿岚核对仓库编号。'
+            '雨落在石阶上。雨落在石阶上。雨落在石阶上。\n\n'
+            '他把账页收好，沿原路离开。';
         final client = FakeAppLlmClient(
           responder: (request) {
             if (request.messages.last.content.endsWith('请检查角色一致性：')) {
@@ -1345,7 +1355,7 @@ void main() {
                 text: '文笔：20\n连贯：20\n角色：20\n完整：20\n综合：20\n总结：未通过。',
               );
             }
-            return checkpointRecoveryResponse(request);
+            return checkpointRecoveryResponse(request, prose: prose);
           },
         );
         await openStores(
@@ -1358,7 +1368,7 @@ void main() {
         final sceneId = sceneIds.first;
         await runStore.startBatchGeneration([sceneId]);
 
-        expectCommitted(client, [sceneId]);
+        expectCommitted(client, [sceneId], expectedProse: prose);
         expect(
           client.requests.map(checkpointRecoveryTask),
           containsAllInOrder([
@@ -1396,6 +1406,15 @@ void main() {
         final qualityPayload =
             jsonDecode(candidate['quality_payload_json'] as String) as Map;
         expect(qualityPayload['qualityScore'], {'qualityGate': 'disabled'});
+        final gate = qualityPayload['deterministicGate'] as Map;
+        expect(gate['passed'], isTrue);
+        final preQuality = gate['productionPreQualityEvidence'] as Map;
+        expect(preQuality['hardGatesEnabled'], isTrue);
+        expect(preQuality['strictProseGates'], isFalse);
+        expect(
+          (gate['storyMechanicsEvidence'] as Map)['failureCodes'],
+          contains('quality.repetition_loop'),
+        );
         expect(
           candidate['quality_evidence_hash'],
           GenerationLedgerDigest.object({
@@ -1508,13 +1527,15 @@ void main() {
       );
     }
 
-    for (final (name, importChapters, addCharacter, addWorldNode) in const [
-      ('blank chapters without resources', false, false, false),
-      ('imported chapters without resources', true, false, false),
-      ('a world node and no characters', false, false, true),
-      ('a character and no world nodes', false, true, false),
-    ]) {
-      test('resumes two chapters after restart with $name', () async {
+    for (final (name, importChapters, addCharacter, addWorldNode, editDraft)
+        in const [
+          ('blank chapters without resources', false, false, false, false),
+          ('imported chapters without resources', true, false, false, false),
+          ('a world node and no characters', false, false, true, false),
+          ('a character and no world nodes', false, true, false, false),
+          ('a saved manual edit after restart', true, false, false, true),
+        ]) {
+      test('recovers a two-chapter batch with $name', () async {
         final enteredEditorial = Completer<void>();
         final releaseEditorial = Completer<void>();
         final interruptedClient = FakeAppLlmClient(
@@ -1534,6 +1555,8 @@ void main() {
           addWorldNode: addWorldNode,
         );
         final [first, second, third] = sceneIds;
+        final firstScope = '$projectId::$first';
+        final secondScope = '$projectId::$second';
         final originalThirdScene = workspace.scenes.last.toJson();
         final thirdScope = '$projectId::$third';
         final draftStorage = SqliteAppDraftStorage(dbPath: path);
@@ -1564,6 +1587,21 @@ void main() {
           ChapterBatchItemStatus.queued,
         ]);
         final runId = runStore.batchJob!.items.first.runId!;
+        final frozenDraftHash = db
+            .select(
+              '''
+          SELECT prose_hash FROM story_generation_working_prose_revisions
+          WHERE run_id = ? AND prose_revision = 0
+          ''',
+              [runId],
+            )
+            .single['prose_hash'];
+        expect(
+          frozenDraftHash,
+          GenerationLedgerDigest.text(
+            importChapters ? importedDrafts.first : '',
+          ),
+        );
         expect(
           ledger
               .loadStageCheckpoints(runId: runId)
@@ -1604,11 +1642,55 @@ void main() {
         expect(workspace.auditIssues, isEmpty);
         expect(reopenedManifest, originalManifest);
 
-        await runStore.resumeBatchGeneration();
-
-        expectCommitted(resumedClient, [first, second]);
-        expect(runStore.batchJob!.items.first.runId, runId);
-        expect(runRow(runId)['last_error_code'], isNull);
+        if (editDraft) {
+          const manualEdit = '作者手动改稿。\n码头空无一人。\n';
+          final originalSecondDraft = await draftStorage.load(
+            projectId: secondScope,
+          );
+          workspace.updateCurrentScene(
+            sceneId: first,
+            recentLocation: workspace.scenes.first.displayLocation,
+          );
+          expect(draft.activeProjectId, firstScope);
+          await draft.updateTextAndPersist(manualEdit);
+          expect(await draftStorage.load(projectId: firstScope), {
+            'text': manualEdit,
+          });
+          for (final _ in [1, 2]) {
+            await runStore.resumeBatchGeneration();
+            expect(await draftStorage.load(projectId: firstScope), {
+              'text': manualEdit,
+            });
+            expect(statuses(), [
+              ChapterBatchItemStatus.failed,
+              ChapterBatchItemStatus.queued,
+            ]);
+            expect(runStore.batchJob!.items.first.error, contains('已手动修改并保存'));
+            expect(runStore.batchJob!.items[1].runId, isNull);
+            expect(runRow(runId)['status'], 'conflict');
+            expect(runRow(runId)['last_error_code'], 'draft_conflict');
+            expect(resumedClient.requests, isEmpty);
+            expect(
+              await draftStorage.load(projectId: secondScope),
+              originalSecondDraft,
+            );
+            expect(
+              db.select('SELECT 1 FROM story_generation_commit_receipts'),
+              isEmpty,
+            );
+            expect(
+              db.select(
+                "SELECT 1 FROM version_entries WHERE kind = 'ai_commit'",
+              ),
+              isEmpty,
+            );
+          }
+        } else {
+          await runStore.resumeBatchGeneration();
+          expectCommitted(resumedClient, [first, second]);
+          expect(runStore.batchJob!.items.first.runId, runId);
+          expect(runRow(runId)['last_error_code'], isNull);
+        }
         expect(workspace.scenes.last.toJson(), originalThirdScene);
         expect(
           await draftStorage.load(projectId: thirdScope),

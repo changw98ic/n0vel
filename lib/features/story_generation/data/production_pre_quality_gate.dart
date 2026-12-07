@@ -121,6 +121,7 @@ final class ProductionPreQualityGate {
       candidateFinalizationEligible:
           sourceMode == ProductionPreQualitySourceMode.pipelinePolish,
       hardGatesEnabled: hardGatesEnabled,
+      strictProseGates: requiresStrictProseGates(brief),
       briefRequirementsHash: briefRequirementsHash(brief),
       hardGateViolations: List<HardGateViolation>.unmodifiable(
         hardGateViolations,
@@ -157,6 +158,7 @@ final class ProductionPreQualityGate {
           'hardGateMetadata': <String, Object?>{
             for (final key in const <String>[
               'requireOutlineFidelity',
+              'requireStrictProseGates',
               'requiredOutlineBeats',
               'requireContinuityLedger',
               'continuityLedger',
@@ -204,6 +206,7 @@ final class ProductionPreQualityEvidence {
     required this.sourceMode,
     required this.candidateFinalizationEligible,
     required this.hardGatesEnabled,
+    required this.strictProseGates,
     required this.briefRequirementsHash,
     required this.hardGateViolations,
     required Iterable<String> hardGateViolationHashes,
@@ -220,6 +223,7 @@ final class ProductionPreQualityEvidence {
   final ProductionPreQualitySourceMode sourceMode;
   final bool candidateFinalizationEligible;
   final bool hardGatesEnabled;
+  final bool strictProseGates;
   final String briefRequirementsHash;
   final List<HardGateViolation> hardGateViolations;
   final List<String> hardGateViolationHashes;
@@ -230,17 +234,18 @@ final class ProductionPreQualityEvidence {
       hardGatesEnabled &&
       hardGateViolationHashes.isEmpty &&
       polishCanonEvidence.passed &&
-      storyMechanicsEvidence.passed;
+      storyMechanicsPassed;
+
+  bool get storyMechanicsPassed =>
+      !strictProseGates || storyMechanicsEvidence.passed;
 
   String get nextRequiredStage =>
       sourceMode == ProductionPreQualitySourceMode.authorRevision
       ? 'pipeline_polish_revalidation'
       : 'independent_quality';
 
-  String get evidenceHash => AppLlmCanonicalHash.domainHash(
-    'production-pre-quality-evidence-v3',
-    _identityJson(),
-  );
+  String get evidenceHash =>
+      AppLlmCanonicalHash.domainHash(schemaVersion, _identityJson());
 
   Map<String, Object?> toJson() => <String, Object?>{
     ..._identityJson(),
@@ -271,11 +276,14 @@ final class ProductionPreQualityEvidence {
       'releaseEligible',
       'evidenceHash',
     };
-    if (value.keys.toSet().difference(keys).isNotEmpty ||
-        keys.difference(value.keys.toSet()).isNotEmpty ||
+    final strictProseGates = !value.containsKey('strictProseGates');
+    final actualKeys = value.keys.toSet()..remove('strictProseGates');
+    if (actualKeys.difference(keys).isNotEmpty ||
+        keys.difference(actualKeys).isNotEmpty ||
         value['schemaVersion'] != schemaVersion ||
         value['candidateFinalizationEligible'] is! bool ||
         value['hardGatesEnabled'] is! bool ||
+        (!strictProseGates && value['strictProseGates'] != false) ||
         value['hardGateViolationHashes'] is! List ||
         value['sceneHardGateReleaseHash'] != sceneHardGateReleaseHash ||
         value['releaseEligible'] != false) {
@@ -296,6 +304,7 @@ final class ProductionPreQualityEvidence {
       candidateFinalizationEligible:
           value['candidateFinalizationEligible'] as bool,
       hardGatesEnabled: value['hardGatesEnabled'] as bool,
+      strictProseGates: strictProseGates,
       briefRequirementsHash: value['briefRequirementsHash'] as String,
       hardGateViolations: const <HardGateViolation>[],
       hardGateViolationHashes: (value['hardGateViolationHashes'] as List)
@@ -323,6 +332,7 @@ final class ProductionPreQualityEvidence {
     'sourceMode': sourceMode.name,
     'candidateFinalizationEligible': candidateFinalizationEligible,
     'hardGatesEnabled': hardGatesEnabled,
+    if (!strictProseGates) 'strictProseGates': false,
     'briefRequirementsHash': briefRequirementsHash,
     'finalProseHash': finalProseHash,
     'sceneHardGateReleaseHash': sceneHardGateReleaseHash,

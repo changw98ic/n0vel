@@ -67,6 +67,7 @@ void main() {
         sceneSummary: '双方约好下次行动。',
         sceneIndex: 3,
         totalScenesInChapter: 4,
+        metadata: const {'requireStrictProseGates': true},
       );
 
       final violations = sceneHardGateViolations(

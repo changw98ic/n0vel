@@ -119,11 +119,22 @@ bool isSupportedModelFromUtils(String model) {
     'xiaomi/mimo-',
   };
   final normalized = normalizeRequestedModel(model).toLowerCase();
+  bool isCatalogModel(String id) => appLlmProviderCatalogEntries.any(
+    (entry) => normalizeRequestedModel(entry.model).toLowerCase() == id,
+  );
+  if (isCatalogModel(normalized)) return true;
+  if (normalized.contains('/')) {
+    final match = RegExp(r'^[^/\s]+/([^/\s]+)$').firstMatch(normalized);
+    if (match == null) return false;
+    final modelName = match[1]!;
+    return supportedModels.contains(modelName) ||
+        isCatalogModel(modelName) ||
+        supportedModelPrefixes.any(modelName.startsWith) ||
+        supportedModelPrefixes.any(
+          (prefix) => prefix.contains('/') && normalized.startsWith(prefix),
+        );
+  }
   return supportedModels.contains(normalized) ||
-      appLlmProviderCatalogEntries.any(
-        (entry) =>
-            normalizeRequestedModel(entry.model).toLowerCase() == normalized,
-      ) ||
       supportedModelPrefixes.any(normalized.startsWith) ||
       normalized.contains('missing') ||
       normalized.contains('not-found') ||

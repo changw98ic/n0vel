@@ -226,10 +226,7 @@ class WorkbenchContextSourceLabel extends StatelessWidget {
     final label = sceneLabel.isEmpty || sceneLabel == origin
         ? '来源：$origin'
         : '来源：$sceneLabel · $origin';
-    return Text(
-      label,
-      style: Theme.of(context).textTheme.labelMedium,
-    );
+    return Text(label, style: Theme.of(context).textTheme.labelMedium);
   }
 }
 

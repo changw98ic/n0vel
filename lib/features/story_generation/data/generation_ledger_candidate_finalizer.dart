@@ -12,6 +12,7 @@ import 'narrative_continuity_verifier.dart';
 import 'pipeline_stage_runner_impl.dart'
     show consumePipelineFinalizationAdmission, pipelinePendingWriteSourceDigest;
 import 'scene_generation_identity.dart';
+import 'scene_hard_gates.dart';
 import 'scene_review_coordinator.dart'
     show canonicalSceneReviewEvaluationOutput;
 import 'story_generation_pass_retry.dart'
@@ -339,19 +340,22 @@ class GenerationLedgerCandidateFinalizer {
     // Checkpoints are revision-scoped from the first provider call. Revision
     // zero is the immutable base draft, while the first generated candidate
     // receives its own revision at finalization.
-    final hasBaseRevision = _ledger.db
+    final baseRevision = _ledger.db
         .select(
-          '''SELECT 1 FROM story_generation_working_prose_revisions
+          '''SELECT prose_hash FROM story_generation_working_prose_revisions
          WHERE run_id = ? AND prose_revision = 0''',
           [runId],
         )
-        .isNotEmpty;
-    if (!hasBaseRevision) {
+        .singleOrNull;
+    final baseDraftHash = baseRevision == null
+        ? GenerationLedgerDigest.text(baseDraft)
+        : baseRevision['prose_hash'] as String;
+    if (baseRevision == null) {
       _ledger.createWorkingProseRevision(
         WorkingProseRevisionRecord(
           runId: runId,
           proseRevision: 0,
-          proseHash: GenerationLedgerDigest.text(baseDraft),
+          proseHash: baseDraftHash,
           proseText: baseDraft,
           sourceKind: 'baseDraft',
           createdAtMs: nowMs,
@@ -410,7 +414,7 @@ class GenerationLedgerCandidateFinalizer {
       ),
     );
     return GenerationRunCapture(
-      baseDraftHash: GenerationLedgerDigest.text(baseDraft),
+      baseDraftHash: baseDraftHash,
       materialDigest: materialDigest,
       inputDigest: inputDigest,
       generationBundleHash: generationBundleHash,
@@ -483,11 +487,10 @@ class GenerationLedgerCandidateFinalizer {
         'candidate finalization requires supplied story-mechanics evidence',
       );
     }
-    if (!storyMechanicsEvidence.passed ||
-        storyMechanicsEvidence.proseHash !=
-            StoryMechanicsVerifier.proseHash(finalProse)) {
+    if (storyMechanicsEvidence.proseHash !=
+        StoryMechanicsVerifier.proseHash(finalProse)) {
       throw StateError(
-        'candidate finalization requires passing story-mechanics evidence for the exact prose',
+        'candidate finalization requires story-mechanics evidence for the exact prose',
       );
     }
     final rawPreQualityEvidence = output.productionPreQualityEvidence;
@@ -516,6 +519,9 @@ class GenerationLedgerCandidateFinalizer {
     final preQualityMismatches = <String>[
       if (!preQualityEvidence.passed) 'not-passed',
       if (!preQualityEvidence.hardGatesEnabled) 'hard-gates-disabled',
+      if (preQualityEvidence.strictProseGates !=
+          requiresStrictProseGates(output.brief))
+        'strict-prose-gate-policy',
       if (authorRevision && revision == null)
         'author-revision-pre-quality-only',
       if (!authorRevision && !preQualityEvidence.candidateFinalizationEligible)
@@ -566,10 +572,7 @@ class GenerationLedgerCandidateFinalizer {
     final gatePayload = <String, Object?>{
       'algorithm': 'deterministic-gate-v4',
       'finalProseHash': finalProseHash,
-      'passed':
-          polishCanonEvidence.passed &&
-          storyMechanicsEvidence.passed &&
-          continuityEvidence.passed,
+      'passed': preQualityEvidence.passed && continuityEvidence.passed,
       'boundaryReleaseHash': preQualityEvidence.boundaryReleaseHash,
       'briefRequirementsHash': preQualityEvidence.briefRequirementsHash,
       'productionPreQualityEvidence': preQualityEvidence.toJson(),

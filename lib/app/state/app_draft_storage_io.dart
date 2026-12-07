@@ -40,11 +40,7 @@ class SqliteAppDraftStorage implements AppDraftStorage {
           text_body = excluded.text_body,
           updated_at_ms = excluded.updated_at_ms
         ''',
-        [
-          projectId,
-          textBody,
-          DateTime.now().millisecondsSinceEpoch,
-        ],
+        [projectId, textBody, DateTime.now().millisecondsSinceEpoch],
       );
       FulltextSearchStorage.syncAuthoringDraftRow(
         database,

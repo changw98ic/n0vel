@@ -502,7 +502,9 @@ void main() {
           settingsStore: settingsStore,
         );
 
-        await orchestrator.runScene(_brief());
+        await orchestrator.runScene(
+          _brief(metadata: const {'requireStrictProseGates': true}),
+        );
 
         expect(
           orchestrator.eventLog.query(
@@ -1575,7 +1577,9 @@ void main() {
         );
 
         final result = await orchestrator.runScene(
-          _brief().copyWith(targetLength: 800),
+          _brief(
+            metadata: const {'requireStrictProseGates': true},
+          ).copyWith(targetLength: 800),
         );
 
         expect(result.prose.attempt, 2);

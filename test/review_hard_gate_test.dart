@@ -95,6 +95,7 @@ void main() {
         sceneTitle: '测试场景',
         sceneSummary: '测试',
         targetLength: 1000,
+        metadata: const {'requireStrictProseGates': true},
       );
       const prose = '他伸手去按门把手，';
       expect(sceneProseTruncationViolationText(prose), isNotNull);
@@ -127,6 +128,37 @@ void main() {
         hasLength(1),
       );
     });
+
+    test(
+      'retains the empty and truncated output checks in ordinary writing',
+      () async {
+        final brief = SceneBrief(
+          chapterId: 'ch-01',
+          chapterTitle: '测试章节',
+          sceneId: 'ch-01-sc-01',
+          sceneTitle: '测试场景',
+          sceneSummary: '测试',
+          targetLength: 1000,
+        );
+        for (final (prose, reason) in [(' ', '正文为空'), ('他伸手去按门把手，', '截断')]) {
+          final result = await reviewStep.execute(
+            ReviewInput(
+              brief: brief,
+              plan: _stubPlan(brief),
+              roleplay: _stubRoleplay(),
+              editorial: _stubEditorial(prose),
+              context: _stubContext(),
+              attempt: 1,
+              softFailureCount: 0,
+            ),
+            eventLog,
+          );
+          expect(result.action, SceneReviewDecision.rewriteProse);
+          expect(result.review.judge.reason, contains(reason));
+          expect(result.wasLengthRetry, isFalse);
+        }
+      },
+    );
 
     test('enforces the lower bound for normal production scene targets', () {
       final brief = SceneBrief(
@@ -208,6 +240,7 @@ void main() {
           sceneIndex: 2,
           totalScenesInChapter: 3,
           targetLength: 200,
+          metadata: const {'requireStrictProseGates': true},
         );
 
         final violations = sceneHardGateViolations(
@@ -273,6 +306,7 @@ void main() {
           sceneIndex: 0,
           totalScenesInChapter: 2,
           targetLength: 200,
+          formalExecution: true,
         );
 
         final input = ReviewInput(
@@ -312,6 +346,7 @@ void main() {
           sceneIndex: 1,
           totalScenesInChapter: 3,
           targetLength: 200,
+          metadata: const {'requireStrictProseGates': true},
         );
 
         final input = ReviewInput(
@@ -361,6 +396,7 @@ void main() {
           sceneIndex: 0,
           totalScenesInChapter: 3,
           targetLength: 200,
+          formalExecution: true,
         );
 
         final input = ReviewInput(
@@ -409,6 +445,7 @@ void main() {
           sceneIndex: 2,
           totalScenesInChapter: 3,
           targetLength: 200,
+          metadata: const {'requireStrictProseGates': true},
         );
 
         final input = ReviewInput(
@@ -458,6 +495,7 @@ void main() {
         sceneIndex: 0,
         totalScenesInChapter: 3,
         targetLength: 200,
+        metadata: const {'requireStrictProseGates': true},
       );
 
       final input = ReviewInput(
@@ -501,6 +539,7 @@ void main() {
         sceneIndex: 0,
         totalScenesInChapter: 3,
         targetLength: 200,
+        metadata: const {'requireStrictProseGates': true},
       );
 
       final input = ReviewInput(
@@ -536,6 +575,7 @@ void main() {
         sceneIndex: 0,
         totalScenesInChapter: 3,
         targetLength: 200,
+        metadata: const {'requireStrictProseGates': true},
       );
       final input = ReviewInput(
         brief: brief,
@@ -570,6 +610,7 @@ void main() {
           sceneIndex: 0,
           totalScenesInChapter: 3,
           targetLength: 200,
+          metadata: const {'requireStrictProseGates': true},
         );
         final input = ReviewInput(
           brief: brief,

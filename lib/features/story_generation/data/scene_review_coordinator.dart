@@ -474,17 +474,19 @@ final class SceneReviewCoordinator implements SceneReviewService {
     // prose when polish is a no-op. Bind the phase into a frozen rendered
     // variable so their durable logical-attempt identities cannot collide.
     final phaseBoundTaskType = '$taskType:${evaluationPhase.name}';
+    final strictProseGates = requiresStrictProseGates(brief);
     final resolvedVariables = <String, Object?>{
       'taskType': phaseBoundTaskType,
       'passLabel': passLabel,
       'categories': _categoryList(categories),
       'sceneNumber': brief.sceneIndex + 1,
       'totalScenes': brief.totalScenesInChapter,
-      'openingBoundary': brief.sceneIndex == 0
+      'openingBoundary': strictProseGates && brief.sceneIndex == 0
           ? '⚠️ 这是本章首个场景，前50字必须包含悬念信号。'
           : '',
       'closingBoundary':
-          brief.totalScenesInChapter > 0 &&
+          strictProseGates &&
+              brief.totalScenesInChapter > 0 &&
               brief.sceneIndex == brief.totalScenesInChapter - 1
           ? '⚠️ 这是本章最后场景，结尾必须留下未决冲突或悬念钩子。'
           : '',

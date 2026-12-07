@@ -214,7 +214,10 @@ void main() {
       sceneSummary: '柳溪核对证据后撤离。',
       sceneIndex: 1,
       totalScenesInChapter: 3,
-      metadata: const <String, Object?>{'continuityLedger': <Object?>[]},
+      metadata: const <String, Object?>{
+        'continuityLedger': <Object?>[],
+        'requireStrictProseGates': true,
+      },
     );
     const finalProse =
         '雨水敲打铁棚。柳溪把账页压在灯下。'
@@ -805,6 +808,7 @@ void main() {
         pipelineConfig: const GenerationPipelineConfig(
           enableWritingReference: false,
           hardGatesEnabled: false,
+          qualityGateEnabled: true,
           maxSceneReplanRetries: 1,
         ),
       );

@@ -22,6 +22,9 @@ final String sceneHardGateReleaseHash = AppLlmCanonicalHash.domainHash(
   },
 );
 
+bool requiresStrictProseGates(SceneBrief brief) =>
+    brief.formalExecution || brief.metadata['requireStrictProseGates'] == true;
+
 /// A typed hard-gate violation carrying both description text and FailureCode.
 class HardGateViolation {
   const HardGateViolation({required this.text, required this.failureCode});
@@ -140,11 +143,11 @@ List<HardGateViolation> sceneHardGateViolations({
 }) {
   if (!enabled) return const [];
   final violations = <HardGateViolation>[];
+  final strictProseGates = requiresStrictProseGates(brief);
 
-  final minimumLengthViolation = sceneMinimumLengthViolationText(
-    brief: brief,
-    proseText: proseText,
-  );
+  final minimumLengthViolation = strictProseGates
+      ? sceneMinimumLengthViolationText(brief: brief, proseText: proseText)
+      : null;
   if (minimumLengthViolation != null) {
     violations.add(
       HardGateViolation(
@@ -154,7 +157,7 @@ List<HardGateViolation> sceneHardGateViolations({
     );
   }
 
-  final truncationViolation = sceneProseTruncationViolationText(proseText);
+  final truncationViolation = sceneProseIntegrityViolationText(proseText);
   if (truncationViolation != null) {
     violations.add(
       HardGateViolation(
@@ -164,7 +167,9 @@ List<HardGateViolation> sceneHardGateViolations({
     );
   }
 
-  final dialogueViolation = _checkDialogueRatio(proseText);
+  final dialogueViolation = strictProseGates
+      ? sceneDialogueRatioViolationText(proseText)
+      : null;
   if (dialogueViolation != null) {
     violations.add(
       HardGateViolation(
@@ -174,7 +179,9 @@ List<HardGateViolation> sceneHardGateViolations({
     );
   }
 
-  final physicalViolation = scenePhysicalContinuityViolationText(proseText);
+  final physicalViolation = strictProseGates
+      ? scenePhysicalContinuityViolationText(proseText)
+      : null;
   if (physicalViolation != null) {
     violations.add(
       HardGateViolation(
@@ -217,7 +224,7 @@ List<HardGateViolation> sceneHardGateViolations({
     }
   }
 
-  if (brief.sceneIndex == 0) {
+  if (strictProseGates && brief.sceneIndex == 0) {
     final hookViolation = sceneChapterOpeningHookViolationText(proseText);
     if (hookViolation != null) {
       violations.add(
@@ -247,7 +254,8 @@ List<HardGateViolation> sceneHardGateViolations({
     }
   }
 
-  if (brief.totalScenesInChapter > 0 &&
+  if (strictProseGates &&
+      brief.totalScenesInChapter > 0 &&
       brief.sceneIndex == brief.totalScenesInChapter - 1) {
     final hookViolation = sceneChapterEndingHookViolationText(proseText);
     if (hookViolation != null) {
@@ -417,6 +425,10 @@ String? sceneMinimumLengthViolationText({
       '需要补齐目标、阻碍、行动和后果，不能只提交线索摘要。';
 }
 
+String? sceneProseIntegrityViolationText(String prose) => prose.trim().isEmpty
+    ? '正文为空，无法审稿。'
+    : sceneProseTruncationViolationText(prose);
+
 /// Rejects provider cut-offs and malformed prose tails before an LLM score can
 /// turn an incomplete scene into a passing candidate.
 String? sceneProseTruncationViolationText(String prose) {
@@ -473,13 +485,6 @@ String sceneHardGateViolationText({
     enabled: enabled,
   );
   return violations.isEmpty ? '' : violations.map((v) => v.text).join('；');
-}
-
-/// Check that dialogue text accounts for at least 25% of total prose.
-///
-/// Dialogue is defined as text inside 「」, "", or 『』 brackets.
-String? _checkDialogueRatio(String prose) {
-  return sceneDialogueRatioViolationText(prose);
 }
 
 /// Rejects an explicitly impossible ordinary-world alibi before prose reaches

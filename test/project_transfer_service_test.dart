@@ -2096,7 +2096,10 @@ exit 1
     };
     final cases = {
       'duplicate project IDs': jsonEncode({
-        'projects': [project, {...project, 'title': 'Duplicate'}],
+        'projects': [
+          project,
+          {...project, 'title': 'Duplicate'},
+        ],
       }),
       'missing project ID': jsonEncode({
         'projects': [Map.of(project)..remove('id')],

@@ -9,7 +9,6 @@ import 'package:novel_writer/app/di/app_providers.dart';
 import 'package:novel_writer/app/di/service_registry.dart';
 import 'package:novel_writer/app/events/app_event_bus.dart';
 import 'package:novel_writer/app/llm/app_llm_client.dart';
-import 'package:novel_writer/app/llm/app_llm_canonical_hash.dart';
 import 'package:novel_writer/app/logging/app_event_log.dart';
 import 'package:novel_writer/app/logging/app_event_log_storage_io.dart';
 import 'package:novel_writer/app/logging/app_event_log_storage_stub.dart'
@@ -477,6 +476,10 @@ void main() {
       ]);
       await entered.future;
       final before = interrupted.batchJob!;
+      expect(
+        ledger.loadStageCheckpoints(runId: before.items[1].runId!),
+        isEmpty,
+      );
       interrupted.dispose();
       release.complete();
       await batch;
@@ -521,7 +524,7 @@ void main() {
         restored.batchJob!.items.map((item) => item.status),
         everyElement(ChapterBatchItemStatus.completed),
       );
-      expect(restored.batchJob!.items[1].runId, isNot(before.items[1].runId));
+      expect(restored.batchJob!.items[1].runId, before.items[1].runId);
     },
   );
 
@@ -1225,29 +1228,12 @@ class _PassingRunner extends PipelineStageRunnerImpl {
   }) async {
     await beforeOutput?.call(prepared);
     final brief = prepared.brief;
-    final measuredPreQuality = ProductionPreQualityGate.standard
-        .verifyPipelinePolish(
-          brief: brief,
-          materials: materials ?? const ProjectMaterialSnapshot(),
-          prePolishProse: prose,
-          finalProse: prose,
-          // This runner is a provider/pipeline test double. Its tiny fixture
-          // prose intentionally does not meet scene-length gates, so construct
-          // the same signed verifier artifacts while simulating the upstream
-          // passed gate.
-          hardGatesEnabled: false,
-        );
-    final preQualityJson = <String, Object?>{
-      ...measuredPreQuality.toJson(),
-      'hardGatesEnabled': true,
-      'hardGateViolationHashes': const <Object?>[],
-      'passed': true,
-    }..remove('evidenceHash');
-    preQualityJson['evidenceHash'] = AppLlmCanonicalHash.domainHash(
-      'production-pre-quality-evidence-v3',
-      preQualityJson,
+    final preQuality = ProductionPreQualityGate.standard.verifyPipelinePolish(
+      brief: brief,
+      materials: materials ?? const ProjectMaterialSnapshot(),
+      prePolishProse: prose,
+      finalProse: prose,
     );
-    final preQuality = ProductionPreQualityEvidence.fromJson(preQualityJson);
     return SceneRuntimeOutput(
       brief: brief,
       resolvedCast: const [],

@@ -41,11 +41,19 @@ void main() {
         genre: '悬疑',
         summary: '一场跨海追查账本的悬疑长篇。',
       );
-      sourceWorkspace.createScene('第一章 暗潮', chapterLabel: '第 1 章');
+      sourceWorkspace.createScene(
+        '第一章 暗潮',
+        chapterLabel: '第 1 章',
+        summary: '验收章摘要：邮差发现缺页。',
+      );
       sourceDraft.updateText('码头石阶发冷。\n\n海风卷起旧账页。');
       await sourceDraft.flushPersistence();
 
-      sourceWorkspace.createScene('第二章 船票', chapterLabel: '第 2 章');
+      sourceWorkspace.createScene(
+        '第二章 船票',
+        chapterLabel: '第 2 章',
+        summary: '查找缺页来源。',
+      );
       sourceDraft.updateText('印泥还未干透。');
       await sourceDraft.flushPersistence();
 
@@ -107,6 +115,10 @@ void main() {
       expect(targetWorkspace.scenes.map((s) => s.title).toList(), [
         '第一章 暗潮',
         '第二章 船票',
+      ]);
+      expect(targetWorkspace.scenes.map((s) => s.summary).toList(), [
+        '验收章摘要：邮差发现缺页。',
+        '查找缺页来源。',
       ]);
       final ch1Text = await targetDraft.readTextForScope(
         '${imported.project.id}::${targetWorkspace.scenes[0].id}',
@@ -523,11 +535,15 @@ events:
       await tester.binding.setSurfaceSize(const Size(1440, 900));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
-      final exportDir = Directory.systemTemp.createTempSync('n0vel_manual_dir_');
+      final exportDir = Directory.systemTemp.createTempSync(
+        'n0vel_manual_dir_',
+      );
       addTearDown(() => exportDir.deleteSync(recursive: true));
 
       debugExportDirectoryPickerOverride = () async =>
-          throw const ProcessException('zenity', ['--file-selection'], 'No such file or directory');
+          throw const ProcessException('zenity', [
+            '--file-selection',
+          ], 'No such file or directory');
 
       final registry = createTestRegistry();
       addTearDown(registry.disposeAll);

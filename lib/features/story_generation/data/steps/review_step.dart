@@ -113,14 +113,19 @@ class ReviewStep implements PipelineStage<ReviewInput, ReviewOutput> {
     ({SceneReviewResult review, bool isLengthGate, String? eventMessage})
   >
   _gateFailures(SceneBrief brief, SceneProseDraft prose) sync* {
-    // 1. Check length first (always runs — mechanical check).
-    if (_reviewOverlongProse(brief: brief, prose: prose) case final review?) {
+    final strictProseGates = requiresStrictProseGates(brief);
+    final overlongReview = strictProseGates
+        ? _reviewOverlongProse(brief: brief, prose: prose)
+        : null;
+    if (overlongReview case final review?) {
       yield (review: review, isLengthGate: true, eventMessage: null);
     }
     if (!hardGatesEnabled) return;
 
-    if (sceneMinimumLengthViolationText(brief: brief, proseText: prose.text)
-        case final reason?) {
+    final minimumLengthViolation = strictProseGates
+        ? sceneMinimumLengthViolationText(brief: brief, proseText: prose.text)
+        : null;
+    if (minimumLengthViolation case final reason?) {
       yield (
         review: _buildRewriteReview(
           reason: reason,
@@ -131,7 +136,7 @@ class ReviewStep implements PipelineStage<ReviewInput, ReviewOutput> {
       );
     }
 
-    if (sceneProseTruncationViolationText(prose.text) case final reason?) {
+    if (sceneProseIntegrityViolationText(prose.text) case final reason?) {
       yield (
         review: _buildRewriteReview(
           reason: reason,
@@ -141,6 +146,7 @@ class ReviewStep implements PipelineStage<ReviewInput, ReviewOutput> {
         eventMessage: 'prose truncation -> rewrite',
       );
     }
+    if (!strictProseGates) return;
 
     // 1b. Style gate: dialogue ratio check.
     if (sceneDialogueRatioViolationText(prose.text) case final reason?) {

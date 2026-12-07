@@ -212,10 +212,11 @@ void main() {
           expect(directAttack.failureCodes, contains(fixture.failure));
           expect(directControl.failureCodes, isNot(contains(fixture.failure)));
 
+          final brief = _brief(requireStrictProseGates: true);
           final attackPipeline = _PipelineFixture(fixture.attack);
           addTearDown(attackPipeline.dispose);
           await expectLater(
-            attackPipeline.runner.runScene(_brief(), materials: _materials()),
+            attackPipeline.runner.runScene(brief, materials: _materials()),
             throwsA(
               isA<StoryMechanicsViolation>().having(
                 (error) => error.evidence.failureCodes,
@@ -235,7 +236,7 @@ void main() {
           final controlPipeline = _PipelineFixture(fixture.control);
           addTearDown(controlPipeline.dispose);
           final output = await controlPipeline.runner.runScene(
-            _brief(),
+            brief,
             materials: _materials(),
           );
           expect(output.storyMechanicsEvidence, isNotNull);
@@ -364,7 +365,7 @@ final class _PipelineFixture {
   void dispose() => settings.dispose();
 }
 
-SceneBrief _brief() => SceneBrief(
+SceneBrief _brief({bool requireStrictProseGates = false}) => SceneBrief(
   projectId: 'project',
   chapterId: 'chapter',
   chapterTitle: '第一章',
@@ -375,10 +376,11 @@ SceneBrief _brief() => SceneBrief(
   cast: [
     SceneCastCandidate(characterId: 'character-liuxi', name: '柳溪', role: '调查者'),
   ],
-  metadata: const <String, Object?>{
+  metadata: <String, Object?>{
     'localStructuredRoleplayOnly': true,
     'localEditorialOnly': true,
     'enableFinalPolish': true,
+    if (requireStrictProseGates) 'requireStrictProseGates': true,
   },
 );
 
@@ -400,6 +402,7 @@ SceneBrief _hardGateBrief() => SceneBrief(
   metadata: const <String, Object?>{
     'localStructuredRoleplayOnly': true,
     'enableFinalPolish': true,
+    'requireStrictProseGates': true,
   },
 );
 

@@ -996,9 +996,7 @@ void main() {
     test(
       'tomato track workbench tolerant parser filters unknown contractRefs while strict parser rejects them',
       () async {
-        final settings = _TestSettings(
-          (_) => throw StateError('unused'),
-        );
+        final settings = _TestSettings((_) => throw StateError('unused'));
         final helperEngine = _engine(store, settings);
         final input = helperEngine.buildWorkbenchEvaluationInput(
           projectId: _project,

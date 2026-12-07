@@ -532,6 +532,20 @@ class StoryGenerationRunStore extends AppStoreListenable {
           nowMs: DateTime.now().millisecondsSinceEpoch,
           preparedBriefDigest: preparedBrief.digest,
         );
+        if (resuming) {
+          operation = 'check_resumed_draft';
+          final draft = _generationLedger!.db.select(
+            'SELECT text_body FROM draft_documents WHERE project_id = ?',
+            [runSceneScopeId],
+          ).singleOrNull;
+          final savedText = draft == null ? '' : draft['text_body'] as String;
+          if (ledgerCapture.baseDraftHash !=
+              GenerationLedgerDigest.text(savedText)) {
+            throw const GenerationDraftConflict(
+              _generationDraftConflictMessage,
+            );
+          }
+        }
       }
       orchestrator.generationLedger = _generationLedger;
       orchestrator.deferFinalizationCheckpointToCandidateLedger =
@@ -704,7 +718,9 @@ class StoryGenerationRunStore extends AppStoreListenable {
             headline: terminal.headline,
             summary: terminal.summary,
             stageSummary: terminal.stageSummary,
-            errorDetail: error.toString(),
+            errorDetail: error is GenerationDraftConflict
+                ? _generationDraftConflictMessage
+                : error.toString(),
             messages: [
               ..._authorFeedbackMessages(runSceneScopeId),
               StoryGenerationRunMessage(
@@ -1108,9 +1124,15 @@ class StoryGenerationRunStore extends AppStoreListenable {
       WHERE run.run_id = ? AND run.scene_scope_id = ?
         AND (
           run.status = 'running'
-          OR (run.status = 'failed' AND EXISTS (
-            SELECT 1 FROM story_generation_stage_checkpoints AS checkpoint
-            WHERE checkpoint.run_id = run.run_id AND checkpoint.prose_revision = 0
+          OR (run.status = 'failed' AND (
+            EXISTS (
+              SELECT 1 FROM story_generation_stage_checkpoints AS checkpoint
+              WHERE checkpoint.run_id = run.run_id AND checkpoint.prose_revision = 0
+            )
+            OR (run.last_error_code = 'app_interrupted' AND EXISTS (
+              SELECT 1 FROM story_generation_working_prose_revisions AS base
+              WHERE base.run_id = run.run_id AND base.prose_revision = 0
+            ))
           ))
         )
       ''',
@@ -1140,6 +1162,17 @@ class StoryGenerationRunStore extends AppStoreListenable {
         stageSummary: '预算已耗尽',
         messageTitle: '预算阻断',
         messageBody: '只能取消此运行或创建新的运行；不会自动恢复或追加预算。',
+      );
+    }
+    if (error is GenerationDraftConflict) {
+      return const _PipelineTerminalSnapshot(
+        status: StoryGenerationRunStatus.conflict,
+        phase: StoryGenerationRunPhase.conflict,
+        headline: '已保存的正文发生冲突',
+        summary: _generationDraftConflictMessage,
+        stageSummary: '冲突',
+        messageTitle: '正文冲突',
+        messageBody: _generationDraftConflictMessage,
       );
     }
     if (error is GenerationCommitConflict ||
@@ -1293,6 +1326,7 @@ class StoryGenerationRunStore extends AppStoreListenable {
   String? _typedTerminalErrorCode(Object error) => switch (error) {
     GenerationBudgetUnavailable() => 'budget_unavailable',
     PipelineRunCancelled() => 'cancelled',
+    GenerationDraftConflict() => 'draft_conflict',
     GenerationCommitConflict() => 'commit_conflict',
     GenerationLedgerInvariantViolation() => 'ledger_invariant',
     QualityGateFailure() => 'quality_blocked',

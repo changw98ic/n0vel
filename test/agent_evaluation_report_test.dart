@@ -671,6 +671,7 @@ String _insertDeterministicReceipt(
     targetBeat: '确认线路恢复。',
     sceneIndex: 1,
     totalScenesInChapter: 3,
+    metadata: const {'requireStrictProseGates': true},
   );
   const materials = ProjectMaterialSnapshot();
   final preQuality = ProductionPreQualityGate.standard.verifyPipelinePolish(

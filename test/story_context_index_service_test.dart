@@ -494,14 +494,15 @@ void main() {
         currentSceneText: '雨落下来时，沈青停在石阶口。',
       );
 
-      expect(
-        scene1.currentSceneEntities.map((card) => card.id).toSet(),
-        {'ch1-char', 'mentioned', 'dock'},
-      );
-      expect(
-        scene1.projectLibraryEntities.map((card) => card.id).toSet(),
-        {'ch2-only', 'tower'},
-      );
+      expect(scene1.currentSceneEntities.map((card) => card.id).toSet(), {
+        'ch1-char',
+        'mentioned',
+        'dock',
+      });
+      expect(scene1.projectLibraryEntities.map((card) => card.id).toSet(), {
+        'ch2-only',
+        'tower',
+      });
 
       final scene2 = _service.buildPointInTimeContext(
         orderedScenes: _scenes,

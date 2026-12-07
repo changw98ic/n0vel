@@ -481,133 +481,167 @@ void main() {
   });
 
   group('FulltextSearchStorage.authoring 同步与伏笔索引', () {
-    test(
-      '草稿落盘即同步全文索引，元数据接口自动同步，且支持搜索结构化伏笔与 CJK 标题',
-      () async {
-        final tempDir = Directory.systemTemp.createTempSync('n0vel_ft_auth_');
-        addTearDown(() => tempDir.deleteSync(recursive: true));
-        final dbPath = '${tempDir.path}/authoring.db';
+    test('草稿落盘即同步全文索引，元数据接口自动同步，且支持搜索结构化伏笔与 CJK 标题', () async {
+      final tempDir = Directory.systemTemp.createTempSync('n0vel_ft_auth_');
+      addTearDown(() => tempDir.deleteSync(recursive: true));
+      final dbPath = '${tempDir.path}/authoring.db';
 
-        withAuthoringDb(dbPath, (db) {
-          WorkspaceSchema.ensureSchema(db);
-          db.execute(
-            '''
+      withAuthoringDb(dbPath, (db) {
+        WorkspaceSchema.ensureSchema(db);
+        db.execute(
+          '''
             INSERT INTO workspace_scenes
               (scope_key, project_id, position_no, id, chapter_label, title, summary)
             VALUES (?, ?, ?, ?, ?, ?, ?)
             ''',
-            [legacyScopeKey, 'proj-a', 0, 'scene-1', '第 1 章 潮汐余音', '旧港码头', ''],
-          );
-          db.execute(
-            '''
+          [legacyScopeKey, 'proj-a', 0, 'scene-1', '第 1 章 潮汐余音', '旧港码头', ''],
+        );
+        db.execute(
+          '''
             INSERT INTO workspace_characters
               (scope_key, project_id, position_no, name, role, note, need_text, summary, linked_scene_ids)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ''',
-            [
-              legacyScopeKey,
-              'proj-a',
-              0,
-              '林默',
-              '主角',
-              '',
-              '',
-              '',
-              jsonEncode(['scene-1']),
-            ],
-          );
-          db.execute(
-            '''
+          [
+            legacyScopeKey,
+            'proj-a',
+            0,
+            '林默',
+            '主角',
+            '',
+            '',
+            '',
+            jsonEncode(['scene-1']),
+          ],
+        );
+        db.execute(
+          '''
             INSERT INTO story_arc_states (project_id, state_json, updated_at_ms)
             VALUES (?, ?, ?)
             ''',
-            [
-              'proj-a',
-              jsonEncode({
-                'projectId': 'proj-a',
-                'narrativeArcState': {
-                  'pendingForeshadowing': [
-                    {
-                      'id': 'fs-1',
-                      'hint': '银质怀表缺了秒针',
-                      'plantedInScene': '第 1 章/scene-1',
-                      'plannedPayoff': '林默在钟楼暗格找到失落秒针',
-                      'resolvedInScene': null,
-                      'urgency': 1,
-                    },
-                  ],
-                },
-              }),
-              1000,
-            ],
-          );
-        });
-
-        final draftStorage = SqliteAppDraftStorage(dbPath: dbPath);
-        await draftStorage.save(
-          {'text': '石阶潮湿，港口雾气未散。'},
-          projectId: 'proj-a::scene-1',
+          [
+            'proj-a',
+            jsonEncode({
+              'projectId': 'proj-a',
+              'narrativeArcState': {
+                'pendingForeshadowing': [
+                  {
+                    'id': 'fs-1',
+                    'hint': '银质怀表缺了秒针',
+                    'plantedInScene': '第 1 章/scene-1',
+                    'plannedPayoff': '林默在钟楼暗格找到失落秒针',
+                    'resolvedInScene': null,
+                    'urgency': 1,
+                  },
+                ],
+              },
+            }),
+            1000,
+          ],
         );
+      });
 
-        final rawRows = withAuthoringDb(
-          dbPath,
-          (db) => db.select(
-            'SELECT COUNT(*) AS cnt FROM fulltext_chapter_contents WHERE project_id = ?',
-            ['proj-a'],
-          ),
-        );
-        expect(rawRows.first['cnt'], 1);
+      final draftStorage = SqliteAppDraftStorage(dbPath: dbPath);
+      await draftStorage.save({
+        'text': '石阶潮湿，港口雾气未散。',
+      }, projectId: 'proj-a::scene-1');
 
-        final db = sqlite3.open(dbPath);
-        addTearDown(db.dispose);
-        final service = FulltextSearchService.authoring(db: db);
+      final rawRows = withAuthoringDb(
+        dbPath,
+        (db) => db.select(
+          'SELECT COUNT(*) AS cnt FROM fulltext_chapter_contents WHERE project_id = ?',
+          ['proj-a'],
+        ),
+      );
+      expect(rawRows.first['cnt'], 1);
 
-        final range = await service.indexedChapterRange('proj-a');
-        expect(range, (1, 1));
-        final names = await service.indexedCharacterNames('proj-a');
-        expect(names, ['林默']);
+      final db = sqlite3.open(dbPath);
+      addTearDown(db.dispose);
+      final service = FulltextSearchService.authoring(db: db);
 
-        final draftHit = await service.search(
+      final range = await service.indexedChapterRange('proj-a');
+      expect(range, (1, 1));
+      final names = await service.indexedCharacterNames('proj-a');
+      expect(names, ['林默']);
+
+      final draftHit = await service.search(projectId: 'proj-a', query: '港口雾气');
+      expect(draftHit.rows, hasLength(1));
+      expect(draftHit.rows.first.sceneId, 'scene-1');
+
+      final titleHit = await service.search(projectId: 'proj-a', query: '旧港码头');
+      expect(titleHit.rows, hasLength(1));
+      expect(titleHit.rows.first.score, greaterThan(0));
+
+      for (final query in ['潮汐余音', '林默']) {
+        final metadataHit = await service.search(
           projectId: 'proj-a',
-          query: '港口雾气',
+          query: query,
         );
-        expect(draftHit.rows, hasLength(1));
-        expect(draftHit.rows.first.sceneId, 'scene-1');
+        expect(metadataHit.rows.map((row) => row.sceneTitle), contains('旧港码头'));
+      }
 
-        final titleHit = await service.search(
-          projectId: 'proj-a',
-          query: '旧港码头',
-        );
-        expect(titleHit.rows, hasLength(1));
-        expect(titleHit.rows.first.score, greaterThan(0));
+      final foreshadowHit = await service.search(
+        projectId: 'proj-a',
+        query: '银质怀表',
+      );
+      expect(foreshadowHit.rows, hasLength(1));
+      expect(foreshadowHit.rows.first.sceneId, 'scene-1');
+      expect(foreshadowHit.rows.first.sceneTitle, contains('伏笔'));
+      expect(foreshadowHit.rows.first.chapterIndex, 1);
 
-        for (final query in ['潮汐余音', '林默']) {
-          final metadataHit = await service.search(
-            projectId: 'proj-a',
-            query: query,
-          );
-          expect(
-            metadataHit.rows.map((row) => row.sceneTitle),
-            contains('旧港码头'),
-          );
-        }
+      final payoffHit = await service.search(
+        projectId: 'proj-a',
+        query: '钟楼暗格',
+      );
+      expect(payoffHit.rows, hasLength(1));
+      expect(payoffHit.rows.first.sceneId, 'scene-1');
+      expect(foreshadowHit.rows.first.snippet, contains('回收计划：林默在钟楼暗格找到失落秒针'));
+    });
 
-        final foreshadowHit = await service.search(
-          projectId: 'proj-a',
-          query: '银质怀表',
-        );
-        expect(foreshadowHit.rows, hasLength(1));
-        expect(foreshadowHit.rows.first.sceneId, 'scene-1');
-        expect(foreshadowHit.rows.first.sceneTitle, contains('伏笔'));
-        expect(foreshadowHit.rows.first.chapterIndex, 1);
+    test('伏笔摘要把预计回收场景显示为章节和场景编号', () async {
+      final db = openSearchFixtureDatabase();
+      addTearDown(db.dispose);
+      seedSearchScene(db, 'proj-a', 1, '海风吹进窗户。');
+      seedSearchScene(
+        db,
+        'proj-a',
+        2,
+        '主角推开房门。',
+        chapterLabel: '第 2 章 / 场景 01',
+        sceneId: 'scene-payoff',
+      );
+      db.execute(
+        'INSERT INTO story_arc_states (project_id, state_json, updated_at_ms) VALUES (?, ?, ?)',
+        [
+          'proj-a',
+          jsonEncode({
+            'narrativeArcState': {
+              'pendingForeshadowing': [
+                for (final (i, reference) in [
+                  'scene-payoff',
+                  '第 2 章/scene-payoff',
+                ].indexed)
+                  {
+                    'id': 'clue-$i',
+                    'hint': '袖扣背面刻有名字',
+                    'plantedInScene': 'scene-1',
+                    'plannedPayoff': reference,
+                  },
+              ],
+            },
+          }),
+          1,
+        ],
+      );
+      final service = FulltextSearchService.authoring(db: db);
+      final result = await service.search(projectId: 'proj-a', query: '袖扣');
 
-        final payoffHit = await service.search(
-          projectId: 'proj-a',
-          query: '钟楼暗格',
-        );
-        expect(payoffHit.rows, hasLength(1));
-        expect(payoffHit.rows.first.sceneId, 'scene-1');
-      },
-    );
+      expect(result.rows, hasLength(2));
+      for (final row in result.rows) {
+        expect(row.sceneId, 'scene-1');
+        expect(row.snippet, contains('回收计划：第 2 章 / 场景 01'));
+        expect(row.snippet, isNot(contains('scene-payoff')));
+      }
+    });
   });
 }

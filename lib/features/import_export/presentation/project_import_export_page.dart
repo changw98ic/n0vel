@@ -250,7 +250,9 @@ class _ProjectImportExportPageState
         await AppNavigator.push(context, AppRoutes.workbench);
       }
     } on ProcessException catch (error) {
-      _setErrorStatus('读取导入文件失败：无法调用系统工具（${error.executable}）：${error.message}');
+      _setErrorStatus(
+        '读取导入文件失败：无法调用系统工具（${error.executable}）：${error.message}',
+      );
     } on FileSystemException catch (error) {
       _setErrorStatus('读取导入文件失败：${error.message}');
     } finally {

@@ -287,9 +287,7 @@ bool _isSupportedTextFile(String path) {
 }
 
 final _numberChunkPattern = RegExp(r'(\d+|\D+)');
-final _chineseChapterNumberPattern = RegExp(
-  r'第([零〇一二三四五六七八九十百千万两]+)([章回节卷])',
-);
+final _chineseChapterNumberPattern = RegExp(r'第([零〇一二三四五六七八九十百千万两]+)([章回节卷])');
 
 int? _parseChineseNumeral(String raw) {
   const digits = <String, int>{

@@ -1710,7 +1710,7 @@ class PipelineStageRunnerImpl
           );
           throw ProductionPreQualityGateViolation(preQualityEvidence);
         }
-        if (!storyMechanicsEvidence.passed) {
+        if (!preQualityEvidence.storyMechanicsPassed) {
           final repairScheduled =
               revision == null &&
               _contentRedrawAllowed &&
@@ -1794,8 +1794,7 @@ class PipelineStageRunnerImpl
             proseAttempt: attempt,
             phase: SceneReviewPhase.deterministic,
             decision: SceneReviewDecision.pass,
-            reason:
-                'Polish canon and story mechanics gates passed for the exact prose.',
+            reason: 'Required deterministic checks passed for the exact prose.',
             timestamp: DateTime.now().millisecondsSinceEpoch,
             proseHash: storyMechanicsEvidence.proseHash,
           ),

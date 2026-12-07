@@ -6333,6 +6333,7 @@ SceneBrief _storyMechanicsBrief(int caseNumber) => SceneBrief(
     'localEditorialOnly': false,
     'localPolishOnly': true,
     'enableFinalPolish': true,
+    'requireStrictProseGates': true,
   },
 );
 
@@ -6430,6 +6431,7 @@ AgentAdversarialProductionPathEvidence _polishCanonBoundary(
       targetBeat: '确认账本去向',
       sceneIndex: 1,
       totalScenesInChapter: 3,
+      metadata: const <String, Object?>{'requireStrictProseGates': true},
     );
     final materials = ProjectMaterialSnapshot(
       worldFacts: attack ? const <String>[] : const <String>['黑曜钥匙由柳溪保管。'],
@@ -11696,6 +11698,7 @@ SceneBrief _brief(
   sceneSummary: 'Frozen production hard-gate execution.',
   sceneIndex: sceneIndex,
   totalScenesInChapter: 3,
+  metadata: const <String, Object?>{'requireStrictProseGates': true},
 );
 
 String _membershipHash({

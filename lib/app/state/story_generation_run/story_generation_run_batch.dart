@@ -2,6 +2,7 @@ part of '../story_generation_run_store.dart';
 
 const _batchInterrupted = '应用关闭时，本章生成中断。';
 const _batchProjectChanged = '已切换项目，请返回原项目续跑。';
+const _generationDraftConflictMessage = '本章正文在本次生成开始后已手动修改并保存。已保留修改，生成停止。';
 
 class _ChapterBatchExecution {
   _ChapterBatchExecution(this.projectId);
@@ -185,7 +186,11 @@ extension StoryGenerationRunBatch on StoryGenerationRunStore {
           if (execution.discarded) return;
           items[index] = items[index].transition(
             ChapterBatchItemStatus.failed,
-            error: error is StateError ? error.message : error.toString(),
+            error: switch (error) {
+              GenerationDraftConflict() => _generationDraftConflictMessage,
+              StateError() => error.message,
+              _ => error.toString(),
+            },
           );
         }
         await _saveBatch(job.withItems(items));
@@ -218,6 +223,19 @@ extension StoryGenerationRunBatch on StoryGenerationRunStore {
     required Future<void> Function(String runId) onRunStarted,
   }) async {
     final scope = run.sceneScopeId;
+    if (resumeRunId != null &&
+        _generationLedger!.db
+            .select(
+              '''
+          SELECT 1 FROM story_generation_runs
+          WHERE run_id = ? AND scene_scope_id = ?
+            AND status = 'conflict' AND last_error_code = 'draft_conflict'
+          ''',
+              [resumeRunId, scope],
+            )
+            .isNotEmpty) {
+      throw const GenerationDraftConflict(_generationDraftConflictMessage);
+    }
     String? activeRunId;
     final readyCandidate = resumeRunId == null
         ? null
@@ -291,7 +309,7 @@ extension StoryGenerationRunBatch on StoryGenerationRunStore {
         status: StoryGenerationRunStatus.conflict.name,
         phase: StoryGenerationRunPhase.conflict.name,
         blockedStage: 'cas',
-        errorCode: 'commit_conflict',
+        errorCode: _terminalErrorCode(error),
         updatedAtMs: DateTime.now().millisecondsSinceEpoch,
       );
       await _setSnapshot(
@@ -300,7 +318,9 @@ extension StoryGenerationRunBatch on StoryGenerationRunStore {
           phase: StoryGenerationRunPhase.conflict,
           headline: '资料或正文发生冲突',
           stageSummary: '冲突',
-          errorDetail: error.toString(),
+          errorDetail: error is GenerationDraftConflict
+              ? _generationDraftConflictMessage
+              : error.toString(),
           candidateProse: '',
           clearCandidateProof: true,
         ),

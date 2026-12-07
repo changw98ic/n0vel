@@ -155,6 +155,65 @@ void main() {
   );
 
   test(
+    'remote settings save and dispatch complete provider model IDs',
+    () async {
+      final client = _CapturingLlmClient();
+      final storage = InMemoryAppSettingsStorage();
+      final store = AppSettingsStore(storage: storage, llmClient: client);
+      addTearDown(store.dispose);
+      const baseUrl = 'https://byok.example.test/v1';
+
+      for (final model in [
+        'codex/gpt-6.2-sol',
+        'opencode-go/deepseek-v4.1-flash[1m]',
+        'openai/gpt-5.4',
+        'anthropic/claude-sonnet-4-6',
+      ]) {
+        await store.saveWithFeedback(
+          providerName: 'BYOK',
+          baseUrl: baseUrl,
+          model: ' $model ',
+          apiKey: 'test-key',
+        );
+        expect(store.snapshot.model, model);
+        expect((await storage.load())!['model'], model);
+        await store.testConnection(
+          baseUrl: baseUrl,
+          model: model,
+          apiKey: 'test-key',
+        );
+        expect(
+          store.connectionTestState.outcome,
+          AppSettingsConnectionTestOutcome.success,
+        );
+        expect(client.requests.last.model, model);
+      }
+
+      final previousRequestCount = client.requests.length;
+      for (final model in [
+        'unsupported-model',
+        'openai/unsupported-model',
+        'open ai/gpt-5.4',
+        '/gpt-5.4',
+        'openai/',
+        'openai//gpt-5.4',
+        'gpt-provider/unsupported-model',
+      ]) {
+        await store.testConnection(
+          baseUrl: baseUrl,
+          model: model,
+          apiKey: 'test-key',
+        );
+        expect(
+          store.connectionTestState.outcome,
+          AppSettingsConnectionTestOutcome.unsupportedModel,
+        );
+      }
+      expect(client.requests, hasLength(previousRequestCount));
+    },
+  );
+
+  test(
     'single-dispatch lease classifies wildcard local routes consistently',
     () async {
       final store = AppSettingsStore(

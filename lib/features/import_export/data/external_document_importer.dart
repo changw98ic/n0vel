@@ -587,7 +587,10 @@ Future<ExternalImportResult> applyExternalImportPlan({
       : '';
 
   final extractedGenre = outlineTexts.isNotEmpty
-      ? _outlineGenreLinePattern.firstMatch(outlineTexts.first)?.group(1)?.trim()
+      ? _outlineGenreLinePattern
+            .firstMatch(outlineTexts.first)
+            ?.group(1)
+            ?.trim()
       : null;
 
   final project = workspaceStore.createProject(
@@ -604,6 +607,10 @@ Future<ExternalImportResult> applyExternalImportPlan({
       allChapters.addAll(item.chapters);
     }
   }
+  final chapterSummaries = _resolveOutlineChapterSummaries(
+    outlineTexts: outlineTexts,
+    chapters: allChapters,
+  );
 
   final createdScenes = <SceneRecord>[];
   for (var i = 0; i < allChapters.length; i++) {
@@ -611,6 +618,7 @@ Future<ExternalImportResult> applyExternalImportPlan({
     workspaceStore.createScene(
       chapter.title,
       chapterLabel: '第 ${i + 1} 章',
+      summary: chapterSummaries[i],
       selectNewScene: true,
     );
     final scene = workspaceStore.currentSceneOrNull;
@@ -685,6 +693,108 @@ Future<ExternalImportResult> applyExternalImportPlan({
     characterCount: characterCount,
     worldNodeCount: worldNodeCount,
   );
+}
+
+List<String> _resolveOutlineChapterSummaries({
+  required List<String> outlineTexts,
+  required List<ParsedChapter> chapters,
+}) {
+  if (chapters.isEmpty) return const [];
+  final catalogEntries = <String>[];
+  for (final outline in outlineTexts) {
+    catalogEntries.addAll(_parseOutlineCatalogEntries(outline));
+  }
+  if (catalogEntries.isEmpty) {
+    return List<String>.filled(chapters.length, '');
+  }
+  final remaining = List<int>.generate(catalogEntries.length, (i) => i);
+  final resolved = List<String>.filled(chapters.length, '');
+  final matchedChapter = List<bool>.filled(chapters.length, false);
+  for (var i = 0; i < chapters.length; i++) {
+    final candidates = _outlineChapterHeadingCandidates(
+      chapterNumber: i + 1,
+      rawTitle: chapters[i].title,
+    );
+    for (var j = 0; j < remaining.length; j++) {
+      final entryIndex = remaining[j];
+      final parsed = _matchOutlineEntryByHeading(
+        catalogEntries[entryIndex],
+        candidates,
+      );
+      if (parsed != null) {
+        resolved[i] = parsed;
+        matchedChapter[i] = true;
+        remaining.removeAt(j);
+        break;
+      }
+    }
+  }
+  if (catalogEntries.length == chapters.length) {
+    for (var i = 0; i < chapters.length; i++) {
+      if (matchedChapter[i]) continue;
+      final entry = catalogEntries[i];
+      final sep = _firstColonIndex(entry);
+      if (sep != -1) {
+        resolved[i] = entry.substring(sep + 1).trim();
+      }
+    }
+  }
+  return resolved;
+}
+
+List<String> _parseOutlineCatalogEntries(String outlineText) {
+  final lines = outlineText.replaceAll('\r\n', '\n').split('\n');
+  final entries = <String>[];
+  var inCatalog = false;
+  for (final rawLine in lines) {
+    final trimmed = rawLine.trim();
+    if (RegExp(r'^#{1,6}\s+').hasMatch(trimmed)) {
+      if (inCatalog) break;
+      final heading = trimmed.replaceFirst(RegExp(r'^#{1,6}\s+'), '').trim();
+      inCatalog = heading == '章节目录';
+      continue;
+    }
+    if (!inCatalog) continue;
+    final bulletMatch = RegExp(r'^[-*]\s+(.*)$').firstMatch(trimmed);
+    if (bulletMatch != null) {
+      entries.add(bulletMatch.group(1)!.trim());
+    } else if (trimmed.isNotEmpty && entries.isNotEmpty) {
+      entries[entries.length - 1] = '${entries.last}\n$trimmed';
+    }
+  }
+  return entries;
+}
+
+List<String> _outlineChapterHeadingCandidates({
+  required int chapterNumber,
+  required String rawTitle,
+}) {
+  final trimmed = rawTitle.trim();
+  final padded = chapterNumber.toString().padLeft(2, '0');
+  return [trimmed, '第$padded章 $trimmed', '第$chapterNumber章 $trimmed'];
+}
+
+String? _matchOutlineEntryByHeading(String entry, List<String> candidates) {
+  final trimmed = entry.trim();
+  for (final candidate in candidates) {
+    if (candidate.isEmpty) continue;
+    if (trimmed == candidate) return '';
+    for (final sep in const ['：', ':']) {
+      final prefix = '$candidate$sep';
+      if (trimmed.startsWith(prefix)) {
+        return trimmed.substring(prefix.length).trim();
+      }
+    }
+  }
+  return null;
+}
+
+int _firstColonIndex(String text) {
+  final full = text.indexOf('：');
+  final half = text.indexOf(':');
+  if (full == -1) return half;
+  if (half == -1) return full;
+  return full < half ? full : half;
 }
 
 String _stripExtension(String name) {

@@ -216,8 +216,10 @@ class StoryContextIndexService {
       final isCurrentProp =
           sceneIndex == targetIndex ||
           (holder != null && currentSceneCharacterIds.contains(holder.id)) ||
-          [card.title, ...card.aliases]
-              .any((name) => _mentionsName(currentSceneText, name));
+          [
+            card.title,
+            ...card.aliases,
+          ].any((name) => _mentionsName(currentSceneText, name));
       if (!isCurrentProp) {
         props[i] = ContextEntityCard(
           id: card.id,

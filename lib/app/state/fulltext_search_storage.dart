@@ -174,16 +174,14 @@ class FulltextSearchStorage {
     final sceneId = scopedProjectId.substring(separator + 2);
     if (projectId.isEmpty || sceneId.isEmpty) return;
 
-    final tables = db.select(
-      '''
+    final tables = db.select('''
       SELECT name FROM sqlite_master
       WHERE type = 'table' AND name IN (
         'fulltext_chapter_contents',
         'workspace_scenes',
         'workspace_characters'
       )
-      ''',
-    );
+      ''');
     final tableNames = {for (final row in tables) row['name'] as String};
     if (!tableNames.contains('fulltext_chapter_contents') ||
         !tableNames.contains('workspace_scenes')) {
@@ -450,7 +448,8 @@ class FulltextSearchStorage {
       [legacyScopeKey, projectId],
     );
     final chapterPositions = <String, int>{};
-    final sceneMetaById = <String, ({int chapterIndex, String chapterTitle})>{};
+    final sceneMetaById =
+        <String, ({int chapterIndex, SceneLocationParts location})>{};
     final statement = db.prepare('''
       $_insertScene
       VALUES (?, ?, ?, ?, ?, ?, ?,
@@ -472,7 +471,7 @@ class FulltextSearchStorage {
             );
         sceneMetaById[sceneId] = (
           chapterIndex: chapterIndex,
-          chapterTitle: location.chapterLabel,
+          location: location,
         );
         statement.execute([
           _sceneIndexId(projectId, sceneId),
@@ -498,16 +497,15 @@ class FulltextSearchStorage {
 
   void _refreshAuthoringForeshadowing({
     required String projectId,
-    required Map<String, ({int chapterIndex, String chapterTitle})> sceneMetaById,
+    required Map<String, ({int chapterIndex, SceneLocationParts location})>
+    sceneMetaById,
     required List<String> allCharacterNames,
   }) {
-    final hasArcTable = db.select(
-      '''
+    final hasArcTable = db.select('''
       SELECT 1 FROM sqlite_master
       WHERE type = 'table' AND name = 'story_arc_states'
       LIMIT 1
-      ''',
-    );
+      ''');
     if (hasArcTable.isEmpty) {
       db.execute(
         'DELETE FROM fulltext_chapter_contents WHERE project_id = ? AND id LIKE ?',
@@ -525,7 +523,9 @@ class FulltextSearchStorage {
       final decoded = jsonDecode(arcRows.first['state_json'] as String);
       if (decoded is Map) {
         final arcState = decoded['narrativeArcState'];
-        final rawList = arcState is Map ? arcState['pendingForeshadowing'] : null;
+        final rawList = arcState is Map
+            ? arcState['pendingForeshadowing']
+            : null;
         if (rawList is List) {
           final statement = db.prepare(
             '$_insertScene VALUES (?, ?, ?, ?, ?, ?, ?, ?) $_updateScene',
@@ -550,10 +550,16 @@ class FulltextSearchStorage {
               final sceneMeta = matchedSceneId == null
                   ? null
                   : sceneMetaById[matchedSceneId];
-              final statusText = resolvedInScene.isNotEmpty ? '状态：已回收' : '状态：未回收';
+              final payoffSceneId = _matchSceneId(plannedPayoff, sceneMetaById);
+              final payoffLabel =
+                  sceneMetaById[payoffSceneId]?.location.fullLabel ??
+                  plannedPayoff;
+              final statusText = resolvedInScene.isNotEmpty
+                  ? '状态：已回收'
+                  : '状态：未回收';
               final contentParts = <String>[
                 hint,
-                if (plannedPayoff.isNotEmpty) '回收计划：$plannedPayoff',
+                if (payoffLabel.isNotEmpty) '回收计划：$payoffLabel',
                 statusText,
               ];
               final mentionedCharacters = <String>[
@@ -566,7 +572,7 @@ class FulltextSearchStorage {
                 rowId,
                 projectId,
                 sceneMeta?.chapterIndex ?? 0,
-                sceneMeta?.chapterTitle ?? '伏笔追踪',
+                sceneMeta?.location.chapterLabel ?? '伏笔追踪',
                 matchedSceneId ?? '',
                 '伏笔：$hint',
                 mentionedCharacters.join(','),
@@ -611,7 +617,8 @@ class FulltextSearchStorage {
 
   String? _matchSceneId(
     String rawSceneRef,
-    Map<String, ({int chapterIndex, String chapterTitle})> sceneMetaById,
+    Map<String, ({int chapterIndex, SceneLocationParts location})>
+    sceneMetaById,
   ) {
     if (rawSceneRef.isEmpty) return null;
     if (sceneMetaById.containsKey(rawSceneRef)) return rawSceneRef;
