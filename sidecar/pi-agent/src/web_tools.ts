@@ -15,60 +15,167 @@ function stripHtml(html: string): string {
     .trim();
 }
 
-function decodeDdgUrl(rawHref: string): string {
-  const uddgMatch = rawHref.match(/[?&]uddg=([^&]+)/);
-  if (uddgMatch) {
-    return decodeURIComponent(uddgMatch[1]);
+type WebSearchResult = { title: string; url: string; snippet: string };
+type SearchFetch = (url: URL, init: RequestInit) => Promise<Response>;
+type CustomSearchHit = {
+  title?: unknown;
+  url?: unknown;
+  snippet?: unknown;
+  content?: unknown;
+};
+
+const searchUserAgent = "n0vel-research/2.0 (https://github.com/changw98ic/n0vel)";
+const searchRequestTimeoutMs = 10_000;
+const snippetEntities = new Map([
+  ["amp", "&"],
+  ["apos", "'"],
+  ["gt", ">"],
+  ["lt", "<"],
+  ["nbsp", " "],
+  ["quot", '"'],
+]);
+
+function cleanSearchSnippet(html: string): string {
+  return html
+    .replace(/<[^>]+>/g, "")
+    .replace(/&(#x[\da-f]+|#\d+|[a-z]+);/gi, (entity, name: string) => {
+      if (!name.startsWith("#")) return snippetEntities.get(name) ?? entity;
+      const codePoint = Number(name.slice(1).replace(/^x/i, "0x"));
+      return codePoint <= 0x10ffff ? String.fromCodePoint(codePoint) : "\uFFFD";
+    })
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+async function fetchSearchJson(url: URL, fetchImpl: SearchFetch): Promise<unknown> {
+  const response = await fetchImpl(url, {
+    headers: { "User-Agent": searchUserAgent },
+    signal: AbortSignal.timeout(searchRequestTimeoutMs),
+  });
+  if (response.status !== 200) {
+    throw new Error(`HTTP ${response.status}`);
   }
-  return rawHref;
+  return response.json();
+}
+
+async function searchWikipedia(
+  locale: string,
+  query: string,
+  limit: number,
+  fetchImpl: SearchFetch,
+): Promise<WebSearchResult[]> {
+  const url = new URL(`https://${locale}.wikipedia.org/w/api.php`);
+  url.search = new URLSearchParams({
+    action: "query",
+    list: "search",
+    srsearch: query,
+    utf8: "1",
+    format: "json",
+    srlimit: String(limit),
+  }).toString();
+  const data = (await fetchSearchJson(url, fetchImpl)) as {
+    query?: { search?: Array<{ title?: unknown; snippet?: unknown }> };
+  } | null;
+  const hits = data?.query?.search;
+  if (!Array.isArray(hits)) throw new Error("维基百科响应缺少搜索结果列表。");
+  return hits.map((hit) => {
+    if (
+      typeof hit?.title !== "string" ||
+      !hit.title.trim() ||
+      typeof hit.snippet !== "string"
+    ) {
+      throw new Error("维基百科搜索结果缺少有效的标题或摘要。");
+    }
+    return {
+      title: hit.title,
+      url: `${url.origin}/wiki/${encodeURIComponent(hit.title)}`,
+      snippet: cleanSearchSnippet(hit.snippet),
+    };
+  });
+}
+
+async function searchCustomEndpoint(
+  url: URL,
+  query: string,
+  fetchImpl: SearchFetch,
+): Promise<WebSearchResult[]> {
+  if (url.pathname === "/") url.pathname = "/search";
+  url.searchParams.set("q", query);
+  url.searchParams.set("format", "json");
+  const data = await fetchSearchJson(url, fetchImpl);
+  const hits: unknown = Array.isArray(data)
+    ? data
+    : (data as { results?: unknown } | null)?.results;
+  if (!Array.isArray(hits)) throw new Error("自定义搜索响应缺少搜索结果列表。");
+  return hits.map((hit: CustomSearchHit | null) => {
+    const snippet = hit?.snippet ?? hit?.content ?? "";
+    const resultUrl = typeof hit?.url === "string" ? URL.parse(hit.url) : null;
+    if (
+      typeof hit?.title !== "string" ||
+      !hit.title.trim() ||
+      (resultUrl?.protocol !== "https:" && resultUrl?.protocol !== "http:") ||
+      typeof snippet !== "string"
+    ) {
+      throw new Error("自定义搜索结果缺少有效的标题、链接或摘要。");
+    }
+    return {
+      title: hit.title.trim(),
+      url: resultUrl.href,
+      snippet: cleanSearchSnippet(snippet),
+    };
+  });
+}
+
+function uniqueSearchResults(results: WebSearchResult[], limit: number): WebSearchResult[] {
+  const unique = new Map<string, WebSearchResult>();
+  for (const result of results) {
+    if (!unique.has(result.url)) unique.set(result.url, result);
+    if (unique.size === limit) break;
+  }
+  return [...unique.values()];
 }
 
 export async function runWebSearch(
   query: string,
   limit = 5,
-): Promise<Array<{ title: string; url: string; snippet: string }>> {
+  fetchImpl: SearchFetch = fetch,
+): Promise<WebSearchResult[]> {
+  if (Number.isNaN(limit)) throw new Error("搜索条数必须是数字。");
   const bounded = Math.max(1, Math.min(8, Math.floor(limit)));
-  const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
-  const response = await fetch(url, {
-    headers: {
-      "User-Agent":
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-      "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
-    },
-  });
-  if (response.status === 202) {
-    throw new Error("搜索引擎触发了反爬验证（HTTP 202），请稍后重试或换个关键词。");
-  }
-  if (!response.ok) {
-    throw new Error(`联网搜索失败（HTTP ${response.status}）`);
-  }
-  const html = await response.text();
-  if (
-    /anomaly\.js|challenge-form|Unfortunately, bots use DuckDuckGo|Please complete the following challenge/i.test(
-      html,
-    )
-  ) {
-    throw new Error("搜索引擎返回了人机验证页，当前无法自动抓取结果，请稍后重试。");
-  }
-  const results: Array<{ title: string; url: string; snippet: string }> = [];
-  const parts = html.split(/<div[^>]*class="[^"]*result__body[^"]*"[^>]*>/i);
-  for (let i = 1; i < parts.length && results.length < bounded; i++) {
-    const chunk = parts[i];
-    const linkMatch = chunk.match(
-      /<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i,
-    );
-    if (!linkMatch) continue;
-    const targetUrl = decodeDdgUrl(linkMatch[1]);
-    const title = stripHtml(linkMatch[2]);
-    const snippetMatch = chunk.match(
-      /<(?:a|div|span)[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/(?:a|div|span)>/i,
-    );
-    const snippet = snippetMatch ? stripHtml(snippetMatch[1]) : "";
-    if (title && targetUrl.startsWith("http")) {
-      results.push({ title, url: targetUrl, snippet });
+  const customUrl = URL.parse(process.env.N0VEL_WEB_SEARCH_URL?.trim() ?? "");
+  const failures: unknown[] = [];
+  let hadSuccessfulSource = false;
+  if (customUrl?.protocol === "https:" || customUrl?.protocol === "http:") {
+    try {
+      const results = await searchCustomEndpoint(customUrl, query, fetchImpl);
+      if (results.length) return uniqueSearchResults(results, bounded);
+      hadSuccessfulSource = true;
+    } catch (error) {
+      failures.push(error);
     }
   }
-  return results;
+
+  const hasCjk =
+    /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(query);
+  const locales = hasCjk ? ["zh", "en"] : ["en", "zh"];
+  const responses = await Promise.allSettled(
+    locales.map((locale) => searchWikipedia(locale, query, bounded, fetchImpl)),
+  );
+  const results: WebSearchResult[] = [];
+  for (const response of responses) {
+    if (response.status === "fulfilled") {
+      hadSuccessfulSource = true;
+      results.push(...response.value);
+    } else {
+      failures.push(response.reason);
+    }
+  }
+  if (!hadSuccessfulSource) {
+    throw new Error("联网搜索失败：所有搜索来源均不可用。", {
+      cause: new AggregateError(failures),
+    });
+  }
+  return uniqueSearchResults(results, bounded);
 }
 
 export async function runFetchWebpage(rawUrl: string): Promise<string> {
