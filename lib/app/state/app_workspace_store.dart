@@ -435,7 +435,7 @@ mixin _WorkspaceFields on AppStoreListenable {
 
   List<AuditIssueRecord> _auditIssuesForProject(String projectId) =>
       List<AuditIssueRecord>.from(
-        _auditIssuesByProjectId[projectId] ?? defaultAuditIssues,
+        _auditIssuesByProjectId[projectId] ?? const [],
       );
 
   ProjectStyleState _styleStateForCurrentProject() =>

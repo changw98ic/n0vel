@@ -336,7 +336,7 @@ mixin _WorkspaceCodec on _WorkspaceFields {
         ];
       }
       for (final project in projects) {
-        result.putIfAbsent(project.id, fallbackFactory);
+        result.putIfAbsent(project.id, () => <T>[]);
       }
       return result;
     }
@@ -382,22 +382,13 @@ mixin _WorkspaceCodec on _WorkspaceFields {
 
   @override
   void _ensureProjectResources(String projectId) {
-    _charactersByProjectId.putIfAbsent(
-      projectId,
-      () => List<CharacterRecord>.from(defaultCharacters),
-    );
+    _charactersByProjectId.putIfAbsent(projectId, () => <CharacterRecord>[]);
     _scenesByProjectId.putIfAbsent(
       projectId,
       () => defaultScenesForProject(projectById(projectId) ?? currentProject),
     );
-    _worldNodesByProjectId.putIfAbsent(
-      projectId,
-      () => List<WorldNodeRecord>.from(defaultWorldNodes),
-    );
-    _auditIssuesByProjectId.putIfAbsent(
-      projectId,
-      () => List<AuditIssueRecord>.from(defaultAuditIssues),
-    );
+    _worldNodesByProjectId.putIfAbsent(projectId, () => <WorldNodeRecord>[]);
+    _auditIssuesByProjectId.putIfAbsent(projectId, () => <AuditIssueRecord>[]);
     _styleByProjectId.putIfAbsent(projectId, defaultStyleState);
     _auditUiByProjectId.putIfAbsent(
       projectId,

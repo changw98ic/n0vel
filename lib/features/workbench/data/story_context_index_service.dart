@@ -116,6 +116,7 @@ class StoryContextIndexService {
     for (final item in foreshadowings) {
       final plantedIndex = sceneIndexFor(item.plantedInScene);
       if (plantedIndex == null || plantedIndex > targetIndex) continue;
+      final plannedIndex = sceneIndexFor(item.plannedPayoff);
       final resolvedIndex = sceneIndexFor(item.resolvedInScene);
       final isResolved = resolvedIndex != null && resolvedIndex <= targetIndex;
       final isOverdue =
@@ -125,7 +126,9 @@ class StoryContextIndexService {
         kind: ContextEntityKind.foreshadowing,
         title: item.hint,
         subtitle: isResolved ? '已回收' : (isOverdue ? '疑似遗忘' : '未回收'),
-        summary: item.plannedPayoff,
+        summary: plannedIndex == null
+            ? item.plannedPayoff
+            : sceneLabel(plannedIndex),
         details: [
           '埋设场景：${sceneLabel(plantedIndex)}',
           if (isResolved) '回收场景：${sceneLabel(resolvedIndex)}',

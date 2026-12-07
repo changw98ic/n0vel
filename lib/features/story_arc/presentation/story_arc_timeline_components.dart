@@ -271,12 +271,14 @@ class ForeshadowingCard extends StatelessWidget {
   const ForeshadowingCard({
     super.key,
     required this.foreshadowing,
+    required this.sceneLabels,
     required this.isResolved,
     this.onResolve,
     this.onUrgencyChanged,
   });
 
   final Foreshadowing foreshadowing;
+  final Map<String, String> sceneLabels;
   final bool isResolved;
   final VoidCallback? onResolve;
   final ValueChanged<int>? onUrgencyChanged;
@@ -285,6 +287,8 @@ class ForeshadowingCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final urgencyColor = _urgencyColor(foreshadowing.urgency, theme);
+    final plannedPayoffLabel =
+        sceneLabels[foreshadowing.plannedPayoff] ?? foreshadowing.plannedPayoff;
 
     return Card(
       margin: const EdgeInsets.symmetric(vertical: AppDesignTokens.space4),
@@ -320,13 +324,13 @@ class ForeshadowingCard extends StatelessWidget {
                               : null,
                         ),
                       ),
-                      if (foreshadowing.plannedPayoff.isNotEmpty)
+                      if (plannedPayoffLabel.isNotEmpty)
                         Padding(
                           padding: const EdgeInsets.only(
                             top: AppDesignTokens.space4,
                           ),
                           child: Text(
-                            '预期回收: ${foreshadowing.plannedPayoff}',
+                            '预期回收: $plannedPayoffLabel',
                             style: theme.textTheme.bodySmall?.copyWith(
                               color: theme.colorScheme.outline,
                             ),

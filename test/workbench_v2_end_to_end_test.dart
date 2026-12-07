@@ -17,6 +17,7 @@ import 'package:novel_writer/app/state/app_workspace_store.dart';
 import 'package:novel_writer/app/state/story_arc_store.dart';
 import 'package:novel_writer/app/theme/app_theme.dart';
 import 'package:novel_writer/app/widgets/desktop_theme.dart';
+import 'package:novel_writer/features/story_arc/presentation/story_arc_timeline_page.dart';
 import 'package:novel_writer/features/story_generation/data/narrative_arc_models.dart';
 import 'package:novel_writer/features/workbench/data/chapter_quality_report_store.dart';
 import 'package:novel_writer/features/workbench/data/dialogue_speaker_store.dart';
@@ -778,6 +779,51 @@ void main() {
       }
     },
   );
+
+  testWidgets('story arc shows payoff labels in wide and compact layouts', (
+    tester,
+  ) async {
+    final registry = await _start(tester, '一封旧信。');
+    final workspace = registry.resolve<AppWorkspaceStore>();
+    final planted = workspace.currentScene;
+    workspace.createScene('拆信', chapterLabel: '第 2 章');
+    final payoff = workspace.currentScene;
+    final arc = registry.resolve<StoryArcStore>();
+    arc.updateArcState(
+      NarrativeArcState(
+        pendingForeshadowing: [
+          Foreshadowing(
+            id: 'letter',
+            hint: '一封旧信',
+            plantedInScene: planted.id,
+            plannedPayoff: payoff.id,
+          ),
+          Foreshadowing(
+            id: 'stamp',
+            hint: '信封上的印记',
+            plantedInScene: planted.id,
+            plannedPayoff: '辨认寄件人',
+          ),
+        ],
+      ),
+    );
+    unawaited(
+      tester
+          .state<NavigatorState>(find.byType(Navigator))
+          .push<void>(
+            MaterialPageRoute(builder: (_) => const StoryArcTimelinePage()),
+          ),
+    );
+    await tester.pumpAndSettle();
+    final label = find.text('预期回收: ${payoff.displayChapterLabel}');
+    expect(label, findsOneWidget);
+    expect(find.text('预期回收: 辨认寄件人'), findsOneWidget);
+    expect(find.text('预期回收: ${payoff.id}'), findsNothing);
+
+    tester.view.physicalSize = const Size(900, 900);
+    await tester.pumpAndSettle();
+    expect(label, findsOneWidget);
+  });
 
   testWidgets(
     'quick settings identifies the active AI connection in dark theme',

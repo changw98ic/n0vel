@@ -1,11 +1,15 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'package:novel_writer/app/state/app_workspace_storage_io.dart';
+import 'package:novel_writer/app/state/app_workspace_store.dart';
 import 'package:novel_writer/app/state/authoring_db_schema.dart';
 import 'package:novel_writer/app/state/db_schema_manager.dart';
+import 'package:novel_writer/app/state/workspace_codec_utils.dart'
+    show defaultAuditIssues, defaultCharacters, defaultWorldNodes;
 
 void main() {
   test('workspace schema defaults scene status on creation and upgrade', () {
@@ -60,6 +64,84 @@ void main() {
     if (await tempDir.exists()) {
       await tempDir.delete(recursive: true);
     }
+  });
+
+  Future<AppWorkspaceStore> reopenWorkspace() async {
+    final workspace = AppWorkspaceStore(
+      storage: SqliteAppWorkspaceStorage(dbPath: dbPath),
+    );
+    addTearDown(workspace.dispose);
+    final restored = Completer<void>();
+    workspace.addListener(restored.complete);
+    await restored.future;
+    workspace.removeListener(restored.complete);
+    return workspace;
+  }
+
+  test('explicitly loaded sample resources stay deleted on restart', () async {
+    final workspace = AppWorkspaceStore(
+      storage: SqliteAppWorkspaceStorage(dbPath: dbPath),
+    );
+    final sample = workspace.loadSampleProject();
+    expect(sample.id, 'project-yuechao');
+    expect(
+      workspace.characters.map((record) => record.id),
+      defaultCharacters.map((record) => record.id),
+    );
+    expect(
+      workspace.worldNodes.map((record) => record.id),
+      defaultWorldNodes.map((record) => record.id),
+    );
+    expect(
+      workspace.auditIssues.map((record) => record.id),
+      defaultAuditIssues.map((record) => record.id),
+    );
+    await workspace.flushPersistence();
+    for (final character in workspace.characters) {
+      workspace.deleteCharacter(character.id);
+    }
+    for (final node in workspace.worldNodes) {
+      workspace.deleteWorldNode(node.id);
+    }
+    await workspace.flushPersistence();
+    workspace.dispose();
+
+    final reopened = await reopenWorkspace();
+    reopened.loadSampleProject();
+    expect(reopened.characters, isEmpty);
+    expect(reopened.worldNodes, isEmpty);
+    expect(reopened.auditIssues, hasLength(defaultAuditIssues.length));
+    await reopened.flushPersistence();
+  });
+
+  test('migrates single-project resource lists to SQLite', () async {
+    final workspace = AppWorkspaceStore(
+      storage: SqliteAppWorkspaceStorage(dbPath: dbPath),
+    );
+    workspace.importJson({
+      'projects': [
+        {'id': 'project-legacy', 'sceneId': 'scene-legacy', 'title': '旧档案'},
+      ],
+      'characters': [
+        {'id': 'legacy-character', 'name': '旧档案记录员'},
+      ],
+      'worldNodes': [
+        {'id': 'legacy-world', 'title': '旧档案馆'},
+      ],
+      'auditIssues': [
+        {'id': 'legacy-issue', 'title': '归档日期待确认'},
+      ],
+    });
+    await workspace.flushPersistence();
+    workspace.dispose();
+
+    final reopened = await reopenWorkspace();
+    expect(reopened.currentProjectId, 'project-legacy');
+    expect(reopened.characters.map((record) => record.id), [
+      'legacy-character',
+    ]);
+    expect(reopened.worldNodes.map((record) => record.id), ['legacy-world']);
+    expect(reopened.auditIssues.map((record) => record.id), ['legacy-issue']);
   });
 
   Map<String, Object?> fullWorkspaceData() {

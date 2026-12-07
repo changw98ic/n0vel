@@ -168,6 +168,29 @@ void main() {
     );
   });
 
+  test('shows planned payoff scenes by label and preserves free text', () {
+    final context = _buildContext(
+      5,
+      foreshadowings: [
+        Foreshadowing(
+          id: 'key',
+          hint: '看见一把铜钥匙',
+          plantedInScene: 'scene-1',
+          plannedPayoff: 'scene-8',
+        ),
+        Foreshadowing(
+          id: 'letter',
+          hint: '发现密信',
+          plantedInScene: 'scene-2',
+          plannedPayoff: '开启旧仓库',
+        ),
+      ],
+    );
+
+    expect(_card(context, 'key').summary, '第 8 章 / 场景 01');
+    expect(_card(context, 'letter').summary, '开启旧仓库');
+  });
+
   test(
     'offers matching earlier clues and flags urgency or five elapsed scenes',
     () {

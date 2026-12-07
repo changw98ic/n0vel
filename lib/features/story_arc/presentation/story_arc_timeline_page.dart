@@ -279,7 +279,7 @@ class _DraggableTimelineState extends State<_DraggableTimeline> {
 // 伏笔告警侧面板
 // ============================================================================
 
-class _ForeshadowingSidePanel extends StatelessWidget {
+class _ForeshadowingSidePanel extends ConsumerWidget {
   const _ForeshadowingSidePanel({
     required this.snapshot,
     required this.arcStore,
@@ -289,7 +289,11 @@ class _ForeshadowingSidePanel extends StatelessWidget {
   final StoryArcStore arcStore;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final workspace = ref.watch(appWorkspaceStoreProvider);
+    final sceneLabels = {
+      for (final scene in workspace.scenes) scene.id: scene.displayChapterLabel,
+    };
     final dangling = snapshot.danglingForeshadowing;
     final resolved = [
       for (final f in snapshot.narrativeArcState.pendingForeshadowing)
@@ -367,6 +371,7 @@ class _ForeshadowingSidePanel extends StatelessWidget {
                         for (final f in dangling)
                           ForeshadowingCard(
                             foreshadowing: f,
+                            sceneLabels: sceneLabels,
                             isResolved: false,
                             onResolve: () =>
                                 _showResolveDialog(context, f.id, f.hint),
@@ -378,7 +383,11 @@ class _ForeshadowingSidePanel extends StatelessWidget {
                         const SizedBox(height: AppDesignTokens.space12),
                         _SectionHeader(label: '已回收 (${resolved.length})'),
                         for (final f in resolved)
-                          ForeshadowingCard(foreshadowing: f, isResolved: true),
+                          ForeshadowingCard(
+                            foreshadowing: f,
+                            sceneLabels: sceneLabels,
+                            isResolved: true,
+                          ),
                       ],
                     ],
                   ),

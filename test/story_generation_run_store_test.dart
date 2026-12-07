@@ -28,6 +28,7 @@ import 'package:novel_writer/app/state/story_generation_storage_io.dart';
 import 'package:novel_writer/app/state/story_generation_store.dart';
 import 'package:novel_writer/app/state/story_outline_storage.dart';
 import 'package:novel_writer/app/state/story_outline_store.dart';
+import 'package:novel_writer/features/import_export/data/external_document_importer.dart';
 import 'package:novel_writer/features/story_generation/data/character_consistency_verifier.dart';
 import 'package:novel_writer/features/story_generation/data/character_memory_delta_models.dart';
 import 'package:novel_writer/features/story_generation/data/character_memory_store.dart';
@@ -36,6 +37,7 @@ import 'package:novel_writer/features/story_generation/data/generation_commit_co
 import 'package:novel_writer/features/story_generation/data/generation_ledger.dart';
 import 'package:novel_writer/features/story_generation/data/generation_ledger_digest.dart';
 import 'package:novel_writer/features/story_generation/data/generation_ledger_candidate_finalizer.dart';
+import 'package:novel_writer/features/story_generation/data/generation_material_manifest_repository.dart';
 import 'package:novel_writer/features/story_generation/domain/contracts/memory_policy.dart';
 import 'package:novel_writer/features/story_generation/data/character_visible_context_models.dart';
 import 'package:novel_writer/features/story_generation/data/pipeline_stage_runner_impl.dart';
@@ -1137,11 +1139,13 @@ void main() {
   });
 
   group('StoryGenerationRunStore SQLite batch recovery', () {
-    const projectId = 'project-batch-recovery';
     const sceneTitles = ['码头盘问', '仓库搜查', '旧账追查'];
+    const importedDrafts = ['码头已经封锁。', '仓库里没有灯。', '她把旧账锁进抽屉。'];
     late Database db;
     late GenerationLedgerSqliteStore ledger;
     late StoryGenerationRunStore runStore;
+    late AppWorkspaceStore workspace;
+    late String projectId;
     late List<String> sceneIds;
     late String path;
     late Future<void> Function() closeStores;
@@ -1150,25 +1154,59 @@ void main() {
       FakeAppLlmClient client, {
       bool create = false,
       bool verifyCharacterConsistency = false,
+      bool importChapters = false,
+      bool addCharacter = true,
+      bool addWorldNode = false,
     }) async {
       db = openAuthoringDatabase(path);
       ledger = GenerationLedgerSqliteStore(db: db);
       final runStorage = SqliteStoryGenerationRunStorage.borrowed(db);
-      final workspace = AppWorkspaceStore(
+      workspace = AppWorkspaceStore(
         storage: SqliteAppWorkspaceStorage(dbPath: path),
+      );
+      final draft = AppDraftStore(
+        storage: SqliteAppDraftStorage(dbPath: path),
+        workspaceStore: workspace,
       );
       final settings = await checkpointRecoverySettings(client);
       if (create) {
-        workspace.createProject(projectId: projectId, projectName: '雨夜线索');
-        for (final (index, title) in sceneTitles.indexed) {
-          workspace.createScene(
-            title,
-            chapterLabel: '第 ${index + 1} 章',
-            summary: '阿岚追查仓库编号。',
-            selectNewScene: index == 0,
+        if (importChapters) {
+          await applyExternalImportPlan(
+            plan: ExternalImportPlan(
+              bookTitle: '雨夜线索',
+              items: [
+                for (final (index, title) in sceneTitles.indexed)
+                  ImportedDocumentItem(
+                    sourceName: '$title.txt',
+                    content: importedDrafts[index],
+                    role: ImportedDocumentRole.manuscript,
+                  ),
+              ],
+            ),
+            workspaceStore: workspace,
+            draftStore: draft,
           );
+        } else {
+          workspace.createProject(
+            projectId: 'project-batch-recovery',
+            projectName: '雨夜线索',
+          );
+          for (final (index, title) in sceneTitles.indexed) {
+            workspace.createScene(
+              title,
+              chapterLabel: '第 ${index + 1} 章',
+              summary: '阿岚追查仓库编号。',
+              selectNewScene: index == 0,
+            );
+          }
         }
-        workspace.createCharacter(name: '阿岚', role: '主角', summary: '追查仓库线索。');
+        projectId = workspace.currentProjectId;
+        if (addCharacter) {
+          workspace.createCharacter(name: '阿岚', role: '主角', summary: '追查仓库线索。');
+        }
+        if (addWorldNode) {
+          workspace.createWorldNode(title: '旧码头', type: '地点');
+        }
         await workspace.flushPersistence();
       } else if (workspace.currentProjectId != projectId) {
         final restored = Completer<void>();
@@ -1184,10 +1222,6 @@ void main() {
       sceneIds = workspace.scenes.map((scene) => scene.id).toList();
       final generation = StoryGenerationStore(
         storage: SqliteStoryGenerationStorage(dbPath: path),
-        workspaceStore: workspace,
-      );
-      final draft = AppDraftStore(
-        storage: SqliteAppDraftStorage(dbPath: path),
         workspaceStore: workspace,
       );
       runStore = StoryGenerationRunStore(
@@ -1472,6 +1506,115 @@ void main() {
           }
         },
       );
+    }
+
+    for (final (name, importChapters, addCharacter, addWorldNode) in const [
+      ('blank chapters without resources', false, false, false),
+      ('imported chapters without resources', true, false, false),
+      ('a world node and no characters', false, false, true),
+      ('a character and no world nodes', false, true, false),
+    ]) {
+      test('resumes two chapters after restart with $name', () async {
+        final enteredEditorial = Completer<void>();
+        final releaseEditorial = Completer<void>();
+        final interruptedClient = FakeAppLlmClient(
+          responder: (request) async {
+            if (checkpointRecoveryTask(request) == '任务：scene_editorial') {
+              enteredEditorial.complete();
+              await releaseEditorial.future;
+            }
+            return checkpointRecoveryResponse(request);
+          },
+        );
+        await openStores(
+          interruptedClient,
+          create: true,
+          importChapters: importChapters,
+          addCharacter: addCharacter,
+          addWorldNode: addWorldNode,
+        );
+        final [first, second, third] = sceneIds;
+        final originalThirdScene = workspace.scenes.last.toJson();
+        final thirdScope = '$projectId::$third';
+        final draftStorage = SqliteAppDraftStorage(dbPath: path);
+        final originalThirdDraft = await draftStorage.load(
+          projectId: thirdScope,
+        );
+        expect(
+          originalThirdDraft,
+          importChapters ? {'text': importedDrafts.last} : null,
+        );
+        final batch = runStore.startBatchGeneration([first, second]);
+        addTearDown(() async {
+          if (!releaseEditorial.isCompleted) {
+            runStore.dispose();
+            releaseEditorial.complete();
+            await batch;
+          }
+          await closeStores();
+        });
+        await Future.any([enteredEditorial.future, batch]);
+        expect(
+          enteredEditorial.isCompleted,
+          isTrue,
+          reason: runStore.batchJob?.items.first.error,
+        );
+        expect(statuses(), [
+          ChapterBatchItemStatus.running,
+          ChapterBatchItemStatus.queued,
+        ]);
+        final runId = runStore.batchJob!.items.first.runId!;
+        expect(
+          ledger
+              .loadStageCheckpoints(runId: runId)
+              .where((stage) => stage.isCompleted)
+              .map((stage) => stage.ordinal),
+          [0, 1, 2, 3, 4],
+        );
+        final originalManifest = GenerationMaterialManifestRepository(
+          db: db,
+        ).buildCurrent(projectId: projectId, sceneId: first).materialDigest;
+        runStore.dispose();
+        releaseEditorial.complete();
+        await batch;
+        await closeStores();
+
+        final resumedClient = FakeAppLlmClient(
+          responder: checkpointRecoveryResponse,
+        );
+        await openStores(resumedClient);
+        expect(statuses(), [
+          ChapterBatchItemStatus.failed,
+          ChapterBatchItemStatus.queued,
+        ]);
+        expect(runRow(runId)['last_error_code'], 'app_interrupted');
+        workspace.openProject(projectId);
+        await workspace.flushPersistence();
+        final reopenedManifest = GenerationMaterialManifestRepository(
+          db: db,
+        ).buildCurrent(projectId: projectId, sceneId: first).materialDigest;
+        expect(
+          workspace.characters.map((record) => record.name),
+          addCharacter ? ['阿岚'] : [],
+        );
+        expect(
+          workspace.worldNodes.map((record) => record.title),
+          addWorldNode ? ['旧码头'] : [],
+        );
+        expect(workspace.auditIssues, isEmpty);
+        expect(reopenedManifest, originalManifest);
+
+        await runStore.resumeBatchGeneration();
+
+        expectCommitted(resumedClient, [first, second]);
+        expect(runStore.batchJob!.items.first.runId, runId);
+        expect(runRow(runId)['last_error_code'], isNull);
+        expect(workspace.scenes.last.toJson(), originalThirdScene);
+        expect(
+          await draftStorage.load(projectId: thirdScope),
+          originalThirdDraft,
+        );
+      });
     }
 
     test(
