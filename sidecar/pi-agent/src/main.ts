@@ -16,7 +16,13 @@ import {
   readLearnedRules,
   writeLearnedRules,
 } from "./skills";
-import { createWebResearchTools, runWebSearch } from "./web_tools";
+import {
+  containsTextToolCallMarkup,
+  parseTextToolCalls,
+  stripTextToolCallMarkup,
+  textBeforeToolCallMarkup,
+} from "./text_tool_calls";
+import { createWebResearchTools, runFetchWebpage, runWebSearch } from "./web_tools";
 
 interface RpcRequest {
   id: string;
@@ -266,14 +272,38 @@ function extractAssistantText(message: AssistantMessage): string {
     .trim();
 }
 
-async function runPrompt(
+function emitToolStatus(requestId: string, toolName: string): void {
+  const label =
+    toolName === "web_search"
+      ? "正在联网搜索资料…"
+      : toolName === "fetch_webpage"
+        ? "正在读取网页内容…"
+        : `正在调用 ${toolName}…`;
+  emit({ event: "status", id: requestId, stage: "tool", tool: toolName, label });
+}
+
+function emitResearchSummaryStatus(requestId: string): void {
+  emit({
+    event: "status",
+    id: requestId,
+    stage: "thinking",
+    label: "正在整理资料…",
+  });
+}
+
+async function runPromptTurn(
   session: AgentSession,
   prompt: string,
   requestId: string,
+  enableWebTools: boolean,
 ): Promise<string> {
   let turnAssistant: AssistantMessage | null = null;
+  let pendingDelta = "";
+  let suppressDeltas = false;
   const unsubscribe = session.subscribe((event) => {
     if (event.type === "agent_start" || event.type === "turn_start") {
+      pendingDelta = "";
+      suppressDeltas = false;
       emit({
         event: "status",
         id: requestId,
@@ -281,36 +311,22 @@ async function runPrompt(
         label: "正在思考…",
       });
     } else if (event.type === "tool_execution_start") {
-      const toolName = String(event.toolName ?? "");
-      const label =
-        toolName === "web_search"
-          ? "正在联网搜索资料…"
-          : toolName === "fetch_webpage"
-            ? "正在读取网页内容…"
-            : `正在调用 ${toolName}…`;
-      emit({
-        event: "status",
-        id: requestId,
-        stage: "tool",
-        tool: toolName,
-        label,
-      });
+      emitToolStatus(requestId, String(event.toolName ?? ""));
     } else if (event.type === "tool_execution_end") {
-      emit({
-        event: "status",
-        id: requestId,
-        stage: "thinking",
-        label: "正在整理资料…",
-      });
+      emitResearchSummaryStatus(requestId);
     } else if (
       event.type === "message_update" &&
       event.assistantMessageEvent.type === "text_delta"
     ) {
-      emit({
-        event: "delta",
-        id: requestId,
-        text: event.assistantMessageEvent.delta,
-      });
+      if (suppressDeltas) return;
+      let { delta } = event.assistantMessageEvent;
+      if (enableWebTools) {
+        pendingDelta += delta;
+        delta = textBeforeToolCallMarkup(pendingDelta);
+        pendingDelta = pendingDelta.slice(delta.length);
+        suppressDeltas = containsTextToolCallMarkup(pendingDelta);
+      }
+      if (delta) emit({ event: "delta", id: requestId, text: delta });
     } else if (
       event.type === "message_end" &&
       event.message.role === "assistant"
@@ -339,6 +355,49 @@ async function runPrompt(
     throw new Error("模型返回了空内容，请检查模型配置或稍后重试。");
   }
   return text;
+}
+
+async function runPrompt(
+  session: AgentSession,
+  prompt: string,
+  requestId: string,
+  enableWebTools = false,
+): Promise<string> {
+  let text = await runPromptTurn(session, prompt, requestId, enableWebTools);
+  if (!enableWebTools || !containsTextToolCallMarkup(text)) return text;
+
+  for (let round = 0; round < 2; round++) {
+    const calls = parseTextToolCalls(text);
+    if (!calls.length) break;
+
+    const results = [];
+    for (const call of calls) {
+      emitToolStatus(requestId, call.name);
+      if (call.name === "web_search") {
+        results.push({ ...call, results: await runWebSearch(call.query, call.limit) });
+      } else {
+        results.push({ ...call, content: await runFetchWebpage(call.url) });
+      }
+      emitResearchSummaryStatus(requestId);
+    }
+    text = await runPromptTurn(
+      session,
+      [
+        "以下是已执行的联网工具返回的资料。请根据资料直接用自然中文回答作者原来的问题，并附上实际来源链接。",
+        "请勿重复调用已执行的工具。回复中不要输出工具调用标记或 XML 标签。",
+        JSON.stringify(results),
+      ].join("\n\n"),
+      requestId,
+      enableWebTools,
+    );
+    if (!containsTextToolCallMarkup(text)) return text;
+  }
+
+  const answer = stripTextToolCallMarkup(text);
+  if (!answer) {
+    throw new Error("模型只返回了联网工具调用，未给出可显示的回答。请重试或切换模型。");
+  }
+  return answer;
 }
 
 function providerParamsFrom(params: Record<string, unknown>): ProviderParams {
@@ -464,7 +523,7 @@ async function handleRequest(req: RpcRequest): Promise<void> {
           .filter(Boolean)
           .join("\n\n");
 
-        const text = await runPrompt(session, userTurn, req.id);
+        const text = await runPrompt(session, userTurn, req.id, enableWebTools);
         emit({ id: req.id, ok: true, result: { text } });
         return;
       }

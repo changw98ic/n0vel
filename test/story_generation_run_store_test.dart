@@ -1665,7 +1665,10 @@ void main() {
               ChapterBatchItemStatus.failed,
               ChapterBatchItemStatus.queued,
             ]);
-            expect(runStore.batchJob!.items.first.error, contains('已手动修改并保存'));
+            expect(
+              runStore.batchJob!.items.first.error,
+              allOf(contains('已手动修改并保存'), contains('请单独勾选对应章节后点击「开始批量生成」')),
+            );
             expect(runStore.batchJob!.items[1].runId, isNull);
             expect(runRow(runId)['status'], 'conflict');
             expect(runRow(runId)['last_error_code'], 'draft_conflict');

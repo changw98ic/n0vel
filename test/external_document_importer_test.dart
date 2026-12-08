@@ -529,6 +529,80 @@ events:
     },
   );
 
+  test(
+    'keeps only selected chapters in the ZIP outline after re-import',
+    () async {
+      final exportDir = Directory.systemTemp.createTempSync(
+        'n0vel_outline_scope_',
+      );
+      addTearDown(() => exportDir.deleteSync(recursive: true));
+      final registry = createTestRegistry();
+      addTearDown(registry.disposeAll);
+      final workspace = registry.resolve<AppWorkspaceStore>();
+      final draft = registry.resolve<AppDraftStore>();
+
+      const synopsis = '三位抄书人调查一份旧案卷。';
+      const chapters = [
+        ('第一章 来信', '发现无名信件。'),
+        ('第二章 密钥', '解开档案暗格。'),
+        ('第三章 旧案', '找到案件卷宗。'),
+      ];
+      final catalog = chapters.map(
+        (chapter) => '- ${chapter.$1}：${chapter.$2}',
+      );
+      final original = workspace.createProject(
+        projectName: '抄书人',
+        genre: '悬疑',
+        summary: '$synopsis\n\n## 章节目录\n\n${catalog.join('\n')}',
+      );
+      for (final (title, summary) in chapters) {
+        workspace.createScene(title, summary: summary);
+      }
+
+      final fullZip = await exportProjectAsMarkdownZip(
+        workspaceStore: workspace,
+        draftStore: draft,
+        outputDirectory: exportDir,
+      );
+      final imported = await applyExternalImportPlan(
+        plan: await prepareExternalImportFromPaths([fullZip.zipPath]),
+        workspaceStore: workspace,
+        draftStore: draft,
+      );
+      expect(imported.project.summary, synopsis);
+      expect(
+        workspace.scenes.map((scene) => scene.summary),
+        chapters.map((c) => c.$2),
+      );
+
+      for (final project in [original, imported.project]) {
+        workspace.openProject(project.id);
+        final scenes = workspace.scenes;
+        final subsetZip = await exportProjectAsMarkdownZip(
+          workspaceStore: workspace,
+          draftStore: draft,
+          outputDirectory: exportDir,
+          selectedSceneIds: {scenes[0].id, scenes[2].id},
+        );
+        final plan = await prepareExternalImportFromPaths([subsetZip.zipPath]);
+        final outline = plan.items.singleWhere(
+          (item) => item.role == ImportedDocumentRole.outline,
+        );
+        expect(outline.content.trim(), '''
+# 抄书人
+
+- 题材：悬疑
+
+$synopsis
+
+## 章节目录
+
+- 第一章 来信：发现无名信件。
+- 第三章 旧案：找到案件卷宗。''');
+      }
+    },
+  );
+
   testWidgets(
     'surfaces picker ProcessException in UI and allows manual export directory fallback',
     (tester) async {

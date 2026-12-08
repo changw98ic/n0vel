@@ -5,6 +5,7 @@ import 'zip_utf8_flags.dart';
 
 import '../../../app/state/app_draft_store.dart';
 import '../../../app/state/app_workspace_store.dart';
+import 'external_document_importer.dart';
 import 'standard_format_exporter.dart';
 
 final _existingChapterPrefixPattern = RegExp(
@@ -73,10 +74,13 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
         ..writeln()
         ..writeln('- 题材：${project.genre.trim()}');
     }
-    if (project.summary.trim().isNotEmpty) {
+    final synopsis = indexedScenes.length < allScenes.length
+        ? stripMarkdownZipChapterCatalog(project.summary)
+        : project.summary.trim();
+    if (synopsis.isNotEmpty) {
       outlineBuf
         ..writeln()
-        ..writeln(project.summary.trim());
+        ..writeln(synopsis);
     }
     if (indexedScenes.isNotEmpty) {
       outlineBuf

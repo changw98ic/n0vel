@@ -2,7 +2,8 @@ part of '../story_generation_run_store.dart';
 
 const _batchInterrupted = '应用关闭时，本章生成中断。';
 const _batchProjectChanged = '已切换项目，请返回原项目续跑。';
-const _generationDraftConflictMessage = '本章正文在本次生成开始后已手动修改并保存。已保留修改，生成停止。';
+const _generationDraftConflictMessage =
+    '本章正文在本次生成开始后已手动修改并保存。已保留修改，生成停止；如需继续生成其余排队章节，请单独勾选对应章节后点击「开始批量生成」。';
 
 class _ChapterBatchExecution {
   _ChapterBatchExecution(this.projectId);

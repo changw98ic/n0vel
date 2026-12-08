@@ -141,6 +141,23 @@ final _outlineGenreLinePattern = RegExp(
   r'^(?:[-*]\s+|\*\*)(?:题材|类型)(?:\*\*)?\s*[:：]\s*(.+)$',
   multiLine: true,
 );
+final _markdownZipChapterCatalog = RegExp(
+  r'^##[ \t]+章节目录[ \t]*\r?$(?:\n(?!#{1,2}[ \t])[^\n]*)*',
+  multiLine: true,
+);
+
+String stripMarkdownZipChapterCatalog(String outline) =>
+    outline.replaceAll(_markdownZipChapterCatalog, '').trim();
+
+String _outlineSynopsis(String outline) {
+  final synopsis = stripMarkdownZipChapterCatalog(outline);
+  if (synopsis == outline) return outline;
+  return synopsis
+      .replaceFirst(RegExp(r'^# [^\r\n]+(?:\r?\n|$)'), '')
+      .trimLeft()
+      .replaceFirst(RegExp(r'^- 题材：[^\r\n]+(?:\r?\n|$)'), '')
+      .trim();
+}
 
 bool _isInManuscriptDirectory(String fullPath) {
   final normalized = fullPath.replaceAll('\\', '/');
@@ -581,7 +598,10 @@ Future<ExternalImportResult> applyExternalImportPlan({
         item.content.trim(),
   ];
   final projectSummary = outlineTexts.isNotEmpty
-      ? outlineTexts.join('\n\n')
+      ? outlineTexts
+            .map(_outlineSynopsis)
+            .where((text) => text.isNotEmpty)
+            .join('\n\n')
       : detailedOutlineTexts.isNotEmpty
       ? detailedOutlineTexts.first
       : '';
