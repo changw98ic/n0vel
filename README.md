@@ -14,6 +14,8 @@ Novel Writer 是一个本地优先的长篇小说写作工作台。它把项目�
 
 发布页提供 SHA-256 校验值。没有适合你平台的安装包，或想参与开发？见下文[从源码启动](#启动应用)。
 
+[桌面端 E2E 验收清单](docs/e2e-acceptance-checklist.md)
+
 ![Novel Writer macOS 桌面端 AI 候选审阅截图](docs/assets/real-desktop-ai-review.png)
 
 > **REAL APP SCREENSHOT** — 上图来自 macOS 桌面端运行中的 Workbench，使用临时演示数据和本地演示模型配置，展示 AI 候选稿审阅流程。
