@@ -900,7 +900,7 @@ void main() {
 
       expect(find.byTooltip('返回书架'), findsOneWidget);
       expect(find.byTooltip('AI 对话'), findsOneWidget);
-      expect(find.byTooltip('标注与批量修改'), findsOneWidget);
+      expect(find.byTooltip('AI 批量修订'), findsOneWidget);
       expect(find.byTooltip('对白模式'), findsOneWidget);
       expect(find.byTooltip('故事上下文'), findsOneWidget);
       expect(find.byTooltip('快速检查'), findsOneWidget);
@@ -940,7 +940,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('正文章节'), findsNothing);
 
-      await tester.tap(find.byTooltip('标注与批量修改'));
+      await tester.tap(find.byTooltip('AI 批量修订'));
       await tester.pumpAndSettle();
       expect(find.byKey(WorkbenchShellPage.toolWindowKey), findsOneWidget);
     },

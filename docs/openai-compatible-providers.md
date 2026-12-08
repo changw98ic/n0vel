@@ -18,8 +18,8 @@ Novel Writer can connect to any model service that exposes an OpenAI-compatible 
 3. Paste the provider's “接口地址”. Many OpenAI-compatible services require the `/v1` suffix.
 4. Enter the exact “模型” ID from the provider.
 5. Enter your own “密钥”. For local providers that do not require a key, follow that provider's instructions.
-6. Run the connection test before saving.
+6. Click “保存配置” to save. The “测试连接” button is not on the default-model form; it is the icon button on each extra provider under the “高级设置” tab → “多模型服务配置”.
 
-The Settings page also supports “多模型服务配置” and “路由规则”. For a first run, configure only the default model; add routing when different tasks need different providers.
+These steps apply to the “自有密钥” option under “AI 连接” → “AI 连接方式”. The other two options are “本地 AI 工具” (a locally installed and logged-in AI tool, checked with “检测连接与模型”) and “n0vel 免费账号” (log in with “登录或注册” to use the free quota). The “高级设置” tab also has “多模型服务配置”, “按场景分配模型” and “请求节奏（超时与并发）”. For a first run, one connection mode is enough.
 
 No provider above is required or endorsed as the only option. Pick the service that matches your budget, privacy needs, and model availability.

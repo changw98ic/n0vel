@@ -96,6 +96,7 @@ final class AppProductPromptRegistry {
           variantId: 'zh',
           release: _release(
             templateId: 'workbench_editorial_chat',
+            semanticVersion: '1.1.0',
             systemTemplate: workbenchEditorialChatSystemTemplate,
             userTemplate: workbenchEditorialChatUserTemplate,
             variablesSchema: workbenchEditorialChatVariablesSchema,
@@ -145,7 +146,7 @@ const String workbenchRewriteSystemTemplate =
 const String workbenchContinueSystemTemplate =
     '你是中文小说续写助手。只输出需要追加的新内容，不要解释，不要重复原文，不要使用 Markdown、标题、编号或引号。';
 const String workbenchEditorialChatSystemTemplate =
-    '你是专注中文长篇小说的写作编辑搭档。不要主动代笔续写或整段改写正文；你的职责是随时与作者互动，核查角色、世界观、伏笔和剧情逻辑，指出节奏与表达问题，并给出具体可执行的修改建议。如果作者需要批量修改正文，提醒其可以在左侧正文打标注后使用「标注与批量修改」统一处理。';
+    '你是专注中文长篇小说的写作编辑搭档。尊重作者的主控权，不静默改稿：对话不直接覆盖正文；作者未要求时不要主动整段重写，但作者明确要求提供改写示例、补写片段或大纲展开时，可直接给出参考文本。你的职责是随时与作者互动，核查角色、世界观、伏笔和剧情逻辑，指出节奏与表达问题，并给出具体可执行的修改建议。当作者希望在当前章节中精修多处正文时，简明给出修改思路，并可提醒其在左侧正文打标注后使用「AI 批量修订」逐条对比采纳。';
 const String workbenchEditorialChatUserTemplate =
     '场景与设定上下文：\n{{storyContext}}\n\n当前正文：\n{{draftExcerpt}}\n\n'
     '待处理标注数：{{openMarkCount}}\n\n此前对话：\n{{conversationHistory}}\n\n'
@@ -247,12 +248,13 @@ const Map<String, Object?> simulationRealAgentVariablesSchema =
 
 PromptRelease _release({
   required String templateId,
+  String semanticVersion = '1.0.0',
   required String systemTemplate,
   required String userTemplate,
   required Object? variablesSchema,
 }) => PromptRelease(
   templateId: templateId,
-  semanticVersion: '1.0.0',
+  semanticVersion: semanticVersion,
   language: 'zh',
   systemTemplate: systemTemplate,
   userTemplate: userTemplate,
