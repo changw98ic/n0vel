@@ -420,7 +420,7 @@ class _WorkbenchStudioRail extends StatelessWidget {
               railButton(
                 icon: Icons.fact_check_outlined,
                 label: '批改',
-                tooltip: '标注与批量修改',
+                tooltip: 'AI 批量修订',
                 selected: activePanel == WorkbenchToolPanel.revision,
                 showDot: hasRevisionBadge,
                 onPressed: onToggleRevision,

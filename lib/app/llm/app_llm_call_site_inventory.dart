@@ -128,7 +128,7 @@ final class AppLlmCallSiteInventory {
   );
 
   static const String expectedContentHash =
-      'sha256:0129058ba0d695da9d1f1e4c16e54a2f906af392b02a3eac3bda63daab6bfd9a';
+      'sha256:1c01315a4ff528fe65321bffe02d1ecff03e121684873eb7ba4abb1b272da53a';
 
   final List<AppLlmCallSiteInventoryEntry> entries;
 

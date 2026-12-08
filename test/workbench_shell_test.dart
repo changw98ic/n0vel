@@ -727,6 +727,13 @@ void main() {
         final systemPrompt = llmClient.requests.single.messages.first.content;
         expect(systemPrompt, contains('写作编辑搭档'));
         expect(systemPrompt, isNot(contains('只输出最终改写结果')));
+        // Built-in editorial chat boundary matches the sidecar editor-identity skill.
+        expect(systemPrompt, contains('不静默改稿'));
+        expect(systemPrompt, contains('对话不直接覆盖正文'));
+        expect(systemPrompt, contains('作者明确要求提供改写示例、补写片段或大纲展开时，可直接给出参考文本'));
+        expect(systemPrompt, contains('「AI 批量修订」'));
+        expect(systemPrompt, isNot(contains('不要主动代笔')));
+        expect(systemPrompt, isNot(contains('「标注与批量修改」')));
         final prompt = llmClient.requests.single.messages
             .map((message) => message.content)
             .join();
