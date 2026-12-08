@@ -1,6 +1,16 @@
-# Novel Writer
+# n0vel
 
-Novel Writer 是一个本地优先的长篇小说写作工作台。它把项目、角色、世界观、场景、参考资料和 AI 写作助手放在同一个地方，帮助作者从资料整理、正文起草到改写、审阅、版本保存和通读检查形成一条完整流程。
+<p align="center">
+  <img src="docs/assets/n0vel-black-hole-wordmark.jpg" width="720" alt="n0vel 字标：黑洞与星河瀑布">
+</p>
+
+## 纯净的个人 AI 写作工作台。
+
+**摒除干扰，沉浸创作。**
+
+**让你的故事，如瀑布般奔涌而出。**
+
+[下载桌面版](https://github.com/changw98ic/n0vel/releases/latest) · [桌面端 E2E 验收清单](docs/e2e-acceptance-checklist.md)
 
 ## 下载桌面版
 
@@ -20,25 +30,11 @@ Novel Writer 是一个本地优先的长篇小说写作工作台。它把项目�
 
 > **REAL APP SCREENSHOT** — 上图来自 macOS 桌面端运行中的 Workbench，使用临时演示数据和本地演示模型配置，展示 AI 候选稿审阅流程。
 
-## 产品定位
+## 为心流而设计
 
-`n0vel` 的传播定位是：给长篇小说作者用的本地优先 AI 创作工作台。
+默认把注意力留给正文。需要时再唤出人物、设定、伏笔和 AI 工具，不必为了查一条资料离开正在写的章节。
 
-它不主打“一键生成小说”，而是强调作者主导的长篇工作流：先管理角色、世界观、场景和伏笔，再让 AI 生成候选稿，最后由作者确认、修订并写入正文。完整推广路线见 [n0vel 推广与增长路线图](docs/growth-roadmap.md)。
-
-## 当前工程状态
-
-当前代码已经具备从场景资料到可审阅候选稿的完整生产路径，但产品仍处于开发预览阶段：
-
-| 能力 | 当前实现 |
-| --- | --- |
-| 候选稿与提交 | 生成过程使用运行级材料快照；候选稿不会直接覆盖正文。候选证明和待批准写入在展示前封存；作者采纳事务会重新校验证明，再原子提交正文、版本、回执和 outbox。派生的 RAG 索引工作可从 outbox 恢复。 |
-| 大纲与连续性 | 有效且包含 `evidenceGroups` 的 `requiredOutlineBeats` 会要求最终正文提供原文证据；同时提供 `continuityLedger` 与 `continuityEntityDeclarations` 时会校验 typed 状态，并由后续场景重载已提交结果。formal execution 或显式 require 标记缺少相应契约时 fail closed；未声明契约时，不宣称系统会自动追踪任意情节事实。 |
-| 文本质量门 | 作者试写记录综合分，并要求各适用评分维度不低于 90。正式发布评估还要求综合分不低于 95。场内重复、钩子和独立审稿在场景流水线校验；跨场景模板/长片段重复与角色引入由章节级运行和显式质量报告校验，并非所有单场景入口都会自动执行。 |
-| 可恢复与审计 | 阶段 checkpoint、REPLAN/修订历史、物理模型调用、并发区间、候选证明、提交回执和失败原因均保留可核验记录。 |
-| 本地 Hybrid RAG | 应用默认路径使用 FTS5、中文 unigram/bigram side index 和确定性的 64 维本地 fallback embedding，再经 SQLite LSH 与 cosine 重排。Ollama、LM Studio/llama.cpp、高维 embedding profile 和严格模型/维度绑定目前用于独立语料导入及评测工具，尚不是默认 UI 建库路径。 |
-
-真实生成效果仍取决于模型、材料完整度和作者反馈；涉及外部 KMS、正式签名身份和完整 provider 预算的 release-evaluation 路径默认关闭，不能由本地 smoke、测试夹具或 API key 存在替代。
+项目保存在本机。按标注改稿时，可先对照候选，再决定采纳哪一处。使用外部模型时，请求会发送完成任务所需的上下文。更多背景见 [n0vel 推广与增长路线图](docs/growth-roadmap.md)。
 
 ## 适合做什么
 
@@ -177,6 +173,20 @@ flutter run -d macos
 - 是否完成一次 AI 生成或改写。
 - 候选稿确认流程是否比直接覆盖正文更安心。
 - 哪个功能最影响你继续使用。
+
+## 当前工程状态
+
+当前代码已经具备从场景资料到可审阅候选稿的完整生产路径，但产品仍处于开发预览阶段：
+
+| 能力 | 当前实现 |
+| --- | --- |
+| 候选稿与提交 | 生成过程使用运行级材料快照；候选稿不会直接覆盖正文。候选证明和待批准写入在展示前封存；作者采纳事务会重新校验证明，再原子提交正文、版本、回执和 outbox。派生的 RAG 索引工作可从 outbox 恢复。 |
+| 大纲与连续性 | 有效且包含 `evidenceGroups` 的 `requiredOutlineBeats` 会要求最终正文提供原文证据；同时提供 `continuityLedger` 与 `continuityEntityDeclarations` 时会校验 typed 状态，并由后续场景重载已提交结果。formal execution 或显式 require 标记缺少相应契约时 fail closed；未声明契约时，不宣称系统会自动追踪任意情节事实。 |
+| 文本质量门 | 作者试写记录综合分，并要求各适用评分维度不低于 90。正式发布评估还要求综合分不低于 95。场内重复、钩子和独立审稿在场景流水线校验；跨场景模板/长片段重复与角色引入由章节级运行和显式质量报告校验，并非所有单场景入口都会自动执行。 |
+| 可恢复与审计 | 阶段 checkpoint、REPLAN/修订历史、物理模型调用、并发区间、候选证明、提交回执和失败原因均保留可核验记录。 |
+| 本地 Hybrid RAG | 应用默认路径使用 FTS5、中文 unigram/bigram side index 和确定性的 64 维本地 fallback embedding，再经 SQLite LSH 与 cosine 重排。Ollama、LM Studio/llama.cpp、高维 embedding profile 和严格模型/维度绑定目前用于独立语料导入及评测工具，尚不是默认 UI 建库路径。 |
+
+真实生成效果仍取决于模型、材料完整度和作者反馈；涉及外部 KMS、正式签名身份和完整 provider 预算的 release-evaluation 路径默认关闭，不能由本地 smoke、测试夹具或 API key 存在替代。
 
 ## 给开发者
 
