@@ -427,7 +427,7 @@ extension StoryGenerationRunBatch on StoryGenerationRunStore {
       sceneId: run.scene.id,
       sceneLabel: _sceneLabel(run.scene),
       headline: '候选稿已恢复',
-      summary: '批次已恢复通过质量检查的候选稿。',
+      summary: '批次已恢复待采纳的候选稿。',
       stageSummary: '等待提交',
       runId: runId,
       candidateProse: row['final_prose'] as String,

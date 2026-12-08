@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../state/settings/settings_models.dart';
 import 'app_design_tokens.dart';
 import '../widgets/desktop_shell.dart';
 
@@ -28,6 +29,11 @@ class _ThemeColors {
     required this.shadowBase,
     required this.darkPanel,
     required this.darkPanelBorder,
+    this.darkPanelForeground = const Color(0xFFF3EFE6),
+    this.darkPanelMuted = const Color(0xFFD2C5B8),
+    this.darkPanelDanger = const Color(0xFFF28B72),
+    this.darkPanelControlFill = const Color(0xFFFAF7F0),
+    this.darkPanelControlBorder = const Color(0xFF6B5649),
     required this.navGlass,
     required this.navBorder,
     required this.navActive,
@@ -66,6 +72,11 @@ class _ThemeColors {
   final Color shadowBase;
   final Color darkPanel;
   final Color darkPanelBorder;
+  final Color darkPanelForeground;
+  final Color darkPanelMuted;
+  final Color darkPanelDanger;
+  final Color darkPanelControlFill;
+  final Color darkPanelControlBorder;
   final Color navGlass;
   final Color navBorder;
   final Color navActive;
@@ -166,10 +177,65 @@ const _darkColors = _ThemeColors(
   buttonSecondaryBorder: Color(0xFF5A483C),
 );
 
+const _blackHolePrimary = Color(0xFFB2A4FF);
+const _blackHoleSecondaryText = Color(0xFFBDC2E0);
+const _blackHoleTertiaryText = Color(0xFFA3A9CF);
+const _blackHoleForeground = Color(0xFFEEF0FA);
+const _blackHoleCanvas = Color(0xFF0B0C18);
+
+const _blackHoleColors = _ThemeColors(
+  brightness: Brightness.dark,
+  canvas: _blackHoleCanvas,
+  surface: Color(0xFF121426),
+  onSurface: _blackHoleForeground,
+  elevated: Color(0xFF1A1D36),
+  subtle: Color(0xFF232645),
+  border: Color(0xFF2E3259),
+  borderStrong: Color(0xFF494E82),
+  primary: _blackHolePrimary,
+  secondaryText: _blackHoleSecondaryText,
+  tertiaryText: _blackHoleTertiaryText,
+  success: Color(0xFF7ADBB8),
+  danger: Color(0xFFF793B4),
+  info: Color(0xFF7ECBFF),
+  sidebar: Color(0xFF0F1121),
+  splitHandle: Color(0xFF2D315A),
+  glassPanel: Color(0xF2111324),
+  glassCard: Color(0xFA1A1D36),
+  glassToolbar: Color(0xF5121426),
+  glassBorder: Color(0xFF2E3259),
+  shadowBase: Color(0xFF04040C),
+  darkPanel: Color(0xFF161830),
+  darkPanelBorder: Color(0xFF373B6B),
+  darkPanelForeground: _blackHoleForeground,
+  darkPanelMuted: _blackHoleSecondaryText,
+  darkPanelDanger: Color(0xFFF793B4),
+  darkPanelControlFill: Color(0xFFF2F4FC),
+  darkPanelControlBorder: Color(0xFF4C5086),
+  navGlass: Color(0xF2121426),
+  navBorder: Color(0xFF2E3259),
+  navActive: _blackHoleForeground,
+  navInactive: _blackHoleTertiaryText,
+  accentPrimary: _blackHolePrimary,
+  borderSubtle: Color(0xFF262A4C),
+  surfaceInverse: _blackHoleForeground,
+  foregroundPrimary: _blackHoleForeground,
+  foregroundMuted: _blackHoleSecondaryText,
+  foregroundInverse: _blackHoleCanvas,
+  buttonPrimaryFill: _blackHolePrimary,
+  buttonSecondaryFill: Color(0xFF1A1D36),
+  buttonSecondaryBorder: Color(0xFF414678),
+);
+
 class AppTheme {
   static ThemeData light() => _build(_lightColors);
 
   static ThemeData dark() => _build(_darkColors);
+
+  static ThemeData blackHole() => _build(_blackHoleColors);
+
+  static ThemeData darkFor(AppThemePreference preference) =>
+      preference == AppThemePreference.blackHole ? blackHole() : dark();
 
   static ThemeData _build(_ThemeColors c) {
     final colorScheme = ColorScheme(
@@ -217,6 +283,11 @@ class AppTheme {
           shadowBase: c.shadowBase,
           darkPanel: c.darkPanel,
           darkPanelBorder: c.darkPanelBorder,
+          darkPanelForeground: c.darkPanelForeground,
+          darkPanelMuted: c.darkPanelMuted,
+          darkPanelDanger: c.darkPanelDanger,
+          darkPanelControlFill: c.darkPanelControlFill,
+          darkPanelControlBorder: c.darkPanelControlBorder,
           navGlass: c.navGlass,
           navBorder: c.navBorder,
           navActive: c.navActive,

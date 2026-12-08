@@ -184,7 +184,7 @@ class _NovelWriterAppState extends State<NovelWriterApp>
             debugShowCheckedModeBanner: false,
             title: '小说工作台',
             theme: AppTheme.light(),
-            darkTheme: AppTheme.dark(),
+            darkTheme: AppTheme.darkFor(settingsStore.snapshot.themePreference),
             themeMode: settingsStore.snapshot.themeMode,
             home: widget.home ?? const ProjectListPage(),
           );

@@ -88,7 +88,7 @@ class _ChapterBatchDialogState extends ConsumerState<_ChapterBatchDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('按章节顺序生成。通过质量检查的稿件会自动采纳并保存到正文。'),
+            const Text('按章节顺序生成并自动保存到正文；每章写入都会保留版本记录，不会覆盖已手动修改的正文。'),
             if (_error case final error?)
               Padding(
                 padding: const EdgeInsets.only(top: 8),

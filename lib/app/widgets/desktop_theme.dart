@@ -95,6 +95,11 @@ class DesktopPalette extends ThemeExtension<DesktopPalette> {
     required this.shadowBase,
     required this.darkPanel,
     required this.darkPanelBorder,
+    this.darkPanelForeground = const Color(0xFFF3EFE6),
+    this.darkPanelMuted = const Color(0xFFD2C5B8),
+    this.darkPanelDanger = const Color(0xFFF28B72),
+    this.darkPanelControlFill = const Color(0xFFFAF7F0),
+    this.darkPanelControlBorder = const Color(0xFF6B5649),
     required this.navGlass,
     required this.navBorder,
     required this.navActive,
@@ -132,11 +137,11 @@ class DesktopPalette extends ThemeExtension<DesktopPalette> {
 
   final Color darkPanel;
   final Color darkPanelBorder;
-  final Color darkPanelForeground = const Color(0xFFF3EFE6);
-  final Color darkPanelMuted = const Color(0xFFD2C5B8);
-  final Color darkPanelDanger = const Color(0xFFF28B72);
-  final Color darkPanelControlFill = const Color(0xFFFAF7F0);
-  final Color darkPanelControlBorder = const Color(0xFF6B5649);
+  final Color darkPanelForeground;
+  final Color darkPanelMuted;
+  final Color darkPanelDanger;
+  final Color darkPanelControlFill;
+  final Color darkPanelControlBorder;
   final Color navGlass;
   final Color navBorder;
   final Color navActive;
@@ -179,6 +184,11 @@ class DesktopPalette extends ThemeExtension<DesktopPalette> {
     Color? shadowBase,
     Color? darkPanel,
     Color? darkPanelBorder,
+    Color? darkPanelForeground,
+    Color? darkPanelMuted,
+    Color? darkPanelDanger,
+    Color? darkPanelControlFill,
+    Color? darkPanelControlBorder,
     Color? navGlass,
     Color? navBorder,
     Color? navActive,
@@ -215,6 +225,12 @@ class DesktopPalette extends ThemeExtension<DesktopPalette> {
       shadowBase: shadowBase ?? this.shadowBase,
       darkPanel: darkPanel ?? this.darkPanel,
       darkPanelBorder: darkPanelBorder ?? this.darkPanelBorder,
+      darkPanelForeground: darkPanelForeground ?? this.darkPanelForeground,
+      darkPanelMuted: darkPanelMuted ?? this.darkPanelMuted,
+      darkPanelDanger: darkPanelDanger ?? this.darkPanelDanger,
+      darkPanelControlFill: darkPanelControlFill ?? this.darkPanelControlFill,
+      darkPanelControlBorder:
+          darkPanelControlBorder ?? this.darkPanelControlBorder,
       navGlass: navGlass ?? this.navGlass,
       navBorder: navBorder ?? this.navBorder,
       navActive: navActive ?? this.navActive,
@@ -257,6 +273,23 @@ class DesktopPalette extends ThemeExtension<DesktopPalette> {
       shadowBase: Color.lerp(shadowBase, other.shadowBase, t)!,
       darkPanel: Color.lerp(darkPanel, other.darkPanel, t)!,
       darkPanelBorder: Color.lerp(darkPanelBorder, other.darkPanelBorder, t)!,
+      darkPanelForeground: Color.lerp(
+        darkPanelForeground,
+        other.darkPanelForeground,
+        t,
+      )!,
+      darkPanelMuted: Color.lerp(darkPanelMuted, other.darkPanelMuted, t)!,
+      darkPanelDanger: Color.lerp(darkPanelDanger, other.darkPanelDanger, t)!,
+      darkPanelControlFill: Color.lerp(
+        darkPanelControlFill,
+        other.darkPanelControlFill,
+        t,
+      )!,
+      darkPanelControlBorder: Color.lerp(
+        darkPanelControlBorder,
+        other.darkPanelControlBorder,
+        t,
+      )!,
       navGlass: Color.lerp(navGlass, other.navGlass, t)!,
       navBorder: Color.lerp(navBorder, other.navBorder, t)!,
       navActive: Color.lerp(navActive, other.navActive, t)!,

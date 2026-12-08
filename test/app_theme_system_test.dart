@@ -1,11 +1,16 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:novel_writer/app/di/app_providers.dart';
 import 'package:novel_writer/app/state/app_settings_store.dart';
 import 'package:novel_writer/app/theme/app_theme.dart';
 import 'package:novel_writer/app/widgets/desktop_shell.dart';
+import 'package:novel_writer/features/settings/presentation/settings_shell_page.dart';
+
+import 'test_support/test_registry.dart';
 
 void main() {
   group('AppTheme', () {
@@ -19,6 +24,44 @@ void main() {
       final theme = AppTheme.dark();
       expect(theme.useMaterial3, isTrue);
       expect(theme.colorScheme.brightness, Brightness.dark);
+    });
+
+    test(
+      'blackHole theme uses Material 3, dark brightness, and logo palette',
+      () {
+        final theme = AppTheme.blackHole();
+        final palette = theme.extension<DesktopPalette>();
+        expect(theme.useMaterial3, isTrue);
+        expect(theme.colorScheme.brightness, Brightness.dark);
+        expect(palette, isNotNull);
+        expect(palette!.canvas, const Color(0xFF0B0C18));
+        expect(palette.primary, const Color(0xFFB2A4FF));
+        expect(palette.info, const Color(0xFF7ECBFF));
+        expect(palette.danger, const Color(0xFFF793B4));
+        expect(palette.darkPanelForeground, const Color(0xFFEEF0FA));
+        expect(theme.scaffoldBackgroundColor, palette.canvas);
+      },
+    );
+
+    test('darkFor selects blackHole theme only for blackHole preference', () {
+      expect(
+        AppTheme.darkFor(
+          AppThemePreference.blackHole,
+        ).extension<DesktopPalette>()!.canvas,
+        AppTheme.blackHole().extension<DesktopPalette>()!.canvas,
+      );
+      expect(
+        AppTheme.darkFor(
+          AppThemePreference.dark,
+        ).extension<DesktopPalette>()!.canvas,
+        AppTheme.dark().extension<DesktopPalette>()!.canvas,
+      );
+      expect(
+        AppTheme.darkFor(
+          AppThemePreference.system,
+        ).extension<DesktopPalette>()!.canvas,
+        AppTheme.dark().extension<DesktopPalette>()!.canvas,
+      );
     });
 
     test('light theme has DesktopPalette extension', () {
@@ -82,6 +125,7 @@ void main() {
     for (final (name, buildTheme) in [
       ('light', AppTheme.light),
       ('dark', AppTheme.dark),
+      ('blackHole', AppTheme.blackHole),
     ]) {
       test('$name theme meets WCAG AA for normal text', () {
         final theme = buildTheme();
@@ -134,13 +178,27 @@ void main() {
     test('lerp interpolates all colors between light and dark', () {
       final light = AppTheme.light().extension<DesktopPalette>()!;
       final dark = AppTheme.dark().extension<DesktopPalette>()!;
+      final blackHole = AppTheme.blackHole().extension<DesktopPalette>()!;
 
       final mid = light.lerp(dark, 0.5);
+      final cosmicMid = dark.lerp(blackHole, 0.5);
 
       expect(mid.canvas, Color.lerp(light.canvas, dark.canvas, 0.5));
       expect(mid.primary, Color.lerp(light.primary, dark.primary, 0.5));
       expect(mid.danger, Color.lerp(light.danger, dark.danger, 0.5));
       expect(mid.info, Color.lerp(light.info, dark.info, 0.5));
+      expect(
+        cosmicMid.darkPanelForeground,
+        Color.lerp(
+          dark.darkPanelForeground,
+          blackHole.darkPanelForeground,
+          0.5,
+        ),
+      );
+      expect(
+        cosmicMid.darkPanelDanger,
+        Color.lerp(dark.darkPanelDanger, blackHole.darkPanelDanger, 0.5),
+      );
     });
 
     test('lerp returns self when other is null', () {
@@ -187,6 +245,26 @@ void main() {
         themePreference: AppThemePreference.dark,
       );
       expect(snapshot.themeMode, ThemeMode.dark);
+    });
+
+    test('blackHole maps to ThemeMode.dark and round-trips JSON', () {
+      const snapshot = AppSettingsSnapshot(
+        providerName: '',
+        baseUrl: '',
+        model: '',
+        apiKey: '',
+        timeoutMs: 0,
+        maxConcurrentRequests: 0,
+        maxTokens: 0,
+        hasApiKey: false,
+        themePreference: AppThemePreference.blackHole,
+      );
+      expect(snapshot.themeMode, ThemeMode.dark);
+      expect(snapshot.toJson()['themePreference'], 'blackHole');
+      expect(
+        AppSettingsSnapshot.fromJson(snapshot.toJson()).themePreference,
+        AppThemePreference.blackHole,
+      );
     });
 
     test('system maps to ThemeMode.system', () {
@@ -248,6 +326,50 @@ void main() {
       );
       expect(captured.primary, appPrimaryColor);
     });
+
+    testWidgets(
+      'SettingsShellPage switches immediately to blackHole theme and updates palette',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(1440, 900));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        final registry = createTestRegistry();
+        addTearDown(registry.disposeAll);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [serviceRegistryProvider.overrideWithValue(registry)],
+            child: Consumer(
+              builder: (context, ref, child) {
+                final settings = ref.watch(appSettingsStoreProvider).snapshot;
+                return MaterialApp(
+                  theme: AppTheme.light(),
+                  darkTheme: AppTheme.darkFor(settings.themePreference),
+                  themeMode: settings.themeMode,
+                  home: const SettingsShellPage(),
+                );
+              },
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(SettingsShellPage.tabAppearanceKey));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(SettingsShellPage.themeBlackHoleButtonKey));
+        await tester.pumpAndSettle();
+
+        final settingsStore = registry.resolve<AppSettingsStore>();
+        expect(
+          settingsStore.snapshot.themePreference,
+          AppThemePreference.blackHole,
+        );
+        final context = tester.element(find.byType(SettingsShellPage));
+        final palette = desktopPalette(context);
+        expect(palette.canvas, const Color(0xFF0B0C18));
+        expect(palette.primary, const Color(0xFFB2A4FF));
+        expect(find.text('黑洞星河'), findsAtLeastNWidgets(2));
+      },
+    );
   });
 }
 

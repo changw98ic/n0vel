@@ -100,6 +100,17 @@ void main() {
     expect(saved.model, 'saved-model');
     expect(saved.editorFontSize, 26);
     expect(saved.disabledPluginIds, {'saved-disabled-plugin'});
+
+    expect(
+      (await store.setThemePreference(
+        AppThemePreference.blackHole,
+      )).succeededWithoutWarnings,
+      isTrue,
+    );
+    expect(
+      AppSettingsSnapshot.fromJson((await storage.load())!).themePreference,
+      AppThemePreference.blackHole,
+    );
   });
 
   test('a failed preference write rolls back before the next write', () async {
