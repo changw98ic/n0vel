@@ -14,7 +14,7 @@ export '../../llm/acp/acp_agent.dart';
 /// independent track evaluations in parallel.
 const int defaultMaxConcurrentRequests = 3;
 
-enum AppThemePreference { light, dark, system }
+enum AppThemePreference { light, dark, blackHole, system }
 
 enum AiConnectionMode { byok, acp, n0velAccountFree }
 
@@ -464,6 +464,7 @@ class AppSettingsSnapshot {
   ThemeMode get themeMode => switch (themePreference) {
     AppThemePreference.light => ThemeMode.light,
     AppThemePreference.dark => ThemeMode.dark,
+    AppThemePreference.blackHole => ThemeMode.dark,
     AppThemePreference.system => ThemeMode.system,
   };
 
@@ -514,6 +515,7 @@ class AppSettingsSnapshot {
     final themeName = json['themePreference'] as String?;
     final themePreference = switch (themeName) {
       'dark' => AppThemePreference.dark,
+      'blackHole' => AppThemePreference.blackHole,
       'system' => AppThemePreference.system,
       _ => AppThemePreference.light,
     };

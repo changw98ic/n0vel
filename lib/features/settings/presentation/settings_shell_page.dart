@@ -111,6 +111,9 @@ class SettingsShellPage extends ConsumerStatefulWidget {
   );
   static const themeLightButtonKey = ValueKey<String>('settings-theme-light');
   static const themeDarkButtonKey = ValueKey<String>('settings-theme-dark');
+  static const themeBlackHoleButtonKey = ValueKey<String>(
+    'settings-theme-black-hole',
+  );
   static const addProfileButtonKey = ValueKey<String>(
     'settings-add-profile-button',
   );
@@ -397,9 +400,12 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
         ),
         statusBar: DesktopStatusStrip(
           leftText: statusTitle ?? '配置保存在本地 · 导出包不包含接口密钥',
-          rightText: settings.themePreference == AppThemePreference.dark
-              ? '深色模式'
-              : '浅色模式',
+          rightText: switch (settings.themePreference) {
+            AppThemePreference.dark => '深色模式',
+            AppThemePreference.blackHole => '黑洞星河',
+            AppThemePreference.system => '跟随系统',
+            AppThemePreference.light => '浅色模式',
+          },
         ),
       ),
     );
@@ -752,6 +758,18 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
                           ref
                               .read(appSettingsStoreProvider)
                               .setThemePreference(AppThemePreference.dark);
+                        },
+                      ),
+                      SettingsChoiceButton(
+                        buttonKey: SettingsShellPage.themeBlackHoleButtonKey,
+                        label: '黑洞星河',
+                        selected:
+                            settings.themePreference ==
+                            AppThemePreference.blackHole,
+                        onTap: () {
+                          ref
+                              .read(appSettingsStoreProvider)
+                              .setThemePreference(AppThemePreference.blackHole);
                         },
                       ),
                     ],

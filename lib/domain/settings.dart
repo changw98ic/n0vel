@@ -2,7 +2,7 @@
 /// Kept independent of Flutter UI dependencies.
 library;
 
-enum AppThemePreference { light, dark }
+enum AppThemePreference { light, dark, blackHole }
 
 enum AppSettingsFeedbackTone { info, success, error }
 
@@ -141,6 +141,7 @@ class AppSettingsSnapshot {
     final themeName = json['themePreference'] as String?;
     final themePreference = switch (themeName) {
       'dark' => AppThemePreference.dark,
+      'blackHole' => AppThemePreference.blackHole,
       _ => AppThemePreference.light,
     };
 

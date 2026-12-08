@@ -451,7 +451,7 @@ class StoryGenerationRunStore extends AppStoreListenable {
               body: authorRevision != null
                   ? '正在使用提交的原文进行审稿和评分。'
                   : run.batch
-                  ? '通过质量检查的候选稿将按批次设置自动采纳。'
+                  ? '生成的候选稿将按批次设置自动采纳并保存。'
                   : 'AI 已开始按当前章节资料试写；生成内容会先作为候选记录，等待作者确认。',
               kind: StoryGenerationRunMessageKind.status,
             ),
@@ -991,7 +991,7 @@ class StoryGenerationRunStore extends AppStoreListenable {
       phase: StoryGenerationRunPhase.commit,
       headline: '候选稿已采纳',
       summary: batch
-          ? '批次已采纳通过质量检查的候选稿，并保存正文和连续性记录。'
+          ? '批次已采纳生成的候选稿，并保存正文和连续性记录。'
           : '作者已采纳候选稿；正文和已批准的生成写入已通过同一事务提交。',
       stageSummary: '已提交',
     );
