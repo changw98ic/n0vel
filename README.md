@@ -21,6 +21,8 @@
 <!-- 门面只需 1 张最有代表性的工作台实机大图（拍好后取消单行注释即可）： -->
 <!-- <p align="center"><img src="docs/assets/workbench-hero.png" width="880" alt="n0vel 创作工作台"></p> -->
 
+<p align="center"><img src="docs/assets/n0vel-desktop-walkthrough.gif" width="960" alt="n0vel 桌面端从空书架到导出作品的交互演示"></p>
+
 ---
 
 ## 为什么做 n0vel？
