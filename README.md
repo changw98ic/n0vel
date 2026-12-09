@@ -4,93 +4,69 @@
   <img src="docs/assets/n0vel-black-hole-wordmark.jpg" width="720" alt="n0vel">
 </p>
 
-<h2 align="center">把控每一行文字的本地 AI 长篇小说工作台</h2>
+<h2 align="center">把落笔权留给作者的本地 AI 长篇小说工作台</h2>
 
 <p align="center">
-  <strong>AI 提供草稿与灵感，你决定最终落笔。拒绝流水线黑盒，专为长篇连载与精校创作打造。</strong>
+  <strong>支持单句标注精修、分屏对照前文与多章连载推进——用 AI 提速，但不向塑料文本妥协。</strong>
 </p>
 
 <p align="center">
   <a href="https://github.com/changw98ic/n0vel/releases/latest"><strong>下载桌面版</strong></a>
   ·
-  <a href="docs/sample-project-moon-tide.md">体验示例项目《月潮档案》</a>
+  <a href="docs/openai-compatible-providers.md">模型接入说明</a>
   ·
-  <a href="docs/openai-compatible-providers.md">模型接入指南</a>
-  ·
-  <a href=".github/ISSUE_TEMPLATE/author-feedback.yml">反馈与建议</a>
+  <a href=".github/ISSUE_TEMPLATE/author-feedback.yml">作者反馈</a>
 </p>
 
----
-
-<p align="center">
-  <!-- TODO: 替换为真实的 Workbench 截图或 GIF 动图路径 -->
-  <img src="docs/assets/workbench-screenshot.png" width="880" alt="n0vel Workbench 候选稿审阅界面">
-  <br>
-  <em>沉浸式正文编辑 · 设定上下文随手调取 · AI 候选稿双栏对比审阅</em>
-</p>
+<!-- 门面只需 1 张最有代表性的工作台实机大图（拍好后取消单行注释即可）： -->
+<!-- <p align="center"><img src="docs/assets/workbench-hero.png" width="880" alt="n0vel 创作工作台"></p> -->
 
 ---
 
-## 为什么是 n0vel？
+## 为什么做 n0vel？
 
-写长篇小说时，通用笔记软件缺少对“人物、场景、设定集”的结构化上下文支撑；而市面上的“一键写书”工具又往往把作者挤到一边，生成大量无法直接阅读的塑料文本污染原稿。
+写长篇小说时，通用笔记软件管不好几十万字的人物台词、伏笔与前文对照；而市面上的“一键写书”工具又把作者挤到一边，用无法卒读的流水线文本直接覆盖原稿。
 
-**n0vel 选择站在严肃创作者这一边：**
+**n0vel 为真正看重成稿质量的创作者而设计：**
 
-### 1. 候选稿机制：AI 绝不直接污染你的正文
-无论是续写、扩写还是润色，AI 的输出永远先进入**候选稿审阅区（Staging & Review）**。你可以对照原稿逐段审阅、手动改写或挑拣吸收。最终入库的每一个字，都经过你的拍板。
-
-### 2. 上下文同库：告别在十几个设定文档间切屏
-人物小传、角色关系、世界观法则、分场细纲与文风参考，全部内嵌在同一个小说工程内。写作时按需侧滑呼出，调用 AI 时自动组装关联设定，避免长篇连载后期“吃书”与人设崩塌。
-
-### 3. 正文绝对居中：不被工具感打断心流
-没有满屏复杂的表单和节点连线。打开工作台就是干净的章节正文，工具栏与设定面板平时隐身，需要时一键唤出；写完随时切入低干扰**阅读模式**，以读者视角审视叙事节奏。
-
-### 4. 本地优先 & 自带模型（BYOK）
-* **数据完全归你**：所有稿件、设定与历史版本快照均保存在本地硬盘，断网亦可安心码字，支持随时导出备份。
-* **不被平台绑架**：无强制订阅，无字数抽成。支持接入任何 OpenAI 兼容接口（DeepSeek、Claude 中转、OpenAI 或本地 Ollama 模型），丰俭由人。
+* **边界分明的改稿与生成**：你可以选中句子打上批注、逐条勾选采纳修改；可以针对单场戏生成候选稿、整稿决定去留；也可以勾选多章按序批量推进——所有自动写入均留存版本快照，一旦遇到你的手动改稿即刻让路。
+* **专为连载打造的正文现场**：左边推进当前章，右边随时分屏翻阅前文、按角色筛选全部对白、核对待回收的伏笔，或按起点、番茄等网文赛道检查对白占比与套话密度。
+* **零配置开写，本机 Agent 即连即用**：有灵感时跳过一切设定秒进纯净编辑器，需要筹备长篇时再通过对话整理开书方案。自动识别本机已有的 **Claude Code、Codex、Antigravity (agy)、Cursor、Workbuddy、DeepSeek Harness** 等工具，无需重复翻找密钥；同样支持接入本地 Ollama 或使用自有密钥连接任意 OpenAI 兼容模型服务。
+* **100% 本地掌控**：稿件、设定集与历史版本全部保存在本地硬盘，断网照常码字，随时按章或整书导出为 Markdown / TXT / ZIP。
 
 ---
 
-## 核心功能一览
+## 工作台能力一览
 
-| 模块 | 解决什么问题 |
+| 创作场景 | n0vel 提供什么 |
 | :--- | :--- |
-| **Workbench（创作台）** | 沉浸式章节码字，按需唤出续写、改写与扩写助手 |
-| **AI Review（候选审阅）** | 独立隔离 AI 生成草稿，支持原文比对、人工精修后合入正文 |
-| **Characters & World** | 集中管理人物卡、阵营组织与世界底层规则，随时检索引用 |
-| **Scenes（场景编排）** | 规划章节细纲、场景摘要与叙事顺序，把控长篇结构 |
-| **Style（文风锚定）** | 挂载参考语料与行文禁忌，压制常见“AI 腔” |
-| **Versions（快照回溯）** | 关键大改前一键留存快照，随时比对差异或无损回滚 |
+| **沉浸码字与前文核对** | 正文居中写作；支持分屏对照历史章节，或按单一角色筛选台词，统一人物语气。 |
+| **设定同库与伏笔追踪** | 集中维护大纲、人物小传、世界观与文风（可作用于全书或单章）；写作时随手回看上一场结尾与待回收伏笔。 |
+| **边写边聊的审稿搭档** | 在侧栏直接就当前稿件追问人设逻辑与叙事节奏，需要考据背景时可手动开启联网查询。 |
+| **批注精修与候选审阅** | 原文划线写下修改要求，批量处理后逐项勾选采纳；整场景续写独立生成候选稿，满意再合入。 |
+| **多章批量推进** | 勾选章节按序生成并自动留存版本记录，支持进度追踪、中断续跑与手改稿冲突保护。 |
+| **量化体检与赛道评分** | 快速定位文本问题并统计对白占比、套话密度；支持按起点、番茄等赛道标准评估当前场景。 |
+| **无损版本回溯** | 随时对比当前正文与任意历史快照的差异，恢复旧版前自动为当前稿件留底备份。 |
 
 ---
 
-## 3 分钟快速上手
+## 下载与开始
 
-### 第一步：下载安装
+前往 [**GitHub Releases**](https://github.com/changw98ic/n0vel/releases/latest) 获取安装包（附 SHA-256 校验）：
 
-前往 [**GitHub Releases**](https://github.com/changw98ic/n0vel/releases/latest) 获取对应平台的安装包（发布页附带 SHA-256 校验值）：
+* **macOS (Apple Silicon)**：下载 `.dmg` 拖入「应用程序」*(未公证预览版首次打开若受阻，请在「系统设置 - 隐私与安全性」中点击仍要打开)*。
+* **Windows (x64)**：下载 `-windows-x64-setup.exe` 安装，或解压 Portable ZIP 即开即用。
+* **Linux (Debian / Ubuntu，amd64)**：下载 `_amd64.deb`，执行 `sudo apt install ./文件名.deb`。
 
-* **Windows (x64)**：下载 `-windows-x64-setup.exe` 安装包，或解压 Portable 绿色版即开即用。
-* **macOS (Apple Silicon)**：下载 `.dmg` 并拖入 `Applications` *(注：当前预览版暂未签名公证，首次打开若提示无法验证，请在「系统设置 - 隐私与安全性」中点击仍要打开)*。
-* **Linux (Debian / Ubuntu / Pop!_OS)**：下载 `_amd64.deb`，终端执行 `sudo apt install ./文件名.deb`。
-
-### 第二步：接入你的模型
-
-进入「设置」，填入任意 OpenAI 兼容服务的 `Base URL`、`模型名称` 与 `API Key`，点击连接测试即可（主流服务商填写示例见 [模型配置指南](docs/openai-compatible-providers.md)）。
-
-### 第三步：开始连载（或体验官方示例）
-
-新建你的第一部小说工程，或者直接导入内置的 [《月潮档案》示例项目](docs/sample-project-moon-tide.md)，直观看看一部完整小说的设定集、场景与候选稿工作流是如何运转的。
+安装后直接新建作品即可动笔。若本机未安装可自动发现的 AI 工具，在设置中选择服务商预设或填入接口地址与密钥，输入或自动发现模型后保存即可（详见 [模型接入说明](docs/openai-compatible-providers.md)）。
 
 ---
 
-## 参与共建与开发文档
+## 隐私与共建
 
-n0vel 仍在快速迭代中。如果你在连载或日常码字中有任何觉得卡手、打断心流的地方，欢迎直接[提交作者使用反馈](.github/ISSUE_TEMPLATE/author-feedback.yml)。
-
-对架构实现或本地构建感兴趣的开发者，可参阅：
-[架构设计说明](docs/architecture.md) · [产品需求定义](docs/prd.md) · [桌面构建指南](docs/desktop-preview-builds.md) · [已知问题与验收标准](docs/trial-readiness.md)
+* 所有小说工程数据均存储在你的本地设备；仅在主动调用 AI 或联网查证时，相关上下文才会发送至你所选的模型服务提供方。
+* 欢迎在日常连载中挑刺——任何打断心流的设计或想法，请直接提交至 [作者反馈](.github/ISSUE_TEMPLATE/author-feedback.yml)。
+* 架构与构建参考：[架构说明](docs/architecture.md) · [产品需求文档](docs/prd.md) · [桌面构建说明](docs/desktop-preview-builds.md)
 
 ---
 
