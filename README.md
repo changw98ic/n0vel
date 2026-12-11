@@ -18,10 +18,17 @@
   <a href=".github/ISSUE_TEMPLATE/author-feedback.yml">作者反馈</a>
 </p>
 
-<!-- 门面只需 1 张最有代表性的工作台实机大图（拍好后取消单行注释即可）： -->
-<!-- <p align="center"><img src="docs/assets/workbench-hero.png" width="880" alt="n0vel 创作工作台"></p> -->
+<p align="center"><img src="docs/assets/n0vel-v2.0.0-workbench-linux.png" width="960" alt="n0vel v2.0.0 写作台：章节列表、正文编辑器与写作助手"></p>
+<p align="center"><sub>n0vel v2.0.0 · Linux 实机 · 《月潮档案》样例</sub></p>
+
+<details>
+<summary>查看章节大纲与操作演示</summary>
+
+<p align="center"><img src="docs/assets/n0vel-v2.0.0-outline-linux.png" width="960" alt="n0vel v2.0.0 章节大纲"></p>
 
 <p align="center"><img src="docs/assets/n0vel-desktop-walkthrough.gif" width="960" alt="n0vel 桌面端从空书架到导出作品的交互演示"></p>
+
+</details>
 
 ---
 
