@@ -24,6 +24,9 @@ class DialogueSpeakerStore extends AppProjectScopedStore {
   List<DialogueSpeakerOverride> get overrides =>
       List.unmodifiable(_overrides.values);
 
+  List<DialogueSpeakerOverride> overridesForScope(String sceneScopeId) =>
+      List.unmodifiable(_storage.load(sceneScopeId));
+
   Future<DialogueSpeakerOverride> setManualSpeaker({
     required String speakerName,
     required String documentText,
@@ -155,6 +158,50 @@ class DialogueSpeakerStore extends AppProjectScopedStore {
   Future<void> clearManualSpeaker(String id) async {
     _storage.remove(activeProjectId, id);
     if (_overrides.remove(id) != null) notifyListeners();
+  }
+
+  Future<DialogueSpeakerOverride> importOverride({
+    required String sceneScopeId,
+    required String documentText,
+    required int startOffset,
+    required int endOffset,
+    required String speakerName,
+    required DialogueClassification classification,
+    required int updatedAtMs,
+  }) async {
+    if (sceneScopeId.isEmpty) throw StateError('No active scene');
+    final name = speakerName.trim();
+    if (classification == DialogueClassification.spoken && name.isEmpty) {
+      throw ArgumentError.value(
+        speakerName,
+        'speakerName',
+        'Speaker name is empty',
+      );
+    }
+    final id = List.generate(
+      16,
+      (_) => _random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ).join();
+    final override = DialogueSpeakerOverride(
+      id: id,
+      sceneScopeId: sceneScopeId,
+      speakerName: classification == DialogueClassification.spoken ? name : '',
+      anchor: ReviewAnchor.fromSelection(
+        id: id,
+        sceneScopeId: sceneScopeId,
+        documentText: documentText,
+        startOffset: startOffset,
+        endOffset: endOffset,
+      ),
+      updatedAtMs: updatedAtMs,
+      classification: classification,
+    );
+    _storage.save(override);
+    if (activeProjectId == sceneScopeId) {
+      _overrides[id] = override;
+      notifyListeners();
+    }
+    return override;
   }
 
   void _load() {

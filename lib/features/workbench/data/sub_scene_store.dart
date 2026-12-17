@@ -53,6 +53,34 @@ class SubSceneStore extends AppProjectScopedStore {
     return List.unmodifiable(items);
   }
 
+  List<ChapterSubScene> subScenesForScope(String sceneScopeId) {
+    final items = _storage.loadSubScenes(sceneScopeId)
+      ..sort((left, right) {
+        final leftStart = left.start;
+        final rightStart = right.start;
+        if (leftStart != null && rightStart != null) {
+          final order = leftStart.compareTo(rightStart);
+          if (order != 0) return order;
+        } else if (leftStart != null) {
+          return -1;
+        } else if (rightStart != null) {
+          return 1;
+        }
+        final created = left.createdAtMs.compareTo(right.createdAtMs);
+        return created != 0 ? created : left.id.compareTo(right.id);
+      });
+    return List.unmodifiable(items);
+  }
+
+  List<SubSceneReviewEntry> reviewsForScope(String sceneScopeId) {
+    final items = _storage.loadReviews(sceneScopeId)
+      ..sort((left, right) {
+        final created = left.createdAtMs.compareTo(right.createdAtMs);
+        return created != 0 ? created : left.id.compareTo(right.id);
+      });
+    return List.unmodifiable(items);
+  }
+
   Future<ChapterSubScene> addSubScene({
     required String title,
     required String documentText,
@@ -165,6 +193,74 @@ class SubSceneStore extends AppProjectScopedStore {
     _storage.upsertReview(entry);
     _reviews[id] = entry;
     notifyListeners();
+    return entry;
+  }
+
+  Future<ChapterSubScene> importSubScene({
+    required String sceneScopeId,
+    required String title,
+    required String documentText,
+    required int startOffset,
+    required int endOffset,
+    required int createdAtMs,
+    required int updatedAtMs,
+  }) async {
+    if (sceneScopeId.isEmpty) throw StateError('No active scene');
+    final trimmedTitle = _requireText(title, 'title');
+    if (startOffset >= endOffset) {
+      throw ArgumentError('Sub-scene selection is empty');
+    }
+    final id = _newId();
+    final subScene = ChapterSubScene(
+      id: id,
+      sceneScopeId: sceneScopeId,
+      title: trimmedTitle,
+      anchor: ReviewAnchor.fromSelection(
+        id: id,
+        sceneScopeId: sceneScopeId,
+        documentText: documentText,
+        startOffset: startOffset,
+        endOffset: endOffset,
+      ),
+      createdAtMs: createdAtMs,
+      updatedAtMs: updatedAtMs,
+    );
+    _storage.upsertSubScene(subScene);
+    if (activeProjectId == sceneScopeId) {
+      _subScenes[id] = subScene;
+      notifyListeners();
+    }
+    return subScene;
+  }
+
+  Future<SubSceneReviewEntry> importReviewEntry({
+    required String sceneScopeId,
+    required String subSceneId,
+    required SubSceneReviewCategory category,
+    required String reviewer,
+    required String content,
+    required int createdAtMs,
+    required int updatedAtMs,
+  }) async {
+    if (sceneScopeId.isEmpty) throw StateError('No active scene');
+    final trimmedReviewer = _requireText(reviewer, 'reviewer');
+    final trimmedContent = _requireText(content, 'content');
+    final id = _newId();
+    final entry = SubSceneReviewEntry(
+      id: id,
+      subSceneId: subSceneId,
+      sceneScopeId: sceneScopeId,
+      category: category,
+      reviewer: trimmedReviewer,
+      content: trimmedContent,
+      createdAtMs: createdAtMs,
+      updatedAtMs: updatedAtMs,
+    );
+    _storage.upsertReview(entry);
+    if (activeProjectId == sceneScopeId) {
+      _reviews[id] = entry;
+      notifyListeners();
+    }
     return entry;
   }
 

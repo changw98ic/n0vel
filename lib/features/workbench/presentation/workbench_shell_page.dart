@@ -299,6 +299,10 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && ModalRoute.of(context)?.isCurrent == true) {
         _draftFocusNode.requestFocus();
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          _draftController.selection = const TextSelection.collapsed(offset: 0);
+        });
       }
       if (mounted && _revisionToolsAvailable) {
         _refreshReviewForDraft();
@@ -422,7 +426,7 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
       _draftController.value = TextEditingValue(
         text: text,
         selection: changedScene
-            ? TextSelection.collapsed(offset: text.length)
+            ? const TextSelection.collapsed(offset: 0)
             : clampWorkbenchEditorSelection(_lastEditorSelection, text.length),
       );
       if (_revisionToolsAvailable) {

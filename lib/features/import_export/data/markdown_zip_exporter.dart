@@ -5,7 +5,11 @@ import 'zip_utf8_flags.dart';
 
 import '../../../app/state/app_draft_store.dart';
 import '../../../app/state/app_workspace_store.dart';
+import '../../workbench/data/dialogue_speaker_store.dart';
 import '../../workbench/data/quick_mark_store.dart';
+import '../../workbench/data/sub_scene_store.dart';
+import '../../workbench/domain/chapter_sub_scene_models.dart';
+import '../../workbench/domain/dialogue_parser.dart';
 import 'external_document_importer.dart';
 import 'standard_format_exporter.dart';
 
@@ -38,6 +42,8 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
   required Directory outputDirectory,
   Set<String>? selectedSceneIds,
   QuickMarkStore? quickMarkStore,
+  SubSceneStore? subSceneStore,
+  DialogueSpeakerStore? dialogueSpeakerStore,
 }) async {
   final project = workspaceStore.currentProjectOrNull;
   if (project == null) {
@@ -216,6 +222,86 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
       }
     }
 
+    if ((subSceneStore != null || dialogueSpeakerStore != null) &&
+        indexedScenes.isNotEmpty) {
+      final workbenchScenes = <ImportedSceneWorkbenchData>[];
+      for (final (_, scene) in indexedScenes) {
+        final sceneScopeId = '${project.id}::${scene.id}';
+        final subScenes = subSceneStore == null
+            ? const <ChapterSubScene>[]
+            : subSceneStore.subScenesForScope(sceneScopeId);
+        final reviews = subSceneStore == null
+            ? const <SubSceneReviewEntry>[]
+            : subSceneStore.reviewsForScope(sceneScopeId);
+        final dialogueOverrides = dialogueSpeakerStore == null
+            ? const <DialogueSpeakerOverride>[]
+            : dialogueSpeakerStore.overridesForScope(sceneScopeId);
+        if (subScenes.isEmpty && dialogueOverrides.isEmpty) continue;
+        final reviewsBySubScene = <String, List<SubSceneReviewEntry>>{};
+        for (final review in reviews) {
+          reviewsBySubScene
+              .putIfAbsent(review.subSceneId, () => <SubSceneReviewEntry>[])
+              .add(review);
+        }
+        workbenchScenes.add(
+          ImportedSceneWorkbenchData(
+            sceneTitle: scene.title,
+            chapterLabel: scene.chapterLabel,
+            subScenes: [
+              for (final subScene in subScenes)
+                ImportedSubSceneRecord(
+                  title: subScene.title,
+                  quotedText: subScene.anchor.quotedText,
+                  startOffset:
+                      subScene.anchor.effectiveStart ??
+                      subScene.anchor.startOffset,
+                  endOffset:
+                      subScene.anchor.effectiveEnd ?? subScene.anchor.endOffset,
+                  createdAtMs: subScene.createdAtMs,
+                  updatedAtMs: subScene.updatedAtMs,
+                  reviews: [
+                    for (final review
+                        in reviewsBySubScene[subScene.id] ?? const [])
+                      ImportedSubSceneReviewRecord(
+                        category: _subSceneReviewCategoryWire(review.category),
+                        reviewer: review.reviewer,
+                        content: review.content,
+                        createdAtMs: review.createdAtMs,
+                        updatedAtMs: review.updatedAtMs,
+                      ),
+                  ],
+                ),
+            ],
+            dialogueOverrides: [
+              for (final override in dialogueOverrides)
+                ImportedDialogueOverrideRecord(
+                  classification: _dialogueClassificationWire(
+                    override.classification,
+                  ),
+                  speakerName: override.speakerName,
+                  quotedText: override.anchor.quotedText,
+                  startOffset:
+                      override.anchor.effectiveStart ??
+                      override.anchor.startOffset,
+                  endOffset:
+                      override.anchor.effectiveEnd ?? override.anchor.endOffset,
+                  updatedAtMs: override.updatedAtMs,
+                ),
+            ],
+          ),
+        );
+      }
+      if (workbenchScenes.isNotEmpty) {
+        writeEntry(
+          '工作台记录.json',
+          '${const JsonEncoder.withIndent('  ').convert({
+            'schemaVersion': 1,
+            'scenes': [for (final scene in workbenchScenes) scene.toJson()],
+          })}\n',
+        );
+      }
+    }
+
     final outputZip = File(
       '${outputDirectory.path}/$safeTitle-导出.zip',
     ).absolute;
@@ -313,6 +399,26 @@ Future<File> exportProjectAsSingleFile({
   final outputFile = File('${outputDirectory.path}/$outputStem.$ext').absolute;
   outputFile.writeAsStringSync(exported);
   return outputFile;
+}
+
+String _subSceneReviewCategoryWire(SubSceneReviewCategory category) {
+  return switch (category) {
+    SubSceneReviewCategory.sentenceChinese => 'sentenceChinese',
+    SubSceneReviewCategory.dialogue => 'dialogue',
+    SubSceneReviewCategory.action => 'action',
+    SubSceneReviewCategory.firstReading => 'firstReading',
+    SubSceneReviewCategory.modelOpinion => 'modelOpinion',
+  };
+}
+
+String _dialogueClassificationWire(DialogueClassification classification) {
+  return switch (classification) {
+    DialogueClassification.spoken => 'spoken',
+    DialogueClassification.monologue => 'monologue',
+    DialogueClassification.written => 'written',
+    DialogueClassification.quoteOrTerm => 'quoteOrTerm',
+    DialogueClassification.excluded => 'excluded',
+  };
 }
 
 void _writeStructuredEntry(

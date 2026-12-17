@@ -173,6 +173,60 @@ void main() {
     expect(last, findsOneWidget);
   });
 
+  testWidgets('dialogue title separates dialogue and written content counts', (
+    tester,
+  ) async {
+    final segments = [
+      const DialogueSegment(
+        index: 1,
+        startOffset: 0,
+        endOffset: 5,
+        quoteText: '“走吧。”',
+        innerText: '走吧。',
+        paragraphIndex: 1,
+        classification: DialogueClassification.spoken,
+      ),
+      for (var index = 2; index <= 3; index++)
+        DialogueSegment(
+          index: index,
+          startOffset: (index - 1) * 7,
+          endOffset: index * 7,
+          quoteText: '「第 $index 条」',
+          innerText: '第 $index 条',
+          paragraphIndex: index,
+        ),
+      const DialogueSegment(
+        index: 4,
+        startOffset: 21,
+        endOffset: 28,
+        quoteText: '“林小”',
+        innerText: '林小',
+        paragraphIndex: 4,
+        classification: DialogueClassification.written,
+      ),
+    ];
+    await tester.pumpWidget(
+      _host(
+        AppTheme.light(),
+        SizedBox(
+          height: 300,
+          child: WorkbenchDialoguePanel(
+            segments: segments,
+            diagnostics: const [],
+            knownCharacterNames: const [],
+            activeSegmentIndex: null,
+            onSelectSegment: (_) {},
+            onAssignSpeaker: (_, _) async {},
+            onClearManualSpeaker: (_) async {},
+            onSelectDiagnostic: (_) {},
+            onClose: () {},
+          ),
+        ),
+      ),
+    );
+    expect(find.text('对白（3） · 书写内容（1）'), findsOneWidget);
+  });
+
   for (final (label, theme) in [
     ('light', AppTheme.light()),
     ('dark', AppTheme.dark()),

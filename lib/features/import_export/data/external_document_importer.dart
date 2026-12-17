@@ -3,7 +3,11 @@ import 'dart:io';
 
 import '../../../app/state/app_draft_store.dart';
 import '../../../app/state/app_workspace_store.dart';
+import '../../workbench/data/dialogue_speaker_store.dart';
 import '../../workbench/data/quick_mark_store.dart';
+import '../../workbench/data/sub_scene_store.dart';
+import '../../workbench/domain/chapter_sub_scene_models.dart';
+import '../../workbench/domain/dialogue_parser.dart';
 import '../../workbench/domain/quick_mark_models.dart';
 import '../../workbench/editor/workbench_word_counter.dart';
 import 'local_file_picker.dart';
@@ -171,18 +175,266 @@ class ImportedSceneAnnotations {
   }
 }
 
+class ImportedSubSceneReviewRecord {
+  const ImportedSubSceneReviewRecord({
+    required this.category,
+    required this.reviewer,
+    required this.content,
+    required this.createdAtMs,
+    required this.updatedAtMs,
+  });
+
+  final String category;
+  final String reviewer;
+  final String content;
+  final int createdAtMs;
+  final int updatedAtMs;
+
+  Map<String, Object?> toJson() => {
+    'category': category,
+    'reviewer': reviewer,
+    'content': content,
+    'createdAtMs': createdAtMs,
+    'updatedAtMs': updatedAtMs,
+  };
+
+  static ImportedSubSceneReviewRecord fromJson(Object? raw) {
+    if (raw is! Map) throw const FormatException('分场审阅记录格式错误');
+    final category = raw['category'];
+    final reviewer = raw['reviewer'];
+    final content = raw['content'];
+    final createdAtMs = raw['createdAtMs'];
+    final updatedAtMs = raw['updatedAtMs'];
+    if (category is! String ||
+        reviewer is! String ||
+        content is! String ||
+        createdAtMs is! int ||
+        updatedAtMs is! int) {
+      throw const FormatException('分场审阅记录字段缺失');
+    }
+    if (!_isSubSceneReviewCategoryWire(category) ||
+        reviewer.trim().isEmpty ||
+        content.trim().isEmpty) {
+      throw const FormatException('分场审阅记录取值无效');
+    }
+    return ImportedSubSceneReviewRecord(
+      category: category,
+      reviewer: reviewer,
+      content: content,
+      createdAtMs: createdAtMs,
+      updatedAtMs: updatedAtMs,
+    );
+  }
+}
+
+class ImportedSubSceneRecord {
+  const ImportedSubSceneRecord({
+    required this.title,
+    required this.quotedText,
+    required this.startOffset,
+    required this.endOffset,
+    required this.createdAtMs,
+    required this.updatedAtMs,
+    required this.reviews,
+  });
+
+  final String title;
+  final String quotedText;
+  final int startOffset;
+  final int endOffset;
+  final int createdAtMs;
+  final int updatedAtMs;
+  final List<ImportedSubSceneReviewRecord> reviews;
+
+  Map<String, Object?> toJson() => {
+    'title': title,
+    'quotedText': quotedText,
+    'startOffset': startOffset,
+    'endOffset': endOffset,
+    'createdAtMs': createdAtMs,
+    'updatedAtMs': updatedAtMs,
+    'reviews': [for (final review in reviews) review.toJson()],
+  };
+
+  static ImportedSubSceneRecord fromJson(Object? raw) {
+    if (raw is! Map) throw const FormatException('分场记录格式错误');
+    final title = raw['title'];
+    final quotedText = raw['quotedText'];
+    final startOffset = raw['startOffset'];
+    final endOffset = raw['endOffset'];
+    final createdAtMs = raw['createdAtMs'];
+    final updatedAtMs = raw['updatedAtMs'];
+    final reviews = raw['reviews'];
+    if (title is! String ||
+        quotedText is! String ||
+        startOffset is! int ||
+        endOffset is! int ||
+        createdAtMs is! int ||
+        updatedAtMs is! int ||
+        reviews is! List) {
+      throw const FormatException('分场记录字段缺失');
+    }
+    if (title.trim().isEmpty ||
+        quotedText.isEmpty ||
+        startOffset < 0 ||
+        endOffset <= startOffset) {
+      throw const FormatException('分场记录取值无效');
+    }
+    return ImportedSubSceneRecord(
+      title: title,
+      quotedText: quotedText,
+      startOffset: startOffset,
+      endOffset: endOffset,
+      createdAtMs: createdAtMs,
+      updatedAtMs: updatedAtMs,
+      reviews: [
+        for (final review in reviews)
+          ImportedSubSceneReviewRecord.fromJson(review),
+      ],
+    );
+  }
+}
+
+class ImportedDialogueOverrideRecord {
+  const ImportedDialogueOverrideRecord({
+    required this.classification,
+    required this.speakerName,
+    required this.quotedText,
+    required this.startOffset,
+    required this.endOffset,
+    required this.updatedAtMs,
+  });
+
+  final String classification;
+  final String speakerName;
+  final String quotedText;
+  final int startOffset;
+  final int endOffset;
+  final int updatedAtMs;
+
+  Map<String, Object?> toJson() => {
+    'classification': classification,
+    'speakerName': speakerName,
+    'quotedText': quotedText,
+    'startOffset': startOffset,
+    'endOffset': endOffset,
+    'updatedAtMs': updatedAtMs,
+  };
+
+  static ImportedDialogueOverrideRecord fromJson(Object? raw) {
+    if (raw is! Map) throw const FormatException('对白分类记录格式错误');
+    final classification = raw['classification'];
+    final speakerName = raw['speakerName'];
+    final quotedText = raw['quotedText'];
+    final startOffset = raw['startOffset'];
+    final endOffset = raw['endOffset'];
+    final updatedAtMs = raw['updatedAtMs'];
+    if (classification is! String ||
+        speakerName is! String ||
+        quotedText is! String ||
+        startOffset is! int ||
+        endOffset is! int ||
+        updatedAtMs is! int) {
+      throw const FormatException('对白分类记录字段缺失');
+    }
+    if (!_isDialogueClassificationWire(classification) ||
+        quotedText.isEmpty ||
+        startOffset < 0 ||
+        endOffset <= startOffset ||
+        (classification == 'spoken' && speakerName.trim().isEmpty)) {
+      throw const FormatException('对白分类记录取值无效');
+    }
+    return ImportedDialogueOverrideRecord(
+      classification: classification,
+      speakerName: speakerName,
+      quotedText: quotedText,
+      startOffset: startOffset,
+      endOffset: endOffset,
+      updatedAtMs: updatedAtMs,
+    );
+  }
+}
+
+class ImportedSceneWorkbenchData {
+  const ImportedSceneWorkbenchData({
+    required this.sceneTitle,
+    required this.chapterLabel,
+    required this.subScenes,
+    required this.dialogueOverrides,
+  });
+
+  final String sceneTitle;
+  final String chapterLabel;
+  final List<ImportedSubSceneRecord> subScenes;
+  final List<ImportedDialogueOverrideRecord> dialogueOverrides;
+
+  Map<String, Object?> toJson() => {
+    'sceneTitle': sceneTitle,
+    'chapterLabel': chapterLabel,
+    'subScenes': [for (final subScene in subScenes) subScene.toJson()],
+    'dialogueOverrides': [
+      for (final override in dialogueOverrides) override.toJson(),
+    ],
+  };
+
+  static ImportedSceneWorkbenchData fromJson(Object? raw) {
+    if (raw is! Map) throw const FormatException('工作台记录场景格式错误');
+    final sceneTitle = raw['sceneTitle'];
+    final chapterLabel = raw['chapterLabel'];
+    final subScenes = raw['subScenes'];
+    final dialogueOverrides = raw['dialogueOverrides'];
+    if (sceneTitle is! String ||
+        chapterLabel is! String ||
+        subScenes is! List ||
+        dialogueOverrides is! List) {
+      throw const FormatException('工作台记录场景字段缺失');
+    }
+    return ImportedSceneWorkbenchData(
+      sceneTitle: sceneTitle,
+      chapterLabel: chapterLabel,
+      subScenes: [
+        for (final subScene in subScenes)
+          ImportedSubSceneRecord.fromJson(subScene),
+      ],
+      dialogueOverrides: [
+        for (final override in dialogueOverrides)
+          ImportedDialogueOverrideRecord.fromJson(override),
+      ],
+    );
+  }
+}
+
+class DuplicateCharacterGroup {
+  const DuplicateCharacterGroup({
+    required this.name,
+    required this.sourceNames,
+    required this.entryCount,
+  });
+
+  final String name;
+  final List<String> sourceNames;
+  final int entryCount;
+}
+
 class ExternalImportPlan {
   const ExternalImportPlan({
     required this.bookTitle,
     required this.items,
     this.unreadableFiles = const [],
     this.annotationScenes = const [],
+    this.workbenchScenes = const [],
+    this.mergeDuplicateCharacters = const {},
   });
 
   final String bookTitle;
   final List<ImportedDocumentItem> items;
   final List<String> unreadableFiles;
   final List<ImportedSceneAnnotations> annotationScenes;
+  final List<ImportedSceneWorkbenchData> workbenchScenes;
+  final Set<String> mergeDuplicateCharacters;
+
+  List<DuplicateCharacterGroup> get duplicateCharacterGroups =>
+      findDuplicateCharacterGroups(items);
 
   int get chapterCount => items
       .where((item) => item.role == ImportedDocumentRole.manuscript)
@@ -212,6 +464,9 @@ class ExternalImportResult {
     required this.characterCount,
     required this.worldNodeCount,
     this.annotationCount = 0,
+    this.subSceneCount = 0,
+    this.reviewEntryCount = 0,
+    this.dialogueOverrideCount = 0,
   });
 
   final ProjectRecord project;
@@ -219,6 +474,9 @@ class ExternalImportResult {
   final int characterCount;
   final int worldNodeCount;
   final int annotationCount;
+  final int subSceneCount;
+  final int reviewEntryCount;
+  final int dialogueOverrideCount;
 }
 
 final _chapterFileStemPattern = RegExp(
@@ -401,18 +659,16 @@ Future<ExternalImportPlan> prepareExternalImportFromPaths(
         suggestedTitle ??
         _inferSuggestedTitleFromExtracted(collected) ??
         _inferSuggestedTitle(rawPaths);
-    final annotationPayload = _loadImportedAnnotationPayload(
+    final payload = _loadImportedPayload(
       collected: collected,
       rawPaths: rawPaths,
     );
     return await prepareExternalImportFromFiles(
       collected.files,
       suggestedTitle: resolvedSuggested,
-      unreadableFiles: [
-        ...collected.unreadableFiles,
-        ...annotationPayload.errors,
-      ],
-      annotationScenes: annotationPayload.scenes,
+      unreadableFiles: [...collected.unreadableFiles, ...payload.errors],
+      annotationScenes: payload.annotationScenes,
+      workbenchScenes: payload.workbenchScenes,
     );
   } finally {
     collected.cleanup();
@@ -466,12 +722,13 @@ String? _inferSuggestedTitle(List<String> rawPaths) {
   return null;
 }
 
-typedef _ImportAnnotationPayload = ({
-  List<ImportedSceneAnnotations> scenes,
+typedef _ImportPayload = ({
+  List<ImportedSceneAnnotations> annotationScenes,
+  List<ImportedSceneWorkbenchData> workbenchScenes,
   List<String> errors,
 });
 
-_ImportAnnotationPayload _loadImportedAnnotationPayload({
+_ImportPayload _loadImportedPayload({
   required CollectedImportFiles collected,
   required List<String> rawPaths,
 }) {
@@ -484,31 +741,41 @@ _ImportAnnotationPayload _loadImportedAnnotationPayload({
       roots.add(Directory(trimmed));
     }
   }
-  final payloadFiles = <File>[];
+  final payloadFiles = <({File file, bool isWorkbench})>[];
   for (final root in roots) {
     if (!root.existsSync()) continue;
     for (final entity in root.listSync(recursive: true, followLinks: false)) {
-      if (entity is File &&
-          entity.uri.pathSegments.isNotEmpty &&
-          entity.uri.pathSegments.last == '批注.json') {
-        payloadFiles.add(entity);
+      if (entity is! File || entity.uri.pathSegments.isEmpty) continue;
+      final name = entity.uri.pathSegments.last;
+      if (name == '批注.json') {
+        payloadFiles.add((file: entity, isWorkbench: false));
+      } else if (name == '工作台记录.json') {
+        payloadFiles.add((file: entity, isWorkbench: true));
       }
     }
   }
-  final scenes = <ImportedSceneAnnotations>[];
+  final annotationScenes = <ImportedSceneAnnotations>[];
+  final workbenchScenes = <ImportedSceneWorkbenchData>[];
   final errors = <String>[];
-  for (final file in payloadFiles) {
+  for (final payload in payloadFiles) {
+    final file = payload.file;
     try {
       final decoded = jsonDecode(file.readAsStringSync());
       if (decoded is! Map || decoded['schemaVersion'] != 1) {
-        throw const FormatException('批注数据版本不支持');
+        throw const FormatException('导入记录版本不支持');
       }
       final rawScenes = decoded['scenes'];
       if (rawScenes is! List) {
-        throw const FormatException('批注数据缺少场景列表');
+        throw const FormatException('导入记录缺少场景列表');
       }
-      for (final rawScene in rawScenes) {
-        scenes.add(ImportedSceneAnnotations.fromJson(rawScene));
+      if (payload.isWorkbench) {
+        for (final rawScene in rawScenes) {
+          workbenchScenes.add(ImportedSceneWorkbenchData.fromJson(rawScene));
+        }
+      } else {
+        for (final rawScene in rawScenes) {
+          annotationScenes.add(ImportedSceneAnnotations.fromJson(rawScene));
+        }
       }
     } on FormatException {
       errors.add(file.path);
@@ -516,7 +783,11 @@ _ImportAnnotationPayload _loadImportedAnnotationPayload({
       errors.add(file.path);
     }
   }
-  return (scenes: scenes, errors: errors);
+  return (
+    annotationScenes: annotationScenes,
+    workbenchScenes: workbenchScenes,
+    errors: errors,
+  );
 }
 
 Future<ExternalImportPlan> prepareExternalImportFromFiles(
@@ -524,6 +795,7 @@ Future<ExternalImportPlan> prepareExternalImportFromFiles(
   String? suggestedTitle,
   List<String> unreadableFiles = const [],
   List<ImportedSceneAnnotations> annotationScenes = const [],
+  List<ImportedSceneWorkbenchData> workbenchScenes = const [],
 }) async {
   final items = <ImportedDocumentItem>[];
   for (final file in files) {
@@ -580,6 +852,7 @@ Future<ExternalImportPlan> prepareExternalImportFromFiles(
     items: items,
     unreadableFiles: unreadableFiles,
     annotationScenes: annotationScenes,
+    workbenchScenes: workbenchScenes,
   );
 }
 
@@ -651,6 +924,23 @@ typedef ParsedCharacterEntry = ({
   String note,
   String referenceSummary,
 });
+
+class ParsedCharacterSupplement {
+  const ParsedCharacterSupplement({required this.title, required this.summary});
+
+  final String title;
+  final String summary;
+}
+
+class ParsedCharacterDocument {
+  const ParsedCharacterDocument({
+    required this.entries,
+    required this.supplements,
+  });
+
+  final List<ParsedCharacterEntry> entries;
+  final List<ParsedCharacterSupplement> supplements;
+}
 
 typedef ParsedWorldEntry = ({
   String title,
@@ -1080,7 +1370,19 @@ ParsedCharacterEntry? _parseCharacterTableRow({
   );
 }
 
-List<ParsedCharacterEntry> parseCharacterEntries(
+String _flattenMarkdownHeadingLines(String text) {
+  return text
+      .split('\n')
+      .map((line) {
+        final match = _anyMarkdownHeading.firstMatch(line.trim());
+        if (match == null) return line;
+        return _cleanInlineMarkdown(match.group(2)!);
+      })
+      .join('\n')
+      .trim();
+}
+
+ParsedCharacterDocument parseCharacterDocument(
   String content, {
   required String fallbackName,
 }) {
@@ -1152,69 +1454,34 @@ List<ParsedCharacterEntry> parseCharacterEntries(
     entryLevel = 3;
   }
 
-  final orphanSections = <String>[];
-  var firstOrphanLine = lines.length;
-
+  final coveredLines = List<bool>.filled(lines.length, false);
   if (entryLevel != null) {
-    final entryHeadings = headings
-        .where((heading) => heading.level == entryLevel)
-        .toList();
-    for (var h = 0; h < entryHeadings.length; h++) {
-      final heading = entryHeadings[h];
+    final entryHeadings = <({int headingIndex, _HeadingLine heading})>[
+      for (var i = 0; i < headings.length; i++)
+        if (headings[i].level == entryLevel)
+          (headingIndex: i, heading: headings[i]),
+    ];
+    for (final entryHeading in entryHeadings) {
+      final heading = entryHeading.heading;
+      if (!_looksLikeCharacterName(heading.title)) continue;
       var endLine = lines.length;
-      for (var next = heading.lineIndex + 1; next < headings.length; next++) {
+      for (
+        var next = entryHeading.headingIndex + 1;
+        next < headings.length;
+        next++
+      ) {
         if (headings[next].level <= entryLevel) {
           endLine = headings[next].lineIndex;
           break;
         }
       }
+      for (var line = heading.lineIndex; line < endLine; line++) {
+        coveredLines[line] = true;
+      }
       final contentStart = heading.lineIndex + 1;
-      if (contentStart >= endLine) {
-        if (_looksLikeCharacterName(heading.title)) {
-          entries.add((
-            lineIndex: heading.lineIndex,
-            order: order++,
-            entry: _toCharacterEntry(heading.title, '', entryLevel: entryLevel),
-          ));
-        }
-        continue;
-      }
-      final hasCharacterTable = characterTables.any(
-        (table) => table.startLine >= contentStart && table.startLine < endLine,
-      );
-      if (!_looksLikeCharacterName(heading.title)) {
-        final remaining = _stripTableRangesFromLines(
-          lines,
-          tables,
-          contentStart,
-          endLine,
-        );
-        final hasProse = remaining
-            .split('\n')
-            .any(
-              (line) => line.trim().isNotEmpty && !line.trim().startsWith('#'),
-            );
-        if (!hasCharacterTable || hasProse) {
-          final body = hasCharacterTable
-              ? remaining
-              : lines.sublist(heading.lineIndex, endLine).join('\n').trim();
-          if (body.trim().isNotEmpty) {
-            firstOrphanLine = firstOrphanLine < heading.lineIndex
-                ? firstOrphanLine
-                : heading.lineIndex;
-            orphanSections.add(
-              hasCharacterTable ? '## ${heading.title}\n\n$body' : body,
-            );
-          }
-        }
-        continue;
-      }
-      final rawBody = _stripTableRangesFromLines(
-        lines,
-        tables,
-        contentStart,
-        endLine,
-      );
+      final rawBody = contentStart < endLine
+          ? _stripTableRangesFromLines(lines, tables, contentStart, endLine)
+          : '';
       entries.add((
         lineIndex: heading.lineIndex,
         order: order++,
@@ -1225,45 +1492,112 @@ List<ParsedCharacterEntry> parseCharacterEntries(
         ),
       ));
     }
-  } else if (characterTables.isEmpty) {
-    return [_toCharacterEntry(fallbackName, content.trim(), entryLevel: 2)];
-  } else {
-    final remaining = _stripTableRangesFromLines(lines, tables, 0, lines.length)
-        .split('\n')
-        .where(
-          (line) =>
-              line.trim().isNotEmpty &&
-              _anyMarkdownHeading.firstMatch(line.trim()) == null,
-        )
-        .join('\n')
-        .trim();
-    if (remaining.isNotEmpty) {
-      orphanSections.add(remaining);
-      firstOrphanLine = 0;
+  }
+
+  final tableLines = <int>{};
+  for (final table in tables) {
+    for (var line = table.startLine; line < table.endLine; line++) {
+      tableLines.add(line);
     }
   }
 
-  if (orphanSections.isNotEmpty) {
-    final name = fallbackName.trim().isEmpty ? '人物资料' : fallbackName.trim();
-    entries.add((
-      lineIndex: firstOrphanLine,
-      order: order++,
-      entry: _toCharacterEntry(
-        name,
-        orphanSections.join('\n\n'),
-        entryLevel: 2,
-      ),
-    ));
+  final orphanSections = <String>[];
+  var parentTitle = '';
+  final bodyLines = <String>[];
+
+  void flushOuterSection() {
+    final body = bodyLines.join('\n').trim();
+    bodyLines.clear();
+    final title = parentTitle;
+    parentTitle = '';
+    if (body.isEmpty) return;
+    orphanSections.add(title.isEmpty ? body : '$title\n$body');
   }
 
-  if (entries.isEmpty) {
-    return [_toCharacterEntry(fallbackName, content.trim(), entryLevel: 2)];
+  for (var i = 0; i < lines.length; i++) {
+    if (coveredLines[i]) {
+      flushOuterSection();
+      continue;
+    }
+    if (tableLines.contains(i)) continue;
+    final rawLine = lines[i];
+    final trimmed = rawLine.trim();
+    if (trimmed.isEmpty) {
+      if (bodyLines.isNotEmpty) bodyLines.add('');
+      continue;
+    }
+    final headingMatch = _anyMarkdownHeading.firstMatch(trimmed);
+    if (headingMatch != null) {
+      flushOuterSection();
+      final level = headingMatch.group(1)!.length;
+      final title = _cleanInlineMarkdown(headingMatch.group(2)!);
+      parentTitle =
+          level >= 2 && !_genericDocumentHeading.hasMatch(title.trim())
+          ? title
+          : '';
+      continue;
+    }
+    bodyLines.add(rawLine.trimRight());
   }
+  flushOuterSection();
+
+  final supplements = <ParsedCharacterSupplement>[];
+  if (orphanSections.isNotEmpty) {
+    final summary = _flattenMarkdownHeadingLines(orphanSections.join('\n\n'));
+    if (summary.isNotEmpty) {
+      supplements.add(
+        ParsedCharacterSupplement(
+          title: fallbackName.trim().isEmpty ? '人物资料' : fallbackName.trim(),
+          summary: summary,
+        ),
+      );
+    }
+  }
+
   entries.sort((a, b) {
     final line = a.lineIndex.compareTo(b.lineIndex);
     return line != 0 ? line : a.order.compareTo(b.order);
   });
-  return [for (final item in entries) item.entry];
+  return ParsedCharacterDocument(
+    entries: [for (final item in entries) item.entry],
+    supplements: supplements,
+  );
+}
+
+List<DuplicateCharacterGroup> findDuplicateCharacterGroups(
+  List<ImportedDocumentItem> items,
+) {
+  final sourceNamesByName = <String, List<String>>{};
+  final entryCountByName = <String, int>{};
+  final order = <String>[];
+  for (final item in items) {
+    if (item.role != ImportedDocumentRole.characterSetting) continue;
+    final parsed = parseCharacterDocument(
+      item.content,
+      fallbackName: item.sourceName,
+    );
+    for (final entry in parsed.entries) {
+      final name = entry.name.trim();
+      if (name.isEmpty) continue;
+      final sources = sourceNamesByName.putIfAbsent(name, () {
+        order.add(name);
+        return <String>[];
+      });
+      if (!sources.contains(item.sourceName)) {
+        sources.add(item.sourceName);
+      }
+      entryCountByName[name] = (entryCountByName[name] ?? 0) + 1;
+    }
+  }
+  return [
+    for (final name in order)
+      if ((entryCountByName[name] ?? 0) > 1)
+        DuplicateCharacterGroup(
+          name: name,
+          sourceNames: List.unmodifiable(sourceNamesByName[name]!),
+          entryCount: entryCountByName[name]!,
+        ),
+  ];
 }
 
 ParsedWorldEntry? _parseWorldTableRow({
@@ -1394,20 +1728,31 @@ List<ParsedWorldEntry> parseWorldEntries(
     entryLevel = fieldLikeCount * 2 > h3.length ? 2 : 3;
   }
 
-  final orphanSections = <String>[];
+  final orphanSections = <({int lineIndex, String text})>[];
   var firstOrphanLine = lines.length;
 
   if (entryLevel != null) {
-    final entryHeadings = headings
-        .where((heading) => heading.level == entryLevel)
-        .toList();
-    for (final heading in entryHeadings) {
+    final entryHeadings = <({int headingIndex, _HeadingLine heading})>[
+      for (var i = 0; i < headings.length; i++)
+        if (headings[i].level == entryLevel)
+          (headingIndex: i, heading: headings[i]),
+    ];
+    final coveredLines = List<bool>.filled(lines.length, false);
+    for (final entryHeading in entryHeadings) {
+      final heading = entryHeading.heading;
       var endLine = lines.length;
-      for (var next = heading.lineIndex + 1; next < headings.length; next++) {
+      for (
+        var next = entryHeading.headingIndex + 1;
+        next < headings.length;
+        next++
+      ) {
         if (headings[next].level <= entryLevel) {
           endLine = headings[next].lineIndex;
           break;
         }
+      }
+      for (var line = heading.lineIndex; line < endLine; line++) {
+        coveredLines[line] = true;
       }
       final contentStart = heading.lineIndex + 1;
       final hasWorldTable = worldTables.any(
@@ -1424,7 +1769,10 @@ List<ParsedWorldEntry> parseWorldEntries(
           firstOrphanLine = firstOrphanLine < heading.lineIndex
               ? firstOrphanLine
               : heading.lineIndex;
-          orphanSections.add('## ${heading.title}\n\n${rawBody.trim()}');
+          orphanSections.add((
+            lineIndex: heading.lineIndex,
+            text: '## ${heading.title}\n\n${rawBody.trim()}',
+          ));
         }
         continue;
       }
@@ -1440,6 +1788,58 @@ List<ParsedWorldEntry> parseWorldEntries(
         ),
       ));
     }
+
+    final tableLines = <int>{};
+    for (final table in tables) {
+      for (var line = table.startLine; line < table.endLine; line++) {
+        tableLines.add(line);
+      }
+    }
+    var sectionStartLine = -1;
+    String? parentTitle;
+    final bodyLines = <String>[];
+
+    void flushOuterSection() {
+      final body = bodyLines.join('\n').trim();
+      bodyLines.clear();
+      final title = parentTitle;
+      parentTitle = null;
+      final start = sectionStartLine;
+      sectionStartLine = -1;
+      if (body.isEmpty) return;
+      orphanSections.add((
+        lineIndex: start < 0 ? 0 : start,
+        text: title == null ? body : '$title\n$body',
+      ));
+      if (firstOrphanLine > (start < 0 ? 0 : start)) {
+        firstOrphanLine = start < 0 ? 0 : start;
+      }
+    }
+
+    for (var i = 0; i < lines.length; i++) {
+      if (coveredLines[i] || tableLines.contains(i)) continue;
+      final rawLine = lines[i];
+      final trimmed = rawLine.trim();
+      if (trimmed.isEmpty) {
+        if (bodyLines.isNotEmpty) bodyLines.add('');
+        continue;
+      }
+      final headingMatch = _anyMarkdownHeading.firstMatch(trimmed);
+      if (headingMatch != null) {
+        flushOuterSection();
+        final level = headingMatch.group(1)!.length;
+        final title = _cleanInlineMarkdown(headingMatch.group(2)!);
+        sectionStartLine = i;
+        parentTitle =
+            level >= 2 && !_genericDocumentHeading.hasMatch(title.trim())
+            ? title
+            : null;
+        continue;
+      }
+      if (sectionStartLine < 0) sectionStartLine = i;
+      bodyLines.add(rawLine.trimRight());
+    }
+    flushOuterSection();
   } else if (worldTables.isEmpty) {
     return [_toWorldEntry(fallbackTitle, content.trim(), entryLevel: 2)];
   } else {
@@ -1453,17 +1853,25 @@ List<ParsedWorldEntry> parseWorldEntries(
         .join('\n')
         .trim();
     if (remaining.isNotEmpty) {
-      orphanSections.add(remaining);
+      orphanSections.add((lineIndex: 0, text: remaining));
       firstOrphanLine = 0;
     }
   }
 
   if (orphanSections.isNotEmpty) {
+    orphanSections.sort((a, b) => a.lineIndex.compareTo(b.lineIndex));
+    firstOrphanLine = firstOrphanLine < orphanSections.first.lineIndex
+        ? firstOrphanLine
+        : orphanSections.first.lineIndex;
     final title = fallbackTitle.trim().isEmpty ? '设定资料' : fallbackTitle.trim();
     entries.add((
       lineIndex: firstOrphanLine,
       order: order++,
-      entry: _toWorldEntry(title, orphanSections.join('\n\n'), entryLevel: 2),
+      entry: _toWorldEntry(
+        title,
+        orphanSections.map((section) => section.text).join('\n\n'),
+        entryLevel: 2,
+      ),
     ));
   }
 
@@ -1482,6 +1890,8 @@ Future<ExternalImportResult> applyExternalImportPlan({
   required AppWorkspaceStore workspaceStore,
   required AppDraftStore draftStore,
   QuickMarkStore? quickMarkStore,
+  SubSceneStore? subSceneStore,
+  DialogueSpeakerStore? dialogueSpeakerStore,
   void Function(String stage)? onProgress,
 }) async {
   final outlineTexts = [
@@ -1562,18 +1972,23 @@ Future<ExternalImportResult> applyExternalImportPlan({
   }
 
   final characterEntries = <ParsedCharacterEntry>[];
+  final characterSupplements = <ParsedCharacterSupplement>[];
   for (final item in plan.items) {
     if (item.role != ImportedDocumentRole.characterSetting) continue;
-    characterEntries.addAll(
-      parseCharacterEntries(
-        item.content,
-        fallbackName: _stripExtension(item.sourceName),
-      ),
+    final parsed = parseCharacterDocument(
+      item.content,
+      fallbackName: _stripExtension(item.sourceName),
     );
+    characterEntries.addAll(parsed.entries);
+    characterSupplements.addAll(parsed.supplements);
   }
-  onProgress?.call('正在导入人物设定（共 ${characterEntries.length} 张人物卡）…');
+  final mergedCharacterEntries = _mergeChosenCharacterEntries(
+    characterEntries,
+    plan.mergeDuplicateCharacters,
+  );
+  onProgress?.call('正在导入人物设定（共 ${mergedCharacterEntries.length} 张人物卡）…');
   var characterCount = 0;
-  for (final entry in characterEntries.reversed) {
+  for (final entry in mergedCharacterEntries.reversed) {
     workspaceStore.createCharacter(
       name: entry.name,
       role: entry.role,
@@ -1608,6 +2023,17 @@ Future<ExternalImportResult> applyExternalImportPlan({
       ));
     }
   }
+  for (final supplement in characterSupplements) {
+    worldEntries.add((
+      title: supplement.title,
+      summary: supplement.summary,
+      type: '补充资料',
+      location: '',
+      detail: '',
+      ruleSummary: '',
+      referenceSummary: '',
+    ));
+  }
   onProgress?.call('正在导入细纲与设定资料（共 ${worldEntries.length} 条）…');
   var worldNodeCount = 0;
   for (final entry in worldEntries.reversed) {
@@ -1629,13 +2055,22 @@ Future<ExternalImportResult> applyExternalImportPlan({
   if (quickMarkStore != null && plan.annotationScenes.isNotEmpty) {
     onProgress?.call('正在恢复批改标注…');
     for (final bundle in plan.annotationScenes) {
-      final sceneIndex = _findAnnotationTargetScene(createdScenes, bundle);
+      final sceneIndex = _findTargetScene(
+        createdScenes,
+        sceneTitle: bundle.sceneTitle,
+        chapterLabel: bundle.chapterLabel,
+      );
       if (sceneIndex == null || sceneIndex >= createdBodies.length) continue;
       final scene = createdScenes[sceneIndex];
       final documentText = createdBodies[sceneIndex];
       final sceneScopeId = '${project.id}::${scene.id}';
       for (final record in bundle.annotations) {
-        final range = _resolveAnnotationRange(documentText, record);
+        final range = _resolveTextRange(
+          documentText,
+          quotedText: record.quotedText,
+          startOffset: record.startOffset,
+          endOffset: record.endOffset,
+        );
         if (range == null) continue;
         final category = QuickMarkCategory.values.byName(record.category);
         final status = QuickMarkStatus.values.byName(record.status);
@@ -1655,6 +2090,79 @@ Future<ExternalImportResult> applyExternalImportPlan({
     }
   }
 
+  var subSceneCount = 0;
+  var reviewEntryCount = 0;
+  var dialogueOverrideCount = 0;
+  if ((subSceneStore != null || dialogueSpeakerStore != null) &&
+      plan.workbenchScenes.isNotEmpty) {
+    onProgress?.call('正在恢复分场、审阅记录与对白分类…');
+    for (final bundle in plan.workbenchScenes) {
+      final sceneIndex = _findTargetScene(
+        createdScenes,
+        sceneTitle: bundle.sceneTitle,
+        chapterLabel: bundle.chapterLabel,
+      );
+      if (sceneIndex == null || sceneIndex >= createdBodies.length) continue;
+      final scene = createdScenes[sceneIndex];
+      final documentText = createdBodies[sceneIndex];
+      final sceneScopeId = '${project.id}::${scene.id}';
+      if (subSceneStore != null) {
+        for (final record in bundle.subScenes) {
+          final range = _resolveTextRange(
+            documentText,
+            quotedText: record.quotedText,
+            startOffset: record.startOffset,
+            endOffset: record.endOffset,
+          );
+          if (range == null) continue;
+          final subScene = await subSceneStore.importSubScene(
+            sceneScopeId: sceneScopeId,
+            title: record.title,
+            documentText: documentText,
+            startOffset: range.$1,
+            endOffset: range.$2,
+            createdAtMs: record.createdAtMs,
+            updatedAtMs: record.updatedAtMs,
+          );
+          subSceneCount++;
+          for (final review in record.reviews) {
+            await subSceneStore.importReviewEntry(
+              sceneScopeId: sceneScopeId,
+              subSceneId: subScene.id,
+              category: _parseSubSceneReviewCategory(review.category),
+              reviewer: review.reviewer,
+              content: review.content,
+              createdAtMs: review.createdAtMs,
+              updatedAtMs: review.updatedAtMs,
+            );
+            reviewEntryCount++;
+          }
+        }
+      }
+      if (dialogueSpeakerStore != null) {
+        for (final record in bundle.dialogueOverrides) {
+          final range = _resolveTextRange(
+            documentText,
+            quotedText: record.quotedText,
+            startOffset: record.startOffset,
+            endOffset: record.endOffset,
+          );
+          if (range == null) continue;
+          await dialogueSpeakerStore.importOverride(
+            sceneScopeId: sceneScopeId,
+            documentText: documentText,
+            startOffset: range.$1,
+            endOffset: range.$2,
+            speakerName: record.speakerName,
+            classification: _parseDialogueClassification(record.classification),
+            updatedAtMs: record.updatedAtMs,
+          );
+          dialogueOverrideCount++;
+        }
+      }
+    }
+  }
+
   onProgress?.call('正在保存导入结果…');
   await Future.wait([
     draftStore.flushPersistence(),
@@ -1666,15 +2174,55 @@ Future<ExternalImportResult> applyExternalImportPlan({
     characterCount: characterCount,
     worldNodeCount: worldNodeCount,
     annotationCount: annotationCount,
+    subSceneCount: subSceneCount,
+    reviewEntryCount: reviewEntryCount,
+    dialogueOverrideCount: dialogueOverrideCount,
   );
 }
 
-int? _findAnnotationTargetScene(
-  List<SceneRecord> scenes,
-  ImportedSceneAnnotations bundle,
-) {
-  final title = bundle.sceneTitle.trim();
-  final label = bundle.chapterLabel.trim();
+bool _isSubSceneReviewCategoryWire(String value) =>
+    _tryParseSubSceneReviewCategory(value) != null;
+
+SubSceneReviewCategory _parseSubSceneReviewCategory(String value) =>
+    _tryParseSubSceneReviewCategory(value) ??
+    (throw FormatException('未知分场审阅分类：$value'));
+
+SubSceneReviewCategory? _tryParseSubSceneReviewCategory(String value) {
+  return switch (value) {
+    'sentenceChinese' => SubSceneReviewCategory.sentenceChinese,
+    'dialogue' => SubSceneReviewCategory.dialogue,
+    'action' => SubSceneReviewCategory.action,
+    'firstReading' => SubSceneReviewCategory.firstReading,
+    'modelOpinion' => SubSceneReviewCategory.modelOpinion,
+    _ => null,
+  };
+}
+
+bool _isDialogueClassificationWire(String value) =>
+    _tryParseDialogueClassification(value) != null;
+
+DialogueClassification _parseDialogueClassification(String value) =>
+    _tryParseDialogueClassification(value) ??
+    (throw FormatException('未知对白分类：$value'));
+
+DialogueClassification? _tryParseDialogueClassification(String value) {
+  return switch (value) {
+    'spoken' => DialogueClassification.spoken,
+    'monologue' => DialogueClassification.monologue,
+    'written' => DialogueClassification.written,
+    'quoteOrTerm' => DialogueClassification.quoteOrTerm,
+    'excluded' => DialogueClassification.excluded,
+    _ => null,
+  };
+}
+
+int? _findTargetScene(
+  List<SceneRecord> scenes, {
+  required String sceneTitle,
+  required String chapterLabel,
+}) {
+  final title = sceneTitle.trim();
+  final label = chapterLabel.trim();
   if (title.isNotEmpty) {
     for (var i = 0; i < scenes.length; i++) {
       if (scenes[i].title.trim() == title &&
@@ -1689,21 +2237,75 @@ int? _findAnnotationTargetScene(
   return null;
 }
 
-(int, int)? _resolveAnnotationRange(
-  String documentText,
-  ImportedAnnotationRecord record,
-) {
-  final quoted = record.quotedText;
-  if (quoted.isEmpty) return null;
-  if (record.startOffset >= 0 &&
-      record.endOffset <= documentText.length &&
-      record.startOffset < record.endOffset &&
-      documentText.substring(record.startOffset, record.endOffset) == quoted) {
-    return (record.startOffset, record.endOffset);
+(int, int)? _resolveTextRange(
+  String documentText, {
+  required String quotedText,
+  required int startOffset,
+  required int endOffset,
+}) {
+  if (quotedText.isEmpty) return null;
+  if (startOffset >= 0 &&
+      endOffset <= documentText.length &&
+      startOffset < endOffset &&
+      documentText.substring(startOffset, endOffset) == quotedText) {
+    return (startOffset, endOffset);
   }
-  final found = documentText.indexOf(quoted);
+  final found = documentText.indexOf(quotedText);
   if (found < 0) return null;
-  return (found, found + quoted.length);
+  return (found, found + quotedText.length);
+}
+
+List<ParsedCharacterEntry> _mergeChosenCharacterEntries(
+  List<ParsedCharacterEntry> entries,
+  Set<String> mergeNames,
+) {
+  if (mergeNames.isEmpty) return entries;
+  final selectedNames = {for (final name in mergeNames) name.trim()};
+  final grouped = <String, List<ParsedCharacterEntry>>{};
+  for (final entry in entries) {
+    final name = entry.name.trim();
+    if (!selectedNames.contains(name)) continue;
+    grouped.putIfAbsent(name, () => []).add(entry);
+  }
+  final result = <ParsedCharacterEntry>[];
+  final emitted = <String>{};
+  for (final entry in entries) {
+    final name = entry.name.trim();
+    final group = grouped[name];
+    if (group == null) {
+      result.add(entry);
+    } else if (emitted.add(name)) {
+      result.add(_mergeCharacterEntries(group));
+    }
+  }
+  return result;
+}
+
+ParsedCharacterEntry _mergeCharacterEntries(
+  List<ParsedCharacterEntry> entries,
+) {
+  String joinField(
+    String Function(ParsedCharacterEntry entry) read, {
+    String separator = '\n',
+  }) {
+    final parts = <String>[];
+    final seen = <String>{};
+    for (final entry in entries) {
+      final value = read(entry).trim();
+      if (value.isEmpty || !seen.add(value)) continue;
+      parts.add(value);
+    }
+    return parts.join(separator);
+  }
+
+  return (
+    name: entries.first.name.trim(),
+    summary: joinField((entry) => entry.summary, separator: '\n\n'),
+    role: joinField((entry) => entry.role),
+    need: joinField((entry) => entry.need),
+    note: joinField((entry) => entry.note),
+    referenceSummary: joinField((entry) => entry.referenceSummary),
+  );
 }
 
 String _chapterLabelFor(ParsedChapter chapter, int index) {

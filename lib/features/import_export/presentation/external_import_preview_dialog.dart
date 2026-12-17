@@ -30,6 +30,7 @@ class _ExternalImportPreviewDialogState
     extends State<_ExternalImportPreviewDialog> {
   late final TextEditingController _titleController;
   late List<ImportedDocumentItem> _items;
+  final Map<String, bool> _mergeDuplicateCharacters = <String, bool>{};
 
   @override
   void initState() {
@@ -46,12 +47,20 @@ class _ExternalImportPreviewDialogState
     super.dispose();
   }
 
-  ExternalImportPlan get _currentPlan => ExternalImportPlan(
-    bookTitle: _titleController.text.trim(),
-    items: _items,
-    unreadableFiles: widget.initialPlan.unreadableFiles,
-    annotationScenes: widget.initialPlan.annotationScenes,
-  );
+  ExternalImportPlan get _currentPlan {
+    final duplicateGroups = findDuplicateCharacterGroups(_items);
+    return ExternalImportPlan(
+      bookTitle: _titleController.text.trim(),
+      items: _items,
+      unreadableFiles: widget.initialPlan.unreadableFiles,
+      annotationScenes: widget.initialPlan.annotationScenes,
+      workbenchScenes: widget.initialPlan.workbenchScenes,
+      mergeDuplicateCharacters: {
+        for (final group in duplicateGroups)
+          if (_mergeDuplicateCharacters[group.name] ?? false) group.name,
+      },
+    );
+  }
 
   String _itemMeta(ImportedDocumentItem item) {
     final textCount = '${item.charCount} 字';
@@ -69,10 +78,11 @@ class _ExternalImportPreviewDialogState
         return '识别到 ${chapters.length} 章 · $textCount'
             '${previewTitles.isEmpty ? '' : ' · $previewTitles'}';
       case ImportedDocumentRole.characterSetting:
-        final entries = parseCharacterEntries(
+        final parsed = parseCharacterDocument(
           item.content,
           fallbackName: item.sourceName,
         );
+        final entries = parsed.entries;
         final names = [
           for (final entry in entries)
             if (entry.name.trim().isNotEmpty) entry.name.trim(),
@@ -80,7 +90,10 @@ class _ExternalImportPreviewDialogState
         final previewNames = names.length <= 3
             ? names.join('、')
             : '${names.take(3).join('、')} 等 ${names.length} 人';
-        return '将生成 ${entries.length} 张人物卡 · $textCount'
+        final supplementText = parsed.supplements.isEmpty
+            ? ''
+            : ' · 补充资料 ${parsed.supplements.length} 条';
+        return '将生成 ${entries.length} 张人物卡$supplementText · $textCount'
             '${previewNames.isEmpty ? '' : ' · $previewNames'}';
       case ImportedDocumentRole.worldSetting:
       case ImportedDocumentRole.detailedOutline:
@@ -101,6 +114,7 @@ class _ExternalImportPreviewDialogState
     final palette = desktopPalette(context);
     final theme = Theme.of(context);
     final plan = _currentPlan;
+    final duplicateGroups = findDuplicateCharacterGroups(_items);
     final hasAnyImportable = _items.any(
       (item) => item.role != ImportedDocumentRole.ignore,
     );
@@ -201,6 +215,71 @@ class _ExternalImportPreviewDialogState
               ),
             ),
             const SizedBox(height: 12),
+            if (duplicateGroups.isNotEmpty) ...[
+              Text(
+                '发现同名人物档案',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  fontWeight: AppDesignTokens.weightSemibold,
+                  color: palette.foregroundPrimary,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                '勾选后归并为一张人物卡；不勾选则保留多张同名卡。',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: palette.secondaryText,
+                ),
+              ),
+              const SizedBox(height: 4),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 120),
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final group in duplicateGroups)
+                      Row(
+                        children: [
+                          Checkbox(
+                            key: ValueKey<String>(
+                              'external-import-merge-character-${group.name}',
+                            ),
+                            value:
+                                _mergeDuplicateCharacters[group.name] ?? false,
+                            onChanged: (value) {
+                              setState(() {
+                                _mergeDuplicateCharacters[group.name] =
+                                    value ?? false;
+                              });
+                            },
+                          ),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '归并“${group.name}”（${group.entryCount} 份档案）',
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: palette.foregroundPrimary,
+                                  ),
+                                ),
+                                Text(
+                                  group.sourceNames.join('、'),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: palette.secondaryText,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 8),
+            ],
             Text(
               '将导入：${plan.chapterCount} 章正文 · ${plan.outlineCount} 份大纲/细纲 · '
               '${plan.characterCount} 份人物设定 · ${plan.worldSettingCount} 份设定资料',

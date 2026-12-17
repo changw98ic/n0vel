@@ -126,9 +126,7 @@ class _WorkbenchDialoguePanelState extends State<WorkbenchDialoguePanel> {
                   children: [
                     Expanded(
                       child: Text(
-                        filter == null
-                            ? '对白（${widget.segments.length}）'
-                            : '对白（${segments.length}/${widget.segments.length}）',
+                        _buildTitle(segments, isFiltering: filter != null),
                         style: theme.textTheme.titleSmall,
                       ),
                     ),
@@ -167,6 +165,52 @@ class _WorkbenchDialoguePanelState extends State<WorkbenchDialoguePanel> {
       ),
     );
   }
+
+  String _buildTitle(
+    List<DialogueSegment> visibleSegments, {
+    required bool isFiltering,
+  }) {
+    final dialogueTotal = widget.segments.where(_isDialogue).length;
+    final dialogueVisible = visibleSegments.where(_isDialogue).length;
+    final parts = <String>[
+      _formatCount(
+        '对白',
+        visible: dialogueVisible,
+        total: dialogueTotal,
+        isFiltering: isFiltering,
+      ),
+    ];
+    for (final classification in DialogueClassification.values) {
+      if (classification == DialogueClassification.spoken) continue;
+      final total = widget.segments
+          .where((segment) => segment.classification == classification)
+          .length;
+      if (total == 0) continue;
+      final visible = visibleSegments
+          .where((segment) => segment.classification == classification)
+          .length;
+      parts.add(
+        _formatCount(
+          classification.label,
+          visible: visible,
+          total: total,
+          isFiltering: isFiltering,
+        ),
+      );
+    }
+    return parts.join(' · ');
+  }
+
+  bool _isDialogue(DialogueSegment segment) =>
+      segment.classification == null ||
+      segment.classification == DialogueClassification.spoken;
+
+  String _formatCount(
+    String label, {
+    required int visible,
+    required int total,
+    required bool isFiltering,
+  }) => isFiltering ? '$label（$visible/$total）' : '$label（$total）';
 
   Widget _buildFilters(Set<String?> speakers) {
     final theme = Theme.of(context);

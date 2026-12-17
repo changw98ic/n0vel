@@ -622,7 +622,7 @@ class _WorkSettingsSummary {
     ]);
     const styleName = '东方含蓄文青风';
     final draftState = hasDraft
-        ? '正文已有 ${countEffectiveWords(draftText)} 字'
+        ? '当前章正文已有 ${countEffectiveWords(draftText)} 字'
         : '正文尚未生成';
     final sceneNote = _sceneNote(sceneSummary, sceneLabel);
 

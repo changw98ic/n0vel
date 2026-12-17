@@ -106,6 +106,8 @@ class _ProjectImportExportPageState
         outputDirectory: Directory(dirPath),
         selectedSceneIds: selectedIds,
         quickMarkStore: ref.read(quickMarkStoreProvider),
+        subSceneStore: ref.read(subSceneStoreProvider),
+        dialogueSpeakerStore: ref.read(dialogueSpeakerStoreProvider),
       );
       if (!mounted) return;
       final message =
@@ -243,6 +245,8 @@ class _ProjectImportExportPageState
         workspaceStore: workspaceStore,
         draftStore: ref.read(appDraftStoreProvider),
         quickMarkStore: ref.read(quickMarkStoreProvider),
+        subSceneStore: ref.read(subSceneStoreProvider),
+        dialogueSpeakerStore: ref.read(dialogueSpeakerStoreProvider),
         onProgress: (stage) {
           if (!mounted) return;
           setState(() {
@@ -257,8 +261,15 @@ class _ProjectImportExportPageState
       final annotationSuffix = result.annotationCount > 0
           ? '、${result.annotationCount} 条批注'
           : '';
+      final workbenchSuffix = [
+        if (result.subSceneCount > 0) '${result.subSceneCount} 个分场',
+        if (result.reviewEntryCount > 0) '${result.reviewEntryCount} 条审阅记录',
+        if (result.dialogueOverrideCount > 0)
+          '${result.dialogueOverrideCount} 条对白分类',
+      ].join('、');
       final message =
-          '已导入《${result.project.title}》（${result.chapterCount} 章正文、${result.characterCount} 个人物、${result.worldNodeCount} 条设定$annotationSuffix）'
+          '已导入《${result.project.title}》（${result.chapterCount} 章正文、${result.characterCount} 个人物、${result.worldNodeCount} 条设定$annotationSuffix'
+          '${workbenchSuffix.isEmpty ? '' : '、$workbenchSuffix'}）'
           '${incomplete ? '。有 $unreadableCount 个文件未能读取，未导入。' : ''}';
       setState(() {
         _lastStatusMessage = message;

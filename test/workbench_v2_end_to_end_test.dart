@@ -859,6 +859,15 @@ void main() {
     variant: const TargetPlatformVariant({TargetPlatform.macOS}),
   );
 
+  testWidgets('opening a scene places the caret at the beginning', (
+    tester,
+  ) async {
+    await _start(tester, '柳溪松开旧门。');
+    final selection = _controller(tester).selection;
+    expect(selection.isCollapsed, isTrue);
+    expect(selection.baseOffset, 0);
+  });
+
   testWidgets('selection menu runs inline AI with multi-agent disabled', (
     tester,
   ) async {

@@ -214,6 +214,16 @@ jobs:
             echo '```'
           } > "$notes_file"
 
+          if gh api "repos/$GH_REPO/git/ref/tags/$TAG_NAME" >/dev/null 2>&1; then
+            tag_commit="$(gh api "repos/$GH_REPO/commits/$TAG_NAME" --jq '.sha')"
+            if [[ "$tag_commit" != "$GITHUB_SHA" ]]; then
+              echo "Refusing to publish $TAG_NAME: tag points to $tag_commit, but this run built $GITHUB_SHA." >&2
+              exit 1
+            fi
+            target_args=()
+          else
+            target_args=(--target "$GITHUB_SHA")
+          fi
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
             gh release upload "$TAG_NAME" release-assets/* --clobber
             gh release edit "$TAG_NAME" --notes-file "$notes_file"
@@ -221,5 +231,6 @@ jobs:
             gh release create "$TAG_NAME" release-assets/* \
               --title "$TAG_NAME" \
               --notes-file "$notes_file" \
+              "${target_args[@]}" \
               $prerelease_flag
           fi
