@@ -7,6 +7,12 @@ import 'workbench_quick_mark_menu.dart';
 
 enum _SpeakerEdit { custom, clear }
 
+class _ClassifyChoice {
+  const _ClassifyChoice(this.classification);
+
+  final DialogueClassification classification;
+}
+
 class WorkbenchDialoguePanel extends StatefulWidget {
   const WorkbenchDialoguePanel({
     super.key,
@@ -17,6 +23,7 @@ class WorkbenchDialoguePanel extends StatefulWidget {
     required this.onSelectSegment,
     required this.onAssignSpeaker,
     required this.onClearManualSpeaker,
+    this.onClassifySegment,
     required this.onSelectDiagnostic,
     required this.onClose,
     this.onSpeakerFilterChanged,
@@ -30,6 +37,11 @@ class WorkbenchDialoguePanel extends StatefulWidget {
   final Future<void> Function(DialogueSegment segment, String speakerName)
   onAssignSpeaker;
   final Future<void> Function(DialogueSegment segment) onClearManualSpeaker;
+  final Future<void> Function(
+    DialogueSegment segment,
+    DialogueClassification classification,
+  )?
+  onClassifySegment;
   final ValueChanged<DialogueDiagnostic> onSelectDiagnostic;
   final VoidCallback onClose;
   final ValueChanged<({String? speaker})?>? onSpeakerFilterChanged;
@@ -255,6 +267,15 @@ class _WorkbenchDialoguePanelState extends State<WorkbenchDialoguePanel> {
                         value: _SpeakerEdit.custom,
                         child: Text('自定义说话人…'),
                       ),
+                      if (widget.onClassifySegment != null) ...[
+                        const PopupMenuDivider(),
+                        for (final classification
+                            in DialogueClassification.values)
+                          PopupMenuItem(
+                            value: _ClassifyChoice(classification),
+                            child: Text(classification.label),
+                          ),
+                      ],
                       if (segment.isSpeakerManual)
                         const PopupMenuItem(
                           value: _SpeakerEdit.clear,
@@ -277,11 +298,15 @@ class _WorkbenchDialoguePanelState extends State<WorkbenchDialoguePanel> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Text(
-                              segment.speaker ?? '待确认',
+                              segment.isNonDialogue
+                                  ? segment.classification!.label
+                                  : (segment.speaker ?? '待确认'),
                               style: theme.textTheme.labelSmall?.copyWith(
-                                color: segment.speaker == null
-                                    ? palette.tertiaryText
-                                    : palette.foregroundPrimary,
+                                color:
+                                    segment.isNonDialogue ||
+                                        segment.speaker != null
+                                    ? palette.foregroundPrimary
+                                    : palette.tertiaryText,
                                 fontWeight: AppDesignTokens.weightMedium,
                               ),
                             ),
@@ -339,6 +364,8 @@ class _WorkbenchDialoguePanelState extends State<WorkbenchDialoguePanel> {
         if (mounted && name != null) {
           await widget.onAssignSpeaker(segment, name);
         }
+      case _ClassifyChoice(:final classification):
+        await widget.onClassifySegment?.call(segment, classification);
       case _SpeakerEdit.clear:
         await widget.onClearManualSpeaker(segment);
     }

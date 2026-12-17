@@ -939,6 +939,10 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
     if (_quickMarkStore.activeProjectId != _activeDraftScopeId) return;
     _pendingQuickMarkRestoreScope = null;
     _quickMarkStore.relocateForText(_draftController.text);
+    final subScenes = ref.read(subSceneStoreProvider);
+    if (subScenes.activeProjectId == _activeDraftScopeId) {
+      subScenes.relocateForText(_draftController.text);
+    }
   }
 
   void _flushRatingDraft() {
@@ -1027,17 +1031,26 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
     final key = (text, local, quality);
     final cached = _findingCache;
     if (cached != null && cached.key == key) return cached.ranges;
+    final visibleLocalFindings =
+        local?.findings
+            .where(
+              (finding) =>
+                  _localProofreadCategories.contains(finding.category) &&
+                  !_dismissedLocalFindingIds.contains(finding.id),
+            )
+            .toList() ??
+        const <LocalProofreadFinding>[];
     final localAnchors = local == null
         ? const <String, ReviewAnchor>{}
         : {
             for (final relocation in const ReviewAnchorRelocator().relocateAll([
-              for (final finding in local.findings) ?finding.anchor,
+              for (final finding in visibleLocalFindings) ?finding.anchor,
             ], currentText: text))
               relocation.anchor.id: relocation.anchor,
           };
     final ranges = <({String id, TextRange range, bool isError})>[
       if (local != null)
-        for (final finding in local.findings)
+        for (final finding in visibleLocalFindings)
           if (localAnchors[finding.id] case final anchor?
               when anchor.isResolved)
             (
@@ -1181,6 +1194,25 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
           );
     } catch (error) {
       if (mounted) _showWorkbenchMessage('说话人保存失败：$error');
+    }
+    if (mounted) _draftFocusNode.requestFocus();
+  }
+
+  Future<void> _classifyDialogueSegment(
+    DialogueSegment segment,
+    DialogueClassification classification,
+  ) async {
+    try {
+      await ref
+          .read(dialogueSpeakerStoreProvider)
+          .setClassification(
+            classification: classification,
+            documentText: _draftController.text,
+            startOffset: segment.startOffset,
+            endOffset: segment.endOffset,
+          );
+    } catch (error) {
+      if (mounted) _showWorkbenchMessage('对白类型保存失败：$error');
     }
     if (mounted) _draftFocusNode.requestFocus();
   }
@@ -1350,11 +1382,19 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
       editor,
       onQuickMark: (category, note) =>
           _saveQuickMark(scope, text, selection, category, note),
+      onSaveAsSubScene: () => _saveSelectionAsSubScene(scope, text, selection),
       onAskAiAboutSelection: () => _askAiAboutSelection(selection, text),
     );
   }
 
-  void _askAiAboutSelection(TextSelection selection, String text) {
+  void _askAiAboutSelection(TextSelection selection, String text) =>
+      _appendSelectionPrompt(selection, text, label: '关于这段');
+
+  void _appendSelectionPrompt(
+    TextSelection selection,
+    String text, {
+    required String label,
+  }) {
     if (!selection.isValid ||
         selection.isCollapsed ||
         selection.end > text.length) {
@@ -1367,8 +1407,8 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
         : excerpt;
     final existing = _aiPromptController.text.trimRight();
     final nextText = existing.isEmpty
-        ? '关于这段：「$quote」\n'
-        : '$existing\n关于这段：「$quote」\n';
+        ? '$label：「$quote」\n'
+        : '$existing\n$label：「$quote」\n';
     _aiPromptController.value = TextEditingValue(
       text: nextText,
       selection: TextSelection.collapsed(offset: nextText.length),
@@ -1382,6 +1422,284 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
       });
     }
   }
+
+  Future<void> _saveSelectionAsSubScene(
+    String scope,
+    String text,
+    TextSelection selection,
+  ) async {
+    if (!_isActiveScope(scope)) return;
+    if (_draftController.text != text) {
+      _showWorkbenchMessage('正文已变化，请重新选择分场范围。');
+      return;
+    }
+    final range = _trimmedSelectionRange(text, selection);
+    if (range == null) {
+      _showWorkbenchMessage('请先选中要保存为分场的正文。');
+      return;
+    }
+    final suggested = _suggestSubSceneTitle(
+      text.substring(range.start, range.end),
+    );
+    final title = await showSubSceneTitleDialog(
+      context,
+      initialTitle: suggested,
+    );
+    if (title == null || !mounted || !_isActiveScope(scope)) return;
+    if (_draftController.text != text) {
+      _showWorkbenchMessage('正文已变化，请重新选择分场范围。');
+      return;
+    }
+    try {
+      final created = await ref
+          .read(subSceneStoreProvider)
+          .addSubScene(
+            title: title,
+            documentText: text,
+            startOffset: range.start,
+            endOffset: range.end,
+          );
+      if (!mounted || !_isActiveScope(scope)) return;
+      _updateView(() => _activeSubSceneId = created.id);
+      _openWorkbenchPanel(WorkbenchToolPanel.subScenes);
+      _selectSubScene(created);
+    } catch (error) {
+      if (mounted) _showWorkbenchMessage('分场保存失败：$error');
+    }
+  }
+
+  TextRange? _trimmedSelectionRange(String text, TextSelection selection) {
+    if (!selection.isValid) return null;
+    final start = selection.start.clamp(0, text.length);
+    final end = selection.end.clamp(0, text.length);
+    if (start >= end) return null;
+    var trimmedStart = start;
+    var trimmedEnd = end;
+    while (trimmedStart < trimmedEnd &&
+        _isWhitespaceCodeUnit(text.codeUnitAt(trimmedStart))) {
+      trimmedStart++;
+    }
+    while (trimmedEnd > trimmedStart &&
+        _isWhitespaceCodeUnit(text.codeUnitAt(trimmedEnd - 1))) {
+      trimmedEnd--;
+    }
+    if (trimmedStart >= trimmedEnd) return null;
+    return TextRange(start: trimmedStart, end: trimmedEnd);
+  }
+
+  static bool _isWhitespaceCodeUnit(int codeUnit) =>
+      codeUnit == 0x20 ||
+      codeUnit == 0x09 ||
+      codeUnit == 0x0a ||
+      codeUnit == 0x0d ||
+      codeUnit == 0x3000 ||
+      codeUnit == 0xa0;
+
+  String _suggestSubSceneTitle(String excerpt) {
+    final lines = excerpt
+        .split(RegExp(r'\r?\n'))
+        .map((line) => line.trim())
+        .where((line) => line.isNotEmpty);
+    final firstLine = lines.isEmpty ? excerpt.trim() : lines.first;
+    final runes = firstLine.runes.toList();
+    if (runes.isEmpty) return '新分场';
+    if (runes.length <= 16) return firstLine;
+    return '${String.fromCharCodes(runes.take(16))}…';
+  }
+
+  void _selectSubScene(ChapterSubScene subScene) {
+    if (_activeSubSceneId != subScene.id) {
+      _updateView(() => _activeSubSceneId = subScene.id);
+    }
+    final text = _draftController.text;
+    final anchor = const ReviewAnchorRelocator()
+        .relocate(subScene.anchor, currentText: text)
+        .anchor;
+    if (anchor.isResolved) {
+      final start = anchor.effectiveStart!;
+      final end = anchor.effectiveEnd!;
+      if (start >= 0 && end <= text.length && start < end) {
+        _jumpToRange(start, end);
+        return;
+      }
+    }
+    _showWorkbenchMessage('这场戏的正文位置已变化，请用当前选区重新定位。');
+  }
+
+  void _askAiAboutSubScene(ChapterSubScene subScene) {
+    final text = _draftController.text;
+    final anchor = const ReviewAnchorRelocator()
+        .relocate(subScene.anchor, currentText: text)
+        .anchor;
+    if (!anchor.isResolved) {
+      _showWorkbenchMessage('这场戏的正文位置已变化，请用当前选区重新定位。');
+      return;
+    }
+    final start = anchor.effectiveStart!;
+    final end = anchor.effectiveEnd!;
+    if (start < 0 || end > text.length || start >= end) {
+      _showWorkbenchMessage('这场戏的正文位置已变化，请用当前选区重新定位。');
+      return;
+    }
+    final selection = TextSelection(baseOffset: start, extentOffset: end);
+    _draftController.selection = selection;
+    _appendSelectionPrompt(selection, text, label: '关于分场“${subScene.title}”');
+  }
+
+  Future<void> _persistSubScene(
+    String errorMessage,
+    Future<void> Function() action,
+  ) async {
+    try {
+      await action();
+    } catch (error) {
+      if (mounted) _showWorkbenchMessage('$errorMessage：$error');
+    }
+  }
+
+  Future<void> _renameSubScene(ChapterSubScene subScene, String title) =>
+      _persistSubScene(
+        '分场标题保存失败',
+        () => ref
+            .read(subSceneStoreProvider)
+            .updateSubSceneTitle(id: subScene.id, title: title),
+      );
+
+  Future<void> _repairSubScene(ChapterSubScene subScene) async {
+    final text = _draftController.text;
+    final range = _trimmedSelectionRange(text, _draftController.selection);
+    if (range == null) {
+      _showWorkbenchMessage('请先在正文中选中分场的新范围。');
+      return;
+    }
+    await _persistSubScene(
+      '分场位置保存失败',
+      () => ref
+          .read(subSceneStoreProvider)
+          .manuallyRelocateSubScene(
+            id: subScene.id,
+            documentText: text,
+            startOffset: range.start,
+            endOffset: range.end,
+          ),
+    );
+  }
+
+  Future<void> _deleteSubScene(ChapterSubScene subScene) async {
+    await _persistSubScene(
+      '分场删除失败',
+      () => ref.read(subSceneStoreProvider).removeSubScene(subScene.id),
+    );
+    if (mounted && _activeSubSceneId == subScene.id) {
+      _updateView(() => _activeSubSceneId = null);
+    }
+  }
+
+  Future<void> _addSubSceneReview({
+    required ChapterSubScene subScene,
+    required SubSceneReviewCategory category,
+    required String reviewer,
+    required String content,
+  }) => _persistSubScene(
+    '审阅记录保存失败',
+    () => ref
+        .read(subSceneStoreProvider)
+        .addReviewEntry(
+          subSceneId: subScene.id,
+          category: category,
+          reviewer: reviewer,
+          content: content,
+        ),
+  );
+
+  Future<void> _updateSubSceneReview({
+    required ChapterSubScene subScene,
+    required SubSceneReviewEntry entry,
+    required SubSceneReviewCategory category,
+    required String reviewer,
+    required String content,
+  }) => _persistSubScene(
+    '审阅记录保存失败',
+    () => ref
+        .read(subSceneStoreProvider)
+        .updateReviewEntry(
+          id: entry.id,
+          category: category,
+          reviewer: reviewer,
+          content: content,
+        ),
+  );
+
+  Future<void> _deleteSubSceneReview(SubSceneReviewEntry entry) =>
+      _persistSubScene(
+        '审阅记录删除失败',
+        () => ref.read(subSceneStoreProvider).removeReviewEntry(entry.id),
+      );
+
+  void _setLocalProofreadCategories(Set<LocalProofreadCategory> categories) {
+    if (setEquals(_localProofreadCategories, categories)) return;
+    _updateView(() => _localProofreadCategories = {...categories});
+    final inputs = _localProofreadInputs;
+    if (_localProofreadReport != null && inputs != null) {
+      _recomputeLocalReport(inputs, switchToReview: false);
+    } else {
+      _scheduleReviewDecorations();
+    }
+  }
+
+  void _dismissLocalFinding(LocalProofreadFinding finding) {
+    if (!_dismissedLocalFindingIds.add(finding.id)) return;
+    _findingCache = null;
+    _updateView(() {});
+    _scheduleReviewDecorations();
+  }
+
+  Future<void> _createQuickMarkFromFinding(
+    LocalProofreadFinding finding,
+  ) async {
+    final anchor = finding.anchor;
+    if (anchor == null) return;
+    final text = _draftController.text;
+    final relocated = const ReviewAnchorRelocator()
+        .relocate(anchor, currentText: text)
+        .anchor;
+    if (!relocated.isResolved) {
+      _showWorkbenchMessage('这段正文已变化，无法转为标注。');
+      return;
+    }
+    final start = relocated.effectiveStart!;
+    final end = relocated.effectiveEnd!;
+    if (start < 0 || end > text.length || start >= end) {
+      _showWorkbenchMessage('这段正文已变化，无法转为标注。');
+      return;
+    }
+    await _persistQuickMark('转为标注失败', () async {
+      await ref
+          .read(quickMarkStoreProvider)
+          .addAnnotation(
+            category: _quickMarkCategoryFor(finding.category),
+            documentText: text,
+            startOffset: start,
+            endOffset: end,
+            note: '${finding.title}：${finding.message}',
+          );
+    });
+    if (mounted) _showWorkbenchMessage('已转为标注');
+  }
+
+  static QuickMarkCategory _quickMarkCategoryFor(
+    LocalProofreadCategory category,
+  ) => switch (category) {
+    LocalProofreadCategory.typo ||
+    LocalProofreadCategory.punctuation => QuickMarkCategory.typo,
+    LocalProofreadCategory.collocation ||
+    LocalProofreadCategory.style => QuickMarkCategory.unnaturalExpression,
+    LocalProofreadCategory.characterVoice => QuickMarkCategory.characterOoc,
+    LocalProofreadCategory.actionLogic ||
+    LocalProofreadCategory.continuity ||
+    LocalProofreadCategory.structure => QuickMarkCategory.plotLogic,
+    LocalProofreadCategory.repetition => QuickMarkCategory.trimRedundancy,
+  };
 
   Future<void> _sendEditorialChatMessage([
     String? presetPrompt,
@@ -1708,20 +2026,40 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
     final recent = await _readRecentSceneTexts(workspace, scene);
     if (!_isActiveScope(scope)) return;
     _flushDraftReview();
-    final canon = _canonMemories(workspace);
+    final inputs = (
+      recentSceneTexts: recent,
+      canonMemories: _canonMemories(workspace),
+    );
+    _updateView(() {
+      _localProofreadInputs = inputs;
+      _dismissedLocalFindingIds.clear();
+    });
+    _recomputeLocalReport(inputs, switchToReview: true);
+    _openWorkbenchPanel(WorkbenchToolPanel.revision);
+  }
+
+  void _recomputeLocalReport(
+    ({List<String> recentSceneTexts, List<StoryMemoryChunk> canonMemories})
+    inputs, {
+    required bool switchToReview,
+  }) {
+    final scope = _draftStore.activeProjectId;
     final report = ref
         .read(localFastProofreaderProvider)
         .check(
           sceneScopeId: scope,
           documentText: _draftController.text,
-          recentSceneTexts: recent,
-          canonMemories: canon,
+          recentSceneTexts: inputs.recentSceneTexts,
+          canonMemories: inputs.canonMemories,
+          categories: _localProofreadCategories,
+          characterNames: _knownCharacterNames,
+          dialogueOverrides: ref.read(dialogueSpeakerStoreProvider).overrides,
         );
     _updateView(() {
       _localProofreadReport = report;
-      _showReviewRequest++;
+      if (switchToReview) _showReviewRequest++;
     });
-    _openWorkbenchPanel(WorkbenchToolPanel.revision);
+    _findingCache = null;
     _scheduleReviewDecorations();
   }
 

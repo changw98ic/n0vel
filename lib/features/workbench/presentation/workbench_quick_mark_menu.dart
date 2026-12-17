@@ -233,6 +233,7 @@ Widget buildWorkbenchSelectionContextMenu(
   EditableTextState editableTextState, {
   required void Function(QuickMarkCategory category, String note) onQuickMark,
   required VoidCallback onAskAiAboutSelection,
+  VoidCallback? onSaveAsSubScene,
 }) {
   final palette = desktopPalette(context);
   final theme = Theme.of(context);
@@ -290,6 +291,11 @@ Widget buildWorkbenchSelectionContextMenu(
             editableTextState.hideToolbar();
             onAskAiAboutSelection();
           }),
+          if (onSaveAsSubScene != null)
+            action('保存为一场戏', () {
+              editableTextState.hideToolbar();
+              onSaveAsSubScene();
+            }),
         ],
       ],
     ),

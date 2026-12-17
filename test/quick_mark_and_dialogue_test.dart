@@ -506,4 +506,61 @@ void main() {
       isNot(contains(DialogueDiagnosticKind.repeatedOpening)),
     );
   });
+
+  test(
+    'dialogue segments can be classified as written, monologue, quote, or excluded',
+    () async {
+      const text = '纸上写着“林小”和“满”。林默道：“这是谁写的？”';
+      final store = speakers();
+      final segments = parser.parse(
+        text,
+        knownCharacterNames: const ['林默'],
+      );
+      expect(segments, hasLength(3));
+      final written = await store.setClassification(
+        classification: DialogueClassification.written,
+        documentText: text,
+        startOffset: segments[0].startOffset,
+        endOffset: segments[0].endOffset,
+      );
+      expect(written!.classification, DialogueClassification.written);
+      expect(written.speakerName, isEmpty);
+      final excluded = await store.setClassification(
+        classification: DialogueClassification.excluded,
+        documentText: text,
+        startOffset: segments[1].startOffset,
+        endOffset: segments[1].endOffset,
+      );
+      expect(excluded!.classification, DialogueClassification.excluded);
+      final classified = parser.parse(
+        text,
+        knownCharacterNames: const ['林默'],
+        manualOverrides: store.overrides,
+      );
+      expect(classified[0].classification, DialogueClassification.written);
+      expect(classified[0].speaker, isNull);
+      expect(classified[1].isExcluded, isTrue);
+      expect(classified[2].speaker, '林默');
+      expect(
+        parser.detectIssues(classified).where(
+          (issue) => issue.segmentIndex <= 2,
+        ),
+        isEmpty,
+      );
+      final persisted = speakers();
+      expect(
+        persisted.overrides
+            .firstWhere((override) => override.id == written.id)
+            .classification,
+        DialogueClassification.written,
+      );
+      await persisted.setClassification(
+        classification: DialogueClassification.spoken,
+        documentText: text,
+        startOffset: segments[0].startOffset,
+        endOffset: segments[0].endOffset,
+      );
+      expect(persisted.overrides.any((override) => override.id == written.id), isFalse);
+    },
+  );
 }

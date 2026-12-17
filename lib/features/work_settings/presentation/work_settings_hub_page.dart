@@ -9,6 +9,7 @@ import '../../../app/state/app_scene_context_store.dart';
 import '../../../app/state/app_workspace_store.dart';
 import '../../../app/widgets/desktop_shell.dart';
 import '../../../app/theme/app_design_tokens.dart';
+import '../../workbench/editor/workbench_word_counter.dart';
 import 'work_settings_hub_components.dart';
 
 class WorkSettingsHubPage extends ConsumerStatefulWidget {
@@ -621,7 +622,7 @@ class _WorkSettingsSummary {
     ]);
     const styleName = '东方含蓄文青风';
     final draftState = hasDraft
-        ? '正文已有 ${draftText.trim().length} 字'
+        ? '正文已有 ${countEffectiveWords(draftText)} 字'
         : '正文尚未生成';
     final sceneNote = _sceneNote(sceneSummary, sceneLabel);
 

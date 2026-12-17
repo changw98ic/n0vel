@@ -29,6 +29,7 @@ enum WorkbenchToolPanel {
   settings,
   revision,
   dialogue,
+  subScenes,
   reference,
 }
 

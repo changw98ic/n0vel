@@ -29,6 +29,48 @@ class QuickMarkStore extends AppProjectScopedStore {
       if (annotation.status == QuickMarkStatus.open) annotation,
   ];
 
+  List<QuickMarkAnnotation> annotationsForScene(String sceneScopeId) {
+    if (sceneScopeId == activeProjectId) return annotations;
+    if (sceneScopeId.isEmpty) return const [];
+    return List.unmodifiable(_storage.load(sceneScopeId));
+  }
+
+  Future<QuickMarkAnnotation> importAnnotation({
+    required String sceneScopeId,
+    required QuickMarkCategory category,
+    required String note,
+    required QuickMarkStatus status,
+    required String documentText,
+    required int startOffset,
+    required int endOffset,
+    required int createdAtMs,
+    required int updatedAtMs,
+  }) async {
+    final id = _newAnnotationId();
+    final annotation = QuickMarkAnnotation(
+      id: id,
+      sceneScopeId: sceneScopeId,
+      category: category,
+      note: note,
+      status: status,
+      anchor: ReviewAnchor.fromSelection(
+        id: id,
+        sceneScopeId: sceneScopeId,
+        documentText: documentText,
+        startOffset: startOffset,
+        endOffset: endOffset,
+      ),
+      createdAtMs: createdAtMs,
+      updatedAtMs: updatedAtMs,
+    );
+    _storage.insert(annotation);
+    if (sceneScopeId == activeProjectId) {
+      _annotations[id] = annotation;
+      notifyListeners();
+    }
+    return annotation;
+  }
+
   List<QuickMarkAnnotation> annotationsByCategory(QuickMarkCategory category) =>
       [
         for (final annotation in _annotations.values)
@@ -44,10 +86,7 @@ class QuickMarkStore extends AppProjectScopedStore {
   }) async {
     final sceneScopeId = activeProjectId;
     if (sceneScopeId.isEmpty) throw StateError('No active scene');
-    final id = List.generate(
-      16,
-      (_) => _random.nextInt(256).toRadixString(16).padLeft(2, '0'),
-    ).join();
+    final id = _newAnnotationId();
     final now = DateTime.now().millisecondsSinceEpoch;
     final annotation = QuickMarkAnnotation(
       id: id,
@@ -137,6 +176,11 @@ class QuickMarkStore extends AppProjectScopedStore {
     notifyListeners();
     return annotation;
   }
+
+  String _newAnnotationId() => List.generate(
+    16,
+    (_) => _random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+  ).join();
 
   QuickMarkAnnotation _annotation(String id) =>
       _annotations[id] ??

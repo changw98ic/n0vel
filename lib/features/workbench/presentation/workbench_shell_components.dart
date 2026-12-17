@@ -274,6 +274,7 @@ class _WorkbenchStudioRail extends StatelessWidget {
     required this.hasRevisionBadge,
     required this.onToggleRevision,
     required this.onToggleDialogue,
+    required this.onToggleSubScenes,
     required this.onToggleStoryContext,
     required this.onToggleAi,
     required this.onToggleReference,
@@ -291,6 +292,7 @@ class _WorkbenchStudioRail extends StatelessWidget {
   final bool hasRevisionBadge;
   final VoidCallback onToggleRevision;
   final VoidCallback onToggleDialogue;
+  final VoidCallback onToggleSubScenes;
   final VoidCallback onToggleStoryContext;
   final VoidCallback onToggleAi;
   final VoidCallback onToggleReference;
@@ -433,6 +435,13 @@ class _WorkbenchStudioRail extends StatelessWidget {
                     isDialogueActive ||
                     activePanel == WorkbenchToolPanel.dialogue,
                 onPressed: onToggleDialogue,
+              ),
+              railButton(
+                icon: Icons.view_agenda_outlined,
+                label: '分场',
+                tooltip: '分场审阅',
+                selected: activePanel == WorkbenchToolPanel.subScenes,
+                onPressed: onToggleSubScenes,
               ),
             ],
             railButton(

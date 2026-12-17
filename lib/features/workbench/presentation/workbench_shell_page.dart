@@ -41,6 +41,7 @@ import '../../../app/state/story_arc_store.dart';
 import '../data/chapter_quality_engine.dart';
 import '../data/quick_mark_store.dart';
 import '../domain/chapter_quality_report_models.dart';
+import '../domain/chapter_sub_scene_models.dart';
 import '../domain/dialogue_parser.dart';
 import '../domain/local_fast_proofreader.dart';
 import '../domain/quick_mark_models.dart';
@@ -59,6 +60,7 @@ import 'workbench_quick_mark_menu.dart';
 import 'workbench_reference_chapter_pane.dart';
 import 'workbench_revision_studio_drawer.dart';
 import 'workbench_story_context_drawer.dart';
+import 'workbench_sub_scene_drawer.dart';
 import 'workbench_snapshot_drawer.dart';
 
 import 'workbench_ai_revision_helpers.dart';
@@ -200,6 +202,13 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
   _foreshadowingCache;
   Set<String> _selectedAnnotationIds = {};
   LocalProofreadReport? _localProofreadReport;
+  Set<LocalProofreadCategory> _localProofreadCategories = {
+    ...LocalProofreadCategory.values,
+  };
+  final _dismissedLocalFindingIds = <String>{};
+  ({List<String> recentSceneTexts, List<StoryMemoryChunk> canonMemories})?
+  _localProofreadInputs;
+  String? _activeSubSceneId;
   int _showReviewRequest = 0;
   int? _activeDialogueIndex;
   PointInTimeStoryContext? _storyContext;
@@ -320,6 +329,8 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
     }
     if (_syncingDraft || _lastDraftText == _draftController.text) return;
     _lastDraftText = _draftController.text;
+    _dismissedLocalFindingIds.clear();
+    _findingCache = null;
     _orb.clearSelections();
     _draftStore.updateText(_lastDraftText);
     _inferSceneStatusAfterAuthorEdit(_lastDraftText);
@@ -391,6 +402,9 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
         _foreshadowingCache = null;
         _selectedAnnotationIds = {};
         _localProofreadReport = null;
+        _dismissedLocalFindingIds.clear();
+        _localProofreadInputs = null;
+        _activeSubSceneId = null;
         _focusedStoryEntityId = null;
         _storyContext = null;
         _dismissEntityHover();

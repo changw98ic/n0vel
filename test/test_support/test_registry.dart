@@ -11,6 +11,8 @@ import 'package:novel_writer/features/workbench/data/dialogue_speaker_storage.da
 import 'package:novel_writer/features/workbench/data/dialogue_speaker_store.dart';
 import 'package:novel_writer/features/workbench/data/quick_mark_storage.dart';
 import 'package:novel_writer/features/workbench/data/quick_mark_store.dart';
+import 'package:novel_writer/features/workbench/data/sub_scene_storage.dart';
+import 'package:novel_writer/features/workbench/data/sub_scene_store.dart';
 import 'package:novel_writer/app/di/service_registry.dart';
 import 'package:novel_writer/app/events/app_event_bus.dart';
 import 'package:novel_writer/app/di/acp_process_managers.dart';
@@ -182,6 +184,13 @@ ServiceRegistry createTestRegistry({AppLlmClient? llmClient}) {
   registry.registerFactory<QuickMarkStore>(
     (r) => QuickMarkStore(
       storage: InMemoryQuickMarkStorage(),
+      workspaceStore: r.resolve<AppWorkspaceStore>(),
+      eventBus: r.resolve<AppEventBus>(),
+    ),
+  );
+  registry.registerFactory<SubSceneStore>(
+    (r) => SubSceneStore(
+      storage: InMemorySubSceneStorage(),
       workspaceStore: r.resolve<AppWorkspaceStore>(),
       eventBus: r.resolve<AppEventBus>(),
     ),

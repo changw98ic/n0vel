@@ -3,6 +3,18 @@ import 'dart:math';
 import 'review_anchor.dart';
 import 'review_anchor_relocator.dart';
 
+enum DialogueClassification {
+  spoken('人物对白'),
+  monologue('内心独白'),
+  written('书写内容'),
+  quoteOrTerm('引用或术语'),
+  excluded('排除本条');
+
+  const DialogueClassification(this.label);
+
+  final String label;
+}
+
 final class DialogueSegment {
   const DialogueSegment({
     required this.index,
@@ -14,6 +26,7 @@ final class DialogueSegment {
     this.speaker,
     this.isSpeakerManual = false,
     this.speakerOverrideId,
+    this.classification,
   });
 
   final int index;
@@ -25,6 +38,12 @@ final class DialogueSegment {
   final String? speaker;
   final bool isSpeakerManual;
   final String? speakerOverrideId;
+  final DialogueClassification? classification;
+
+  bool get isExcluded => classification == DialogueClassification.excluded;
+
+  bool get isNonDialogue =>
+      classification != null && classification != DialogueClassification.spoken;
 }
 
 enum DialogueDiagnosticKind { repeatedOpening, repeatedLine, excessiveLength }
@@ -52,6 +71,7 @@ final class DialogueSpeakerOverride {
     required this.speakerName,
     required this.anchor,
     required this.updatedAtMs,
+    this.classification = DialogueClassification.spoken,
   });
 
   final String id;
@@ -59,6 +79,7 @@ final class DialogueSpeakerOverride {
   final String speakerName;
   final ReviewAnchor anchor;
   final int updatedAtMs;
+  final DialogueClassification classification;
 }
 
 final class DialogueParser {
@@ -120,7 +141,15 @@ final class DialogueParser {
       }
       final paragraph = paragraphs[paragraphIndex];
       final override = overrides[(quote.start, quote.end)];
-      String? speaker = override?.speakerName;
+      final overrideClassification = override?.classification;
+      String? speaker;
+      if (override != null) {
+        speaker =
+            overrideClassification == DialogueClassification.spoken &&
+                override.speakerName.isNotEmpty
+            ? override.speakerName
+            : null;
+      }
       if (override == null && attributions.isNotEmpty) {
         endParagraphIndex = max(endParagraphIndex, paragraphIndex);
         while (paragraphs[endParagraphIndex].end < quote.end) {
@@ -158,6 +187,7 @@ final class DialogueParser {
           speaker: speaker,
           isSpeakerManual: override != null,
           speakerOverrideId: override?.id,
+          classification: overrideClassification,
         ),
       );
     }
@@ -204,6 +234,7 @@ final class DialogueParser {
     final lastOpening = <String, int>{};
     for (var index = 0; index < segments.length; index++) {
       final segment = segments[index];
+      if (segment.isNonDialogue) continue;
       final line = segment.innerText.trim().replaceAll(_whitespace, ' ');
       if (line.isEmpty) continue;
       final opening = String.fromCharCodes(

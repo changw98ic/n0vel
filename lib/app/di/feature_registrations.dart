@@ -7,6 +7,7 @@ import '../../features/workbench/data/chapter_quality_report_store.dart';
 import '../../features/workbench/data/dialogue_speaker_store.dart';
 import '../../features/workbench/data/quick_mark_store.dart';
 import '../../features/workbench/data/story_context_index_service.dart';
+import '../../features/workbench/data/sub_scene_store.dart';
 import '../../features/workbench/domain/local_fast_proofreader.dart';
 import '../../features/story_generation/data/scene_literary_quality_evaluator.dart';
 import '../events/app_event_bus.dart';
@@ -33,6 +34,12 @@ import 'service_registry.dart';
 void registerFeatureServices(ServiceRegistry registry) {
   registry.registerFactory<QuickMarkStore>(
     (r) => QuickMarkStore(
+      workspaceStore: r.resolve<AppWorkspaceStore>(),
+      eventBus: r.resolve<AppEventBus>(),
+    ),
+  );
+  registry.registerFactory<SubSceneStore>(
+    (r) => SubSceneStore(
       workspaceStore: r.resolve<AppWorkspaceStore>(),
       eventBus: r.resolve<AppEventBus>(),
     ),

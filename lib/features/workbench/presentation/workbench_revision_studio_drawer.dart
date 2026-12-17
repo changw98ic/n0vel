@@ -14,6 +14,8 @@ import 'workbench_quick_mark_menu.dart';
 
 enum _RevisionTab { review, rating }
 
+enum _LocalFindingAction { convertToMark, dismiss }
+
 class WorkbenchRevisionStudioDrawer extends StatefulWidget {
   const WorkbenchRevisionStudioDrawer({
     super.key,
@@ -39,6 +41,21 @@ class WorkbenchRevisionStudioDrawer extends StatefulWidget {
     required this.onTriggerQualityRating,
     required this.onJumpToEvidence,
     required this.onClose,
+    this.selectedLocalCategories = const {
+      LocalProofreadCategory.repetition,
+      LocalProofreadCategory.typo,
+      LocalProofreadCategory.collocation,
+      LocalProofreadCategory.characterVoice,
+      LocalProofreadCategory.actionLogic,
+      LocalProofreadCategory.punctuation,
+      LocalProofreadCategory.continuity,
+      LocalProofreadCategory.structure,
+      LocalProofreadCategory.style,
+    },
+    this.onLocalCategoriesChanged,
+    this.dismissedLocalFindingIds = const {},
+    this.onDismissLocalFinding,
+    this.onCreateQuickMarkFromFinding,
     this.platformTrack = PublishingPlatformTrack.qidian,
     this.onPlatformTrackChanged,
     this.streamingCharCount = 0,
@@ -67,6 +84,11 @@ class WorkbenchRevisionStudioDrawer extends StatefulWidget {
   final VoidCallback onTriggerQualityRating;
   final ValueChanged<TextEvidenceSpan> onJumpToEvidence;
   final VoidCallback onClose;
+  final Set<LocalProofreadCategory> selectedLocalCategories;
+  final ValueChanged<Set<LocalProofreadCategory>>? onLocalCategoriesChanged;
+  final Set<String> dismissedLocalFindingIds;
+  final ValueChanged<LocalProofreadFinding>? onDismissLocalFinding;
+  final ValueChanged<LocalProofreadFinding>? onCreateQuickMarkFromFinding;
   final PublishingPlatformTrack platformTrack;
   final ValueChanged<PublishingPlatformTrack>? onPlatformTrackChanged;
   final int streamingCharCount;
@@ -248,31 +270,176 @@ class _WorkbenchRevisionStudioDrawerState
           label: const Text('快速检查'),
         ),
       ),
-      if (local != null) ...[
-        Text(
-          '问题数 ${local.findings.length} · 对话占比 ${_percent(local.dialogueRatio)}'
-          ' · 套话密度 ${_percent(local.clicheDensity)}',
-          style: theme.textTheme.bodySmall,
-        ),
-        for (final finding in local.findings) ...[
-          Divider(color: palette.border),
-          ListTile(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            title: Text(finding.title),
-            subtitle: Text(finding.message),
-            trailing: _badge(context, switch (finding.severity) {
-              LocalProofreadSeverity.error => '错误',
-              LocalProofreadSeverity.warning => '警告',
-              LocalProofreadSeverity.info => '提示',
-            }, warning: finding.severity == LocalProofreadSeverity.error),
-            onTap: finding.anchor == null
-                ? null
-                : () => widget.onJumpToAnchor(finding.anchor!),
-          ),
+      const SizedBox(height: AppDesignTokens.space8),
+      Text('检查类别（可多选）', style: theme.textTheme.labelMedium),
+      const SizedBox(height: AppDesignTokens.space4),
+      Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        children: [
+          for (final category in LocalProofreadCategory.values)
+            _localCategoryChip(context, category, local),
         ],
+      ),
+      if (local != null) ...[
+        const SizedBox(height: AppDesignTokens.space8),
+        _localFindings(context, local),
       ],
     ];
+  }
+
+  Widget _localCategoryChip(
+    BuildContext context,
+    LocalProofreadCategory category,
+    LocalProofreadReport? local,
+  ) {
+    final theme = Theme.of(context);
+    final palette = desktopPalette(context);
+    final selected = widget.selectedLocalCategories.contains(category);
+    final count = local == null
+        ? 0
+        : local.findings
+              .where(
+                (finding) =>
+                    finding.category == category &&
+                    !widget.dismissedLocalFindingIds.contains(finding.id),
+              )
+              .length;
+    return FilterChip(
+      key: ValueKey('local-check-category-${category.name}'),
+      label: Text(
+        count > 0 ? '${category.label} $count' : category.label,
+        style: theme.textTheme.labelSmall?.copyWith(
+          color: palette.foregroundPrimary,
+        ),
+      ),
+      selected: selected,
+      showCheckmark: false,
+      visualDensity: VisualDensity.compact,
+      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      selectedColor: palette.subtle,
+      backgroundColor: palette.surface,
+      side: BorderSide(
+        color: selected ? palette.accentPrimary : palette.border,
+      ),
+      onSelected: widget.onLocalCategoriesChanged == null
+          ? null
+          : (isSelected) {
+              final next = {...widget.selectedLocalCategories};
+              if (isSelected) {
+                next.add(category);
+              } else {
+                next.remove(category);
+              }
+              widget.onLocalCategoriesChanged!(next);
+            },
+    );
+  }
+
+  Widget _localFindings(BuildContext context, LocalProofreadReport local) {
+    final theme = Theme.of(context);
+    final palette = desktopPalette(context);
+    final findings = [
+      for (final finding in local.findings)
+        if (widget.selectedLocalCategories.contains(finding.category) &&
+            !widget.dismissedLocalFindingIds.contains(finding.id))
+          finding,
+    ];
+    final children = <Widget>[
+      Text(
+        '问题数 ${findings.length} · 对话占比 ${_percent(local.dialogueRatio)}'
+        ' · 套话密度 ${_percent(local.clicheDensity)}',
+        style: theme.textTheme.bodySmall,
+      ),
+    ];
+    if (widget.selectedLocalCategories.isEmpty) {
+      children.add(
+        Padding(
+          padding: const EdgeInsets.only(top: AppDesignTokens.space8),
+          child: Text('未选择检查类别。', style: theme.textTheme.bodySmall),
+        ),
+      );
+    } else if (findings.isEmpty) {
+      children.add(
+        Padding(
+          padding: const EdgeInsets.only(top: AppDesignTokens.space8),
+          child: Text('所选类别未发现问题。', style: theme.textTheme.bodySmall),
+        ),
+      );
+    } else {
+      for (final category in LocalProofreadCategory.values) {
+        final items = findings
+            .where((finding) => finding.category == category)
+            .toList();
+        if (items.isEmpty) continue;
+        children.add(const SizedBox(height: AppDesignTokens.space8));
+        children.add(
+          Text(
+            '${category.label}（${items.length}）',
+            style: theme.textTheme.labelMedium?.copyWith(
+              color: palette.secondaryText,
+            ),
+          ),
+        );
+        for (final finding in items) {
+          children.add(Divider(color: palette.border));
+          children.add(_localFindingRow(context, finding));
+        }
+      }
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: children,
+    );
+  }
+
+  Widget _localFindingRow(BuildContext context, LocalProofreadFinding finding) {
+    final canConvert =
+        finding.anchor != null &&
+        finding.anchor!.isResolved &&
+        widget.onCreateQuickMarkFromFinding != null;
+    return ListTile(
+      dense: true,
+      contentPadding: EdgeInsets.zero,
+      title: Text(finding.title),
+      subtitle: Text(finding.message),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _badge(context, switch (finding.severity) {
+            LocalProofreadSeverity.error => '错误',
+            LocalProofreadSeverity.warning => '警告',
+            LocalProofreadSeverity.info => '提示',
+          }, warning: finding.severity == LocalProofreadSeverity.error),
+          PopupMenuButton<_LocalFindingAction>(
+            tooltip: '快速检查结果操作',
+            padding: EdgeInsets.zero,
+            onSelected: (action) {
+              switch (action) {
+                case _LocalFindingAction.convertToMark:
+                  widget.onCreateQuickMarkFromFinding?.call(finding);
+                case _LocalFindingAction.dismiss:
+                  widget.onDismissLocalFinding?.call(finding);
+              }
+            },
+            itemBuilder: (context) => [
+              if (canConvert)
+                const PopupMenuItem(
+                  value: _LocalFindingAction.convertToMark,
+                  child: Text('转为标注'),
+                ),
+              const PopupMenuItem(
+                value: _LocalFindingAction.dismiss,
+                child: Text('忽略此提示'),
+              ),
+            ],
+          ),
+        ],
+      ),
+      onTap: finding.anchor == null
+          ? null
+          : () => widget.onJumpToAnchor(finding.anchor!),
+    );
   }
 
   Widget _annotationRow(
@@ -336,6 +503,13 @@ class _WorkbenchRevisionStudioDrawerState
                     ],
                   ),
                   const SizedBox(height: AppDesignTokens.space4),
+                  Text(
+                    _coverageLabel(anchor.quotedText),
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: palette.tertiaryText,
+                    ),
+                  ),
+                  const SizedBox(height: AppDesignTokens.space4),
                   Container(
                     padding: const EdgeInsets.only(left: 8),
                     decoration: BoxDecoration(
@@ -345,7 +519,7 @@ class _WorkbenchRevisionStudioDrawerState
                     ),
                     child: Text(
                       anchor.quotedText,
-                      maxLines: 2,
+                      maxLines: 4,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: palette.secondaryText,
@@ -669,6 +843,15 @@ class _WorkbenchRevisionStudioDrawerState
         ),
       ),
     );
+  }
+
+  static String _coverageLabel(String text) {
+    final paragraphs = text
+        .split(RegExp(r'\r?\n'))
+        .where((line) => line.trim().isNotEmpty)
+        .length;
+    final chars = text.replaceAll(RegExp(r'\s+'), '').length;
+    return '覆盖 $paragraphs 段 · $chars 字';
   }
 
   static String _percent(double ratio) =>

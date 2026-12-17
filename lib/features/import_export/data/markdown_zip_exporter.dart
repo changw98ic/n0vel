@@ -5,6 +5,7 @@ import 'zip_utf8_flags.dart';
 
 import '../../../app/state/app_draft_store.dart';
 import '../../../app/state/app_workspace_store.dart';
+import '../../workbench/data/quick_mark_store.dart';
 import 'external_document_importer.dart';
 import 'standard_format_exporter.dart';
 
@@ -36,6 +37,7 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
   required AppDraftStore draftStore,
   required Directory outputDirectory,
   Set<String>? selectedSceneIds,
+  QuickMarkStore? quickMarkStore,
 }) async {
   final project = workspaceStore.currentProjectOrNull;
   if (project == null) {
@@ -173,6 +175,44 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
           usedFileNames,
         );
         writeEntry('正文/$chapterFileName', '# ${scene.title}\n\n$rawBody');
+      }
+    }
+
+    if (quickMarkStore != null && indexedScenes.isNotEmpty) {
+      final annotationScenes = <ImportedSceneAnnotations>[];
+      for (final (_, scene) in indexedScenes) {
+        final annotations = quickMarkStore.annotationsForScene(
+          '${project.id}::${scene.id}',
+        );
+        if (annotations.isEmpty) continue;
+        annotationScenes.add(
+          ImportedSceneAnnotations(
+            sceneTitle: scene.title,
+            chapterLabel: scene.chapterLabel,
+            annotations: [
+              for (final annotation in annotations)
+                ImportedAnnotationRecord(
+                  category: annotation.category.name,
+                  note: annotation.note,
+                  status: annotation.status.name,
+                  quotedText: annotation.anchor.quotedText,
+                  startOffset: annotation.anchor.startOffset,
+                  endOffset: annotation.anchor.endOffset,
+                  createdAtMs: annotation.createdAtMs,
+                  updatedAtMs: annotation.updatedAtMs,
+                ),
+            ],
+          ),
+        );
+      }
+      if (annotationScenes.isNotEmpty) {
+        writeEntry(
+          '批注.json',
+          '${const JsonEncoder.withIndent('  ').convert({
+            'schemaVersion': 1,
+            'scenes': [for (final scene in annotationScenes) scene.toJson()],
+          })}\n',
+        );
       }
     }
 

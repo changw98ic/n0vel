@@ -272,6 +272,7 @@ void main() {
           addTearDown(controller.dispose);
           final editor = find.byType(EditableText);
           var askedAi = false;
+          var savedSubScene = false;
           ({QuickMarkCategory category, String note})? selectedMark;
           tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
             SystemChannels.platform,
@@ -292,6 +293,7 @@ void main() {
                         onQuickMark: (category, note) =>
                             selectedMark = (category: category, note: note),
                         onAskAiAboutSelection: () => askedAi = true,
+                        onSaveAsSubScene: () => savedSubScene = true,
                       ),
                 ),
               ),
@@ -321,11 +323,25 @@ void main() {
             kind: PointerDeviceKind.mouse,
           );
           await tester.pumpAndSettle();
-          for (final label in ['剪切', '复制', '粘贴', '全选', '快速标注', '带入 AI 对话讨论']) {
+          for (final label in [
+            '剪切',
+            '复制',
+            '粘贴',
+            '全选',
+            '快速标注',
+            '带入 AI 对话讨论',
+            '保存为一场戏',
+          ]) {
             expect(find.text(label), findsOneWidget);
           }
           await _tap(tester, find.text('带入 AI 对话讨论'));
           expect(askedAi, isTrue);
+
+          await showMenuForSelection(
+            const TextSelection(baseOffset: 0, extentOffset: 13),
+          );
+          await _tap(tester, find.text('保存为一场戏'));
+          expect(savedSubScene, isTrue);
 
           await showMenuForSelection(
             const TextSelection(baseOffset: 0, extentOffset: 13),
@@ -344,6 +360,7 @@ void main() {
           expect(find.text('全选'), findsOneWidget);
           expect(find.text('快速标注'), findsNothing);
           expect(find.text('带入 AI 对话讨论'), findsNothing);
+          expect(find.text('保存为一场戏'), findsNothing);
         },
       );
 

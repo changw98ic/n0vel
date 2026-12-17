@@ -289,7 +289,7 @@ bool _isSupportedTextFile(String path) {
 final _numberChunkPattern = RegExp(r'(\d+|\D+)');
 final _chineseChapterNumberPattern = RegExp(r'第([零〇一二三四五六七八九十百千万两]+)([章回节卷])');
 
-int? _parseChineseNumeral(String raw) {
+int? parseChineseNumeral(String raw) {
   const digits = <String, int>{
     '零': 0,
     '〇': 0,
@@ -332,7 +332,7 @@ int? _parseChineseNumeral(String raw) {
 
 String _normalizeChapterNumbersForSort(String input) {
   return input.replaceAllMapped(_chineseChapterNumberPattern, (match) {
-    final value = _parseChineseNumeral(match.group(1)!);
+    final value = parseChineseNumeral(match.group(1)!);
     if (value == null) return match.group(0)!;
     return '第$value${match.group(2)!}';
   });

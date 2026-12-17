@@ -24,16 +24,7 @@ class SqliteDialogueSpeakerStorage implements DialogueSpeakerStorage {
         [sceneScopeId],
       );
       return [
-        for (final row in rows)
-          DialogueSpeakerOverride(
-            id: row['id'] as String,
-            sceneScopeId: row['scene_scope_id'] as String,
-            speakerName: row['speaker_name'] as String,
-            anchor: ReviewAnchor.fromJson(
-              jsonDecode(row['anchor_json'] as String) as Map<String, Object?>,
-            ),
-            updatedAtMs: row['updated_at_ms'] as int,
-          ),
+        for (final row in rows) _decodeOverride(row),
       ];
     },
   );
@@ -56,7 +47,10 @@ class SqliteDialogueSpeakerStorage implements DialogueSpeakerStorage {
         override.id,
         override.sceneScopeId,
         override.speakerName,
-        jsonEncode(override.anchor.toJson()),
+        jsonEncode({
+          ...override.anchor.toJson(),
+          'classification': override.classification.name,
+        }),
         override.updatedAtMs,
       ],
     );
@@ -83,6 +77,24 @@ class SqliteDialogueSpeakerStorage implements DialogueSpeakerStorage {
       'DELETE FROM workbench_dialogue_speakers WHERE scene_scope_id >= ? AND scene_scope_id < ?',
       ['$projectId::', '$projectId:;'],
     ),
+  );
+}
+
+DialogueSpeakerOverride _decodeOverride(Map<String, Object?> row) {
+  final anchorJson =
+      jsonDecode(row['anchor_json'] as String) as Map<String, Object?>;
+  final rawClassification = anchorJson['classification'];
+  final classification = DialogueClassification.values.firstWhere(
+    (value) => value.name == rawClassification,
+    orElse: () => DialogueClassification.spoken,
+  );
+  return DialogueSpeakerOverride(
+    id: row['id'] as String,
+    sceneScopeId: row['scene_scope_id'] as String,
+    speakerName: row['speaker_name'] as String,
+    anchor: ReviewAnchor.fromJson(anchorJson),
+    updatedAtMs: row['updated_at_ms'] as int,
+    classification: classification,
   );
 }
 

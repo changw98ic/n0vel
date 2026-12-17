@@ -87,6 +87,71 @@ class DialogueSpeakerStore extends AppProjectScopedStore {
     return override;
   }
 
+  Future<DialogueSpeakerOverride?> setClassification({
+    required DialogueClassification classification,
+    required String documentText,
+    required int startOffset,
+    required int endOffset,
+  }) async {
+    final sceneScopeId = activeProjectId;
+    if (sceneScopeId.isEmpty) throw StateError('No active scene');
+    final segment = const DialogueParser()
+        .parse(documentText, manualOverrides: overrides)
+        .firstWhere(
+          (segment) =>
+              segment.startOffset == startOffset &&
+              segment.endOffset == endOffset,
+          orElse: () => throw ArgumentError('Select a complete dialogue span'),
+        );
+    final existingId = segment.speakerOverrideId;
+    final existing = existingId == null ? null : _overrides[existingId];
+    if (classification == DialogueClassification.spoken &&
+        (existing == null || existing.speakerName.trim().isEmpty)) {
+      if (existing != null) await clearManualSpeaker(existing.id);
+      return null;
+    }
+    final id =
+        existingId ??
+        List.generate(
+          16,
+          (_) => _random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+        ).join();
+    final override = DialogueSpeakerOverride(
+      id: id,
+      sceneScopeId: sceneScopeId,
+      speakerName: classification == DialogueClassification.spoken
+          ? existing!.speakerName
+          : '',
+      anchor: ReviewAnchor.fromSelection(
+        id: id,
+        sceneScopeId: sceneScopeId,
+        documentText: documentText,
+        startOffset: startOffset,
+        endOffset: endOffset,
+      ),
+      updatedAtMs: DateTime.now().millisecondsSinceEpoch,
+      classification: classification,
+    );
+    if (existingId != null && _overrides.length > 1) {
+      final relocated = const ReviewAnchorRelocator().relocateAll([
+        for (final old in _overrides.values)
+          if (old.id != id) old.anchor,
+      ], currentText: documentText);
+      for (final result in relocated) {
+        final anchor = result.anchor;
+        if (anchor.effectiveStart == startOffset &&
+            anchor.effectiveEnd == endOffset) {
+          _storage.remove(sceneScopeId, anchor.id);
+          _overrides.remove(anchor.id);
+        }
+      }
+    }
+    _storage.save(override);
+    _overrides[id] = override;
+    notifyListeners();
+    return override;
+  }
+
   Future<void> clearManualSpeaker(String id) async {
     _storage.remove(activeProjectId, id);
     if (_overrides.remove(id) != null) notifyListeners();

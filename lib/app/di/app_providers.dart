@@ -3,6 +3,7 @@ import '../../features/workbench/data/chapter_quality_report_store.dart';
 import '../../features/workbench/data/dialogue_speaker_store.dart';
 import '../../features/workbench/data/quick_mark_store.dart';
 import '../../features/workbench/data/story_context_index_service.dart';
+import '../../features/workbench/data/sub_scene_store.dart';
 import '../../features/workbench/domain/local_fast_proofreader.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -122,6 +123,8 @@ final storyGenerationRunStoreProvider =
 final writingStatsStoreProvider = _storeProvider<WritingStatsStore>();
 
 final quickMarkStoreProvider = _storeProvider<QuickMarkStore>();
+
+final subSceneStoreProvider = _storeProvider<SubSceneStore>();
 
 final dialogueSpeakerStoreProvider = _storeProvider<DialogueSpeakerStore>();
 

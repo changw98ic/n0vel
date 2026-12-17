@@ -50,7 +50,51 @@ class _ExternalImportPreviewDialogState
     bookTitle: _titleController.text.trim(),
     items: _items,
     unreadableFiles: widget.initialPlan.unreadableFiles,
+    annotationScenes: widget.initialPlan.annotationScenes,
   );
+
+  String _itemMeta(ImportedDocumentItem item) {
+    final textCount = '${item.charCount} 字';
+    switch (item.role) {
+      case ImportedDocumentRole.manuscript:
+        final chapters = item.chapters;
+        if (chapters.isEmpty) return '未识别到章节 · $textCount';
+        final titles = [
+          for (final chapter in chapters)
+            if (chapter.title.trim().isNotEmpty) chapter.title.trim(),
+        ];
+        final previewTitles = titles.length <= 3
+            ? titles.join(' / ')
+            : '${titles.first} … ${titles.last}';
+        return '识别到 ${chapters.length} 章 · $textCount'
+            '${previewTitles.isEmpty ? '' : ' · $previewTitles'}';
+      case ImportedDocumentRole.characterSetting:
+        final entries = parseCharacterEntries(
+          item.content,
+          fallbackName: item.sourceName,
+        );
+        final names = [
+          for (final entry in entries)
+            if (entry.name.trim().isNotEmpty) entry.name.trim(),
+        ];
+        final previewNames = names.length <= 3
+            ? names.join('、')
+            : '${names.take(3).join('、')} 等 ${names.length} 人';
+        return '将生成 ${entries.length} 张人物卡 · $textCount'
+            '${previewNames.isEmpty ? '' : ' · $previewNames'}';
+      case ImportedDocumentRole.worldSetting:
+      case ImportedDocumentRole.detailedOutline:
+        final entries = parseWorldEntries(
+          item.content,
+          fallbackTitle: item.sourceName,
+        );
+        return '将生成 ${entries.length} 条资料 · $textCount';
+      case ImportedDocumentRole.outline:
+        return '大纲 · $textCount';
+      case ImportedDocumentRole.ignore:
+        return '暂不导入 · $textCount';
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -95,10 +139,7 @@ class _ExternalImportPreviewDialogState
                   }
                   final itemIndex = index - plan.unreadableFiles.length;
                   final item = _items[itemIndex];
-                  final chapters = item.chapters;
-                  final meta = item.role == ImportedDocumentRole.manuscript
-                      ? '识别到 ${chapters.length} 章 · ${item.charCount} 字'
-                      : '${item.charCount} 字';
+                  final meta = _itemMeta(item);
                   return Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 14,

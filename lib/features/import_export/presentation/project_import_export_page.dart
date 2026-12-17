@@ -105,6 +105,7 @@ class _ProjectImportExportPageState
         draftStore: ref.read(appDraftStoreProvider),
         outputDirectory: Directory(dirPath),
         selectedSceneIds: selectedIds,
+        quickMarkStore: ref.read(quickMarkStoreProvider),
       );
       if (!mounted) return;
       final message =
@@ -210,7 +211,12 @@ class _ProjectImportExportPageState
 
   Future<void> _previewAndImportPaths(List<String> paths) async {
     if (_busy) return;
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _lastStatusMessage = '正在读取文件并生成导入预览…';
+      _lastStatusIsError = false;
+    });
+    await Future<void>.delayed(Duration.zero);
     try {
       final initialPlan = await prepareExternalImportFromPaths(paths);
       if (!mounted) return;
@@ -222,6 +228,10 @@ class _ProjectImportExportPageState
         });
         return;
       }
+      setState(() {
+        _lastStatusMessage = null;
+        _lastStatusIsError = false;
+      });
       final confirmed = await showExternalImportPreviewDialog(
         context,
         initialPlan: initialPlan,
@@ -232,12 +242,23 @@ class _ProjectImportExportPageState
         plan: confirmed,
         workspaceStore: workspaceStore,
         draftStore: ref.read(appDraftStoreProvider),
+        quickMarkStore: ref.read(quickMarkStoreProvider),
+        onProgress: (stage) {
+          if (!mounted) return;
+          setState(() {
+            _lastStatusMessage = stage;
+            _lastStatusIsError = false;
+          });
+        },
       );
       if (!mounted) return;
       final unreadableCount = confirmed.unreadableFiles.length;
       final incomplete = unreadableCount > 0;
+      final annotationSuffix = result.annotationCount > 0
+          ? '、${result.annotationCount} 条批注'
+          : '';
       final message =
-          '已导入《${result.project.title}》（${result.chapterCount} 章正文、${result.characterCount} 个人物、${result.worldNodeCount} 条设定）'
+          '已导入《${result.project.title}》（${result.chapterCount} 章正文、${result.characterCount} 个人物、${result.worldNodeCount} 条设定$annotationSuffix）'
           '${incomplete ? '。有 $unreadableCount 个文件未能读取，未导入。' : ''}';
       setState(() {
         _lastStatusMessage = message;
@@ -435,7 +456,7 @@ class _ProjectImportExportPageState
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    '自动整理为清晰可读的 Markdown 文件夹并打包为 .zip：包含 大纲.md、人物设定.md、设定资料.md 与 正文/，解压即可阅读，也可随时原样导回。',
+                    '自动整理为清晰可读的 Markdown 文件夹并打包为 .zip：包含 大纲.md、人物设定.md、设定资料.md、正文/ 以及批改标注（批注.json）。解压即可阅读，导回后可恢复批注。AI 对话、生成记录和版本历史不在此压缩包中。',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: palette.secondaryText,
                       height: 1.5,

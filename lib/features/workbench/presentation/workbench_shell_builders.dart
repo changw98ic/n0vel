@@ -380,6 +380,9 @@ Widget _buildShellBody(_WorkbenchShellPageState state, BuildContext context) {
                             WorkbenchToolPanel.revision,
                           ),
                           onToggleDialogue: state._toggleDialogueMode,
+                          onToggleSubScenes: () => state._toggleToolPanel(
+                            WorkbenchToolPanel.subScenes,
+                          ),
                           onToggleStoryContext: state._toggleStoryContext,
                           onToggleAi: () =>
                               state._toggleToolPanel(WorkbenchToolPanel.ai),
@@ -478,6 +481,7 @@ Widget _buildRightDrawer(
   final Widget? drawer = switch (activePanel) {
     WorkbenchToolPanel.revision => _buildRevisionStudio(state),
     WorkbenchToolPanel.dialogue => _buildDialogueDrawer(state),
+    WorkbenchToolPanel.subScenes => _buildSubSceneDrawer(state),
     WorkbenchToolPanel.reference => WorkbenchReferenceChapterPane(
       scenes: workspace.scenes,
       currentEditingSceneId: workspace.currentSceneOrNull?.id ?? '',
@@ -637,6 +641,7 @@ Widget _buildDialogueDrawer(_WorkbenchShellPageState state) {
     onSelectSegment: state._selectDialogue,
     onAssignSpeaker: state._assignSpeaker,
     onClearManualSpeaker: state._clearManualSpeaker,
+    onClassifySegment: state._classifyDialogueSegment,
     onSelectDiagnostic: (diagnostic) =>
         state._selectDialogue(segments[diagnostic.segmentIndex - 1]),
     onClose: state._closeRightDrawer,
@@ -644,6 +649,28 @@ Widget _buildDialogueDrawer(_WorkbenchShellPageState state) {
       state._dialogueSpeakerFilter = filter;
       state._scheduleReviewDecorations();
     },
+  );
+}
+
+Widget _buildSubSceneDrawer(_WorkbenchShellPageState state) {
+  final store = state.ref.watch(subSceneStoreProvider);
+  final subScenes = store.subScenes;
+  return WorkbenchSubSceneDrawer(
+    subScenes: subScenes,
+    reviewsBySubSceneId: {
+      for (final subScene in subScenes)
+        subScene.id: store.reviewsFor(subScene.id),
+    },
+    activeSubSceneId: state._activeSubSceneId,
+    onSelectSubScene: state._selectSubScene,
+    onAskAiAboutSubScene: state._askAiAboutSubScene,
+    onRenameSubScene: state._renameSubScene,
+    onDeleteSubScene: state._deleteSubScene,
+    onRepairSubScene: state._repairSubScene,
+    onAddReview: state._addSubSceneReview,
+    onUpdateReview: state._updateSubSceneReview,
+    onDeleteReview: state._deleteSubSceneReview,
+    onClose: state._closeRightDrawer,
   );
 }
 
@@ -674,6 +701,11 @@ Widget _buildRevisionStudio(_WorkbenchShellPageState state) {
     onRunLocalCheck: state._runLocalCheck,
     onTriggerQualityRating: state._triggerChapterRating,
     onJumpToEvidence: state._jumpToQualityEvidence,
+    selectedLocalCategories: state._localProofreadCategories,
+    onLocalCategoriesChanged: state._setLocalProofreadCategories,
+    dismissedLocalFindingIds: state._dismissedLocalFindingIds,
+    onDismissLocalFinding: state._dismissLocalFinding,
+    onCreateQuickMarkFromFinding: state._createQuickMarkFromFinding,
     platformTrack: track,
     onPlatformTrackChanged: (nextTrack) =>
         state._updateView(() => state._selectedPlatformTrack = nextTrack),
