@@ -512,10 +512,7 @@ void main() {
     () async {
       const text = '纸上写着“林小”和“满”。林默道：“这是谁写的？”';
       final store = speakers();
-      final segments = parser.parse(
-        text,
-        knownCharacterNames: const ['林默'],
-      );
+      final segments = parser.parse(text, knownCharacterNames: const ['林默']);
       expect(segments, hasLength(3));
       final written = await store.setClassification(
         classification: DialogueClassification.written,
@@ -542,9 +539,9 @@ void main() {
       expect(classified[1].isExcluded, isTrue);
       expect(classified[2].speaker, '林默');
       expect(
-        parser.detectIssues(classified).where(
-          (issue) => issue.segmentIndex <= 2,
-        ),
+        parser
+            .detectIssues(classified)
+            .where((issue) => issue.segmentIndex <= 2),
         isEmpty,
       );
       final persisted = speakers();
@@ -560,7 +557,10 @@ void main() {
         startOffset: segments[0].startOffset,
         endOffset: segments[0].endOffset,
       );
-      expect(persisted.overrides.any((override) => override.id == written.id), isFalse);
+      expect(
+        persisted.overrides.any((override) => override.id == written.id),
+        isFalse,
+      );
     },
   );
 }

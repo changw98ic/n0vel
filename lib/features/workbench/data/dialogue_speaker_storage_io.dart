@@ -13,21 +13,17 @@ class SqliteDialogueSpeakerStorage implements DialogueSpeakerStorage {
   final String _dbPath;
 
   @override
-  List<DialogueSpeakerOverride> load(String sceneScopeId) => withAuthoringDb(
-    _dbPath,
-    (db) {
-      final rows = db.select(
-        '''
+  List<DialogueSpeakerOverride> load(String sceneScopeId) =>
+      withAuthoringDb(_dbPath, (db) {
+        final rows = db.select(
+          '''
           SELECT id, scene_scope_id, speaker_name, anchor_json, updated_at_ms
           FROM workbench_dialogue_speakers WHERE scene_scope_id = ? AND is_manual = 1
           ''',
-        [sceneScopeId],
-      );
-      return [
-        for (final row in rows) _decodeOverride(row),
-      ];
-    },
-  );
+          [sceneScopeId],
+        );
+        return [for (final row in rows) _decodeOverride(row)];
+      });
 
   @override
   void save(DialogueSpeakerOverride override) => withAuthoringDb(_dbPath, (db) {

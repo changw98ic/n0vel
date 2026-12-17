@@ -693,7 +693,10 @@ $synopsis
 夜里不能提灯入港。
 ''');
 
-      final plan = await prepareExternalImportFromFiles([peopleFile, worldFile]);
+      final plan = await prepareExternalImportFromFiles([
+        peopleFile,
+        worldFile,
+      ]);
       final registry = createTestRegistry();
       addTearDown(registry.disposeAll);
       final workspace = registry.resolve<AppWorkspaceStore>();
@@ -802,9 +805,9 @@ $synopsis
           16 => '十六',
           _ => '十七',
         };
-        File('${dir.path}/第$number章_测试.md').writeAsStringSync(
-          '# 第$chinese章 标题$number\n\n第$number章正文。\n',
-        );
+        File(
+          '${dir.path}/第$number章_测试.md',
+        ).writeAsStringSync('# 第$chinese章 标题$number\n\n第$number章正文。\n');
       }
       File('${dir.path}/细纲.md').writeAsStringSync('''
 # 细纲
@@ -864,89 +867,89 @@ $synopsis
     },
   );
 
-  test(
-    'preserves plan order across multiple setting files',
-    () async {
-      final dir = Directory.systemTemp.createTempSync('n0vel_order_');
-      addTearDown(() => dir.deleteSync(recursive: true));
-      for (final index in [1, 2, 3, 4]) {
-        File('${dir.path}/细纲$index.md').writeAsStringSync('''
+  test('preserves plan order across multiple setting files', () async {
+    final dir = Directory.systemTemp.createTempSync('n0vel_order_');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    for (final index in [1, 2, 3, 4]) {
+      File('${dir.path}/细纲$index.md').writeAsStringSync('''
 # 细纲
 
 ### 第$index卷
 
 第$index卷内容。
 ''');
-      }
-      final plan = await prepareExternalImportFromPaths([dir.path]);
-      final registry = createTestRegistry();
-      addTearDown(registry.disposeAll);
-      final workspace = registry.resolve<AppWorkspaceStore>();
-      final draft = registry.resolve<AppDraftStore>();
-      await applyExternalImportPlan(
-        plan: plan,
-        workspaceStore: workspace,
-        draftStore: draft,
+    }
+    final plan = await prepareExternalImportFromPaths([dir.path]);
+    final registry = createTestRegistry();
+    addTearDown(registry.disposeAll);
+    final workspace = registry.resolve<AppWorkspaceStore>();
+    final draft = registry.resolve<AppDraftStore>();
+    await applyExternalImportPlan(
+      plan: plan,
+      workspaceStore: workspace,
+      draftStore: draft,
+    );
+    expect(workspace.worldNodes.map((n) => n.title).toList(), [
+      '第1卷',
+      '第2卷',
+      '第3卷',
+      '第4卷',
+    ]);
+  });
+
+  test(
+    'round-trips quick mark annotations through Markdown zip export',
+    () async {
+      final exportDir = Directory.systemTemp.createTempSync('n0vel_mark_rt_');
+      addTearDown(() => exportDir.deleteSync(recursive: true));
+      final sourceRegistry = createTestRegistry();
+      addTearDown(sourceRegistry.disposeAll);
+      final sourceWorkspace = sourceRegistry.resolve<AppWorkspaceStore>();
+      final sourceDraft = sourceRegistry.resolve<AppDraftStore>();
+      final sourceMarks = sourceRegistry.resolve<QuickMarkStore>();
+      sourceWorkspace.createProject(projectName: '批注测试');
+      sourceWorkspace.createScene('第一章 雨夜', chapterLabel: '第 1 章');
+      const body = '雨滴敲着窗台。';
+      sourceDraft.updateText(body);
+      await sourceDraft.flushPersistence();
+      await sourceMarks.addAnnotation(
+        category: QuickMarkCategory.typo,
+        documentText: body,
+        startOffset: 2,
+        endOffset: 4,
+        note: '核对“敲着”',
       );
-      expect(workspace.worldNodes.map((n) => n.title).toList(), [
-        '第1卷',
-        '第2卷',
-        '第3卷',
-        '第4卷',
-      ]);
+      final exported = await exportProjectAsMarkdownZip(
+        workspaceStore: sourceWorkspace,
+        draftStore: sourceDraft,
+        outputDirectory: exportDir,
+        quickMarkStore: sourceMarks,
+      );
+      final plan = await prepareExternalImportFromPaths([exported.zipPath]);
+      expect(plan.annotationScenes, hasLength(1));
+      expect(plan.annotationScenes.single.annotations.single.quotedText, '敲着');
+
+      final targetRegistry = createTestRegistry();
+      addTearDown(targetRegistry.disposeAll);
+      final targetWorkspace = targetRegistry.resolve<AppWorkspaceStore>();
+      final targetDraft = targetRegistry.resolve<AppDraftStore>();
+      final targetMarks = targetRegistry.resolve<QuickMarkStore>();
+      final imported = await applyExternalImportPlan(
+        plan: plan,
+        workspaceStore: targetWorkspace,
+        draftStore: targetDraft,
+        quickMarkStore: targetMarks,
+      );
+      expect(imported.annotationCount, 1);
+      final importedAnnotations = targetMarks.annotationsForScene(
+        '${imported.project.id}::${targetWorkspace.currentSceneOrNull!.id}',
+      );
+      expect(importedAnnotations, hasLength(1));
+      expect(importedAnnotations.single.category, QuickMarkCategory.typo);
+      expect(importedAnnotations.single.note, '核对“敲着”');
+      expect(importedAnnotations.single.anchor.quotedText, '敲着');
     },
   );
-
-  test('round-trips quick mark annotations through Markdown zip export', () async {
-    final exportDir = Directory.systemTemp.createTempSync('n0vel_mark_rt_');
-    addTearDown(() => exportDir.deleteSync(recursive: true));
-    final sourceRegistry = createTestRegistry();
-    addTearDown(sourceRegistry.disposeAll);
-    final sourceWorkspace = sourceRegistry.resolve<AppWorkspaceStore>();
-    final sourceDraft = sourceRegistry.resolve<AppDraftStore>();
-    final sourceMarks = sourceRegistry.resolve<QuickMarkStore>();
-    sourceWorkspace.createProject(projectName: '批注测试');
-    sourceWorkspace.createScene('第一章 雨夜', chapterLabel: '第 1 章');
-    const body = '雨滴敲着窗台。';
-    sourceDraft.updateText(body);
-    await sourceDraft.flushPersistence();
-    await sourceMarks.addAnnotation(
-      category: QuickMarkCategory.typo,
-      documentText: body,
-      startOffset: 2,
-      endOffset: 4,
-      note: '核对“敲着”',
-    );
-    final exported = await exportProjectAsMarkdownZip(
-      workspaceStore: sourceWorkspace,
-      draftStore: sourceDraft,
-      outputDirectory: exportDir,
-      quickMarkStore: sourceMarks,
-    );
-    final plan = await prepareExternalImportFromPaths([exported.zipPath]);
-    expect(plan.annotationScenes, hasLength(1));
-    expect(plan.annotationScenes.single.annotations.single.quotedText, '敲着');
-
-    final targetRegistry = createTestRegistry();
-    addTearDown(targetRegistry.disposeAll);
-    final targetWorkspace = targetRegistry.resolve<AppWorkspaceStore>();
-    final targetDraft = targetRegistry.resolve<AppDraftStore>();
-    final targetMarks = targetRegistry.resolve<QuickMarkStore>();
-    final imported = await applyExternalImportPlan(
-      plan: plan,
-      workspaceStore: targetWorkspace,
-      draftStore: targetDraft,
-      quickMarkStore: targetMarks,
-    );
-    expect(imported.annotationCount, 1);
-    final importedAnnotations = targetMarks.annotationsForScene(
-      '${imported.project.id}::${targetWorkspace.currentSceneOrNull!.id}',
-    );
-    expect(importedAnnotations, hasLength(1));
-    expect(importedAnnotations.single.category, QuickMarkCategory.typo);
-    expect(importedAnnotations.single.note, '核对“敲着”');
-    expect(importedAnnotations.single.anchor.quotedText, '敲着');
-  });
 }
 
 List<String> _centralDirectoryPaths(File file) {
