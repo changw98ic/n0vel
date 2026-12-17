@@ -1050,60 +1050,68 @@ final class SceneLiteraryQualityEvaluator {
         'thresholdPolicyVersion': LiteraryQualityPolicy.thresholdPolicyVersion,
       },
     );
-    final result = await requestFormalStoryGenerationPassWithRetry(
-      settingsStore: settingsStore,
-      messages: messages,
-      initialMaxTokens: literaryQualityEvaluationMaxTokens,
-      maxEscalatedTokens: literaryQualityEvaluationMaxTokens,
-      onPartialText: onPartialText,
-      maxTransientRetries: _literaryQualityMaxTransientRetries,
-      maxOutputRetries: _literaryQualityMaxOutputRetries,
-      evaluationFingerprintSeed: standaloneWorkbenchReview
-          ? null
-          : StoryGenerationEvaluationFingerprintSeed(
-              artifactDigest: ArtifactDigest.fromUtf8String(input.prose),
-              evaluationBundleHash: evaluationBundleHash,
-              judgeInput: <String, Object?>{
-                'evaluationInputDigest': AppLlmCanonicalHash.domainHash(
-                  'scene-literary-evaluation-input-v1',
-                  input.promptInputJson,
+    Future<AppLlmChatResult> requestEvaluation() =>
+        requestFormalStoryGenerationPassWithRetry(
+          settingsStore: settingsStore,
+          messages: messages,
+          initialMaxTokens: literaryQualityEvaluationMaxTokens,
+          maxEscalatedTokens: literaryQualityEvaluationMaxTokens,
+          onPartialText: onPartialText,
+          maxTransientRetries: _literaryQualityMaxTransientRetries,
+          maxOutputRetries: _literaryQualityMaxOutputRetries,
+          evaluationFingerprintSeed: standaloneWorkbenchReview
+              ? null
+              : StoryGenerationEvaluationFingerprintSeed(
+                  artifactDigest: ArtifactDigest.fromUtf8String(input.prose),
+                  evaluationBundleHash: evaluationBundleHash,
+                  judgeInput: <String, Object?>{
+                    'evaluationInputDigest': AppLlmCanonicalHash.domainHash(
+                      'scene-literary-evaluation-input-v1',
+                      input.promptInputJson,
+                    ),
+                  },
+                  rubricHash: rubricHash,
+                  blindingPolicy: evaluationTrace == null
+                      ? 'shadow-evaluator-not-blinded-v1'
+                      : 'formal-evaluation-context-v1',
                 ),
-              },
-              rubricHash: rubricHash,
-              blindingPolicy: evaluationTrace == null
-                  ? 'shadow-evaluator-not-blinded-v1'
-                  : 'formal-evaluation-context-v1',
-            ),
-      shouldRetryOutput: (text) {
-        try {
-          parser.parse(
-            rawOutput: text,
-            input: input,
-            promptReleaseHash: promptIdentity.release.contentHash,
-            providerModel:
-                input.calibration.certification.evaluatorModelRelease,
-            requireCalibratedProviderModel: !standaloneWorkbenchReview,
-            tolerant: standaloneWorkbenchReview,
-          );
-          return false;
-        } catch (_) {
-          return true;
-        }
-      },
-      traceName: 'scene_literary_quality_evaluation',
-      traceMetadata: {
-        'shadowOnly': true,
-        'proseHash': input.proseHash,
-        'rubricVersion': input.rubricVersion,
-        'evaluatorCertificationHash':
-            input.calibration.certification.certificationHash,
-      },
-      promptInvocation: promptIdentity,
-      promptInvocationEvidence: promptIdentity.evidence(
-        messages,
-        resolvedVariables: variables,
-      ),
-    );
+          shouldRetryOutput: (text) {
+            try {
+              parser.parse(
+                rawOutput: text,
+                input: input,
+                promptReleaseHash: promptIdentity.release.contentHash,
+                providerModel:
+                    input.calibration.certification.evaluatorModelRelease,
+                requireCalibratedProviderModel: !standaloneWorkbenchReview,
+                tolerant: standaloneWorkbenchReview,
+              );
+              return false;
+            } catch (_) {
+              return true;
+            }
+          },
+          traceName: 'scene_literary_quality_evaluation',
+          traceMetadata: {
+            'shadowOnly': true,
+            'proseHash': input.proseHash,
+            'rubricVersion': input.rubricVersion,
+            'evaluatorCertificationHash':
+                input.calibration.certification.certificationHash,
+          },
+          promptInvocation: promptIdentity,
+          promptInvocationEvidence: promptIdentity.evidence(
+            messages,
+            resolvedVariables: variables,
+          ),
+        );
+    final result = await (standaloneWorkbenchReview
+        ? requestEvaluation()
+        : StoryGenerationEvaluationScope.run(
+            phase: StoryGenerationEvaluationPhase.quality,
+            artifactText: input.prose,
+            body: requestEvaluation,
+          ));
     if (result.failureKind != null) {
       throw SceneLiteraryQualityEvaluationException(
         'provider_failure',

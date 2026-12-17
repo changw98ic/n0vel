@@ -7,10 +7,9 @@ import 'package:novel_writer/features/story_generation/data/generation_ledger.da
 import 'package:novel_writer/features/story_generation/data/generation_ledger_candidate_finalizer.dart';
 import 'package:novel_writer/features/story_generation/data/generation_ledger_digest.dart';
 import 'package:novel_writer/features/story_generation/data/generation_ledger_models.dart';
-import 'package:novel_writer/features/story_generation/data/production_pre_quality_gate.dart';
-import 'package:novel_writer/features/story_generation/domain/scene_models.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import 'test_support/formal_evaluation_provenance_fixture.dart';
 import 'test_support/generation_evidence_receipt_fixture.dart';
 
 void main() {
@@ -55,27 +54,31 @@ void main() {
       test(
         'commit revalidation rejects coordinated ${replay.name} receipt tampering without effects',
         () async {
-          _selectFreshNamespace('commit-${replay.name}');
-          final db = sqlite3.openInMemory();
-          addTearDown(db.dispose);
-          db.execute('PRAGMA foreign_keys = ON');
-          final ledger = GenerationLedgerSqliteStore(db: db)..ensureTables();
+          final fixture = await prepareRealSealedRunnerFixture();
+          addTearDown(fixture.close);
+          final db = fixture.ledger.db;
           final coordinator = GenerationCommitCoordinator(db: db)
             ..ensureTables();
-          final finalized = await _finalizeRealCandidate(ledger);
+          final finalized = _finalizeRealCandidate(fixture);
+          final sceneScopeId = '${fixture.projectId}::${fixture.sceneId}';
+          const baseDraft = '作者原始草稿';
           db.execute(
             'INSERT INTO draft_documents '
             '(project_id, text_body, updated_at_ms) VALUES (?, ?, ?)',
-            <Object?>[_sceneScopeId, _previousDraft, 200],
+            <Object?>[sceneScopeId, baseDraft, 200],
           );
 
           final replayedReceipt = await buildGenerationEvidenceReceiptFixture(
-            evidenceRunId: replay.changesRun ? '$_runId-source' : _runId,
-            sceneId: replay.changesRun ? _sceneId : '$_sceneId-source',
-            generationArmPolicy: _armPolicy,
+            evidenceRunId: replay.changesRun
+                ? '${fixture.runId}-source'
+                : fixture.runId,
+            sceneId: replay.changesRun
+                ? fixture.sceneId
+                : '${fixture.sceneId}-source',
+            generationArmPolicy: fixture.capture.generationArmPolicy!,
             preparedBriefDigest: finalized.candidate.preparedBriefDigest,
             generationBundleHash: finalized.candidate.generationBundleHash,
-            artifactText: _finalProse,
+            artifactText: fixture.output.prose.text,
           );
           final replayedCandidateHash = _candidateHashForReceipt(
             candidate: finalized.candidate,
@@ -98,19 +101,20 @@ void main() {
               replayedReceipt.attemptEvidenceEnvelopeDigest,
               replayedReceipt.generationFingerprintSetDigest,
               replayedReceipt.canonicalJson,
-              _runId,
+              fixture.runId,
             ],
           );
           db.execute(
             '''UPDATE story_generation_candidate_payloads
                SET generation_evidence_receipt_json = ?
                WHERE run_id = ? AND candidate_revision = 0''',
-            <Object?>[replayedReceipt.canonicalJson, _runId],
+            <Object?>[replayedReceipt.canonicalJson, fixture.runId],
           );
 
           expect(
             () => coordinator.accept(
               _commitRequestFromCandidate(
+                fixture: fixture,
                 candidateHash: replayedCandidateHash,
                 candidate: finalized.candidate,
               ),
@@ -120,9 +124,9 @@ void main() {
           expect(
             db.select(
               'SELECT text_body FROM draft_documents WHERE project_id = ?',
-              <Object?>[_sceneScopeId],
+              <Object?>[sceneScopeId],
             ).single['text_body'],
-            _previousDraft,
+            baseDraft,
           );
           expect(db.select('SELECT * FROM version_entries'), isEmpty);
           expect(
@@ -133,7 +137,7 @@ void main() {
           expect(
             db.select(
               'SELECT status FROM story_generation_runs WHERE run_id = ?',
-              <Object?>[_runId],
+              <Object?>[fixture.runId],
             ).single['status'],
             'candidateReady',
           );
@@ -144,18 +148,18 @@ void main() {
     test(
       'author commit rejects matching non-canonical proof and payload receipts',
       () async {
-        _selectFreshNamespace('non-canonical');
-        final db = sqlite3.openInMemory();
-        addTearDown(db.dispose);
-        db.execute('PRAGMA foreign_keys = ON');
-        final ledger = GenerationLedgerSqliteStore(db: db)..ensureTables();
+        final fixture = await prepareRealSealedRunnerFixture();
+        addTearDown(fixture.close);
+        final db = fixture.ledger.db;
         final coordinator = GenerationCommitCoordinator(db: db)..ensureTables();
-        final finalized = await _finalizeRealCandidate(ledger);
+        final finalized = _finalizeRealCandidate(fixture);
         final receipt = finalized.receipt;
+        final sceneScopeId = '${fixture.projectId}::${fixture.sceneId}';
+        const baseDraft = '作者原始草稿';
         db.execute(
           'INSERT INTO draft_documents '
           '(project_id, text_body, updated_at_ms) VALUES (?, ?, ?)',
-          <Object?>[_sceneScopeId, _previousDraft, 200],
+          <Object?>[sceneScopeId, baseDraft, 200],
         );
 
         final nonCanonicalReceiptJson = ' ${receipt.canonicalJson}';
@@ -164,18 +168,19 @@ void main() {
           '''UPDATE story_generation_candidate_proofs
              SET generation_evidence_receipt_json = ?
              WHERE run_id = ? AND candidate_revision = 0''',
-          <Object?>[nonCanonicalReceiptJson, _runId],
+          <Object?>[nonCanonicalReceiptJson, fixture.runId],
         );
         db.execute(
           '''UPDATE story_generation_candidate_payloads
              SET generation_evidence_receipt_json = ?
              WHERE run_id = ? AND candidate_revision = 0''',
-          <Object?>[nonCanonicalReceiptJson, _runId],
+          <Object?>[nonCanonicalReceiptJson, fixture.runId],
         );
 
         expect(
           () => coordinator.accept(
             _commitRequestFromCandidate(
+              fixture: fixture,
               candidateHash: finalized.candidate.candidateHash,
               candidate: finalized.candidate,
             ),
@@ -185,9 +190,9 @@ void main() {
         expect(
           db.select(
             'SELECT text_body FROM draft_documents WHERE project_id = ?',
-            <Object?>[_sceneScopeId],
+            <Object?>[sceneScopeId],
           ).single['text_body'],
-          _previousDraft,
+          baseDraft,
         );
         expect(db.select('SELECT * FROM version_entries'), isEmpty);
         expect(
@@ -198,7 +203,7 @@ void main() {
         expect(
           db.select(
             'SELECT status FROM story_generation_runs WHERE run_id = ?',
-            <Object?>[_runId],
+            <Object?>[fixture.runId],
           ).single['status'],
           'candidateReady',
         );
@@ -215,7 +220,6 @@ const _finalProse =
     '“编号没错，封条也没动。”'
     '“那就收好证据，从货箱后面走。”'
     '她把账页收进内袋，沿阴影离开。';
-const _previousDraft = '作者尚未采纳的旧稿。';
 var _namespaceSerial = 0;
 var _runId = 'receipt-persistence-unselected-run';
 var _sceneId = 'receipt-persistence-unselected-scene';
@@ -356,138 +360,17 @@ CandidateProofRecord _sealedProof({
   );
 }
 
-Future<
-  ({DurableCandidateReference candidate, GenerationEvidenceReceipt receipt})
->
-_finalizeRealCandidate(GenerationLedgerSqliteStore ledger) async {
-  final finalizer = GenerationLedgerCandidateFinalizer(ledger: ledger);
-  const materials = ProjectMaterialSnapshot(
-    worldFacts: <String>['账页封口编号是可核对的正式证据。'],
+({DurableCandidateReference candidate, GenerationEvidenceReceipt receipt})
+_finalizeRealCandidate(RealSealedRunnerFixture fixture) {
+  final candidate = fixture.finalizer.finalize(
+    runId: fixture.runId,
+    output: fixture.output,
+    capture: fixture.capture,
+    nowMs: 2000,
+    generationEvidenceReceipt: fixture.receipt,
   );
-  final brief = SceneBrief(
-    projectId: _projectId,
-    chapterId: _chapterId,
-    chapterTitle: '第一章',
-    sceneId: _sceneId,
-    sceneTitle: '账页',
-    sceneSummary: '核对账页封口编号并收好证据。',
-    targetBeat: '确认封口编号。',
-    sceneIndex: 1,
-    totalScenesInChapter: 3,
-  );
-  final capture = finalizer.startRun(
-    runId: _runId,
-    requestId: 'receipt-persistence-request',
-    projectId: _projectId,
-    chapterId: _chapterId,
-    sceneId: _sceneId,
-    sceneScopeId: _sceneScopeId,
-    baseDraft: _previousDraft,
-    brief: brief,
-    materials: materials,
-    nowMs: 100,
-    generationEvidenceMode: GenerationCandidateIdentity.sealedNoRedrawMode,
-    generationArmPolicy: _armPolicy,
-  );
-  final receipt = await buildGenerationEvidenceReceiptFixture(
-    evidenceRunId: _runId,
-    sceneId: _sceneId,
-    generationArmPolicy: _armPolicy,
-    preparedBriefDigest: capture.preparedBriefDigest,
-    generationBundleHash: capture.generationBundleHash,
-    artifactText: _finalProse,
-  );
-  final output = _validatedOutput(brief: brief, materials: materials);
-  final candidate = finalizer.finalize(
-    runId: _runId,
-    output: output,
-    capture: capture,
-    nowMs: 200,
-    generationEvidenceReceipt: receipt,
-  );
-  return (candidate: candidate, receipt: receipt);
+  return (candidate: candidate, receipt: fixture.receipt);
 }
-
-SceneRuntimeOutput _validatedOutput({
-  required SceneBrief brief,
-  required ProjectMaterialSnapshot materials,
-}) {
-  final preQuality = ProductionPreQualityGate.standard.verifyPipelinePolish(
-    brief: brief,
-    materials: materials,
-    prePolishProse: _finalProse,
-    finalProse: _finalProse,
-    hardGatesEnabled: true,
-  );
-  const pass = SceneReviewPassResult(
-    status: SceneReviewStatus.pass,
-    reason: '通过。',
-    rawText: '决定：PASS\n原因：通过。',
-  );
-  return SceneRuntimeOutput(
-    brief: brief,
-    resolvedCast: const [],
-    director: const SceneDirectorOutput(text: '核对证据后撤离。'),
-    roleOutputs: const [],
-    prose: const SceneProseDraft(text: _finalProse, attempt: 1),
-    review: const SceneReviewResult(
-      judge: pass,
-      consistency: pass,
-      decision: SceneReviewDecision.pass,
-    ),
-    reviewAttempts: <SceneReviewAttempt>[
-      SceneReviewAttempt.snapshot(
-        round: 1,
-        proseAttempt: 1,
-        phase: SceneReviewPhase.preliminary,
-        decision: SceneReviewDecision.pass,
-        reason: '初审通过。',
-        proseHash: _reviewProseHash('pre-polish candidate'),
-      ),
-      SceneReviewAttempt.snapshot(
-        round: 1,
-        proseAttempt: 1,
-        phase: SceneReviewPhase.deterministic,
-        decision: SceneReviewDecision.pass,
-        reason: '确定性门通过。',
-        proseHash: preQuality.storyMechanicsEvidence.proseHash,
-      ),
-      SceneReviewAttempt.snapshot(
-        round: 1,
-        proseAttempt: 1,
-        phase: SceneReviewPhase.finalCouncil,
-        decision: SceneReviewDecision.pass,
-        reason: '终审通过。',
-        proseHash: _reviewProseHash(_finalProse),
-      ),
-      SceneReviewAttempt.snapshot(
-        round: 1,
-        proseAttempt: 1,
-        phase: SceneReviewPhase.quality,
-        decision: SceneReviewDecision.pass,
-        reason: '质量门通过。',
-        proseHash: _reviewProseHash(_finalProse),
-      ),
-    ],
-    proseAttempts: 1,
-    softFailureCount: 0,
-    qualityScore: const SceneQualityScore(
-      overall: 96,
-      prose: 96,
-      coherence: 96,
-      character: 96,
-      completeness: 96,
-      summary: '达到发布线。',
-    ),
-    polishCanonEvidence: preQuality.polishCanonEvidence,
-    storyMechanicsEvidence: preQuality.storyMechanicsEvidence,
-    productionPreQualityEvidence: preQuality.toJson(),
-  );
-}
-
-String _reviewProseHash(String value) => GenerationLedgerDigest.object(
-  <String, Object?>{'text': value},
-).substring('sha256:'.length);
 
 String _candidateHashForReceipt({
   required DurableCandidateReference candidate,
@@ -512,14 +395,15 @@ String _candidateHashForReceipt({
 );
 
 GenerationCommitRequest _commitRequestFromCandidate({
+  required RealSealedRunnerFixture fixture,
   required String candidateHash,
   required DurableCandidateReference candidate,
 }) => GenerationCommitRequest(
   acceptIdempotencyKey: 'accept-target',
-  runId: _runId,
+  runId: fixture.runId,
   candidateRevision: candidate.candidateRevision,
-  projectId: _projectId,
-  sceneScopeId: _sceneScopeId,
+  projectId: fixture.projectId,
+  sceneScopeId: '${fixture.projectId}::${fixture.sceneId}',
   candidateHash: candidateHash,
   expectedBaseDraftHash: candidate.baseDraftHash,
   expectedMaterialDigest: candidate.materialDigest,

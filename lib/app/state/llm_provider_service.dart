@@ -1,5 +1,5 @@
 import '../llm/app_llm_request_pool.dart';
-import 'app_settings_store.dart';
+import 'settings/settings_models.dart';
 
 /// Provider profile 与 request route 的 CRUD 服务。
 ///

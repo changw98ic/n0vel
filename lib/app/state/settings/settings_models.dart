@@ -1,6 +1,3 @@
-import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
-
 import '../../../domain/prompt_language.dart';
 import '../../../features/account/domain/account_models.dart';
 import '../../llm/app_llm_client.dart';
@@ -376,10 +373,10 @@ class AppSettingsSnapshot {
       identical(this, other) ||
       other is AppSettingsSnapshot &&
           _scalarValues == other._scalarValues &&
-          listEquals(providerProfiles, other.providerProfiles) &&
-          listEquals(requestProviderRoutes, other.requestProviderRoutes) &&
-          setEquals(enabledPluginIds, other.enabledPluginIds) &&
-          setEquals(disabledPluginIds, other.disabledPluginIds);
+          _listEquals(providerProfiles, other.providerProfiles) &&
+          _listEquals(requestProviderRoutes, other.requestProviderRoutes) &&
+          _setEquals(enabledPluginIds, other.enabledPluginIds) &&
+          _setEquals(disabledPluginIds, other.disabledPluginIds);
 
   @override
   int get hashCode => Object.hash(
@@ -460,13 +457,6 @@ class AppSettingsSnapshot {
       onboardingCompleted: onboardingCompleted ?? this.onboardingCompleted,
     );
   }
-
-  ThemeMode get themeMode => switch (themePreference) {
-    AppThemePreference.light => ThemeMode.light,
-    AppThemePreference.dark => ThemeMode.dark,
-    AppThemePreference.blackHole => ThemeMode.dark,
-    AppThemePreference.system => ThemeMode.system,
-  };
 
   AppLlmProviderProfile get primaryProviderProfile => AppLlmProviderProfile(
     id: 'primary',
@@ -607,6 +597,18 @@ class AppSettingsSnapshot {
     );
   }
 }
+
+bool _listEquals<T>(List<T> a, List<T> b) {
+  if (identical(a, b)) return true;
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
+
+bool _setEquals<T>(Set<T> a, Set<T> b) =>
+    identical(a, b) || (a.length == b.length && a.containsAll(b));
 
 double _clampEditorPreference(
   Object? value,

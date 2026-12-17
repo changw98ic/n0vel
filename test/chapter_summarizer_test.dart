@@ -6,6 +6,7 @@ import 'package:novel_writer/app/llm/app_llm_client.dart';
 import 'package:novel_writer/app/state/app_settings_storage.dart';
 import 'package:novel_writer/app/state/app_settings_store.dart';
 import 'package:novel_writer/features/story_generation/data/chapter_summarizer.dart';
+import 'package:novel_writer/features/story_generation/data/pipeline_event_log.dart';
 import 'package:novel_writer/features/story_generation/data/scene_review_models.dart';
 import 'package:novel_writer/features/story_generation/data/scene_runtime_models.dart';
 import 'package:novel_writer/features/story_generation/data/story_generation_pass_retry.dart';
@@ -111,14 +112,37 @@ void main() {
       final recorded = <StoryGenerationAttemptEvidence>[];
       final durable = <StoryGenerationAttemptEvidence>[];
       final intents = <StoryGenerationAttemptIntent>[];
+      final tempDir = await Directory.systemTemp.createTemp(
+        'chapter-summary-evidence-',
+      );
+      final eventLog = PipelineEventLogImpl(
+        jsonlPath: '${tempDir.path}/evidence.jsonl',
+      );
+      addTearDown(() async {
+        await eventLog.dispose();
+        if (await tempDir.exists()) await tempDir.delete(recursive: true);
+      });
+      final journal = await eventLog.openStoryGenerationEvidenceJournal(
+        evidenceRunId: 'chapter-summary-failure-run-v1',
+        sceneId: 'chapter-01-summary',
+        preparedBriefDigest:
+            'sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
+        generationArmPolicy: 'chapter-summary-no-redraw-test-v1',
+      );
 
       final future = StoryGenerationRetryScope.run<Future<ChapterSummary?>>(
         policy: const StoryGenerationRetryPolicy.experimentNoContentRedraw(
           maxTotalAttempts: 1,
         ),
         onAttemptEvidence: recorded.add,
-        persistAttemptEvidence: (evidence) async => durable.add(evidence),
-        persistAttemptIntent: (intent) async => intents.add(intent),
+        persistAttemptEvidence: (evidence) async {
+          await journal.persistAttempt(evidence);
+          durable.add(evidence);
+        },
+        persistAttemptIntent: (intent) {
+          intents.add(intent);
+          return journal.persistIntent(intent);
+        },
         generationArmPolicy: 'chapter-summary-no-redraw-test-v1',
         evidenceRunId: 'chapter-summary-failure-run-v1',
         evidenceSceneId: 'chapter-01-summary',
@@ -193,6 +217,24 @@ void main() {
         timeout: const AppLlmTimeoutConfig.uniform(5000),
       );
 
+      final tempDir = await Directory.systemTemp.createTemp(
+        'chapter-summary-evidence-failure-',
+      );
+      final eventLog = PipelineEventLogImpl(
+        jsonlPath: '${tempDir.path}/evidence.jsonl',
+      );
+      addTearDown(() async {
+        await eventLog.dispose();
+        if (await tempDir.exists()) await tempDir.delete(recursive: true);
+      });
+      final journal = await eventLog.openStoryGenerationEvidenceJournal(
+        evidenceRunId: 'chapter-summary-no-redraw-run-v1',
+        sceneId: 'chapter-01-summary',
+        preparedBriefDigest:
+            'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        generationArmPolicy: 'chapter-summary-no-redraw-test-v1',
+      );
+
       final future = StoryGenerationRetryScope.run<Future<ChapterSummary?>>(
         policy: const StoryGenerationRetryPolicy.experimentNoContentRedraw(
           maxTotalAttempts: 1,
@@ -201,7 +243,7 @@ void main() {
         persistAttemptEvidence: (_) async {
           throw StateError('evidence sink failed');
         },
-        persistAttemptIntent: (_) async => null,
+        persistAttemptIntent: journal.persistIntent,
         generationArmPolicy: 'chapter-summary-no-redraw-test-v1',
         evidenceRunId: 'chapter-summary-no-redraw-run-v1',
         evidenceSceneId: 'chapter-01-summary',

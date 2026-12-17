@@ -928,6 +928,7 @@ Future<AppSettingsStore> _configuredFormalTraceStore({
     storage: InMemoryAppSettingsStorage(),
     llmClient: llmClient,
     llmTraceSink: llmTraceSink,
+    eventLog: AppEventLog(storage: _RecordingEventLogStorage()),
     requestPool: requestPool,
     failoverGatewayProvider: failoverGatewayProvider,
   );

@@ -1143,9 +1143,11 @@ void main() {
 
   test('limits failover requests by fallback provider pool', () async {
     final llmClient = _FailoverBlockingLlmClient();
+    final eventLog = AppEventLog(storage: _InMemoryAppEventLogStorage());
     final store = AppSettingsStore(
       storage: InMemoryAppSettingsStorage(),
       llmClient: llmClient,
+      eventLog: eventLog,
     );
     addTearDown(store.dispose);
 
@@ -1799,6 +1801,15 @@ final class _SettingsProviderBoundaryReceipt
     'transportEndpoint': transportEndpoint,
     'dispatchEvidenceNonce': dispatchEvidenceNonce,
   };
+}
+
+class _InMemoryAppEventLogStorage implements AppEventLogStorage {
+  final List<AppEventLogEntry> entries = <AppEventLogEntry>[];
+
+  @override
+  Future<void> write(AppEventLogEntry entry) async {
+    entries.add(entry);
+  }
 }
 
 class _ThrowingLlmClient

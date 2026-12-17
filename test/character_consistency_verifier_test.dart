@@ -7,6 +7,7 @@ import 'package:novel_writer/app/state/app_settings_storage.dart';
 import 'package:novel_writer/app/state/app_settings_store.dart';
 import 'package:novel_writer/features/story_generation/data/character_consistency_models.dart';
 import 'package:novel_writer/features/story_generation/data/character_consistency_verifier.dart';
+import 'package:novel_writer/features/story_generation/data/pipeline_event_log.dart';
 import 'package:novel_writer/features/story_generation/data/scene_context_models.dart';
 import 'package:novel_writer/features/story_generation/data/scene_runtime_models.dart';
 import 'package:novel_writer/features/story_generation/data/soul_contract_validator.dart';
@@ -190,14 +191,37 @@ void main() {
       final recorded = <StoryGenerationAttemptEvidence>[];
       final durable = <StoryGenerationAttemptEvidence>[];
       final intents = <StoryGenerationAttemptIntent>[];
+      final tempDir = await Directory.systemTemp.createTemp(
+        'character-consistency-evidence-',
+      );
+      final eventLog = PipelineEventLogImpl(
+        jsonlPath: '${tempDir.path}/evidence.jsonl',
+      );
+      addTearDown(() async {
+        await eventLog.dispose();
+        if (await tempDir.exists()) await tempDir.delete(recursive: true);
+      });
+      final journal = await eventLog.openStoryGenerationEvidenceJournal(
+        evidenceRunId: 'character-consistency-failure-run-v1',
+        sceneId: 'scene-01',
+        preparedBriefDigest:
+            'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        generationArmPolicy: 'character-consistency-no-redraw-test-v1',
+      );
 
       final future = StoryGenerationRetryScope.run<Future<ConsistencyReport>>(
         policy: const StoryGenerationRetryPolicy.experimentNoContentRedraw(
           maxTotalAttempts: 1,
         ),
         onAttemptEvidence: recorded.add,
-        persistAttemptEvidence: (evidence) async => durable.add(evidence),
-        persistAttemptIntent: (intent) async => intents.add(intent),
+        persistAttemptEvidence: (evidence) async {
+          await journal.persistAttempt(evidence);
+          durable.add(evidence);
+        },
+        persistAttemptIntent: (intent) {
+          intents.add(intent);
+          return journal.persistIntent(intent);
+        },
         generationArmPolicy: 'character-consistency-no-redraw-test-v1',
         evidenceRunId: 'character-consistency-failure-run-v1',
         evidenceSceneId: 'scene-01',
@@ -288,6 +312,24 @@ void main() {
       );
       final verifier = CharacterConsistencyVerifier(settingsStore: store);
 
+      final tempDir = await Directory.systemTemp.createTemp(
+        'character-consistency-evidence-failure-',
+      );
+      final eventLog = PipelineEventLogImpl(
+        jsonlPath: '${tempDir.path}/evidence.jsonl',
+      );
+      addTearDown(() async {
+        await eventLog.dispose();
+        if (await tempDir.exists()) await tempDir.delete(recursive: true);
+      });
+      final journal = await eventLog.openStoryGenerationEvidenceJournal(
+        evidenceRunId: 'character-consistency-evidence-failure-run-v1',
+        sceneId: 'scene-01',
+        preparedBriefDigest:
+            'sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+        generationArmPolicy: 'character-consistency-no-redraw-test-v1',
+      );
+
       final future = StoryGenerationRetryScope.run<Future<ConsistencyReport>>(
         policy: const StoryGenerationRetryPolicy.experimentNoContentRedraw(
           maxTotalAttempts: 1,
@@ -296,7 +338,7 @@ void main() {
         persistAttemptEvidence: (_) async {
           throw StateError('evidence sink failed');
         },
-        persistAttemptIntent: (_) async => null,
+        persistAttemptIntent: journal.persistIntent,
         generationArmPolicy: 'character-consistency-no-redraw-test-v1',
         evidenceRunId: 'character-consistency-evidence-failure-run-v1',
         evidenceSceneId: 'scene-01',

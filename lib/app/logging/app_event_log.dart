@@ -1,5 +1,3 @@
-import 'package:flutter/widgets.dart';
-
 import 'app_event_log_privacy.dart';
 import 'app_event_log_storage.dart';
 import 'app_event_log_types.dart';
@@ -166,29 +164,6 @@ class AppEventLog {
       sceneId: sceneId,
       metadata: metadata,
     );
-  }
-}
-
-class AppEventLogScope extends InheritedWidget {
-  const AppEventLogScope({super.key, required this.log, required super.child});
-
-  final AppEventLog log;
-
-  static AppEventLog? maybeOf(BuildContext context) {
-    final scope = context
-        .dependOnInheritedWidgetOfExactType<AppEventLogScope>();
-    return scope?.log;
-  }
-
-  static AppEventLog of(BuildContext context) {
-    final log = maybeOf(context);
-    assert(log != null, 'AppEventLogScope is missing in the widget tree.');
-    return log!;
-  }
-
-  @override
-  bool updateShouldNotify(AppEventLogScope oldWidget) {
-    return log != oldWidget.log;
   }
 }
 

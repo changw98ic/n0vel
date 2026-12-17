@@ -6,6 +6,7 @@ import '../llm/app_llm_prompt_invocation.dart';
 import '../llm/app_llm_request_pool.dart';
 import '../../features/story_generation/domain/contracts/settings_contract.dart';
 import 'ai_request_service.dart';
+import 'app_settings_formal_route_authority.dart';
 import 'app_store_listenable.dart';
 import 'llm_provider_service.dart';
 import 'settings/settings_models.dart';
@@ -164,7 +165,7 @@ mixin AppSettingsStoreAiRouting on AppStoreListenable {
           'the committed intent does not bind the active frozen route lease',
         );
       }
-      validatedFormalRouteAuthority = AppSettingsFormalRouteAuthority._(
+      validatedFormalRouteAuthority = _AppSettingsFormalRouteAuthority(
         routeIdentity: lease.credentialFreeIdentity,
         formalDispatchIntent: formalDispatchIntent,
       );
@@ -420,11 +421,10 @@ mixin AppSettingsStoreAiRouting on AppStoreListenable {
   }
 }
 
-/// One-shot proof that AppSettingsStore matched the caller's private route
-/// lease against current settings and the complete committed intent.
 @pragma('vm:isolate-unsendable')
-final class AppSettingsFormalRouteAuthority {
-  AppSettingsFormalRouteAuthority._({
+final class _AppSettingsFormalRouteAuthority
+    implements AppSettingsFormalRouteAuthority {
+  _AppSettingsFormalRouteAuthority({
     required Object routeIdentity,
     required Map<String, Object?> formalDispatchIntent,
   }) : _routeDigest = AppLlmCanonicalHash.domainHash(
@@ -440,6 +440,7 @@ final class AppSettingsFormalRouteAuthority {
   final String _intentDigest;
   bool _consumed = false;
 
+  @override
   bool consumeFor({
     required Object routeIdentity,
     required Map<String, Object?> formalDispatchIntent,

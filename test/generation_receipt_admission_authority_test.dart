@@ -15,6 +15,7 @@ import 'package:novel_writer/features/story_generation/data/production_pre_quali
 import 'package:novel_writer/features/story_generation/domain/scene_models.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import 'test_support/formal_evaluation_provenance_fixture.dart';
 import 'test_support/generation_evidence_receipt_fixture.dart';
 
 void main() {
@@ -69,46 +70,58 @@ void main() {
     test(
       'proof-only writer rejects sealed evidence and burns genuine authority',
       () async {
-        final db = sqlite3.openInMemory();
-        addTearDown(db.dispose);
-        db.execute('PRAGMA foreign_keys = ON');
-        final ledger = GenerationLedgerSqliteStore(db: db)..ensureTables();
-        final identity = _seedRun(
-          ledger,
-          identitySalt: 'proof-only',
-          candidateRevisions: const <int>[0, 1],
-        );
-        final receipt = await _receipt(identity);
+        final fixture = await prepareRealSealedRunnerFixture();
+        addTearDown(fixture.close);
+        final receipt = fixture.receipt;
         final admission = receipt.proofAdmission;
         expect(admission, isNotNull);
+        final identity = _sealedIdentity(fixture);
+        final proof = _proof(
+          identity: identity,
+          receipt: receipt,
+          projectId: fixture.projectId,
+          chapterId: fixture.prepared.brief.chapterId,
+          finalProse: fixture.output.prose.text,
+        );
+        final payload = _payload(
+          identity,
+          receipt,
+          finalProse: fixture.output.prose.text,
+        );
 
         expect(
-          () => ledger.createCandidateProof(
-            _proof(identity: identity, receipt: receipt),
+          () => fixture.ledger.createCandidateProof(
+            proof,
             generationEvidenceReceiptAdmission: admission,
           ),
           throwsA(isA<GenerationLedgerInvariantViolation>()),
         );
         expect(
-          db.select('SELECT * FROM story_generation_candidate_proofs'),
+          fixture.ledger.db.select(
+            'SELECT * FROM story_generation_candidate_proofs',
+          ),
           isEmpty,
         );
 
         // The rejected proof-only presentation consumed the one-shot marker.
         expect(
-          () => ledger.finalizeCandidate(
-            proof: _proof(identity: identity, receipt: receipt),
-            payload: _payload(identity, receipt),
+          () => fixture.ledger.finalizeCandidate(
+            proof: proof,
+            payload: payload,
             generationEvidenceReceiptAdmission: admission,
           ),
           throwsA(isA<GenerationLedgerInvariantViolation>()),
         );
         expect(
-          db.select('SELECT * FROM story_generation_candidate_proofs'),
+          fixture.ledger.db.select(
+            'SELECT * FROM story_generation_candidate_proofs',
+          ),
           isEmpty,
         );
         expect(
-          db.select('SELECT * FROM story_generation_candidate_payloads'),
+          fixture.ledger.db.select(
+            'SELECT * FROM story_generation_candidate_payloads',
+          ),
           isEmpty,
         );
       },
@@ -413,15 +426,10 @@ void main() {
     test(
       'sealed initial finalization rejects a pre-staged poisoned namespace',
       () async {
-        final db = sqlite3.openInMemory();
-        addTearDown(db.dispose);
-        db.execute('PRAGMA foreign_keys = ON');
-        final ledger = GenerationLedgerSqliteStore(db: db)..ensureTables();
-        final finalizer = GenerationLedgerCandidateFinalizer(ledger: ledger);
-        final fixture = await _startHighLevelFixture(
-          ledger: ledger,
-          identitySalt: 'initial-pending-poison',
-        );
+        final fixture = await prepareRealSealedRunnerFixture();
+        addTearDown(fixture.close);
+        final ledger = fixture.ledger;
+        final finalizer = fixture.finalizer;
         ledger.createWorkingProseRevision(
           WorkingProseRevisionRecord(
             runId: fixture.runId,
@@ -443,27 +451,26 @@ void main() {
         ledger.upsertPendingWrite(
           _poisonPendingWrite(
             runId: fixture.runId,
-            sceneId: fixture.brief.sceneId,
+            sceneId: fixture.sceneId,
             candidateRevision: 0,
             writeIdSalt: 'initial',
+            projectId: fixture.projectId,
+            chapterId: fixture.prepared.brief.chapterId,
           ),
         );
-        final before = _finalizationSnapshot(db, fixture.runId);
+        final before = _finalizationSnapshot(ledger.db, fixture.runId);
 
         expect(
           () => finalizer.finalize(
             runId: fixture.runId,
-            output: _validatedOutput(
-              brief: fixture.brief,
-              materials: fixture.materials,
-            ),
+            output: fixture.output,
             capture: fixture.capture,
-            nowMs: 200,
+            nowMs: 2000,
             generationEvidenceReceipt: fixture.receipt,
           ),
           throwsA(isA<GenerationLedgerInvariantViolation>()),
         );
-        expect(_finalizationSnapshot(db, fixture.runId), before);
+        expect(_finalizationSnapshot(ledger.db, fixture.runId), before);
       },
     );
 
@@ -526,17 +533,10 @@ void main() {
     test(
       'sealed finalization rolls back every row when ready pointer update faults',
       () async {
-        final db = sqlite3.openInMemory();
-        addTearDown(db.dispose);
-        db.execute('PRAGMA foreign_keys = ON');
-        final ledger = GenerationLedgerSqliteStore(db: db)..ensureTables();
-        final finalizer = GenerationLedgerCandidateFinalizer(ledger: ledger);
-        final fixture = await _startHighLevelFixture(
-          ledger: ledger,
-          identitySalt: 'atomic-proof-fault',
-        );
-        final before = _finalizationSnapshot(db, fixture.runId);
-        db.execute('''
+        final fixture = await prepareRealSealedRunnerFixture();
+        addTearDown(fixture.close);
+        final before = _finalizationSnapshot(fixture.ledger.db, fixture.runId);
+        fixture.ledger.db.execute('''
           CREATE TRIGGER fail_sealed_ready_pointer
           BEFORE UPDATE OF status ON story_generation_runs
           WHEN NEW.status = 'candidateReady'
@@ -544,75 +544,33 @@ void main() {
         ''');
 
         expect(
-          () => finalizer.finalize(
+          () => fixture.finalizer.finalize(
             runId: fixture.runId,
-            output: _validatedOutput(
-              brief: fixture.brief,
-              materials: fixture.materials,
-            ),
+            output: fixture.output,
             capture: fixture.capture,
-            nowMs: 200,
+            nowMs: 2000,
             generationEvidenceReceipt: fixture.receipt,
           ),
           throwsA(isA<SqliteException>()),
         );
-        expect(_finalizationSnapshot(db, fixture.runId), before);
+        expect(_finalizationSnapshot(fixture.ledger.db, fixture.runId), before);
       },
     );
 
     test(
       'validated high-level finalizer supplies both keys and survives restart commit',
       () async {
-        final db = sqlite3.openInMemory();
-        addTearDown(db.dispose);
-        db.execute('PRAGMA foreign_keys = ON');
-        final ledger = GenerationLedgerSqliteStore(db: db)..ensureTables();
-        final finalizer = GenerationLedgerCandidateFinalizer(ledger: ledger);
-        const materials = ProjectMaterialSnapshot(
-          worldFacts: <String>['账页封口编号是可核对的正式证据。'],
-        );
-        final brief = SceneBrief(
-          projectId: _projectId,
-          chapterId: _chapterId,
-          chapterTitle: '第一章',
-          sceneId: _sceneId,
-          sceneTitle: '账页',
-          sceneSummary: '核对账页封口编号并收好证据。',
-          targetBeat: '确认封口编号。',
-          sceneIndex: 1,
-          totalScenesInChapter: 3,
-        );
-        final capture = finalizer.startRun(
-          runId: _runId,
-          requestId: 'validated-finalizer-request',
-          projectId: _projectId,
-          chapterId: _chapterId,
-          sceneId: _sceneId,
-          sceneScopeId: _sceneScopeId,
-          baseDraft: _previousDraft,
-          brief: brief,
-          materials: materials,
-          nowMs: 100,
-          generationEvidenceMode:
-              GenerationCandidateIdentity.sealedNoRedrawMode,
-          generationArmPolicy: _armPolicy,
-        );
-        final receipt = await buildGenerationEvidenceReceiptFixture(
-          evidenceRunId: _runId,
-          sceneId: _sceneId,
-          generationArmPolicy: _armPolicy,
-          preparedBriefDigest: capture.preparedBriefDigest,
-          generationBundleHash: capture.generationBundleHash,
-          artifactText: _finalProse,
-        );
-        final output = _validatedOutput(brief: brief, materials: materials);
+        final fixture = await prepareRealSealedRunnerFixture();
+        addTearDown(fixture.close);
+        final db = fixture.ledger.db;
+        final sceneScopeId = '${fixture.projectId}::${fixture.sceneId}';
 
-        final candidate = finalizer.finalize(
-          runId: _runId,
-          output: output,
-          capture: capture,
-          nowMs: 200,
-          generationEvidenceReceipt: receipt,
+        final candidate = fixture.finalizer.finalize(
+          runId: fixture.runId,
+          output: fixture.output,
+          capture: fixture.capture,
+          nowMs: 2000,
+          generationEvidenceReceipt: fixture.receipt,
         );
         expect(
           db.select('SELECT * FROM story_generation_candidate_proofs'),
@@ -626,7 +584,7 @@ void main() {
           db.select(
             'SELECT status, current_candidate_revision '
             'FROM story_generation_runs WHERE run_id = ?',
-            <Object?>[_runId],
+            <Object?>[fixture.runId],
           ).single,
           allOf(
             containsPair('status', 'candidateReady'),
@@ -639,18 +597,24 @@ void main() {
         db.execute(
           'INSERT INTO draft_documents '
           '(project_id, text_body, updated_at_ms) VALUES (?, ?, ?)',
-          <Object?>[_sceneScopeId, _previousDraft, 200],
+          <Object?>[sceneScopeId, '作者原始草稿', 200],
         );
         final committed = restartedCoordinator.accept(
-          _commitRequestFromCandidate(candidate: candidate, capture: capture),
+          _commitRequestFromCandidate(
+            candidate: candidate,
+            capture: fixture.capture,
+            runId: fixture.runId,
+            projectId: fixture.projectId,
+            sceneScopeId: sceneScopeId,
+          ),
         );
         expect(committed, isA<GenerationCommitApplied>());
         expect(
           db.select(
             'SELECT text_body FROM draft_documents WHERE project_id = ?',
-            <Object?>[_sceneScopeId],
+            <Object?>[sceneScopeId],
           ).single['text_body'],
-          _finalProse,
+          fixture.output.prose.text,
         );
       },
     );
@@ -920,18 +884,20 @@ PendingWriteRecord _poisonPendingWrite({
   required String sceneId,
   required int candidateRevision,
   required String writeIdSalt,
+  String projectId = _projectId,
+  String chapterId = _chapterId,
   String writeKind = 'sceneSummaryContribution',
   String derivationClass = 'proseDerived',
 }) {
   final payloadJson = GenerationLedgerDigest.canonicalJson(<String, Object?>{
     'kind': writeKind,
     'schemaVersion': 1,
-    'projectId': _projectId,
-    'chapterId': _chapterId,
+    'projectId': projectId,
+    'chapterId': chapterId,
     'sceneId': sceneId,
     'target': <String, Object?>{
-      'projectId': _projectId,
-      'chapterId': _chapterId,
+      'projectId': projectId,
+      'chapterId': chapterId,
       'sceneId': sceneId,
     },
     if (writeKind == 'sceneSummaryContribution')
@@ -946,8 +912,8 @@ PendingWriteRecord _poisonPendingWrite({
     runId: runId,
     candidateRevision: candidateRevision,
     writeId: GenerationLedgerDigest.text('poison-write-$writeIdSalt'),
-    projectId: _projectId,
-    chapterId: _chapterId,
+    projectId: projectId,
+    chapterId: chapterId,
     sceneId: sceneId,
     logicalEntityId: sceneId,
     writeKind: writeKind,
@@ -959,6 +925,16 @@ PendingWriteRecord _poisonPendingWrite({
     expiresAtMs: 1000,
   );
 }
+
+_Identity _sealedIdentity(RealSealedRunnerFixture fixture) => _Identity(
+  runId: fixture.runId,
+  sceneId: fixture.sceneId,
+  sceneScopeId: '${fixture.projectId}::${fixture.sceneId}',
+  generationBundleHash: fixture.capture.generationBundleHash,
+  preparedBriefDigest: fixture.capture.preparedBriefDigest,
+  materialDigest: fixture.capture.materialDigest,
+  inputDigest: fixture.capture.inputDigest,
+);
 
 _Identity _seedRun(
   GenerationLedgerSqliteStore ledger, {
@@ -1046,6 +1022,8 @@ CandidateProofRecord _proof({
   required GenerationEvidenceReceipt receipt,
   int candidateRevision = 0,
   String finalProse = _finalProse,
+  String projectId = _projectId,
+  String chapterId = _chapterId,
 }) {
   final finalProseHash = GenerationLedgerDigest.text(finalProse);
   final deterministicHash = _fieldDigest('deterministic');
@@ -1073,8 +1051,8 @@ CandidateProofRecord _proof({
   return CandidateProofRecord(
     runId: identity.runId,
     candidateRevision: candidateRevision,
-    projectId: _projectId,
-    chapterId: _chapterId,
+    projectId: projectId,
+    chapterId: chapterId,
     sceneId: identity.sceneId,
     sourceProseRevision: candidateRevision,
     candidateHash: candidateHash,
@@ -1099,11 +1077,12 @@ CandidateProofRecord _proof({
 
 CandidatePayloadRecord _payload(
   _Identity identity,
-  GenerationEvidenceReceipt receipt,
-) => CandidatePayloadRecord(
+  GenerationEvidenceReceipt receipt, {
+  String finalProse = _finalProse,
+}) => CandidatePayloadRecord(
   runId: identity.runId,
   candidateRevision: 0,
-  finalProse: _finalProse,
+  finalProse: finalProse,
   pendingWriteManifestJson: '[]',
   generationEvidenceReceiptJson: receipt.canonicalJson,
   createdAtMs: 150,
@@ -1198,14 +1177,17 @@ String _reviewProseHash(String value) => GenerationLedgerDigest.object(
 GenerationCommitRequest _commitRequestFromCandidate({
   required DurableCandidateReference candidate,
   required GenerationRunCapture capture,
+  String runId = _runId,
+  String projectId = _projectId,
+  String sceneScopeId = _sceneScopeId,
 }) => GenerationCommitRequest(
   acceptIdempotencyKey: 'receipt-admission-accept',
-  runId: _runId,
-  candidateRevision: 0,
-  projectId: _projectId,
-  sceneScopeId: _sceneScopeId,
+  runId: runId,
+  candidateRevision: candidate.candidateRevision,
+  projectId: projectId,
+  sceneScopeId: sceneScopeId,
   candidateHash: candidate.candidateHash,
-  expectedBaseDraftHash: GenerationCommitDigest.text(_previousDraft),
+  expectedBaseDraftHash: candidate.baseDraftHash,
   expectedMaterialDigest: capture.materialDigest,
   expectedInputDigest: candidate.inputDigest,
   expectedFinalProseHash: candidate.finalProseHash,

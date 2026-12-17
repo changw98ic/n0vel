@@ -16,7 +16,7 @@ import '../../features/story_generation/data/generation_ledger_digest.dart';
 import '../../features/story_generation/data/generation_ledger_models.dart';
 import '../../features/story_generation/data/generation_outbox_worker.dart';
 import '../../features/story_generation/data/generation_stage_checkpoint_codec.dart';
-import '../../features/story_generation/data/generation_pipeline_config.dart';
+import '../../features/story_generation/data/generation_pipeline_config_workspace.dart';
 import '../../features/story_generation/data/formal_evaluation_policy.dart';
 import '../../features/story_generation/data/scene_context_assembler.dart';
 import '../../features/story_generation/data/story_generation_models.dart';
@@ -99,7 +99,7 @@ class StoryGenerationRunStore extends AppStoreListenable {
        _orchestratorFactory =
            orchestratorFactory ??
            ((settingsStore) {
-             final pipelineConfig = GenerationPipelineConfig.fromWorkspace(
+             final pipelineConfig = generationPipelineConfigFromWorkspace(
                workspaceStore,
              );
              if (!pipelineConfig.contentRedrawAllowed) {

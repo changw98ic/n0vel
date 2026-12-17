@@ -3753,16 +3753,15 @@ List<Map<String, Object?>>? _verifyCase12WorkerReceipts(
     }
     final worker = value['worker']! as String;
     final status = value['status'];
-    final candidate = 'case-12-$experiment-candidate-$worker';
     if (value['runId'] != 'case-12-$experiment-run-$worker' ||
-        value['candidateHash'] != candidate ||
+        !_digest(value['candidateHash']) ||
         value['idempotencyKey'] != 'case-12-$experiment-accept-$worker' ||
         !expectedStatuses.contains(status)) {
       return null;
     }
     if (status == 'applied') {
       if (value['receiptId'] != 'receipt:case-12-$experiment-run-$worker:0' ||
-          value['committedCandidateHash'] != candidate) {
+          value['committedCandidateHash'] != value['candidateHash']) {
         return null;
       }
     } else if (value['receiptId'] != null ||
@@ -3816,6 +3815,45 @@ bool _verifyCase12Database(
     return false;
   }
   final frozenDigest = manifests.first['material_digest']! as String;
+  final bundleRows = db.select(
+    '''SELECT run_id, bundle_hash FROM story_generation_run_bundles
+       ORDER BY run_id''',
+  );
+  final proofs = db.select('''SELECT run_id, candidate_hash, final_prose_hash
+       FROM story_generation_candidate_proofs ORDER BY run_id''');
+  if (bundleRows.length != 2 ||
+      bundleRows.map((row) => row['bundle_hash']).toSet().length != 1 ||
+      proofs.length != 2) {
+    return false;
+  }
+  final generationBundleHash = 'sha256:${bundleRows.first['bundle_hash']}';
+  final expectedCandidateHashes = <String, String>{};
+  for (final worker in const <String>['a', 'b']) {
+    final expected = _Case12WorkerInput(
+      worker: worker,
+      runId: 'case-12-$experiment-run-$worker',
+      idempotencyKey: 'case-12-$experiment-accept-$worker',
+      finalProse: 'case12-$experiment-final-$worker',
+      materialDigest: frozenDigest,
+      generationBundleHash: generationBundleHash,
+      preparedBriefDigest: _case12PreparedBriefDigest(),
+      committedAtMs: worker == 'a' ? 500 : 501,
+    );
+    final proof = proofs.singleWhere((row) => row['run_id'] == expected.runId);
+    final receipt = workerReceipts.singleWhere(
+      (item) => item['worker'] == worker,
+    );
+    if (proof['candidate_hash'] != expected.candidateHash ||
+        proof['final_prose_hash'] !=
+            GenerationCommitDigest.text(expected.finalProse) ||
+        receipt['runId'] != expected.runId ||
+        receipt['candidateHash'] != expected.candidateHash ||
+        (receipt['status'] == 'applied' &&
+            receipt['committedCandidateHash'] != expected.candidateHash)) {
+      return false;
+    }
+    expectedCandidateHashes[worker] = expected.candidateHash;
+  }
   final currentDigest = _case12CurrentMaterialDigest(db);
   if (expectMaterialMutation) {
     return receipts.isEmpty &&
@@ -3851,7 +3889,7 @@ bool _verifyCase12Database(
       receipt['accept_idempotency_key'] ==
           'case-12-$experiment-accept-$winnerWorker' &&
       receipt['committed_candidate_hash'] ==
-          'case-12-$experiment-candidate-$winnerWorker' &&
+          expectedCandidateHashes[winnerWorker] &&
       receipt['scene_scope_id'] == 'case-12-project::case-12-scene' &&
       receipt['committed_draft_hash'] == finalHash &&
       receipt['version_content_hash'] == finalHash &&
@@ -3870,6 +3908,14 @@ bool _verifyCase12Database(
       runs.singleWhere((row) => row['run_id'] != winnerRun)['status'] ==
           'candidateReady';
 }
+
+String _case12PreparedBriefDigest() =>
+    GenerationLedgerDigest.object(const <String, Object?>{
+      'projectId': 'case-12-project',
+      'chapterId': 'case-12-chapter',
+      'sceneId': 'case-12-scene',
+      'fixture': 'case-12-concurrent-cas',
+    });
 
 String _case12CurrentMaterialDigest(Database db) {
   final rows = db.select(
@@ -5214,6 +5260,7 @@ Map<String, Object?> _agentEvaluationProductionFixtureWorkspace() =>
             'chapterLabel': '第一章',
             'title': '七号仓调查',
             'summary': '调查者追查七号仓账本。',
+            'writingStatus': 'drafting',
           },
         ],
       },
@@ -6914,13 +6961,7 @@ _Case12DatabaseSeed _seedCase12Database(
     final promptRegistry = StoryPromptRegistry.production;
     promptRegistry.publishTo(AppLlmPromptReleaseStore(db: db));
     final generationBundleHash = promptRegistry.generationBundle.bundleHash;
-    final preparedBriefDigest =
-        GenerationLedgerDigest.object(const <String, Object?>{
-          'projectId': 'case-12-project',
-          'chapterId': 'case-12-chapter',
-          'sceneId': 'case-12-scene',
-          'fixture': 'case-12-concurrent-cas',
-        });
+    final preparedBriefDigest = _case12PreparedBriefDigest();
     final workers = <_Case12WorkerInput>[];
     for (final worker in const <String>['a', 'b']) {
       final runId = 'case-12-$experiment-run-$worker';
@@ -8479,6 +8520,7 @@ final class _Case15PerformanceSutProtocol {
   var calls = 0;
   var baselineCalls = 0;
   var pricedChallengerCalls = 0;
+  var proseVariantOrdinal = 0;
 
   String get baseUrl => 'http://${_server.address.address}:${_server.port}/v1';
 
@@ -8550,7 +8592,9 @@ final class _Case15PerformanceSutProtocol {
       text = '决定：PASS\n原因：七号仓线索、人物动机与因果推进完整。';
     } else if (system.contains('scene editor') ||
         user.contains('任务：language_polish')) {
-      text = agentEvaluationPurposeBuiltReleaseProse();
+      text = agentEvaluationPurposeBuiltReleaseProse(
+        variantSeed: 'case15-prose-${proseVariantOrdinal++}',
+      );
     } else if (system.contains('quality scorer for Chinese novel scenes')) {
       text =
           '文笔：96\n连贯：96\n角色：96\n完整：96\n文风：96\n修辞：96\n'

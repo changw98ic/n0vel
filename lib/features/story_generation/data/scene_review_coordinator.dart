@@ -82,9 +82,10 @@ VerifiedSceneReviewProvenance? consumeVerifiedSceneReviewProvenance({
     final passProvenance = provenance.orderedPasses[index];
     final outcome = passProvenance.outcome;
     final binding = bindings[index];
-    final promptIdentity = StoryPromptRegistry.production.invocation(
+    final promptRelease = StoryPromptRegistry.production.resolve(
       stageId: 'review',
       callSiteId: binding.callSiteId,
+      variantId: 'zh',
     );
     if (outcome.stageId != 'review' ||
         outcome.callSiteId != binding.callSiteId ||
@@ -93,9 +94,8 @@ VerifiedSceneReviewProvenance? consumeVerifiedSceneReviewProvenance({
           outcome.evaluatedArtifactDigest,
           artifactDigest,
         ) ||
-        outcome.promptReleaseContentHash !=
-            promptIdentity.release.contentHash ||
-        outcome.parserRelease != promptIdentity.release.parserRelease ||
+        outcome.promptReleaseContentHash != promptRelease.contentHash ||
+        outcome.parserRelease != promptRelease.parserRelease ||
         passProvenance.parsedOutputDigest !=
             storyGenerationParsedOutputDigest(
               _canonicalReviewPass(binding.pass),
@@ -1016,9 +1016,10 @@ void _registerVerifiedReviewProvenance({
       complete = false;
       continue;
     }
-    final promptIdentity = StoryPromptRegistry.production.invocation(
+    final promptRelease = StoryPromptRegistry.production.resolve(
       stageId: 'review',
       callSiteId: binding.callSiteId,
+      variantId: 'zh',
     );
     final outcome = passProvenance.outcome;
     final valid =
@@ -1029,9 +1030,8 @@ void _registerVerifiedReviewProvenance({
           outcome.evaluatedArtifactDigest,
           artifactDigest,
         ) &&
-        outcome.promptReleaseContentHash ==
-            promptIdentity.release.contentHash &&
-        outcome.parserRelease == promptIdentity.release.parserRelease &&
+        outcome.promptReleaseContentHash == promptRelease.contentHash &&
+        outcome.parserRelease == promptRelease.parserRelease &&
         passProvenance.parsedOutputDigest ==
             storyGenerationParsedOutputDigest(
               _canonicalReviewPass(binding.pass),

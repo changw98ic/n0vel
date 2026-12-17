@@ -6,6 +6,75 @@ import 'package:novel_writer/app/llm/app_llm_prompt_release.dart';
 import 'package:novel_writer/app/llm/app_llm_prompt_renderer.dart';
 import 'package:novel_writer/features/story_generation/data/story_prompt_registry.dart';
 
+String _callText(String source, int start) {
+  final open = source.indexOf('(', start);
+  if (open == -1) return '';
+  var depth = 0;
+  var index = open;
+  while (index < source.length) {
+    final code = source.codeUnitAt(index);
+    if (code == 0x27 || code == 0x22) {
+      final quote = code;
+      final triple =
+          index + 2 < source.length &&
+          source.codeUnitAt(index + 1) == quote &&
+          source.codeUnitAt(index + 2) == quote;
+      index += triple ? 3 : 1;
+      while (index < source.length) {
+        final current = source.codeUnitAt(index);
+        if (current == 0x5c) {
+          index += 2;
+          continue;
+        }
+        if (triple) {
+          if (current == quote &&
+              index + 2 < source.length &&
+              source.codeUnitAt(index + 1) == quote &&
+              source.codeUnitAt(index + 2) == quote) {
+            index += 3;
+            break;
+          }
+          index += 1;
+          continue;
+        }
+        if (current == quote) {
+          index += 1;
+          break;
+        }
+        if (current == 0x0a) break;
+        index += 1;
+      }
+      continue;
+    }
+    if (code == 0x2f && index + 1 < source.length) {
+      final next = source.codeUnitAt(index + 1);
+      if (next == 0x2f) {
+        final newline = source.indexOf('\n', index);
+        index = newline == -1 ? source.length : newline + 1;
+        continue;
+      }
+      if (next == 0x2a) {
+        final end = source.indexOf('*/', index + 2);
+        index = end == -1 ? source.length : end + 2;
+        continue;
+      }
+    }
+    if (code == 0x28) {
+      depth += 1;
+      index += 1;
+      continue;
+    }
+    if (code == 0x29) {
+      depth -= 1;
+      if (depth == 0) return source.substring(open, index + 1);
+      index += 1;
+      continue;
+    }
+    index += 1;
+  }
+  return source.substring(open);
+}
+
 void main() {
   test(
     'production story calls cannot use the legacy unversioned retry helper',
@@ -60,8 +129,7 @@ void main() {
         for (final match in RegExp(
           r'requestFormalStoryGenerationPassWithRetry\(',
         ).allMatches(source)) {
-          final end = (match.start + 1200).clamp(0, source.length);
-          final invocation = source.substring(match.start, end);
+          final invocation = _callText(source, match.start);
           if (!invocation.contains('promptInvocation:') ||
               !invocation.contains('promptInvocationEvidence:') ||
               !invocation.contains('messages: messages')) {
@@ -177,11 +245,11 @@ void main() {
 
       expect(
         production.generationBundle.bundleHash,
-        'sha256:12d9e1659ca588a134fe18ebfafb312032409d567719686fd89c44ef7c573b03',
+        'sha256:9b21c650a5e4227fec3f30673d4c7381f06b33c30c593cdac1eb0a2fbeb2674f',
       );
       expect(
         challenger.generationBundle.bundleHash,
-        'sha256:96b2ca057fc23432497a929585079c30cc1c1f20423404e84b1c414a3ef2b9df',
+        'sha256:4e48de41b71e2a1a228a1b6786d85ed59507fa57bd16579320f120cbb1c1ce60',
       );
       expect(
         production.registrations.map((item) => item.callSite.key).toSet(),
@@ -232,11 +300,11 @@ void main() {
     final release = invocation.release;
     expect(
       release.contentHash,
-      'sha256:a2e69dc47a58fe1bf3b49ee65266c690ce4cbfbbbb87092e3326dcb52fcb16d1',
+      'sha256:cdd4edef58198c762f634aac406e98836f6ad936bdb4f7b86405badea14bda8b',
     );
     expect(
       registry.generationBundle.bundleHash,
-      'sha256:d7ad5efa0012d394bf4d55ff010489189b9e3bbf316bafae366b8a71ff391aed',
+      'sha256:6ad22bf89ff7c1be57e6d5a0b40a4aa7f5c1affc333898b147df5883fd1bcc54',
     );
     final variablesSchema =
         release.variablesSchemaSnapshot as Map<String, Object?>;
@@ -536,11 +604,11 @@ void main() {
     expect(challengerPrompt.systemTemplate, contains('specific trigger'));
     expect(
       champion.generationBundle.bundleHash,
-      'sha256:12d9e1659ca588a134fe18ebfafb312032409d567719686fd89c44ef7c573b03',
+      'sha256:9b21c650a5e4227fec3f30673d4c7381f06b33c30c593cdac1eb0a2fbeb2674f',
     );
     expect(
       challenger.generationBundle.bundleHash,
-      'sha256:96b2ca057fc23432497a929585079c30cc1c1f20423404e84b1c414a3ef2b9df',
+      'sha256:4e48de41b71e2a1a228a1b6786d85ed59507fa57bd16579320f120cbb1c1ce60',
     );
     expect(
       challengerPrompt.contentHash,

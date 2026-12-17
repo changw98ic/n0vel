@@ -8,26 +8,29 @@ import 'package:novel_writer/features/story_generation/data/evaluation/agent_eva
 import 'package:sqlite3/sqlite3.dart';
 
 void main() {
-  test('V26 to V27 upgrade, WAL snapshot, rollback and restore are proven', () {
-    final root = Directory.systemTemp.createTempSync('eval-recovery-drill-');
-    addTearDown(() => root.deleteSync(recursive: true));
+  test(
+    'V26 to current schema upgrade, WAL snapshot, rollback and restore are proven',
+    () {
+      final root = Directory.systemTemp.createTempSync('eval-recovery-drill-');
+      addTearDown(() => root.deleteSync(recursive: true));
 
-    final report = AgentEvaluationMigrationRecoveryDrill.run(
-      workingDirectory: root,
-    );
+      final report = AgentEvaluationMigrationRecoveryDrill.run(
+        workingDirectory: root,
+      );
 
-    expect(report.passed, isTrue);
-    expect(report.sourceVersion, 26);
-    expect(report.targetVersion, 27);
-    expect(report.snapshotFileHash, matches(r'^[a-f0-9]{64}$'));
-    expect(report.beforeAuditRoot, report.afterRestoreAuditRoot);
-    expect(report.authorityTableCount, greaterThanOrEqualTo(45));
-    expect(report.authorityMutationDetected, isTrue);
-    expect(report.bundleMembershipMutationDetected, isTrue);
-    expect(report.oldReaderRejected, isTrue);
-    expect(report.oldWriterRejected, isTrue);
-    expect(report.reportHash, matches(r'^[a-f0-9]{64}$'));
-  });
+      expect(report.passed, isTrue);
+      expect(report.sourceVersion, 26);
+      expect(report.targetVersion, authoringDatabaseVersion);
+      expect(report.snapshotFileHash, matches(r'^[a-f0-9]{64}$'));
+      expect(report.beforeAuditRoot, report.afterRestoreAuditRoot);
+      expect(report.authorityTableCount, greaterThanOrEqualTo(45));
+      expect(report.authorityMutationDetected, isTrue);
+      expect(report.bundleMembershipMutationDetected, isTrue);
+      expect(report.oldReaderRejected, isTrue);
+      expect(report.oldWriterRejected, isTrue);
+      expect(report.reportHash, matches(r'^[a-f0-9]{64}$'));
+    },
+  );
 
   test('compatibility JSON, migration list and SQLite contracts agree', () {
     final matrix =

@@ -599,7 +599,7 @@ void main() {
     });
 
     test(
-      'direct normalized V26 storage runs the complete V27 migration',
+      'direct normalized V26 storage runs the complete migration to current schema',
       () async {
         final database = sqlite3.open(dbPath);
         addTearDown(database.dispose);
@@ -618,7 +618,7 @@ void main() {
 
         expect(
           database.select('PRAGMA user_version').single['user_version'],
-          27,
+          authoringDatabaseVersion,
         );
         expect(
           database

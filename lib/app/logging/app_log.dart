@@ -1,29 +1,31 @@
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart';
-
 import 'app_event_log_privacy.dart';
+import 'app_log_sink.dart';
 
 class AppLog {
   AppLog._();
 
   static void d(String message, {String? tag}) {
-    if (kDebugMode) {
-      debugPrint(_format('DEBUG', tag, message));
-    }
+    assert(() {
+      _write(_format('DEBUG', tag, message));
+      return true;
+    }());
   }
 
   static void w(String message, {String? tag}) {
-    if (kDebugMode) {
-      debugPrint(_format('WARN', tag, message));
-    }
+    assert(() {
+      _write(_format('WARN', tag, message));
+      return true;
+    }());
   }
 
   static void e(String message, {String? tag, Object? error}) {
-    if (kDebugMode) {
+    assert(() {
       final suffix = error != null ? ': $error' : '';
-      debugPrint(_format('ERROR', tag, '$message$suffix'));
-    }
+      _write(_format('ERROR', tag, '$message$suffix'));
+      return true;
+    }());
   }
 
   static void failure(
@@ -33,7 +35,7 @@ class AppLog {
     String? errorDetail,
     Map<String, Object?> fields = const {},
   }) {
-    debugPrint(
+    _write(
       jsonEncode({
         'timestampMs': DateTime.now().millisecondsSinceEpoch,
         'level': 'error',
@@ -50,5 +52,9 @@ class AppLog {
   static String _format(String level, String? tag, String message) {
     final prefix = tag != null ? '$level [$tag]' : level;
     return '$prefix $message';
+  }
+
+  static void _write(String message) {
+    writeAppLogMessage(message);
   }
 }

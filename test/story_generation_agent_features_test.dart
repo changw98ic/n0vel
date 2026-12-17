@@ -65,7 +65,9 @@ void main() {
       );
 
       expect(director.briefs, hasLength(2));
-      expect(director.briefs.first.narrativeArc, isNull);
+      final firstArc = director.briefs.first.narrativeArc;
+      expect(firstArc, isNotNull);
+      expect(firstArc!.activeThreads, isEmpty);
 
       final secondArc = director.briefs.last.narrativeArc;
       expect(secondArc, isNotNull);

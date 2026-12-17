@@ -4,20 +4,20 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:novel_writer/app/llm/app_llm_canonical_hash.dart';
 import 'package:novel_writer/features/story_generation/data/generation_evidence_receipt.dart';
 
-import 'test_support/generation_evidence_receipt_fixture.dart';
+import 'test_support/formal_evaluation_provenance_fixture.dart';
 
 void main() {
   group('generation receipt final-prose source binding', () {
+    late RealSealedRunnerFixture sealedFixture;
     late GenerationEvidenceReceipt receipt;
 
     setUpAll(() async {
-      final fixture = await prepareGenerationEvidenceReceiptFixture(
-        evidenceRunId: 'receipt-source-binding-run-v2',
-        sceneId: 'receipt-source-binding-scene-v2',
-        artifactText: '同一段正文必须保留确切来源。',
-        evaluatedArtifactText: '同一段正文必须保留确切来源。',
-      );
-      receipt = fixture.issue();
+      sealedFixture = await prepareRealSealedRunnerFixture();
+      receipt = sealedFixture.receipt;
+    });
+
+    tearDownAll(() async {
+      await sealedFixture.close();
     });
 
     test('v2 restart preserves the exact language-polish source', () {

@@ -50,25 +50,31 @@ void main() {
 
   test('minimum reader and writer compatibility is enforced', () {
     final contract = store.assertCompatible(
-      readerVersion: 27,
-      writerVersion: 27,
+      readerVersion: authoringDatabaseVersion,
+      writerVersion: authoringDatabaseVersion,
     );
-    expect(contract.schemaVersion, 27);
-    expect(contract.minReaderVersion, 27);
-    expect(contract.minWriterVersion, 27);
+    expect(contract.schemaVersion, authoringDatabaseVersion);
+    expect(contract.minReaderVersion, authoringDatabaseVersion);
+    expect(contract.minWriterVersion, authoringDatabaseVersion);
 
     expect(
-      () => store.assertCompatible(readerVersion: 26, writerVersion: 27),
+      () => store.assertCompatible(
+        readerVersion: authoringDatabaseVersion - 1,
+        writerVersion: authoringDatabaseVersion,
+      ),
       throwsA(isA<AgentEvaluationHoldoutConflict>()),
     );
     expect(
-      () => store.assertCompatible(readerVersion: 27, writerVersion: 26),
+      () => store.assertCompatible(
+        readerVersion: authoringDatabaseVersion,
+        writerVersion: authoringDatabaseVersion - 1,
+      ),
       throwsA(isA<AgentEvaluationHoldoutConflict>()),
     );
     expect(
       () => db.execute(
         '''UPDATE schema_compatibility_contracts SET min_reader_version = 1
-           WHERE schema_version = 27''',
+           WHERE schema_version = $authoringDatabaseVersion''',
       ),
       throwsA(isA<SqliteException>()),
     );

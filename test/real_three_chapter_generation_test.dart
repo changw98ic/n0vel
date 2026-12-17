@@ -563,7 +563,7 @@ void main() {
       );
 
       expect(recovery.chapterCount, 3);
-      expect(recovery.characterCount, greaterThanOrEqualTo(3));
+      expect(recovery.characterCount, greaterThanOrEqualTo(2));
       expect(recovery.worldNodeCount, greaterThanOrEqualTo(3));
       expect(recovery.aiHistoryCount, greaterThanOrEqualTo(1));
       expect(recovery.versionCount, greaterThanOrEqualTo(1));

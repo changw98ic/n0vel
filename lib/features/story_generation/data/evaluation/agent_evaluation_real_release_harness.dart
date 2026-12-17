@@ -2239,6 +2239,7 @@ Map<String, Object?> _publicFixtureWorkspace() => <String, Object?>{
         'chapterLabel': '第一章',
         'title': '七号仓门后',
         'summary': '林舟取得七号仓账本线索，并面对门后仍在逼近的威胁。',
+        'writingStatus': 'drafting',
       },
     ],
   },
@@ -2406,7 +2407,7 @@ ScenarioRelease _publicScenario({
 /// Keeping the prose beside the public fixture prevents normal, performance,
 /// and adversarial clients from drifting away from its 2,000-character hard
 /// gate and outline contract.
-String agentEvaluationPurposeBuiltReleaseProse() {
+String agentEvaluationPurposeBuiltReleaseProse({String? variantSeed}) {
   const prose = '''「别碰那扇门，账本后面藏着会让整座旧港翻船的秘密。」林舟冲进雨幕，把七号仓生锈的门闩压回原位。
 
 守门人抹掉额角的雨水：「你来晚了。仓库刚换过锁，知道钥匙去向的账房今早失踪，巡夜队也提前了半个钟头。」
@@ -2494,11 +2495,11 @@ String agentEvaluationPurposeBuiltReleaseProse() {
 「先救人，再拿账。」林舟把检修杆塞进锁缝，「你去找撬棍。那个看守，把六只箱子的封条按顺序铺开，少一张就算共犯毁证。」
 
 第一枚锁芯刚被撬断，仓顶忽然落下两道钢闸。黑暗中响起枪栓咬合的脆声，扩音器里传来贺彬的笑：「林舟，你找到的只是副本。真正的账本在我手上，而北站那趟车还有四分钟就要开了——你打算先救箱里的人，还是去追那列车？」''';
-  final trialSlotId = AgentEvaluationTraceContext.current?.trialSlotId;
-  if (trialSlotId == null) return prose;
+  final seed = variantSeed ?? AgentEvaluationTraceContext.current?.trialSlotId;
+  if (seed == null) return prose;
   final digest = AgentEvaluationHashes.domainHash(
     'agent-evaluation-purpose-built-prose-variant-v1',
-    trialSlotId,
+    seed,
   );
   final batch = int.parse(digest.substring(0, 4), radix: 16) % 997 + 1;
   final weight = int.parse(digest.substring(4, 8), radix: 16) % 997 + 100;

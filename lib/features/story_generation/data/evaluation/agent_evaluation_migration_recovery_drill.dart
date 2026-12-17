@@ -43,7 +43,7 @@ class AgentEvaluationMigrationRecoveryDrillReport {
 
   bool get passed =>
       sourceVersion == 26 &&
-      targetVersion == 27 &&
+      targetVersion == authoringDatabaseVersion &&
       beforeAuditRoot == afterRestoreAuditRoot &&
       authorityTableCount >= 45 &&
       authorityMutationDetected &&
@@ -211,7 +211,8 @@ abstract final class AgentEvaluationMigrationRecoveryDrill {
     final firstSchemaRoot = _schemaRoot(upgraded);
     currentManager.ensureSchema(upgraded);
     final upgradeIdempotent =
-        _version(upgraded) == 27 && firstSchemaRoot == _schemaRoot(upgraded);
+        _version(upgraded) == authoringDatabaseVersion &&
+        firstSchemaRoot == _schemaRoot(upgraded);
     final walCommitRecovered =
         upgraded
             .select(
@@ -253,7 +254,7 @@ abstract final class AgentEvaluationMigrationRecoveryDrill {
 
     return AgentEvaluationMigrationRecoveryDrillReport(
       sourceVersion: 26,
-      targetVersion: 27,
+      targetVersion: authoringDatabaseVersion,
       snapshotFileHash: snapshotFileHash,
       beforeAuditRoot: beforeAuditRoot,
       afterRestoreAuditRoot: afterRestoreAuditRoot,

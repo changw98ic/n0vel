@@ -975,7 +975,10 @@ PipelineStageRunnerImpl _recoveryRunner(
 ) =>
     PipelineStageRunnerImpl(
         settingsStore: settings,
-        pipelineConfig: const GenerationPipelineConfig(hardGatesEnabled: false),
+        pipelineConfig: const GenerationPipelineConfig(
+          hardGatesEnabled: false,
+          qualityGateEnabled: true,
+        ),
         directorOrchestrator: _RecoveryDirector(providers),
         reviewCoordinator: _RecoveryReview(providers),
         qualityScorer: _RecoveryQuality(providers),

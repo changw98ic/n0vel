@@ -1,7 +1,5 @@
 import 'dart:math';
 
-import 'package:flutter/foundation.dart';
-
 const defaultAccountGatewayBaseUrl = String.fromEnvironment(
   'NOVEL_ACCOUNT_GATEWAY_URL',
   defaultValue: 'https://api.n0vel.app',
@@ -31,7 +29,6 @@ String? tryNormalizeAccountGatewayBaseUrl(
 
 enum AccountAuthStatus { signedOut, signingIn, signedIn, quotaExhausted }
 
-@immutable
 class N0velUserProfile {
   const N0velUserProfile({
     required this.id,
@@ -67,7 +64,6 @@ class N0velUserProfile {
   int get hashCode => Object.hash(id, email, tier);
 }
 
-@immutable
 class AccountAuthTokens {
   const AccountAuthTokens({
     required this.accessToken,
@@ -115,7 +111,6 @@ class AccountAuthTokens {
   int get hashCode => Object.hash(accessToken, refreshToken, expiresAtMs);
 }
 
-@immutable
 class FreeQuotaSnapshot {
   FreeQuotaSnapshot({
     required this.plan,
@@ -177,7 +172,7 @@ class FreeQuotaSnapshot {
       other.dailyUsed == dailyUsed &&
       other.remainingTokens == remainingTokens &&
       other.resetsAtIso == resetsAtIso &&
-      listEquals(other.allowedModels, allowedModels);
+      _listEquals(other.allowedModels, allowedModels);
 
   @override
   int get hashCode => Object.hash(
@@ -190,7 +185,6 @@ class FreeQuotaSnapshot {
   );
 }
 
-@immutable
 class AccountSessionSnapshot {
   const AccountSessionSnapshot({
     required this.status,
@@ -263,4 +257,13 @@ class AccountSessionSnapshot {
     lastError,
     quotaResetsAtIso,
   );
+}
+
+bool _listEquals<T>(List<T> a, List<T> b) {
+  if (identical(a, b)) return true;
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
 }

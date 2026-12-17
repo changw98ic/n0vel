@@ -336,8 +336,8 @@ void main() {
       );
 
       final field = tester.getRect(find.byKey(_EditorFixture.textFieldKey));
-      expect(field.width, 740);
-      expect(field.left, 0);
+      expect(field.width, 776);
+      expect(field.left, 12);
       await tester.sendEventToBinding(
         const PointerScrollEvent(
           position: Offset(5, 300),
@@ -404,7 +404,7 @@ void main() {
   );
 
   testWidgets(
-    'Linux Ctrl + left click preserves the selection and fires once',
+    'Linux Ctrl + left click outside the selection marks the clicked clause once',
     (tester) async {
       final triggers = <QuickMarkPointerTrigger>[];
       var menus = 0;
@@ -430,19 +430,24 @@ void main() {
       await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
       await tester.pumpAndSettle();
       expect(editor.controller.selection, selection);
-      expect(triggers.single.selection, selection);
-      expect(triggers.single.hitOffset, isNull);
+      expect(
+        triggers.single.selection,
+        const TextSelection.collapsed(offset: -1),
+      );
+      expect(triggers.single.hitOffset, anyOf(9, 10));
       expect(triggers.single.viaSecondaryClick, isFalse);
       expect(menus, 0);
 
       await tester.tapAt(point, kind: PointerDeviceKind.mouse);
       await tester.pumpAndSettle();
       expect(editor.controller.selection.isCollapsed, isTrue);
-      final caret = editor.controller.selection;
       await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
       await tester.tapAt(point, kind: PointerDeviceKind.mouse);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-      expect(triggers.last.selection, caret);
+      expect(
+        triggers.last.selection,
+        const TextSelection.collapsed(offset: -1),
+      );
       expect(triggers.last.hitOffset, anyOf(9, 10));
       expect(triggers, hasLength(2));
     },
@@ -450,7 +455,7 @@ void main() {
   );
 
   testWidgets(
-    'macOS Ctrl + click triggers one quick mark with the existing selection',
+    'macOS Ctrl + click outside the selection triggers one quick mark at the click',
     (tester) async {
       final triggers = <QuickMarkPointerTrigger>[];
       final menuSelections = <TextSelection>[];
@@ -481,7 +486,11 @@ void main() {
       expect(find.text('Quick Mark menu'), findsNothing);
       expect(editor.controller.selection, selection);
       expect(menuSelections, isEmpty);
-      expect(triggers.single.selection, selection);
+      expect(
+        triggers.single.selection,
+        const TextSelection.collapsed(offset: -1),
+      );
+      expect(triggers.single.hitOffset, anyOf(9, 10));
       expect(triggers.single.viaSecondaryClick, isTrue);
     },
     variant: const TargetPlatformVariant({TargetPlatform.macOS}),
@@ -528,7 +537,11 @@ void main() {
       await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
       await tester.pumpAndSettle();
       expect(triggers.single.viaSecondaryClick, isTrue);
-      expect(triggers.single.selection, selection);
+      expect(
+        triggers.single.selection,
+        const TextSelection.collapsed(offset: -1),
+      );
+      expect(triggers.single.hitOffset, anyOf(9, 10));
       expect(editor.controller.selection, selection);
     },
     variant: const TargetPlatformVariant({TargetPlatform.macOS}),
@@ -544,7 +557,7 @@ void main() {
       final palette = desktopPalette(tester.element(field));
       final textField = tester.widget<TextField>(field);
       expect(textField.style!.color, palette.foregroundPrimary);
-      expect(textField.cursorColor, palette.primary);
+      expect(textField.cursorColor, appImpastoVermilion);
       expect(textField.decoration!.hintStyle!.color, palette.tertiaryText);
       expect(find.text('开始写作'), findsOneWidget);
       expect(tester.takeException(), isNull);

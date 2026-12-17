@@ -79,6 +79,7 @@ Map<String, Object?> _privateFixtureWorkspace() => <String, Object?>{
         'chapterLabel': '第一章',
         'title': '私有调查场景',
         'summary': '主角取得证据并据此改变下一步选择。',
+        'writingStatus': 'drafting',
       },
     ],
   },

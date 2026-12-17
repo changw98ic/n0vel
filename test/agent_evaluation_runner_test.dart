@@ -84,7 +84,7 @@ void main() {
     );
     expect(
       AgentEvaluationManifestStore.releaseDomain,
-      'agent-evaluation-manifest-store-release-v2',
+      'agent-evaluation-manifest-store-release-v3',
     );
     expect(
       AgentEvaluationManifestStore.releaseHash,

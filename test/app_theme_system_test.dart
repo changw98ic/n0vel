@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:novel_writer/app/di/app_providers.dart';
 import 'package:novel_writer/app/state/app_settings_store.dart';
+import 'package:novel_writer/app/state/settings/settings_theme_mode.dart';
 import 'package:novel_writer/app/theme/app_theme.dart';
 import 'package:novel_writer/app/widgets/desktop_shell.dart';
 import 'package:novel_writer/features/settings/presentation/settings_shell_page.dart';

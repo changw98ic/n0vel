@@ -22,6 +22,7 @@ import 'story_context_cache.dart';
 import 'story_memory_storage.dart';
 import 'story_memory_storage_io.dart';
 import 'generation_pipeline_config.dart';
+import 'generation_pipeline_config_workspace.dart';
 import 'soul_contract_validator.dart';
 import 'thought_memory_updater.dart';
 import 'story_pipeline_factory.dart';
@@ -176,7 +177,7 @@ PipelineStageRunnerImpl _createPipelineRunner(ServiceRegistry registry) {
   final pipelineConfig = registry.isRegistered<GenerationPipelineConfig>()
       ? registry.resolve<GenerationPipelineConfig>()
       : registry.isRegistered<AppWorkspaceStore>()
-      ? GenerationPipelineConfig.fromWorkspace(
+      ? generationPipelineConfigFromWorkspace(
           registry.resolve<AppWorkspaceStore>(),
         )
       : const GenerationPipelineConfig();

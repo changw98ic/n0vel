@@ -10,6 +10,7 @@ import 'navigation/route_registration.dart';
 import 'state/app_authoring_storage_io_support.dart';
 import 'state/app_auto_backup.dart';
 import 'state/crash_detector.dart';
+import 'state/settings/settings_theme_mode.dart';
 import 'theme/app_theme.dart';
 import 'widgets/crash_recovery_dialog.dart';
 

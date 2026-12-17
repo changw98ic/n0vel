@@ -19,6 +19,7 @@ import 'package:novel_writer/app/state/app_store_listenable.dart';
 import 'package:novel_writer/app/state/app_version_store.dart';
 import 'package:novel_writer/app/state/app_workspace_store.dart';
 import 'package:novel_writer/app/state/crash_detector.dart';
+import 'package:novel_writer/app/state/settings/settings_theme_mode.dart';
 import 'package:novel_writer/app/widgets/crash_recovery_dialog.dart';
 import 'package:novel_writer/features/projects/presentation/project_list_page.dart';
 

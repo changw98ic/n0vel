@@ -1,4 +1,3 @@
-import '../../../app/state/app_workspace_store.dart';
 import '../domain/literary_quality_models.dart';
 import 'style_reference_config.dart';
 
@@ -52,30 +51,4 @@ class GenerationPipelineConfig {
 
   bool get contentRedrawAllowed =>
       sceneContentRedrawPolicy == SceneContentRedrawPolicy.allowContentRedraw;
-
-  factory GenerationPipelineConfig.fromWorkspace(
-    AppWorkspaceStore workspaceStore,
-  ) {
-    final config = _styleReferenceConfigFromWorkspace(workspaceStore);
-    return GenerationPipelineConfig(
-      enableWritingReference: config.allowWritingReferenceRetrieval,
-      styleReferenceConfig: config,
-    );
-  }
-}
-
-StyleReferenceConfig _styleReferenceConfigFromWorkspace(
-  AppWorkspaceStore workspaceStore,
-) {
-  final profile = workspaceStore.selectedStyleProfile;
-  if (profile == null) {
-    return const StyleReferenceConfig.disabled();
-  }
-  return StyleReferenceConfig.fromProfile(
-    intensity: workspaceStore.styleIntensity,
-    profileId: profile.id,
-    profileName: profile.name,
-    profileSource: profile.source,
-    profileJson: profile.jsonData,
-  );
 }

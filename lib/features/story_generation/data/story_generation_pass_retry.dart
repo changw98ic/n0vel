@@ -1804,8 +1804,10 @@ Future<AppLlmChatResult> requestFormalStoryGenerationPassWithRetry({
               'adjudication',
             }.contains(identity.callSiteId),
       StoryGenerationEvaluationPhase.quality =>
-        identity.stageId == 'quality-gate' &&
-            identity.callSiteId == 'quality-scorer',
+        (identity.stageId == 'quality-gate' &&
+                identity.callSiteId == 'quality-scorer') ||
+            (identity.stageId == 'literary-quality' &&
+                identity.callSiteId == 'scene-evaluator'),
     };
     if (!allowed) {
       throw StoryGenerationEvidencePreflightFailure(
