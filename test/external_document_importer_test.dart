@@ -222,6 +222,7 @@ void main() {
           '章序/设定资料.md',
           for (final number in selection)
             '章序/正文/第${number.toString().padLeft(2, '0')}章_旧港 $number.md',
+          '章序/作品结构.json',
         ]);
         final plan = await prepareExternalImportFromPaths([result.zipPath]);
         final imported = createTestRegistry();
@@ -1089,9 +1090,33 @@ $synopsis
 ### 林小满
 
 第一卷记录。
+
+- 定位：学徒
+- 备注：第一卷备注
+
+### 周烬
+
+第一卷记录：铁匠。
+
+- 定位：铁匠
+- 备注：第一卷周烬
 ''');
       final second = File('${dir.path}/人物志第二卷.md')
-        ..writeAsStringSync('### 林小满\n\n第二卷记录。\n');
+        ..writeAsStringSync('''
+### 林小满
+
+第二卷记录。
+
+- 定位：画师
+- 备注：第二卷备注
+
+### 周烬
+
+第二卷记录：师父。
+
+- 定位：师父
+- 备注：第二卷周烬
+''');
       const workbenchScene = ImportedSceneWorkbenchData(
         sceneTitle: '第一章',
         chapterLabel: '第 1 章',
@@ -1128,10 +1153,69 @@ $synopsis
       await tester.pumpAndSettle();
       expect(find.textContaining('补充资料 1 条'), findsOneWidget);
       expect(find.text('发现同名人物档案'), findsOneWidget);
+      expect(find.text('共 2 组'), findsOneWidget);
+      expect(
+        find.textContaining('人物志第一卷.md · 身份：学徒 · 经历：第一卷记录。 · 备注：第一卷备注'),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<Text>(
+              find.byKey(
+                const ValueKey<String>('external-import-final-character-count'),
+              ),
+            )
+            .data,
+        '最终人物卡：4 张（未选择归并同名档案）',
+      );
       final mergeCheckbox = find.byKey(
         const ValueKey<String>('external-import-merge-character-林小满'),
       );
       expect(mergeCheckbox, findsOneWidget);
+      await tester.tap(mergeCheckbox);
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<Text>(
+              find.byKey(
+                const ValueKey<String>('external-import-final-character-count'),
+              ),
+            )
+            .data,
+        '最终人物卡：3 张（归并前 4 张，已选择归并 1 份重复档案）',
+      );
+      await tester.tap(
+        find.byKey(
+          const ValueKey<String>('external-import-merge-all-characters'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<Text>(
+              find.byKey(
+                const ValueKey<String>('external-import-final-character-count'),
+              ),
+            )
+            .data,
+        '最终人物卡：2 张（归并前 4 张，已选择归并 2 份重复档案）',
+      );
+      await tester.tap(
+        find.byKey(
+          const ValueKey<String>('external-import-clear-merge-characters'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<Text>(
+              find.byKey(
+                const ValueKey<String>('external-import-final-character-count'),
+              ),
+            )
+            .data,
+        '最终人物卡：4 张（未选择归并同名档案）',
+      );
       await tester.tap(mergeCheckbox);
       await tester.pumpAndSettle();
       await tester.tap(
@@ -1189,6 +1273,79 @@ $synopsis
       expect(zhou.summary, contains('最终交出刻刀'));
       expect(zhou.summary, contains('两对师徒，一对父女'));
       expect(zhou.summary, contains('戏份/伏笔/最终归宿'));
+    },
+  );
+
+  test(
+    'imports aliases, numbered names and foreign names from unmarked Markdown files',
+    () async {
+      final dir = Directory.systemTemp.createTempSync('n0vel_unmarked_names_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/人物设定.md');
+      file.writeAsStringSync('''
+### 林小满
+
+画师。
+
+- 定位：画师
+- 需求：画完地图
+- 备注：林小满备注
+
+### 宋慈（笑面虎）
+
+账房。
+
+- 定位：账房
+- 需求：查清旧账
+- 备注：笑面虎备注
+
+### 老张头（张怀远）
+
+守门人。
+
+- 定位：守门人
+- 需求：守住夜门
+- 备注：守门备注
+
+### A07
+
+实验体。
+
+- 定位：实验体
+- 需求：找到编号来源
+- 备注：实验体备注
+
+### Elizabeth
+
+信使。
+
+- 定位：信使
+- 需求：送达密信
+- 备注：信使备注
+''');
+      final plan = await prepareExternalImportFromFiles([file]);
+      final registry = createTestRegistry();
+      addTearDown(registry.disposeAll);
+      final workspace = registry.resolve<AppWorkspaceStore>();
+      final draft = registry.resolve<AppDraftStore>();
+      await applyExternalImportPlan(
+        plan: plan,
+        workspaceStore: workspace,
+        draftStore: draft,
+      );
+      expect(
+        workspace.characters.map((character) => character.name).toList(),
+        unorderedEquals(['林小满', '宋慈（笑面虎）', '老张头（张怀远）', 'A07', 'Elizabeth']),
+      );
+      final elizabeth = workspace.characters.singleWhere(
+        (character) => character.name == 'Elizabeth',
+      );
+      expect(elizabeth.role, '信使');
+      expect(elizabeth.note, '信使备注');
+      expect(
+        workspace.worldNodes.where((node) => node.type == '补充资料'),
+        isEmpty,
+      );
     },
   );
 
@@ -1507,6 +1664,462 @@ $synopsis
   );
 
   test(
+    'preserves nested world heading hierarchy and duplicate leaf headings',
+    () async {
+      const nestedWorld = '''
+# 设定资料
+
+### 铁律
+
+街上有两条规矩。
+
+#### 白天
+
+##### 开门
+
+挂白牌。
+
+#### 夜晚
+
+##### 开门
+
+挂红牌。
+''';
+      final dir = Directory.systemTemp.createTempSync('n0vel_world_nested_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final source = File('${dir.path}/设定资料.md')
+        ..writeAsStringSync(nestedWorld);
+      final initialPlan = await prepareExternalImportFromFiles([source]);
+      final sourceRegistry = createTestRegistry();
+      addTearDown(sourceRegistry.disposeAll);
+      final sourceWorkspace = sourceRegistry.resolve<AppWorkspaceStore>();
+      final sourceDraft = sourceRegistry.resolve<AppDraftStore>();
+      await applyExternalImportPlan(
+        plan: initialPlan,
+        workspaceStore: sourceWorkspace,
+        draftStore: sourceDraft,
+      );
+      final sourceNode = sourceWorkspace.worldNodes.singleWhere(
+        (node) => node.title == '铁律',
+      );
+      expect(sourceNode.summary, contains('#### 白天'));
+      expect(sourceNode.summary, contains('##### 开门'));
+      expect(sourceNode.summary, contains('挂白牌。'));
+      expect(sourceNode.summary, contains('#### 夜晚'));
+      expect(sourceNode.summary, contains('挂红牌。'));
+      expect(sourceNode.summary, isNot(contains('挂白牌。 挂红牌。')));
+      final dayIndex = sourceNode.summary.indexOf('#### 白天');
+      final nightIndex = sourceNode.summary.indexOf('#### 夜晚');
+      expect(dayIndex, greaterThanOrEqualTo(0));
+      expect(nightIndex, greaterThan(dayIndex));
+      expect(
+        sourceNode.summary.substring(dayIndex, nightIndex),
+        contains('挂白牌。'),
+      );
+      expect(sourceNode.summary.substring(nightIndex), contains('挂红牌。'));
+
+      var currentWorkspace = sourceWorkspace;
+      var currentDraft = sourceDraft;
+      for (var cycle = 0; cycle < 3; cycle++) {
+        final exportDir = Directory.systemTemp.createTempSync(
+          'n0vel_world_nested_export_$cycle',
+        );
+        addTearDown(() => exportDir.deleteSync(recursive: true));
+        final exported = await exportProjectAsMarkdownZip(
+          workspaceStore: currentWorkspace,
+          draftStore: currentDraft,
+          outputDirectory: exportDir,
+        );
+        final plan = await prepareExternalImportFromPaths([exported.zipPath]);
+        final targetRegistry = createTestRegistry();
+        addTearDown(targetRegistry.disposeAll);
+        final targetWorkspace = targetRegistry.resolve<AppWorkspaceStore>();
+        final targetDraft = targetRegistry.resolve<AppDraftStore>();
+        await applyExternalImportPlan(
+          plan: plan,
+          workspaceStore: targetWorkspace,
+          draftStore: targetDraft,
+        );
+        final node = targetWorkspace.worldNodes.singleWhere(
+          (item) => item.title == '铁律',
+        );
+        expect(node.summary, sourceNode.summary, reason: 'cycle $cycle');
+        expect(node.summary, contains('#### 白天'));
+        expect(node.summary, contains('#### 夜晚'));
+        expect(node.summary, contains('##### 开门'));
+        currentWorkspace = targetWorkspace;
+        currentDraft = targetDraft;
+      }
+    },
+  );
+
+  test(
+    'round-trips character identities, aliases, workbench records and world hierarchy through three export cycles',
+    () async {
+      const nestedSummary =
+          '街上有两条规矩。\n\n#### 白天\n\n##### 开门\n\n挂白牌。\n\n#### 夜晚\n\n##### 开门\n\n挂红牌。';
+      const chapterTwoBody = '红牌落下。\n\n“走吧。”她说。';
+      final sourceRegistry = createTestRegistry();
+      addTearDown(sourceRegistry.disposeAll);
+      final sourceWorkspace = sourceRegistry.resolve<AppWorkspaceStore>();
+      final sourceDraft = sourceRegistry.resolve<AppDraftStore>();
+      final sourceMarks = sourceRegistry.resolve<QuickMarkStore>();
+      final sourceSubScenes = sourceRegistry.resolve<SubSceneStore>();
+      final sourceDialogue = sourceRegistry.resolve<DialogueSpeakerStore>();
+      sourceWorkspace.createProject(
+        projectName: '三轮迁移',
+        genre: '幻想',
+        summary: '用于验证连续导入导出的作品。',
+      );
+      sourceWorkspace.createScene(
+        '第一章 夜里开门',
+        chapterLabel: '第 1 章',
+        summary: '第一章摘要：白牌挂起。',
+      );
+      sourceDraft.updateText('白牌挂起。\n\n“走吧。”他说。');
+      await sourceDraft.flushPersistence();
+      sourceWorkspace.createScene(
+        '第二章 归途',
+        chapterLabel: '第 2 章',
+        summary: '第二章摘要：红牌落下。',
+      );
+      sourceDraft.updateText(chapterTwoBody);
+      await sourceDraft.flushPersistence();
+
+      const characterSpecs = [
+        (
+          name: '林小满',
+          role: '画师',
+          need: '画完旧港地图',
+          note: '注意保留画稿',
+          summary: '从小在码头长大。',
+          reference: '引用摘要·林小满',
+        ),
+        (
+          name: '宋慈（笑面虎）',
+          role: '账房',
+          need: '查清旧账',
+          note: '笑面虎这一阶段负责查账',
+          summary: '表面温和，做事严谨。',
+          reference: '引用摘要·宋慈',
+        ),
+        (
+          name: '老张头（张怀远）',
+          role: '守门人',
+          need: '守住夜门',
+          note: '老张头与张怀远是同一人的不同阶段',
+          summary: '白天守门，夜里巡街。',
+          reference: '引用摘要·老张头',
+        ),
+        (
+          name: 'A07',
+          role: '实验体',
+          need: '找到编号来源',
+          note: '实验体编号不可丢失',
+          summary: '编号 A07 的档案。',
+          reference: '引用摘要·A07',
+        ),
+        (
+          name: 'Elizabeth',
+          role: '信使',
+          need: '送达密信',
+          note: 'Elizabeth 的备注',
+          summary: '说话直接。\n\n#### 说话习惯\n\n短句。',
+          reference: '引用摘要·Elizabeth',
+        ),
+      ];
+      for (final spec in characterSpecs) {
+        sourceWorkspace.createCharacter(
+          name: spec.name,
+          role: spec.role,
+          need: spec.need,
+          note: spec.note,
+          summary: spec.summary,
+          referenceSummary: spec.reference,
+        );
+      }
+      sourceWorkspace.createWorldNode(
+        title: '铁律',
+        type: '设定',
+        location: '旧港',
+        detail: '白牌与红牌。\n\n挂错牌者受罚。',
+        summary: nestedSummary,
+        ruleSummary: '白天挂白牌，夜晚挂红牌。',
+        referenceSummary: '引用摘要·铁律',
+      );
+      final subScene = await sourceSubScenes.addSubScene(
+        title: '分场甲',
+        documentText: chapterTwoBody,
+        startOffset: 0,
+        endOffset: '红牌落下。'.length,
+      );
+      await sourceSubScenes.addReviewEntry(
+        subSceneId: subScene.id,
+        category: SubSceneReviewCategory.sentenceChinese,
+        reviewer: '审阅者',
+        content: '审阅记录文本',
+      );
+      await sourceDialogue.setClassification(
+        classification: DialogueClassification.written,
+        documentText: chapterTwoBody,
+        startOffset: chapterTwoBody.indexOf('“'),
+        endOffset: chapterTwoBody.indexOf('”') + 1,
+      );
+      await sourceMarks.addAnnotation(
+        category: QuickMarkCategory.unnaturalExpression,
+        documentText: chapterTwoBody,
+        startOffset: 0,
+        endOffset: 4,
+        note: '核对红牌',
+      );
+
+      final initialExportDir = Directory.systemTemp.createTempSync(
+        'n0vel_cycle0_',
+      );
+      addTearDown(() => initialExportDir.deleteSync(recursive: true));
+      var exported = await exportProjectAsMarkdownZip(
+        workspaceStore: sourceWorkspace,
+        draftStore: sourceDraft,
+        outputDirectory: initialExportDir,
+        quickMarkStore: sourceMarks,
+        subSceneStore: sourceSubScenes,
+        dialogueSpeakerStore: sourceDialogue,
+      );
+      Map<String, Object?>? previousSnapshot;
+      for (var cycle = 1; cycle <= 3; cycle++) {
+        final plan = await prepareExternalImportFromPaths([exported.zipPath]);
+        expect(plan.unreadableFiles, isEmpty);
+        final registry = createTestRegistry();
+        addTearDown(registry.disposeAll);
+        final workspace = registry.resolve<AppWorkspaceStore>();
+        final draft = registry.resolve<AppDraftStore>();
+        final marks = registry.resolve<QuickMarkStore>();
+        final subScenes = registry.resolve<SubSceneStore>();
+        final dialogue = registry.resolve<DialogueSpeakerStore>();
+        await applyExternalImportPlan(
+          plan: plan,
+          workspaceStore: workspace,
+          draftStore: draft,
+          quickMarkStore: marks,
+          subSceneStore: subScenes,
+          dialogueSpeakerStore: dialogue,
+        );
+        final snapshot = await _cycleSnapshot(
+          workspace: workspace,
+          draft: draft,
+          marks: marks,
+          subScenes: subScenes,
+          dialogue: dialogue,
+        );
+        if (previousSnapshot == null) {
+          expect(snapshot['characterCount'], 5);
+          final characters =
+              snapshot['characters'] as List<Map<String, Object?>>;
+          expect(
+            characters.map((item) => item['name']).toList(),
+            unorderedEquals(characterSpecs.map((item) => item.name).toList()),
+          );
+          for (final spec in characterSpecs) {
+            final character = characters.singleWhere(
+              (item) => item['name'] == spec.name,
+            );
+            expect(character['role'], spec.role);
+            expect(character['need'], spec.need);
+            expect(character['note'], spec.note);
+            expect(character['summary'], spec.summary);
+            expect(character['referenceSummary'], spec.reference);
+          }
+          final worldNodes =
+              snapshot['worldNodes'] as List<Map<String, Object?>>;
+          expect(worldNodes, hasLength(1));
+          expect(worldNodes.single['title'], '铁律');
+          expect(worldNodes.single['summary'], nestedSummary);
+          expect(worldNodes.single['detail'], '白牌与红牌。\n\n挂错牌者受罚。');
+          expect(worldNodes.single['ruleSummary'], '白天挂白牌，夜晚挂红牌。');
+          expect(worldNodes.single['referenceSummary'], '引用摘要·铁律');
+          final scenes = snapshot['scenes'] as List<Map<String, Object?>>;
+          expect(scenes.map((item) => item['title']).toList(), [
+            '第一章 夜里开门',
+            '第二章 归途',
+          ]);
+          expect(scenes.map((item) => item['body']).toList(), [
+            '白牌挂起。\n\n“走吧。”他说。',
+            chapterTwoBody,
+          ]);
+          expect(scenes.map((item) => item['summary']).toList(), [
+            '第一章摘要：白牌挂起。',
+            '第二章摘要：红牌落下。',
+          ]);
+          expect(snapshot['subSceneTitles'], ['分场甲']);
+          expect(snapshot['reviewContents'], ['sentenceChinese|审阅者|审阅记录文本']);
+          expect(snapshot['dialogueClasses'], ['written||“走吧。”']);
+          expect(snapshot['annotationNotes'], [
+            'unnaturalExpression|open|核对红牌|红牌落下',
+          ]);
+        } else {
+          expect(snapshot, previousSnapshot, reason: 'cycle $cycle');
+        }
+        previousSnapshot = snapshot;
+        final exportDir = Directory.systemTemp.createTempSync(
+          'n0vel_cycle_export_${cycle}_',
+        );
+        addTearDown(() => exportDir.deleteSync(recursive: true));
+        exported = await exportProjectAsMarkdownZip(
+          workspaceStore: workspace,
+          draftStore: draft,
+          outputDirectory: exportDir,
+          quickMarkStore: marks,
+          subSceneStore: subScenes,
+          dialogueSpeakerStore: dialogue,
+        );
+      }
+    },
+  );
+
+  test(
+    'round-trips character identities, aliases and foreign names through three export cycles',
+    () async {
+      final sourceRegistry = createTestRegistry();
+      addTearDown(sourceRegistry.disposeAll);
+      final sourceWorkspace = sourceRegistry.resolve<AppWorkspaceStore>();
+      final sourceDraft = sourceRegistry.resolve<AppDraftStore>();
+      sourceWorkspace.createProject(projectName: '人物三轮');
+      final specs = [
+        (name: '林小满', role: '画师', note: '备注·林小满'),
+        (name: '宋慈（笑面虎）', role: '账房', note: '备注·宋慈'),
+        (name: '老张头（张怀远）', role: '守门人', note: '备注·老张头'),
+        (name: 'A07', role: '实验体', note: '备注·A07'),
+        (name: 'Elizabeth', role: '信使', note: '备注·Elizabeth'),
+      ];
+      for (final spec in specs) {
+        sourceWorkspace.createCharacter(
+          name: spec.name,
+          role: spec.role,
+          note: spec.note,
+          summary: '${spec.name} 的经历。',
+        );
+      }
+      var workspace = sourceWorkspace;
+      var draft = sourceDraft;
+      for (var cycle = 1; cycle <= 3; cycle++) {
+        final exportDir = Directory.systemTemp.createTempSync(
+          'n0vel_char_cycle_${cycle}_',
+        );
+        addTearDown(() => exportDir.deleteSync(recursive: true));
+        final exported = await exportProjectAsMarkdownZip(
+          workspaceStore: workspace,
+          draftStore: draft,
+          outputDirectory: exportDir,
+        );
+        final plan = await prepareExternalImportFromPaths([exported.zipPath]);
+        final registry = createTestRegistry();
+        addTearDown(registry.disposeAll);
+        final targetWorkspace = registry.resolve<AppWorkspaceStore>();
+        final targetDraft = registry.resolve<AppDraftStore>();
+        final result = await applyExternalImportPlan(
+          plan: plan,
+          workspaceStore: targetWorkspace,
+          draftStore: targetDraft,
+        );
+        expect(result.characterCount, specs.length);
+        expect(
+          targetWorkspace.characters
+              .map((character) => character.name)
+              .toList(),
+          unorderedEquals(specs.map((spec) => spec.name).toList()),
+        );
+        for (final spec in specs) {
+          final character = targetWorkspace.characters.singleWhere(
+            (item) => item.name == spec.name,
+          );
+          expect(character.role, spec.role);
+          expect(character.note, spec.note);
+          expect(character.summary, '${spec.name} 的经历。');
+        }
+        final supplements = targetWorkspace.worldNodes.where(
+          (node) => node.type == '补充资料',
+        );
+        expect(supplements, isEmpty, reason: 'cycle $cycle');
+        workspace = targetWorkspace;
+        draft = targetDraft;
+      }
+    },
+  );
+
+  test(
+    'round-trips 232 character cards without loss across three export cycles',
+    () async {
+      final sourceRegistry = createTestRegistry();
+      addTearDown(sourceRegistry.disposeAll);
+      final sourceWorkspace = sourceRegistry.resolve<AppWorkspaceStore>();
+      final sourceDraft = sourceRegistry.resolve<AppDraftStore>();
+      sourceWorkspace.createProject(projectName: '人物规模');
+      final specs = [
+        for (var i = 1; i <= 232; i++)
+          switch (i % 4) {
+            0 => (name: '人物$i（代号$i）', role: '身份$i', note: '备注$i'),
+            1 => (name: 'Agent $i', role: '身份$i', note: '备注$i'),
+            2 => (
+              name: 'A${i.toString().padLeft(3, '0')}',
+              role: '身份$i',
+              note: '备注$i',
+            ),
+            _ => (name: '第$i号行动组特别成员', role: '身份$i', note: '备注$i'),
+          },
+      ];
+      for (final spec in specs) {
+        sourceWorkspace.createCharacter(
+          name: spec.name,
+          role: spec.role,
+          note: spec.note,
+          summary: '${spec.name} 的经历。',
+        );
+      }
+      var workspace = sourceWorkspace;
+      var draft = sourceDraft;
+      for (var cycle = 1; cycle <= 3; cycle++) {
+        final exportDir = Directory.systemTemp.createTempSync(
+          'n0vel_char_scale_${cycle}_',
+        );
+        addTearDown(() => exportDir.deleteSync(recursive: true));
+        final exported = await exportProjectAsMarkdownZip(
+          workspaceStore: workspace,
+          draftStore: draft,
+          outputDirectory: exportDir,
+        );
+        final plan = await prepareExternalImportFromPaths([exported.zipPath]);
+        final registry = createTestRegistry();
+        addTearDown(registry.disposeAll);
+        final targetWorkspace = registry.resolve<AppWorkspaceStore>();
+        final targetDraft = registry.resolve<AppDraftStore>();
+        final result = await applyExternalImportPlan(
+          plan: plan,
+          workspaceStore: targetWorkspace,
+          draftStore: targetDraft,
+        );
+        expect(result.characterCount, specs.length, reason: 'cycle $cycle');
+        expect(
+          targetWorkspace.characters.map((character) => character.name).toSet(),
+          specs.map((spec) => spec.name).toSet(),
+          reason: 'cycle $cycle',
+        );
+        for (final character in targetWorkspace.characters) {
+          final spec = specs.singleWhere((item) => item.name == character.name);
+          expect(character.role, spec.role, reason: 'cycle $cycle');
+          expect(character.note, spec.note, reason: 'cycle $cycle');
+        }
+        expect(
+          targetWorkspace.worldNodes.where((node) => node.type == '补充资料'),
+          isEmpty,
+          reason: 'cycle $cycle',
+        );
+        workspace = targetWorkspace;
+        draft = targetDraft;
+      }
+    },
+  );
+
+  test(
     'reports progress while preparing and applying an import and exporting',
     () async {
       final dir = Directory.systemTemp.createTempSync('n0vel_progress_');
@@ -1739,6 +2352,85 @@ $synopsis
       expect(workspace.projects, hasLength(2));
     },
   );
+}
+
+Future<Map<String, Object?>> _cycleSnapshot({
+  required AppWorkspaceStore workspace,
+  required AppDraftStore draft,
+  required QuickMarkStore marks,
+  required SubSceneStore subScenes,
+  required DialogueSpeakerStore dialogue,
+}) async {
+  final projectId = workspace.currentProjectId;
+  final scenes = workspace.scenes.toList();
+  final sceneSnapshots = <Map<String, Object?>>[];
+  final subSceneTitles = <String>[];
+  final reviewContents = <String>[];
+  final dialogueClasses = <String>[];
+  final annotationNotes = <String>[];
+  for (final scene in scenes) {
+    final scopeId = '$projectId::${scene.id}';
+    sceneSnapshots.add({
+      'title': scene.title,
+      'chapterLabel': scene.chapterLabel,
+      'summary': scene.summary,
+      'body': await draft.readTextForScope(scopeId),
+    });
+    for (final subScene in subScenes.subScenesForScope(scopeId)) {
+      subSceneTitles.add(subScene.title);
+      expect(subScene.anchor.quotedText, isNotEmpty);
+    }
+    for (final review in subScenes.reviewsForScope(scopeId)) {
+      reviewContents.add(
+        '${review.category.name}|${review.reviewer}|${review.content}',
+      );
+    }
+    for (final override in dialogue.overridesForScope(scopeId)) {
+      dialogueClasses.add(
+        '${override.classification.name}|${override.speakerName}|${override.anchor.quotedText}',
+      );
+    }
+    for (final annotation in marks.annotationsForScene(scopeId)) {
+      annotationNotes.add(
+        '${annotation.category.name}|${annotation.status.name}|${annotation.note}|${annotation.anchor.quotedText}',
+      );
+    }
+  }
+  final characters = workspace.characters.toList()
+    ..sort((left, right) => left.name.compareTo(right.name));
+  final worldNodes = workspace.worldNodes.toList()
+    ..sort((left, right) => left.title.compareTo(right.title));
+  return {
+    'characterCount': characters.length,
+    'characters': [
+      for (final character in characters)
+        {
+          'name': character.name,
+          'role': character.role,
+          'need': character.need,
+          'note': character.note,
+          'summary': character.summary,
+          'referenceSummary': character.referenceSummary,
+        },
+    ],
+    'worldNodes': [
+      for (final node in worldNodes)
+        {
+          'title': node.title,
+          'type': node.type,
+          'location': node.location,
+          'detail': node.detail,
+          'summary': node.summary,
+          'ruleSummary': node.ruleSummary,
+          'referenceSummary': node.referenceSummary,
+        },
+    ],
+    'scenes': sceneSnapshots,
+    'subSceneTitles': subSceneTitles,
+    'reviewContents': reviewContents,
+    'dialogueClasses': dialogueClasses,
+    'annotationNotes': annotationNotes,
+  };
 }
 
 List<String> _centralDirectoryPaths(File file) {

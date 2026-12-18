@@ -160,6 +160,9 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
   late String _lastDraftText;
   late String _activeDraftScopeId;
   WorkbenchEditorReturnAnchor? _pendingReturnAnchor;
+  bool _pendingOpeningPosition = true;
+  bool _openingPositionScheduled = false;
+  ModalRoute<dynamic>? _route;
   bool _draftOperationInProgress = false;
   bool _syncingDraft = false;
   bool _savingManualSnapshot = false;
@@ -249,6 +252,7 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
     _activeDraftScopeId = _draftStore.activeProjectId;
     _draftController = WorkbenchTextEditingController(text: _lastDraftText)
       ..addListener(_onEditorChanged);
+    _draftFocusNode.addListener(_handleDraftFocusChanged);
     if (_revisionToolsAvailable) {
       _quickMarkStore = ref.read(quickMarkStoreProvider);
       ref.read(dialogueSpeakerStoreProvider);
@@ -297,12 +301,10 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
     )..addListener(_onOrchestratorChanged);
     _draftStore.addListener(_syncDraftFromStore);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+      if (!mounted) return;
+      if (ModalRoute.of(context)?.isCurrent == true) {
         _draftFocusNode.requestFocus();
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted) return;
-          _draftController.selection = const TextSelection.collapsed(offset: 0);
-        });
+        _scheduleOpeningPosition();
       }
       if (mounted && _revisionToolsAvailable) {
         _refreshReviewForDraft();
@@ -314,7 +316,72 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (!identical(route, _route)) {
+      _route?.animation?.removeStatusListener(_handleRouteAnimationStatus);
+      _route = route;
+      route?.animation?.addStatusListener(_handleRouteAnimationStatus);
+    }
     if (_revisionToolsAvailable) _scheduleReviewDecorations();
+  }
+
+  bool get _isRouteReadyForOpeningPosition {
+    final route = _route;
+    if (route == null) return true;
+    if (!route.isCurrent) return false;
+    final animation = route.animation;
+    return animation == null || animation.status == AnimationStatus.completed;
+  }
+
+  void _handleRouteAnimationStatus(AnimationStatus status) {
+    if (status != AnimationStatus.completed ||
+        !mounted ||
+        !_pendingOpeningPosition) {
+      return;
+    }
+    final route = _route;
+    if (route == null || !route.isCurrent) return;
+    _draftFocusNode.requestFocus();
+    _scheduleOpeningPosition();
+  }
+
+  void _handleDraftFocusChanged() {
+    if (_draftFocusNode.hasFocus) _scheduleOpeningPosition();
+  }
+
+  void _scheduleOpeningPosition() {
+    if (!_pendingOpeningPosition ||
+        _openingPositionScheduled ||
+        !_isRouteReadyForOpeningPosition) {
+      return;
+    }
+    _openingPositionScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _openingPositionScheduled = false;
+      if (!mounted || !_pendingOpeningPosition) return;
+      if (!_isRouteReadyForOpeningPosition) return;
+      _draftController.selection = const TextSelection.collapsed(offset: 0);
+      _lastEditorSelection = const TextSelection.collapsed(offset: 0);
+      if (_editorScrollController.hasClients) {
+        _editorScrollController.jumpTo(0);
+      }
+      _pendingOpeningPosition = false;
+    });
+    WidgetsBinding.instance.scheduleFrame();
+  }
+
+  void _scheduleScrollToStartIfAtStart() {
+    final selection = _draftController.selection;
+    if (!selection.isCollapsed || selection.baseOffset != 0) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final current = _draftController.selection;
+      if (!current.isCollapsed || current.baseOffset != 0) return;
+      if (_editorScrollController.hasClients) {
+        _editorScrollController.jumpTo(0);
+      }
+    });
+    WidgetsBinding.instance.scheduleFrame();
   }
 
   void _onOrchestratorChanged() {
@@ -332,6 +399,7 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
       _lastEditorSelection = _draftController.selection;
     }
     if (_syncingDraft || _lastDraftText == _draftController.text) return;
+    _pendingOpeningPosition = false;
     _lastDraftText = _draftController.text;
     _dismissedLocalFindingIds.clear();
     _findingCache = null;
@@ -390,6 +458,8 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
     _syncingDraft = true;
     try {
       if (changedScene) {
+        _pendingOpeningPosition = true;
+        _openingPositionScheduled = false;
         _orb.saveChatDraftInput(_activeDraftScopeId, _aiPromptController.text);
         if (_revisionToolsAvailable) {
           _flushDraftReview(refreshHints: false);
@@ -423,12 +493,21 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
       }
       _orb.clearSelections();
       _lastDraftText = text;
+      final keepCaretAtStart = changedScene || _pendingOpeningPosition;
+      if (keepCaretAtStart) {
+        _lastEditorSelection = const TextSelection.collapsed(offset: 0);
+      }
       _draftController.value = TextEditingValue(
         text: text,
-        selection: changedScene
+        selection: keepCaretAtStart
             ? const TextSelection.collapsed(offset: 0)
             : clampWorkbenchEditorSelection(_lastEditorSelection, text.length),
       );
+      if (changedScene) {
+        _scheduleOpeningPosition();
+      } else {
+        _scheduleScrollToStartIfAtStart();
+      }
       if (_revisionToolsAvailable) {
         _refreshReviewForDraft();
         if (changedScene) unawaited(_refreshStoryContext());
@@ -451,6 +530,8 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
     _draftStore.removeListener(_syncDraftFromStore);
     _orb.removeListener(_onOrchestratorChanged);
     _orb.dispose();
+    _route?.animation?.removeStatusListener(_handleRouteAnimationStatus);
+    _draftFocusNode.removeListener(_handleDraftFocusChanged);
     _aiPromptController.dispose();
     _aiPromptFocusNode.dispose();
     _draftFocusNode.dispose();

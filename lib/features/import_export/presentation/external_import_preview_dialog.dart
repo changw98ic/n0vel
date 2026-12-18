@@ -81,6 +81,7 @@ class _ExternalImportPreviewDialogState
         final parsed = parseCharacterDocument(
           item.content,
           fallbackName: item.sourceName,
+          declaredEntryLevel: item.declaredEntryLevel,
         );
         final entries = parsed.entries;
         final names = [
@@ -100,6 +101,7 @@ class _ExternalImportPreviewDialogState
         final entries = parseWorldEntries(
           item.content,
           fallbackTitle: item.sourceName,
+          declaredEntryLevel: item.declaredEntryLevel,
         );
         return '将生成 ${entries.length} 条资料 · $textCount';
       case ImportedDocumentRole.outline:
@@ -109,22 +111,58 @@ class _ExternalImportPreviewDialogState
     }
   }
 
+  ({int before, int after}) _characterCardCounts(
+    List<DuplicateCharacterGroup> duplicateGroups,
+  ) {
+    var before = 0;
+    for (final item in _items) {
+      if (item.role != ImportedDocumentRole.characterSetting) continue;
+      before += parseCharacterDocument(
+        item.content,
+        fallbackName: item.sourceName,
+        declaredEntryLevel: item.declaredEntryLevel,
+      ).entries.length;
+    }
+    var removed = 0;
+    for (final group in duplicateGroups) {
+      if (_mergeDuplicateCharacters[group.name] ?? false) {
+        removed += group.entryCount - 1;
+      }
+    }
+    return (before: before, after: before - removed);
+  }
+
+  String _entryLine(DuplicateCharacterEntry entry) {
+    final parts = <String>[
+      if (entry.role.trim().isNotEmpty) '身份：${entry.role.trim()}',
+      if (entry.summary.trim().isNotEmpty)
+        '经历：${entry.summary.trim().replaceAll('\n', ' ')}',
+      if (entry.note.trim().isNotEmpty)
+        '备注：${entry.note.trim().replaceAll('\n', ' ')}',
+    ];
+    final detail = parts.isEmpty ? '未填写身份与经历' : parts.join(' · ');
+    return '${entry.sourceName} · $detail';
+  }
+
   @override
   Widget build(BuildContext context) {
     final palette = desktopPalette(context);
     final theme = Theme.of(context);
     final plan = _currentPlan;
     final duplicateGroups = findDuplicateCharacterGroups(_items);
+    final characterCardCounts = _characterCardCounts(duplicateGroups);
+    final mergedAwayCount =
+        characterCardCounts.before - characterCardCounts.after;
     final hasAnyImportable = _items.any(
       (item) => item.role != ImportedDocumentRole.ignore,
     );
 
     return DesktopModalDialog(
       title: '导入预览与分类确认',
-      width: 780,
+      width: 860,
       description: '已按文件名与标题自动预判每个文件的用途，确认无误或手动调整分类后再导入。',
       body: ConstrainedBox(
-        constraints: const BoxConstraints(maxHeight: 460),
+        constraints: const BoxConstraints(maxHeight: 560),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -216,65 +254,129 @@ class _ExternalImportPreviewDialogState
             ),
             const SizedBox(height: 12),
             if (duplicateGroups.isNotEmpty) ...[
-              Text(
-                '发现同名人物档案',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  fontWeight: AppDesignTokens.weightSemibold,
-                  color: palette.foregroundPrimary,
-                ),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '发现同名人物档案',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontWeight: AppDesignTokens.weightSemibold,
+                        color: palette.foregroundPrimary,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    '共 ${duplicateGroups.length} 组',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: palette.secondaryText,
+                    ),
+                  ),
+                  TextButton(
+                    key: const ValueKey<String>(
+                      'external-import-merge-all-characters',
+                    ),
+                    onPressed: () => setState(() {
+                      for (final group in duplicateGroups) {
+                        _mergeDuplicateCharacters[group.name] = true;
+                      }
+                    }),
+                    child: const Text('批量全选同名档案'),
+                  ),
+                  TextButton(
+                    key: const ValueKey<String>(
+                      'external-import-clear-merge-characters',
+                    ),
+                    onPressed: () => setState(() {
+                      _mergeDuplicateCharacters.clear();
+                    }),
+                    child: const Text('取消全选'),
+                  ),
+                ],
               ),
               const SizedBox(height: 2),
               Text(
-                '勾选后归并为一张人物卡；不勾选则保留多张同名卡。',
+                '勾选后归并为一张人物卡；不勾选则保留多张同名卡。下方列出每组全部档案的身份与经历，便于对照。',
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: palette.secondaryText,
                 ),
               ),
               const SizedBox(height: 4),
               ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 120),
+                constraints: const BoxConstraints(maxHeight: 260),
                 child: ListView(
                   shrinkWrap: true,
                   children: [
-                    for (final group in duplicateGroups)
-                      Row(
-                        children: [
-                          Checkbox(
-                            key: ValueKey<String>(
-                              'external-import-merge-character-${group.name}',
-                            ),
-                            value:
-                                _mergeDuplicateCharacters[group.name] ?? false,
-                            onChanged: (value) {
-                              setState(() {
-                                _mergeDuplicateCharacters[group.name] =
-                                    value ?? false;
-                              });
-                            },
-                          ),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                    for (final group in duplicateGroups) ...[
+                      Container(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
                               children: [
-                                Text(
-                                  '归并“${group.name}”（${group.entryCount} 份档案）',
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: palette.foregroundPrimary,
+                                Checkbox(
+                                  key: ValueKey<String>(
+                                    'external-import-merge-character-${group.name}',
                                   ),
+                                  value:
+                                      _mergeDuplicateCharacters[group.name] ??
+                                      false,
+                                  onChanged: (value) {
+                                    setState(() {
+                                      _mergeDuplicateCharacters[group.name] =
+                                          value ?? false;
+                                    });
+                                  },
                                 ),
-                                Text(
-                                  group.sourceNames.join('、'),
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: palette.secondaryText,
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        '归并“${group.name}”（${group.entryCount} 份档案）',
+                                        style: theme.textTheme.bodySmall
+                                            ?.copyWith(
+                                              color: palette.foregroundPrimary,
+                                            ),
+                                      ),
+                                      Text(
+                                        group.sourceNames.join('、'),
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.textTheme.bodySmall
+                                            ?.copyWith(
+                                              color: palette.secondaryText,
+                                            ),
+                                      ),
+                                    ],
                                   ),
                                 ),
                               ],
                             ),
-                          ),
-                        ],
+                            for (final entry in group.entries)
+                              Padding(
+                                padding: const EdgeInsets.only(
+                                  left: 40,
+                                  right: 4,
+                                  bottom: 2,
+                                ),
+                                child: Text(
+                                  _entryLine(entry),
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: palette.secondaryText,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
                       ),
+                      if (group != duplicateGroups.last)
+                        Divider(
+                          height: 1,
+                          color: palette.border.withValues(alpha: 0.5),
+                        ),
+                    ],
                   ],
                 ),
               ),
@@ -286,6 +388,19 @@ class _ExternalImportPreviewDialogState
               style: theme.textTheme.bodySmall?.copyWith(
                 color: palette.secondaryText,
                 fontWeight: AppDesignTokens.weightMedium,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              mergedAwayCount > 0
+                  ? '最终人物卡：${characterCardCounts.after} 张（归并前 ${characterCardCounts.before} 张，已选择归并 $mergedAwayCount 份重复档案）'
+                  : '最终人物卡：${characterCardCounts.after} 张（未选择归并同名档案）',
+              key: const ValueKey<String>(
+                'external-import-final-character-count',
+              ),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: palette.foregroundPrimary,
+                fontWeight: AppDesignTokens.weightSemibold,
               ),
             ),
           ],

@@ -110,12 +110,21 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
   try {
     final sourceDirectory = Directory('${stagingDir.path}/files');
     final relativePaths = <String>[];
+    final structuredFiles = <Map<String, Object?>>[];
     void writeEntry(String name, String content) {
       final path = './$safeTitle/$name';
       final file = File('${sourceDirectory.path}/$path');
       file.parent.createSync(recursive: true);
       file.writeAsStringSync(content);
       relativePaths.add(path);
+    }
+
+    void declareStructuredFile(String name, String role, int entryLevel) {
+      structuredFiles.add({
+        'path': name,
+        'role': role,
+        'entryLevel': entryLevel,
+      });
     }
 
     await reportProgress('正在整理导出资料…', force: true);
@@ -172,6 +181,7 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
         );
       }
       writeEntry('人物设定.md', '${charBuf.toString().trim()}\n');
+      declareStructuredFile('人物设定.md', 'characterSetting', 3);
     }
 
     if (detailedNodes.isNotEmpty) {
@@ -198,6 +208,7 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
         );
       }
       writeEntry('细纲.md', '${buf.toString().trim()}\n');
+      declareStructuredFile('细纲.md', 'detailedOutline', 3);
     }
 
     if (settingNodes.isNotEmpty) {
@@ -227,6 +238,7 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
         );
       }
       writeEntry('设定资料.md', '${buf.toString().trim()}\n');
+      declareStructuredFile('设定资料.md', 'worldSetting', 3);
     }
 
     if (indexedScenes.isNotEmpty) {
@@ -390,6 +402,13 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
           })}\n',
         );
       }
+    }
+
+    if (structuredFiles.isNotEmpty) {
+      writeEntry(
+        '作品结构.json',
+        '${const JsonEncoder.withIndent('  ').convert({'schemaVersion': 1, 'files': structuredFiles})}\n',
+      );
     }
 
     await reportProgress('正在生成压缩包…', force: true);

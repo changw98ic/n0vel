@@ -33,18 +33,30 @@ class ParsedChapter {
   final String body;
 }
 
+class ImportedDocumentStructure {
+  const ImportedDocumentStructure({
+    required this.role,
+    required this.entryLevel,
+  });
+
+  final ImportedDocumentRole role;
+  final int entryLevel;
+}
+
 class ImportedDocumentItem {
   const ImportedDocumentItem({
     required this.sourceName,
     required this.content,
     required this.role,
     ParsedChapter? exportedChapter,
+    this.declaredEntryLevel,
   }) : _exportedChapter = exportedChapter;
 
   final String sourceName;
   final String content;
   final ImportedDocumentRole role;
   final ParsedChapter? _exportedChapter;
+  final int? declaredEntryLevel;
 
   int get charCount => countEffectiveWords(content);
 
@@ -63,6 +75,7 @@ class ImportedDocumentItem {
       content: content,
       role: role ?? this.role,
       exportedChapter: _exportedChapter,
+      declaredEntryLevel: declaredEntryLevel,
     );
   }
 }
@@ -405,16 +418,36 @@ class ImportedSceneWorkbenchData {
   }
 }
 
+class DuplicateCharacterEntry {
+  const DuplicateCharacterEntry({
+    required this.sourceName,
+    required this.role,
+    required this.summary,
+    required this.need,
+    required this.note,
+    required this.referenceSummary,
+  });
+
+  final String sourceName;
+  final String role;
+  final String summary;
+  final String need;
+  final String note;
+  final String referenceSummary;
+}
+
 class DuplicateCharacterGroup {
   const DuplicateCharacterGroup({
     required this.name,
     required this.sourceNames,
     required this.entryCount,
+    this.entries = const [],
   });
 
   final String name;
   final List<String> sourceNames;
   final int entryCount;
+  final List<DuplicateCharacterEntry> entries;
 }
 
 class ExternalImportPlan {
@@ -673,6 +706,7 @@ Future<ExternalImportPlan> prepareExternalImportFromPaths(
       unreadableFiles: [...collected.unreadableFiles, ...payload.errors],
       annotationScenes: payload.annotationScenes,
       workbenchScenes: payload.workbenchScenes,
+      fileStructures: payload.fileStructures,
       onProgress: onProgress,
     );
   } finally {
@@ -730,6 +764,7 @@ String? _inferSuggestedTitle(List<String> rawPaths) {
 typedef _ImportPayload = ({
   List<ImportedSceneAnnotations> annotationScenes,
   List<ImportedSceneWorkbenchData> workbenchScenes,
+  Map<String, ImportedDocumentStructure> fileStructures,
   List<String> errors,
 });
 
@@ -747,6 +782,7 @@ _ImportPayload _loadImportedPayload({
     }
   }
   final payloadFiles = <({File file, bool isWorkbench})>[];
+  final structureFiles = <File>[];
   for (final root in roots) {
     if (!root.existsSync()) continue;
     for (final entity in root.listSync(recursive: true, followLinks: false)) {
@@ -756,11 +792,14 @@ _ImportPayload _loadImportedPayload({
         payloadFiles.add((file: entity, isWorkbench: false));
       } else if (name == '工作台记录.json') {
         payloadFiles.add((file: entity, isWorkbench: true));
+      } else if (name == '作品结构.json') {
+        structureFiles.add(entity);
       }
     }
   }
   final annotationScenes = <ImportedSceneAnnotations>[];
   final workbenchScenes = <ImportedSceneWorkbenchData>[];
+  final fileStructures = <String, ImportedDocumentStructure>{};
   final errors = <String>[];
   for (final payload in payloadFiles) {
     final file = payload.file;
@@ -788,11 +827,72 @@ _ImportPayload _loadImportedPayload({
       errors.add(file.path);
     }
   }
+  for (final file in structureFiles) {
+    try {
+      _readImportedFileStructures(file, fileStructures);
+    } on FormatException {
+      errors.add(file.path);
+    } on FileSystemException {
+      errors.add(file.path);
+    }
+  }
   return (
     annotationScenes: annotationScenes,
     workbenchScenes: workbenchScenes,
+    fileStructures: fileStructures,
     errors: errors,
   );
+}
+
+void _readImportedFileStructures(
+  File manifestFile,
+  Map<String, ImportedDocumentStructure> target,
+) {
+  final decoded = jsonDecode(manifestFile.readAsStringSync());
+  if (decoded is! Map || decoded['schemaVersion'] != 1) {
+    throw const FormatException('作品结构文件版本不支持');
+  }
+  final rawFiles = decoded['files'];
+  if (rawFiles is! List) {
+    throw const FormatException('作品结构文件缺少文件列表');
+  }
+  final manifestDirectory = manifestFile.parent.absolute;
+  final directoryPrefix =
+      manifestDirectory.path.endsWith(Platform.pathSeparator)
+      ? manifestDirectory.path
+      : '${manifestDirectory.path}${Platform.pathSeparator}';
+  final parsedEntries = <String, ImportedDocumentStructure>{};
+  for (final rawFile in rawFiles) {
+    if (rawFile is! Map) {
+      throw const FormatException('作品结构文件条目格式错误');
+    }
+    final path = rawFile['path'];
+    final roleName = rawFile['role'];
+    final entryLevel = rawFile['entryLevel'];
+    if (path is! String ||
+        path.trim().isEmpty ||
+        roleName is! String ||
+        entryLevel is! int ||
+        entryLevel < 1 ||
+        entryLevel > 6) {
+      throw const FormatException('作品结构文件条目字段缺失');
+    }
+    final role = switch (roleName) {
+      'characterSetting' => ImportedDocumentRole.characterSetting,
+      'worldSetting' => ImportedDocumentRole.worldSetting,
+      'detailedOutline' => ImportedDocumentRole.detailedOutline,
+      _ => throw const FormatException('作品结构文件条目用途无效'),
+    };
+    final resolved = File.fromUri(manifestDirectory.uri.resolve(path)).absolute;
+    if (!resolved.path.startsWith(directoryPrefix)) {
+      throw const FormatException('作品结构文件条目路径无效');
+    }
+    parsedEntries[resolved.path] = ImportedDocumentStructure(
+      role: role,
+      entryLevel: entryLevel,
+    );
+  }
+  target.addAll(parsedEntries);
 }
 
 Future<ExternalImportPlan> prepareExternalImportFromFiles(
@@ -801,6 +901,7 @@ Future<ExternalImportPlan> prepareExternalImportFromFiles(
   List<String> unreadableFiles = const [],
   List<ImportedSceneAnnotations> annotationScenes = const [],
   List<ImportedSceneWorkbenchData> workbenchScenes = const [],
+  Map<String, ImportedDocumentStructure> fileStructures = const {},
   ImportExportProgressCallback? onProgress,
 }) async {
   final items = <ImportedDocumentItem>[];
@@ -816,6 +917,7 @@ Future<ExternalImportPlan> prepareExternalImportFromFiles(
     final name = file.uri.pathSegments.isEmpty
         ? file.path
         : file.uri.pathSegments.last;
+    final declaredStructure = fileStructures[file.absolute.path];
     final exportedHeading = _isExportedChapter(file, name)
         ? _exportedChapterHeading.firstMatch(rawContent)
         : null;
@@ -837,17 +939,28 @@ Future<ExternalImportPlan> prepareExternalImportFromFiles(
           .replaceAll(_blankBoundaryLines, '')
           .replaceFirst(_yamlFrontmatterPattern, '');
       if (content.trim().isNotEmpty) {
-        final split = _trySplitStandardSections(name, content);
-        if (split != null) {
-          items.addAll(split);
-        } else {
+        if (declaredStructure != null) {
           items.add(
             ImportedDocumentItem(
               sourceName: name,
               content: content,
-              role: inferDocumentRole(name, content, fullPath: file.path),
+              role: declaredStructure.role,
+              declaredEntryLevel: declaredStructure.entryLevel,
             ),
           );
+        } else {
+          final split = _trySplitStandardSections(name, content);
+          if (split != null) {
+            items.addAll(split);
+          } else {
+            items.add(
+              ImportedDocumentItem(
+                sourceName: name,
+                content: content,
+                role: inferDocumentRole(name, content, fullPath: file.path),
+              ),
+            );
+          }
         }
       }
     }
@@ -1008,9 +1121,6 @@ final _tablePlaceholderValue = RegExp(r'^[-—–·\s/]+$');
 final _genericDocumentHeading = RegExp(
   r'^(世界观|设定|设定资料|细纲|大纲|人物|角色|人物志|人物设定|角色设定|人物档案|全书总纲|总纲)$',
 );
-final _plainNameNoise = RegExp(
-  r'''[\s，,。.！!？?：:；;、（）()【】\[\]《》“”"'‘’*_`~|<>]+''',
-);
 final _nameSectionKeywords = RegExp(
   r'(师徒|父女|父子|母女|母子|关系|人物|角色|身份|档案|资料|设定|阵营|势力|其他|其它|主要|次要|核心|群像|配角|主角|名录|总览|一览|概览|说明|备注|习惯|性格|背景|经历|结局|伏笔|戏份|线索|线索表|档案表|人物表)',
 );
@@ -1115,14 +1225,14 @@ String _cellAt(List<String> row, int index) {
 
 bool _looksLikeCharacterName(String raw) {
   final name = _cleanInlineMarkdown(raw).trim();
-  if (name.isEmpty || name.length > 6) return false;
+  if (name.isEmpty) return false;
   if (_nameSectionKeywords.hasMatch(name)) return false;
-  if (name.contains(_plainNameNoise)) {
-    return RegExp(r"^[A-Za-z][A-Za-z .'-]+$").hasMatch(name) &&
-        name.length <= 24;
-  }
-  if (RegExp(r'\d').hasMatch(name)) return false;
+  if (_looksLikeWorldFieldHeading(name)) return false;
   if (RegExp(r'第.+[章节回卷]').hasMatch(name)) return false;
+  if (RegExp(r'[，,。！？!?；;]').hasMatch(name)) return false;
+  if (RegExp(r'^[A-Za-z0-9]').hasMatch(name)) {
+    return RegExp(r"^[A-Za-z0-9][A-Za-z0-9 .'’()（）\-]*$").hasMatch(name);
+  }
   return true;
 }
 
@@ -1177,60 +1287,129 @@ String _stripTableRangesFromLines(
   ].join('\n').trim();
 }
 
-({String summary, Map<String, String> fields, Map<String, String> labels})
-_parseStructuredBlock(String rawBody, {required int entryLevel}) {
+({String summary, Map<String, String> fields}) _parseStructuredBlock(
+  String rawBody, {
+  required int entryLevel,
+  required Set<String> structuredFieldKeys,
+}) {
   final normalized = rawBody.replaceAll('\r\n', '\n');
   final lines = normalized.split('\n');
   final fields = <String, String>{};
-  final labels = <String, String>{};
   final sectionLines = <String, List<String>>{};
   final summaryLines = <String>[];
-  String? currentSection;
+  String? currentFieldKey;
+  int? currentFieldLevel;
+  int? rawSectionLevel;
+
+  void putField(String key, String value) {
+    final trimmedValue = value.trim();
+    if (trimmedValue.isEmpty) return;
+    final existing = fields[key];
+    if (existing == null || existing.isEmpty) {
+      fields[key] = trimmedValue;
+    } else if (existing != trimmedValue) {
+      fields[key] = '$existing\n$trimmedValue';
+    }
+  }
+
+  String normalizeNestedHeading(
+    String rawTitle,
+    int originalLevel, {
+    required int parentOriginalLevel,
+    required int parentExportLevel,
+  }) {
+    final delta = originalLevel - parentOriginalLevel;
+    final exportedLevel = (parentExportLevel + delta).clamp(1, 6);
+    return '${'#' * exportedLevel} ${rawTitle.trim()}';
+  }
 
   for (final line in lines) {
     final trimmed = line.trim();
     final heading = _anyMarkdownHeading.firstMatch(trimmed);
     if (heading != null) {
       final level = heading.group(1)!.length;
-      if (level > entryLevel) {
-        final label = _cleanInlineMarkdown(heading.group(2)!);
-        currentSection = _canonicalFieldKey(label);
-        labels.putIfAbsent(currentSection, () => label);
-        sectionLines.putIfAbsent(currentSection, () => <String>[]);
-        continue;
+      final rawTitle = heading.group(2)!.trim();
+      final label = _cleanInlineMarkdown(rawTitle);
+      final key = _canonicalFieldKey(label);
+      final isFieldHeading =
+          level > entryLevel && structuredFieldKeys.contains(key);
+
+      if (rawSectionLevel != null) {
+        if (level > rawSectionLevel) {
+          summaryLines.add(
+            normalizeNestedHeading(
+              rawTitle,
+              level,
+              parentOriginalLevel: entryLevel,
+              parentExportLevel: 3,
+            ),
+          );
+          continue;
+        }
+        rawSectionLevel = null;
       }
+
+      if (currentFieldKey != null) {
+        if (currentFieldLevel != null && level > currentFieldLevel) {
+          sectionLines[currentFieldKey]!.add(
+            normalizeNestedHeading(
+              rawTitle,
+              level,
+              parentOriginalLevel: currentFieldLevel,
+              parentExportLevel: 4,
+            ),
+          );
+          continue;
+        }
+        currentFieldKey = null;
+        currentFieldLevel = null;
+      }
+
+      if (isFieldHeading) {
+        currentFieldKey = key;
+        currentFieldLevel = level;
+        sectionLines.putIfAbsent(key, () => <String>[]);
+      } else {
+        rawSectionLevel = level;
+        summaryLines.add(
+          normalizeNestedHeading(
+            rawTitle,
+            level,
+            parentOriginalLevel: entryLevel,
+            parentExportLevel: 3,
+          ),
+        );
+      }
+      continue;
     }
-    if (currentSection != null) {
-      sectionLines[currentSection]!.add(line);
+
+    if (rawSectionLevel != null) {
+      summaryLines.add(line.trimRight());
+      continue;
+    }
+    if (currentFieldKey != null) {
+      sectionLines[currentFieldKey]!.add(line.trimRight());
       continue;
     }
     final fieldMatch = _structuredFieldLinePattern.firstMatch(trimmed);
     if (fieldMatch != null) {
       final label = fieldMatch.group(1)!.trim();
       final key = _canonicalFieldKey(label);
-      fields[key] = fieldMatch.group(2)!.trim();
-      labels[key] = label;
+      if (structuredFieldKeys.contains(key)) {
+        putField(key, fieldMatch.group(2)!);
+      } else {
+        summaryLines.add(line.trimRight());
+      }
       continue;
     }
-    summaryLines.add(line);
+    summaryLines.add(line.trimRight());
   }
 
   for (final entry in sectionLines.entries) {
-    final text = entry.value.join('\n').trim();
-    if (entry.key == 'summary') {
-      if (text.isNotEmpty) {
-        summaryLines.add(text);
-      }
-    } else if (text.isNotEmpty) {
-      fields[entry.key] = text;
-    }
+    putField(entry.key, entry.value.join('\n'));
   }
 
-  return (
-    summary: summaryLines.join('\n').trim(),
-    fields: fields,
-    labels: labels,
-  );
+  return (summary: summaryLines.join('\n').trim(), fields: fields);
 }
 
 String _canonicalFieldKey(String rawLabel) {
@@ -1248,36 +1427,33 @@ String _canonicalFieldKey(String rawLabel) {
   };
 }
 
-String _joinSummaryWithUnknownFields({
-  required String summary,
-  required Map<String, String> fields,
-  required Map<String, String> labels,
-  required Set<String> knownKeys,
-}) {
-  final parts = <String>[];
-  if (summary.trim().isNotEmpty) parts.add(summary.trim());
-  for (final entry in fields.entries) {
-    if (knownKeys.contains(entry.key)) continue;
-    final label = labels[entry.key] ?? entry.key;
-    parts.add('#### $label\n\n${entry.value.trim()}');
-  }
-  return parts.join('\n\n').trim();
-}
+const _characterStructuredFieldKeys = {
+  'role',
+  'need',
+  'note',
+  'referenceSummary',
+};
+const _worldStructuredFieldKeys = {
+  'type',
+  'location',
+  'detail',
+  'ruleSummary',
+  'referenceSummary',
+};
 
 ParsedCharacterEntry _toCharacterEntry(
   String name,
   String rawBody, {
   required int entryLevel,
 }) {
-  final parsed = _parseStructuredBlock(rawBody, entryLevel: entryLevel);
+  final parsed = _parseStructuredBlock(
+    rawBody,
+    entryLevel: entryLevel,
+    structuredFieldKeys: _characterStructuredFieldKeys,
+  );
   return (
     name: _cleanInlineMarkdown(name),
-    summary: _joinSummaryWithUnknownFields(
-      summary: parsed.summary,
-      fields: parsed.fields,
-      labels: parsed.labels,
-      knownKeys: const {'role', 'need', 'note', 'referenceSummary'},
-    ),
+    summary: parsed.summary,
     role: parsed.fields['role'] ?? '',
     need: parsed.fields['need'] ?? '',
     note: parsed.fields['note'] ?? '',
@@ -1290,21 +1466,14 @@ ParsedWorldEntry _toWorldEntry(
   String rawBody, {
   required int entryLevel,
 }) {
-  final parsed = _parseStructuredBlock(rawBody, entryLevel: entryLevel);
+  final parsed = _parseStructuredBlock(
+    rawBody,
+    entryLevel: entryLevel,
+    structuredFieldKeys: _worldStructuredFieldKeys,
+  );
   return (
     title: _cleanInlineMarkdown(title),
-    summary: _joinSummaryWithUnknownFields(
-      summary: parsed.summary,
-      fields: parsed.fields,
-      labels: parsed.labels,
-      knownKeys: const {
-        'type',
-        'location',
-        'detail',
-        'ruleSummary',
-        'referenceSummary',
-      },
-    ),
+    summary: parsed.summary,
     type: parsed.fields['type'] ?? '',
     location: parsed.fields['location'] ?? '',
     detail: parsed.fields['detail'] ?? '',
@@ -1407,6 +1576,7 @@ String _flattenMarkdownHeadingLines(String text) {
 ParsedCharacterDocument parseCharacterDocument(
   String content, {
   required String fallbackName,
+  int? declaredEntryLevel,
 }) {
   final lines = content.replaceAll('\r\n', '\n').split('\n');
   final tables = _extractMarkdownTables(lines);
@@ -1464,16 +1634,20 @@ ParsedCharacterDocument parseCharacterDocument(
       )
       .toList();
   final h3 = headings.where((heading) => heading.level == 3).toList();
-  int? entryLevel;
-  if (h3.isNotEmpty &&
-      (h2.isEmpty ||
-          (h3.any((heading) => _looksLikeCharacterName(heading.title)) &&
-              !h2.any((heading) => _looksLikeCharacterName(heading.title))))) {
-    entryLevel = 3;
-  } else if (h2.isNotEmpty) {
-    entryLevel = 2;
-  } else if (h3.isNotEmpty) {
-    entryLevel = 3;
+  int? entryLevel = declaredEntryLevel;
+  if (entryLevel == null) {
+    if (h3.isNotEmpty &&
+        (h2.isEmpty ||
+            (h3.any((heading) => _looksLikeCharacterName(heading.title)) &&
+                !h2.any(
+                  (heading) => _looksLikeCharacterName(heading.title),
+                )))) {
+      entryLevel = 3;
+    } else if (h2.isNotEmpty) {
+      entryLevel = 2;
+    } else if (h3.isNotEmpty) {
+      entryLevel = 3;
+    }
   }
 
   final coveredLines = List<bool>.filled(lines.length, false);
@@ -1485,7 +1659,10 @@ ParsedCharacterDocument parseCharacterDocument(
     ];
     for (final entryHeading in entryHeadings) {
       final heading = entryHeading.heading;
-      if (!_looksLikeCharacterName(heading.title)) continue;
+      if (declaredEntryLevel == null &&
+          !_looksLikeCharacterName(heading.title)) {
+        continue;
+      }
       var endLine = lines.length;
       for (
         var next = entryHeading.headingIndex + 1;
@@ -1590,6 +1767,7 @@ List<DuplicateCharacterGroup> findDuplicateCharacterGroups(
   List<ImportedDocumentItem> items,
 ) {
   final sourceNamesByName = <String, List<String>>{};
+  final entriesByName = <String, List<DuplicateCharacterEntry>>{};
   final entryCountByName = <String, int>{};
   final order = <String>[];
   for (final item in items) {
@@ -1597,6 +1775,7 @@ List<DuplicateCharacterGroup> findDuplicateCharacterGroups(
     final parsed = parseCharacterDocument(
       item.content,
       fallbackName: item.sourceName,
+      declaredEntryLevel: item.declaredEntryLevel,
     );
     for (final entry in parsed.entries) {
       final name = entry.name.trim();
@@ -1608,6 +1787,18 @@ List<DuplicateCharacterGroup> findDuplicateCharacterGroups(
       if (!sources.contains(item.sourceName)) {
         sources.add(item.sourceName);
       }
+      entriesByName
+          .putIfAbsent(name, () => [])
+          .add(
+            DuplicateCharacterEntry(
+              sourceName: item.sourceName,
+              role: entry.role,
+              summary: entry.summary,
+              need: entry.need,
+              note: entry.note,
+              referenceSummary: entry.referenceSummary,
+            ),
+          );
       entryCountByName[name] = (entryCountByName[name] ?? 0) + 1;
     }
   }
@@ -1618,6 +1809,7 @@ List<DuplicateCharacterGroup> findDuplicateCharacterGroups(
           name: name,
           sourceNames: List.unmodifiable(sourceNamesByName[name]!),
           entryCount: entryCountByName[name]!,
+          entries: List.unmodifiable(entriesByName[name]!),
         ),
   ];
 }
@@ -1692,6 +1884,7 @@ ParsedWorldEntry? _parseWorldTableRow({
 List<ParsedWorldEntry> parseWorldEntries(
   String content, {
   required String fallbackTitle,
+  int? declaredEntryLevel,
 }) {
   final lines = content.replaceAll('\r\n', '\n').split('\n');
   final tables = _extractMarkdownTables(lines);
@@ -1736,18 +1929,20 @@ List<ParsedWorldEntry> parseWorldEntries(
       )
       .toList();
   final h3 = headings.where((heading) => heading.level == 3).toList();
-  int? entryLevel;
-  if (h2.isEmpty && h3.isEmpty) {
-    entryLevel = null;
-  } else if (h2.isEmpty) {
-    entryLevel = 3;
-  } else if (h3.isEmpty) {
-    entryLevel = 2;
-  } else {
-    final fieldLikeCount = h3
-        .where((heading) => _looksLikeWorldFieldHeading(heading.title))
-        .length;
-    entryLevel = fieldLikeCount * 2 > h3.length ? 2 : 3;
+  int? entryLevel = declaredEntryLevel;
+  if (entryLevel == null) {
+    if (h2.isEmpty && h3.isEmpty) {
+      entryLevel = null;
+    } else if (h2.isEmpty) {
+      entryLevel = 3;
+    } else if (h3.isEmpty) {
+      entryLevel = 2;
+    } else {
+      final fieldLikeCount = h3
+          .where((heading) => _looksLikeWorldFieldHeading(heading.title))
+          .length;
+      entryLevel = fieldLikeCount * 2 > h3.length ? 2 : 3;
+    }
   }
 
   final orphanSections = <({int lineIndex, String text})>[];
@@ -1962,6 +2157,7 @@ Future<ExternalImportResult> applyExternalImportPlan({
     final parsed = parseCharacterDocument(
       item.content,
       fallbackName: _stripExtension(item.sourceName),
+      declaredEntryLevel: item.declaredEntryLevel,
     );
     characterEntries.addAll(parsed.entries);
     characterSupplements.addAll(parsed.supplements);
@@ -1981,6 +2177,7 @@ Future<ExternalImportResult> applyExternalImportPlan({
     final entries = parseWorldEntries(
       item.content,
       fallbackTitle: _stripExtension(item.sourceName),
+      declaredEntryLevel: item.declaredEntryLevel,
     );
     for (final entry in entries) {
       worldEntries.add((

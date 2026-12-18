@@ -22,6 +22,39 @@ enum CharacterLibraryUiState {
   missingRequiredFields,
 }
 
+List<String> _characterAliases(CharacterRecord character) {
+  final aliases = <String>[];
+  for (final match in RegExp(
+    r'[（(【\[《]([^（）()【】\[\]《》]+)[）)】\]》]',
+  ).allMatches(character.name)) {
+    final raw = match.group(1)!;
+    for (final part in raw.split(RegExp(r'[/／、,，·•|｜]'))) {
+      final normalized = part.trim().toLowerCase();
+      if (normalized.isNotEmpty) aliases.add(normalized);
+    }
+  }
+  return aliases;
+}
+
+/// 人物搜索相关度：姓名完全匹配 → 别名完全匹配 → 姓名包含 → 资料正文包含。
+int characterSearchMatchRank(CharacterRecord character, String query) {
+  final normalizedQuery = query.trim().toLowerCase();
+  if (normalizedQuery.isEmpty) return 0;
+  final name = character.name.trim().toLowerCase();
+  if (name == normalizedQuery) return 0;
+  if (_characterAliases(character).contains(normalizedQuery)) return 1;
+  if (name.contains(normalizedQuery)) return 2;
+  final profile = [
+    character.role,
+    character.need,
+    character.note,
+    character.summary,
+    character.referenceSummary,
+  ].join(' ').toLowerCase();
+  if (profile.contains(normalizedQuery)) return 3;
+  return 4;
+}
+
 class CharacterLibraryPage extends ConsumerStatefulWidget {
   const CharacterLibraryPage({
     super.key,
@@ -444,12 +477,26 @@ class _CharacterLibraryPageState extends ConsumerState<CharacterLibraryPage> {
   }
 
   List<CharacterRecord> _visibleCharacters(List<CharacterRecord> characters) {
-    return applyListFilter(
-      items: characters,
-      searchQuery: _searchController.text.trim(),
-      searchExtractor: (c) => '${c.name} ${c.role} ${c.summary}',
-      activeSort: _sortOptions[_sortIndex],
-    );
+    final query = _searchController.text.trim();
+    final activeSort = _sortOptions[_sortIndex];
+    if (query.isEmpty) {
+      return applyListFilter(items: characters, activeSort: activeSort);
+    }
+    final matches = <({int index, CharacterRecord character, int rank})>[];
+    for (var i = 0; i < characters.length; i++) {
+      final character = characters[i];
+      final rank = characterSearchMatchRank(character, query);
+      if (rank >= 4) continue;
+      matches.add((index: i, character: character, rank: rank));
+    }
+    matches.sort((a, b) {
+      final rankCompare = a.rank.compareTo(b.rank);
+      if (rankCompare != 0) return rankCompare;
+      final sortCompare = activeSort.compare(a.character, b.character);
+      if (sortCompare != 0) return sortCompare;
+      return a.index.compareTo(b.index);
+    });
+    return [for (final match in matches) match.character];
   }
 
   CharacterRecord? _resolveSelectedCharacter(

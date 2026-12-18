@@ -564,7 +564,7 @@ class _ProjectImportExportPageState
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    '自动整理为清晰可读的 Markdown 文件夹并打包为 .zip：包含 大纲.md、人物设定.md、设定资料.md、正文/ 以及批改标注（批注.json）。解压即可阅读，导回后可恢复批注。AI 对话、生成记录和版本历史不在此压缩包中。',
+                    '自动整理为清晰可读的 Markdown 文件夹并打包为 .zip：包含 大纲.md、人物设定.md、细纲.md、设定资料.md、正文/、批改标注（批注.json）、工作台记录.json（分场、审阅记录、对白分类）以及 作品结构.json（导回时用于识别文件用途与标题层级）。解压即可阅读，导回后可恢复批注、分场、审阅记录和对白分类。AI 对话、生成记录和版本历史不在此压缩包中。',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: palette.secondaryText,
                       height: 1.5,
