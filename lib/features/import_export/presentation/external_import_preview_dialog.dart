@@ -112,9 +112,12 @@ class _ExternalImportPreviewDialogState
               ? item.fallbackName
               : null,
           sourceFileTitle: _fileStem(item.sourceName),
+          separateGroupNotes: item.role == ImportedDocumentRole.detailedOutline,
         );
         final total =
-            document.entries.length + document.unclassifiedRows.length;
+            document.entries.length +
+            document.groups.length +
+            document.unclassifiedRows.length;
         final unclassifiedText = document.unclassifiedRows.isEmpty
             ? ''
             : ' · 未归类 ${document.unclassifiedRows.length} 行';
@@ -150,6 +153,7 @@ class _ExternalImportPreviewDialogState
               ? item.fallbackName
               : null,
           sourceFileTitle: _fileStem(item.sourceName),
+          separateGroupNotes: item.role == ImportedDocumentRole.detailedOutline,
         );
         return [
           for (final row in document.unclassifiedRows)

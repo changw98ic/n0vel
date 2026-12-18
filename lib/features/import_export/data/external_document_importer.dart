@@ -833,16 +833,27 @@ String _relativeImportPath(File file, List<String> rootParts) {
   return parts.sublist(rootParts.length).join('/');
 }
 
+String _normalizedVolumeTitle(String segment) {
+  var title = segment.trim().replaceFirst(
+    RegExp(r'^(?:正文|章节|chapters?|manuscript)[ \t　_.\-]+', caseSensitive: false),
+    '',
+  );
+  title = title.replaceAll('_', ' ').replaceAll(RegExp(r'[ \t　]+'), ' ').trim();
+  return title;
+}
+
 bool _looksLikeVolumeDirectory(String segment) {
-  final trimmed = segment.trim();
-  if (trimmed.isEmpty) return false;
-  if (RegExp(r'^第[ \t　]*[零〇○一二两三四五六七八九十百千万0-9]+[ \t　]*卷').hasMatch(trimmed)) {
+  final normalized = _normalizedVolumeTitle(segment);
+  if (normalized.isEmpty) return false;
+  if (RegExp(
+    r'^第[ \t　]*[零〇○一二两三四五六七八九十百千万0-9]+[ \t　]*卷',
+  ).hasMatch(normalized)) {
     return true;
   }
   return RegExp(
     r'^(?:卷|vol\.?|volume)[ \t　_.\-]*[0-9IVXLCDM零〇○一二两三四五六七八九十百千万]+',
     caseSensitive: false,
-  ).hasMatch(trimmed);
+  ).hasMatch(normalized);
 }
 
 String? _volumeTitleFromRelativePath(String relativePath) {
@@ -853,20 +864,34 @@ String? _volumeTitleFromRelativePath(String relativePath) {
     (segment) => segment == '正文',
   );
   if (manuscriptIndex >= 0 && manuscriptIndex + 1 < directories.length) {
-    final volume = directories.last.trim();
+    final volume = _normalizedVolumeTitle(directories.last);
     return volume.isEmpty ? null : volume;
   }
   for (var i = directories.length - 1; i >= 0; i--) {
     final segment = directories[i];
-    if (_looksLikeVolumeDirectory(segment)) return segment.trim();
+    if (_looksLikeVolumeDirectory(segment)) {
+      final volume = _normalizedVolumeTitle(segment);
+      return volume.isEmpty ? null : volume;
+    }
   }
   return null;
+}
+
+bool _isManuscriptDirectorySegment(String segment) {
+  final normalized = segment.trim();
+  if (_manuscriptDirectoryNames.contains(normalized.toLowerCase())) {
+    return true;
+  }
+  return RegExp(
+    r'^(?:正文|章节|chapters?|manuscript)(?:[ \t　_.\-]|$)',
+    caseSensitive: false,
+  ).hasMatch(normalized);
 }
 
 ImportedDocumentRole? _inferRoleFromDirectory(String fullPath) {
   for (final segment in _directorySegments(fullPath).reversed) {
     final normalized = segment.toLowerCase();
-    if (_manuscriptDirectoryNames.contains(normalized)) {
+    if (_isManuscriptDirectorySegment(segment)) {
       return ImportedDocumentRole.manuscript;
     }
     if (_characterDirectoryNames.contains(normalized)) {
@@ -880,9 +905,7 @@ ImportedDocumentRole? _inferRoleFromDirectory(String fullPath) {
 }
 
 bool _isInManuscriptDirectory(String fullPath) {
-  return _directorySegments(
-    fullPath,
-  ).any((segment) => _manuscriptDirectoryNames.contains(segment.toLowerCase()));
+  return _directorySegments(fullPath).any(_isManuscriptDirectorySegment);
 }
 
 bool _isInCharacterDirectory(String fullPath) {
@@ -1918,14 +1941,28 @@ class ParsedWorldUnclassifiedRow {
   final String? sectionHeading;
 }
 
+class ParsedWorldGroup {
+  const ParsedWorldGroup({
+    required this.title,
+    required this.note,
+    required this.lineIndex,
+  });
+
+  final String title;
+  final String note;
+  final int lineIndex;
+}
+
 class ParsedWorldDocument {
   const ParsedWorldDocument({
     required this.entries,
     this.unclassifiedRows = const [],
+    this.groups = const [],
   });
 
   final List<ParsedWorldEntry> entries;
   final List<ParsedWorldUnclassifiedRow> unclassifiedRows;
+  final List<ParsedWorldGroup> groups;
 }
 
 class _MarkdownTable {
@@ -2086,6 +2123,33 @@ bool _looksLikeProseHeading(String raw) {
   return RegExp(
     r'(有些|只肯|另一个人|别人|之间|彼此|互相|他们|她们|我们|你们|关于|那些|这些|因为|所以|为了|没有|不会|不能|愿意|喜欢|讨厌|欠|跟|对|向|给|把|被)',
   ).hasMatch(title);
+}
+
+bool _isRelationshipNotesHeading(String raw) {
+  final title = _cleanInlineMarkdown(raw).trim();
+  if (title.isEmpty) return false;
+  final normalized = title.replaceAll(RegExp(r'[\s：:·\-—()（）]'), '');
+  if (RegExp(
+    r'^(?:人物|角色)?(?:关系|羁绊)(?:说明|备注|总览|一览|表|图|网)?$',
+  ).hasMatch(normalized)) {
+    return true;
+  }
+  return _looksLikeProseHeading(title);
+}
+
+bool _hasRelationshipNotesAncestor(
+  List<_HeadingLine> headings,
+  _HeadingLine heading,
+) {
+  final stack = <_HeadingLine>[];
+  for (final candidate in headings) {
+    if (candidate.lineIndex >= heading.lineIndex) break;
+    while (stack.isNotEmpty && stack.last.level >= candidate.level) {
+      stack.removeLast();
+    }
+    stack.add(candidate);
+  }
+  return stack.any((ancestor) => _isRelationshipNotesHeading(ancestor.title));
 }
 
 bool _looksLikeCharacterName(String raw) {
@@ -2711,7 +2775,13 @@ ParsedCharacterDocument parseCharacterDocument(
             !_genericDocumentHeading.hasMatch(heading.title.trim()),
       )
       .toList();
-  final h3 = headings.where((heading) => heading.level == 3).toList();
+  final h3 = headings
+      .where(
+        (heading) =>
+            heading.level == 3 &&
+            !_hasRelationshipNotesAncestor(headings, heading),
+      )
+      .toList();
   int? entryLevel = declaredEntryLevel;
   if (entryLevel == null) {
     if (h3.isNotEmpty &&
@@ -2749,6 +2819,10 @@ ParsedCharacterDocument parseCharacterDocument(
         }
       }
       final contentStart = heading.lineIndex + 1;
+      if (_isRelationshipNotesHeading(heading.title) ||
+          _hasRelationshipNotesAncestor(headings, heading)) {
+        continue;
+      }
       if (declaredEntryLevel == null) {
         if (!_looksLikeCharacterName(heading.title)) continue;
         final hasCharacterTable = characterTables.any(
@@ -3022,6 +3096,41 @@ ParsedWorldEntry _appendWorldGroupNote(ParsedWorldEntry entry, String note) {
   return _appendWorldSummary(entry, line);
 }
 
+({String summary, String? groupPath, String? groupNote})
+_splitLegacyWorldGroupMeta(String summary) {
+  final normalized = summary.replaceAll('\r\n', '\n');
+  final lines = normalized.split('\n');
+  String? groupPath;
+  var noteLineIndex = -1;
+  for (var i = 0; i < lines.length; i++) {
+    final trimmed = lines[i].trim();
+    if (groupPath == null && trimmed.startsWith('- 分组：')) {
+      final value = trimmed.substring('- 分组：'.length).trim();
+      if (value.isNotEmpty) groupPath = value;
+    }
+    if (trimmed.startsWith('- 分组说明：')) {
+      noteLineIndex = i;
+      break;
+    }
+  }
+  if (groupPath == null || noteLineIndex < 0) {
+    return (summary: summary, groupPath: null, groupNote: null);
+  }
+  final firstNoteLine = lines[noteLineIndex]
+      .trim()
+      .substring('- 分组说明：'.length)
+      .trim();
+  final note = [
+    firstNoteLine,
+    ...lines.sublist(noteLineIndex + 1),
+  ].join('\n').trim();
+  if (note.isEmpty) {
+    return (summary: summary, groupPath: null, groupNote: null);
+  }
+  final stripped = lines.sublist(0, noteLineIndex).join('\n').trim();
+  return (summary: stripped, groupPath: groupPath, groupNote: note);
+}
+
 bool _isInformativeSourceLabel(String raw) {
   final name = _cleanInlineMarkdown(raw).trim();
   if (name.isEmpty) return false;
@@ -3057,6 +3166,7 @@ ParsedWorldDocument parseWorldDocument(
   int? declaredEntryLevel,
   String? singleEntryTitle,
   String? sourceFileTitle,
+  bool separateGroupNotes = false,
 }) {
   if (singleEntryTitle != null && singleEntryTitle.trim().isNotEmpty) {
     if (content.trim().isEmpty) return const ParsedWorldDocument(entries: []);
@@ -3084,7 +3194,31 @@ ParsedWorldDocument parseWorldDocument(
   ];
   final entries = <({int lineIndex, int order, ParsedWorldEntry entry})>[];
   final unclassifiedRows = <ParsedWorldUnclassifiedRow>[];
+  final groupMap = <String, ParsedWorldGroup>{};
   var order = 0;
+
+  void recordGroup(String title, String note, int lineIndex) {
+    final cleanTitle = title.trim();
+    final cleanNote = note.trim();
+    if (cleanTitle.isEmpty || cleanNote.isEmpty) return;
+    final existing = groupMap[cleanTitle];
+    if (existing == null) {
+      groupMap[cleanTitle] = ParsedWorldGroup(
+        title: cleanTitle,
+        note: cleanNote,
+        lineIndex: lineIndex,
+      );
+      return;
+    }
+    if (existing.note == cleanNote || existing.note.contains(cleanNote)) return;
+    groupMap[cleanTitle] = ParsedWorldGroup(
+      title: cleanTitle,
+      note: '${existing.note}\n\n$cleanNote',
+      lineIndex: existing.lineIndex < lineIndex
+          ? existing.lineIndex
+          : lineIndex,
+    );
+  }
 
   final markdownTableLines = <int>{};
   for (final table in tables) {
@@ -3093,7 +3227,8 @@ ParsedWorldDocument parseWorldDocument(
     }
   }
   final claimedParentNoteLines = <int>{};
-  ({String text, List<int> lines}) parentNotesForLine(int lineIndex) {
+  ({String text, List<int> lines, List<ParsedWorldGroup> groups})
+  parentNotesForLine(int lineIndex) {
     final ancestors = <int>[];
     for (var i = 0; i < headings.length; i++) {
       final heading = headings[i];
@@ -3114,7 +3249,9 @@ ParsedWorldDocument parseWorldDocument(
     }
     final texts = <String>[];
     final usedLines = <int>[];
-    for (final ancestorIndex in ancestors) {
+    final groups = <ParsedWorldGroup>[];
+    for (var position = 0; position < ancestors.length; position++) {
+      final ancestorIndex = ancestors[position];
       final heading = headings[ancestorIndex];
       if (_genericDocumentHeading.hasMatch(heading.title.trim()) ||
           _isGenericCharacterSectionHeading(heading.title) ||
@@ -3166,9 +3303,22 @@ ParsedWorldDocument parseWorldDocument(
       if (direct.isNotEmpty) {
         texts.add(direct);
         usedLines.addAll(bodyLineIndexes);
+        final groupTitle = _groupPathFromTitles([
+          for (final index in ancestors.take(position + 1))
+            headings[index].title,
+        ]);
+        if (groupTitle != null && groupTitle.trim().isNotEmpty) {
+          groups.add(
+            ParsedWorldGroup(
+              title: groupTitle,
+              note: direct,
+              lineIndex: heading.lineIndex,
+            ),
+          );
+        }
       }
     }
-    return (text: texts.join('\n\n'), lines: usedLines);
+    return (text: texts.join('\n\n'), lines: usedLines, groups: groups);
   }
 
   final worldTables = <_MarkdownTable>[];
@@ -3183,6 +3333,11 @@ ParsedWorldDocument parseWorldDocument(
     );
     if (titleColumn < 0) continue;
     final tableParentNotes = parentNotesForLine(table.startLine);
+    if (separateGroupNotes) {
+      for (final group in tableParentNotes.groups) {
+        recordGroup(group.title, group.note, group.lineIndex);
+      }
+    }
     final convertedEntryIndexes = <int>[];
     final pendingNotes = <String>[];
     var handledAnyRow = false;
@@ -3208,7 +3363,9 @@ ParsedWorldDocument parseWorldDocument(
           ParsedWorldUnclassifiedRow(
             rowNumber: rowIndex + 1,
             summary: _prependSummaryGroup(fallback, table.sectionHeading),
-            entry: _appendWorldGroupNote(unclassified, tableParentNotes.text),
+            entry: separateGroupNotes
+                ? unclassified
+                : _appendWorldGroupNote(unclassified, tableParentNotes.text),
             sectionHeading: table.sectionHeading,
           ),
         );
@@ -3227,7 +3384,9 @@ ParsedWorldDocument parseWorldDocument(
           entry = _appendWorldSummary(entry, pendingNotes.join('\n\n'));
           pendingNotes.clear();
         }
-        entry = _appendWorldGroupNote(entry, tableParentNotes.text);
+        if (!separateGroupNotes) {
+          entry = _appendWorldGroupNote(entry, tableParentNotes.text);
+        }
         entries.add((lineIndex: table.startLine, order: order++, entry: entry));
         convertedEntryIndexes.add(entries.length - 1);
         handledAnyRow = true;
@@ -3338,20 +3497,29 @@ ParsedWorldDocument parseWorldDocument(
       );
       final parentNotes = parentNotesForLine(heading.lineIndex);
       claimedParentNoteLines.addAll(parentNotes.lines);
+      if (separateGroupNotes) {
+        for (final group in parentNotes.groups) {
+          recordGroup(group.title, group.note, group.lineIndex);
+        }
+      }
+      var parsedWorldEntry = _prependWorldGroup(
+        parsedEntry,
+        _headingGroupPathForLine(
+          headings,
+          heading.lineIndex,
+          entryLevel: entryLevel,
+        ),
+      );
+      if (!separateGroupNotes) {
+        parsedWorldEntry = _appendWorldGroupNote(
+          parsedWorldEntry,
+          parentNotes.text,
+        );
+      }
       entries.add((
         lineIndex: heading.lineIndex,
         order: order++,
-        entry: _appendWorldGroupNote(
-          _prependWorldGroup(
-            parsedEntry,
-            _headingGroupPathForLine(
-              headings,
-              heading.lineIndex,
-              entryLevel: entryLevel,
-            ),
-          ),
-          parentNotes.text,
-        ),
+        entry: parsedWorldEntry,
       ));
     }
 
@@ -3457,6 +3625,38 @@ ParsedWorldDocument parseWorldDocument(
     final line = a.lineIndex.compareTo(b.lineIndex);
     return line != 0 ? line : a.order.compareTo(b.order);
   });
+  if (separateGroupNotes) {
+    for (var i = 0; i < entries.length; i++) {
+      final item = entries[i];
+      final legacy = _splitLegacyWorldGroupMeta(item.entry.summary);
+      if (legacy.groupPath == null || legacy.groupNote == null) continue;
+      final title = legacy.groupPath!.trim();
+      final note = legacy.groupNote!.trim();
+      final existing = groupMap[title];
+      if (existing != null && !existing.note.contains(note)) continue;
+      if (existing == null) {
+        recordGroup(title, note, item.lineIndex);
+      }
+      entries[i] = (
+        lineIndex: item.lineIndex,
+        order: item.order,
+        entry: (
+          title: item.entry.title,
+          summary: legacy.summary,
+          type: item.entry.type,
+          location: item.entry.location,
+          detail: item.entry.detail,
+          ruleSummary: item.entry.ruleSummary,
+          referenceSummary: item.entry.referenceSummary,
+        ),
+      );
+    }
+  }
+  final parsedGroups = groupMap.values.toList()
+    ..sort((a, b) {
+      final line = a.lineIndex.compareTo(b.lineIndex);
+      return line != 0 ? line : a.title.compareTo(b.title);
+    });
   final informativeSource = _isInformativeSourceLabel(fallbackTitle);
   final parsedEntries = [for (final item in entries) item.entry];
   return ParsedWorldDocument(
@@ -3472,6 +3672,7 @@ ParsedWorldDocument parseWorldDocument(
           entry,
     ],
     unclassifiedRows: unclassifiedRows,
+    groups: parsedGroups,
   );
 }
 
@@ -3562,8 +3763,45 @@ Future<ExternalImportResult> applyExternalImportPlan({
           ? item.fallbackName
           : null,
       sourceFileTitle: _stripExtension(item.sourceName),
+      separateGroupNotes: isDetailed,
     );
+    final pendingGroups = List<ParsedWorldGroup>.from(parsed.groups);
+    String? groupPathFromSummary(String summary) {
+      for (final line in summary.replaceAll('\r\n', '\n').split('\n')) {
+        final trimmed = line.trim();
+        if (trimmed.startsWith('- 分组：')) {
+          final value = trimmed.substring('- 分组：'.length).trim();
+          if (value.isNotEmpty) return value;
+        }
+      }
+      return null;
+    }
+
+    void addPendingGroupsForPath(String? path) {
+      if (!isDetailed || pendingGroups.isEmpty) return;
+      final matched = <ParsedWorldGroup>[];
+      for (final group in pendingGroups) {
+        final title = group.title.trim();
+        if (path != null && (path == title || path.startsWith('$title / '))) {
+          matched.add(group);
+        }
+      }
+      for (final group in matched) {
+        pendingGroups.remove(group);
+        worldEntries.add((
+          title: group.title,
+          summary: group.note,
+          type: '细纲分组',
+          location: '',
+          detail: '',
+          ruleSummary: '',
+          referenceSummary: '',
+        ));
+      }
+    }
+
     for (final entry in parsed.entries) {
+      addPendingGroupsForPath(groupPathFromSummary(entry.summary));
       worldEntries.add((
         title: entry.title,
         summary: entry.summary,
@@ -3575,6 +3813,7 @@ Future<ExternalImportResult> applyExternalImportPlan({
       ));
     }
     for (final row in parsed.unclassifiedRows) {
+      addPendingGroupsForPath(row.sectionHeading);
       final entry = row.entry;
       worldEntries.add((
         title: entry.title,
@@ -3586,6 +3825,17 @@ Future<ExternalImportResult> applyExternalImportPlan({
         detail: entry.detail,
         ruleSummary: entry.ruleSummary,
         referenceSummary: entry.referenceSummary,
+      ));
+    }
+    for (final group in pendingGroups) {
+      worldEntries.add((
+        title: group.title,
+        summary: group.note,
+        type: '细纲分组',
+        location: '',
+        detail: '',
+        ruleSummary: '',
+        referenceSummary: '',
       ));
     }
   }

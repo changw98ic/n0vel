@@ -393,6 +393,7 @@ class _WorldbuildingPageState extends ConsumerState<WorldbuildingPage> {
       );
     }
 
+    final groupNote = _outlineGroupNoteFor(store.worldNodes, current);
     return AppPremiumScrollbar(
       controller: _detailScrollController,
       child: SingleChildScrollView(
@@ -415,10 +416,47 @@ class _WorldbuildingPageState extends ConsumerState<WorldbuildingPage> {
             ),
             const SizedBox(height: 12),
             _buildNodeFields(store, current),
+            if (groupNote != null) ...[
+              const SizedBox(height: 12),
+              WorldbuildingInfoBlock(title: '所属分组说明', message: groupNote),
+            ],
           ],
         ),
       ),
     );
+  }
+
+  String? _outlineGroupNoteFor(
+    List<WorldNodeRecord> nodes,
+    WorldNodeRecord current,
+  ) {
+    if (current.type.trim() != '细纲') return null;
+    final summary = current.summary.replaceAll('\r\n', '\n');
+    final groupMatch = RegExp(
+      r'^- 分组：(.+)$',
+      multiLine: true,
+    ).firstMatch(summary);
+    final groupPath = groupMatch?.group(1)?.trim();
+    if (groupPath != null && groupPath.isNotEmpty) {
+      final matched =
+          nodes.where((node) {
+            if (node.type.trim() != '细纲分组') return false;
+            final title = node.title.trim();
+            if (title.isEmpty) return false;
+            return title == groupPath || groupPath.startsWith('$title / ');
+          }).toList()..sort(
+            (a, b) => a.title.trim().length.compareTo(b.title.trim().length),
+          );
+      final notes = <String>[];
+      for (final node in matched) {
+        final note = node.summary.trim();
+        if (note.isNotEmpty && !notes.contains(note)) notes.add(note);
+      }
+      if (notes.isNotEmpty) return notes.join('\n\n');
+    }
+    final legacyMatch = RegExp(r'- 分组说明：([\s\S]+)$').firstMatch(summary);
+    final legacyNote = legacyMatch?.group(1)?.trim() ?? '';
+    return legacyNote.isEmpty ? null : legacyNote;
   }
 
   List<WorldNodeRecord> _visibleNodes(List<WorldNodeRecord> nodes) {

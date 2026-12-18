@@ -81,8 +81,11 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
   final detailedNodes = workspaceStore.worldNodes
       .where((n) => n.type.trim() == '细纲')
       .toList();
+  final detailedGroupNodes = workspaceStore.worldNodes
+      .where((n) => n.type.trim() == '细纲分组')
+      .toList();
   final settingNodes = workspaceStore.worldNodes
-      .where((n) => n.type.trim() != '细纲')
+      .where((n) => n.type.trim() != '细纲' && n.type.trim() != '细纲分组')
       .toList();
   final totalSteps =
       1 +
@@ -202,29 +205,20 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
 
     if (detailedNodes.isNotEmpty) {
       await reportProgress('正在导出细纲（共 ${detailedNodes.length} 条）…', force: true);
-      final buf = StringBuffer()..writeln('# 细纲');
-      var processedNodes = 0;
-      for (final node in detailedNodes) {
-        _writeStructuredEntry(
-          buf,
-          heading: node.title,
-          summary: node.summary,
-          fields: [
-            ('分类', node.type),
-            ('地点', node.location),
-            ('规则摘要', node.ruleSummary),
-            ('详情', node.detail),
-            ('引用摘要', node.referenceSummary),
-          ],
-        );
-        processedNodes++;
-        completedSteps++;
-        await reportProgress(
-          '正在导出细纲（$processedNodes/${detailedNodes.length} 条）…',
-        );
-      }
-      writeEntry('细纲.md', '${buf.toString().trim()}\n');
-      declareStructuredFile('细纲.md', 'detailedOutline', 3);
+      final detailedExport = _buildDetailedOutlineMarkdown(
+        detailedNodes,
+        detailedGroupNodes,
+      );
+      writeEntry('细纲.md', '${detailedExport.markdown}\n');
+      declareStructuredFile(
+        '细纲.md',
+        'detailedOutline',
+        detailedExport.entryLevel,
+      );
+      completedSteps += detailedNodes.length;
+      await reportProgress(
+        '正在导出细纲（${detailedNodes.length}/${detailedNodes.length} 条）…',
+      );
     }
 
     if (settingNodes.isNotEmpty) {
@@ -608,15 +602,147 @@ String _dialogueClassificationWire(DialogueClassification classification) {
   };
 }
 
+({String markdown, int entryLevel}) _buildDetailedOutlineMarkdown(
+  List<WorldNodeRecord> detailedNodes,
+  List<WorldNodeRecord> groupNodes,
+) {
+  final groupNotes = <String, String>{};
+  void recordGroupNote(String rawTitle, String? rawNote) {
+    final title = rawTitle.trim();
+    final note = rawNote?.trim() ?? '';
+    if (title.isEmpty || note.isEmpty) return;
+    final existing = groupNotes[title];
+    if (existing == null) {
+      groupNotes[title] = note;
+    } else if (existing != note && !existing.contains(note)) {
+      groupNotes[title] = '$existing\n\n$note';
+    }
+  }
+
+  List<String> groupSegments(String? rawPath) {
+    if (rawPath == null) return const [];
+    return rawPath
+        .split(' / ')
+        .map((segment) => segment.trim())
+        .where((segment) => segment.isNotEmpty)
+        .toList();
+  }
+
+  for (final node in groupNodes) {
+    recordGroupNote(node.title, node.summary);
+  }
+  final entries = <({WorldNodeRecord node, String? groupPath, String body})>[];
+  var maxDepth = 0;
+  for (final node in detailedNodes) {
+    final split = _splitDetailedOutlineSummary(node.summary);
+    if (split.groupPath != null) {
+      recordGroupNote(split.groupPath!, split.groupNote);
+    }
+    if (split.groupPath != null) {
+      final depth = groupSegments(split.groupPath).length;
+      if (depth > maxDepth) maxDepth = depth;
+    }
+    entries.add((node: node, groupPath: split.groupPath, body: split.body));
+  }
+  final chapterLevel = maxDepth == 0 ? 3 : (2 + maxDepth).clamp(3, 6);
+  final buf = StringBuffer()..writeln('# 细纲');
+  var currentPath = <String>[];
+  final writtenNotePaths = <String>{};
+
+  void writeGroupPath(List<String> segments) {
+    var common = 0;
+    while (common < currentPath.length &&
+        common < segments.length &&
+        currentPath[common] == segments[common]) {
+      common++;
+    }
+    currentPath = currentPath.sublist(0, common);
+    for (var i = common; i < segments.length; i++) {
+      currentPath.add(segments[i]);
+      final fullPath = currentPath.join(' / ');
+      final level = (2 + i).clamp(2, chapterLevel - 1);
+      buf
+        ..writeln()
+        ..writeln('${'#' * level} ${segments[i]}');
+      if (writtenNotePaths.add(fullPath)) {
+        final note = groupNotes[fullPath]?.trim() ?? '';
+        if (note.isNotEmpty) {
+          buf
+            ..writeln()
+            ..writeln(note);
+        }
+      }
+    }
+  }
+
+  for (final entry in entries) {
+    writeGroupPath(groupSegments(entry.groupPath));
+    _writeStructuredEntry(
+      buf,
+      heading: entry.node.title,
+      summary: entry.body,
+      headingLevel: chapterLevel,
+      fields: [
+        ('分类', entry.node.type),
+        ('地点', entry.node.location),
+        ('规则摘要', entry.node.ruleSummary),
+        ('详情', entry.node.detail),
+        ('引用摘要', entry.node.referenceSummary),
+      ],
+    );
+  }
+  for (final path in groupNotes.keys.toList()) {
+    if (writtenNotePaths.contains(path)) continue;
+    writeGroupPath(groupSegments(path));
+  }
+  return (markdown: buf.toString().trim(), entryLevel: chapterLevel);
+}
+
+({String body, String? groupPath, String? groupNote})
+_splitDetailedOutlineSummary(String raw) {
+  final normalized = raw.replaceAll('\r\n', '\n');
+  final lines = normalized.split('\n');
+  String? groupPath;
+  String? groupNote;
+  final bodyLines = <String>[];
+  for (var i = 0; i < lines.length; i++) {
+    final trimmed = lines[i].trim();
+    if (trimmed.startsWith('- 分组：')) {
+      final value = trimmed.substring('- 分组：'.length).trim();
+      if (groupPath == null && value.isNotEmpty) {
+        groupPath = value;
+      }
+      continue;
+    }
+    if (trimmed.startsWith('- 分组说明：')) {
+      final first = trimmed.substring('- 分组说明：'.length).trim();
+      final note = [first, ...lines.sublist(i + 1)].join('\n').trim();
+      if (note.isNotEmpty) groupNote = note;
+      break;
+    }
+    bodyLines.add(lines[i]);
+  }
+  if (groupPath == null) {
+    return (body: normalized.trim(), groupPath: null, groupNote: null);
+  }
+  return (
+    body: bodyLines.join('\n').trim(),
+    groupPath: groupPath,
+    groupNote: groupNote,
+  );
+}
+
 void _writeStructuredEntry(
   StringBuffer buf, {
   required String heading,
   required String summary,
   required List<(String, String)> fields,
+  int headingLevel = 3,
 }) {
+  final level = headingLevel.clamp(1, 6);
   buf
     ..writeln()
-    ..writeln('### $heading');
+    ..writeln('${'#' * level} $heading');
   final singleLineFields = <(String, String)>[];
   final multiLineFields = <(String, String)>[];
   for (final (label, rawValue) in fields) {
@@ -640,10 +766,11 @@ void _writeStructuredEntry(
       ..writeln()
       ..writeln(normalizedSummary);
   }
+  final fieldHeadingLevel = (level + 1).clamp(1, 6);
   for (final (label, value) in multiLineFields) {
     buf
       ..writeln()
-      ..writeln('#### $label')
+      ..writeln('${'#' * fieldHeadingLevel} $label')
       ..writeln()
       ..writeln(value);
   }
