@@ -26,6 +26,9 @@ class WritingStatsStore extends AppProjectScopedStore {
        _reminderEnabled = reminderEnabled,
        super(eventBus: eventBus, scopeMode: AppStoreScopeMode.project) {
     _draftSubscription = eventBus?.listen<DraftUpdatedEvent>(_onDraftUpdated);
+    _importedDraftsSubscription = eventBus?.listen<DraftsImportedEvent>(
+      _onDraftsImported,
+    );
     _projectDeletedSubscription = eventBus?.listen<ProjectDeletedEvent>(
       _onProjectDeleted,
     );
@@ -35,6 +38,7 @@ class WritingStatsStore extends AppProjectScopedStore {
   final WritingStatsService _service;
   final AppEventBus? _eventBus;
   StreamSubscription<DraftUpdatedEvent>? _draftSubscription;
+  StreamSubscription<DraftsImportedEvent>? _importedDraftsSubscription;
   StreamSubscription<ProjectDeletedEvent>? _projectDeletedSubscription;
 
   WritingStatsSnapshot _snapshot = WritingStatsSnapshot.empty;
@@ -124,6 +128,16 @@ class WritingStatsStore extends AppProjectScopedStore {
       ),
     );
     unawaited(_refreshSnapshot());
+  }
+
+  void _onDraftsImported(DraftsImportedEvent event) {
+    if (event.projectId != activeProjectId) return;
+    unawaited(
+      safePersist(() async {
+        await _service.handleDraftsImported(event);
+        await _refreshSnapshot();
+      }, eventBus: _eventBus),
+    );
   }
 
   void _onProjectDeleted(ProjectDeletedEvent event) {
@@ -221,8 +235,10 @@ class WritingStatsStore extends AppProjectScopedStore {
   @override
   void dispose() {
     unawaited(_draftSubscription?.cancel());
+    unawaited(_importedDraftsSubscription?.cancel());
     unawaited(_projectDeletedSubscription?.cancel());
     _draftSubscription = null;
+    _importedDraftsSubscription = null;
     _projectDeletedSubscription = null;
     super.dispose();
   }

@@ -106,6 +106,50 @@ class AppDraftStore extends AppProjectScopedStore {
     notifyListeners();
   }
 
+  /// 导入或迁移时为指定场景写入正文，不切换当前正在编辑的场景。
+  ///
+  /// 直接写入目标场景作用域的存储并等待该场景落盘，因此批量导入大量章节
+  /// 时不会触发每个场景作用域的存储重载。当前场景同步更新编辑器快照。
+  Future<void> importTextForScope({
+    required String sceneScopeId,
+    required String text,
+  }) async {
+    if (sceneScopeId == activeProjectId) {
+      markMutated();
+      _persistRevision++;
+      _isRestoring = false;
+      _snapshot = AppDraftSnapshot(text: text);
+      _persistenceStatus = DraftPersistenceStatus.saved;
+      _persistenceError = null;
+      notifyListeners();
+    }
+    final pendingSave = _storage.save(
+      AppDraftSnapshot(text: text).toJson(),
+      projectId: sceneScopeId,
+    );
+    await Future.wait([pendingSave, flushForScope(sceneScopeId)]);
+  }
+
+  /// 导入完成后一次性通知写作统计更新，避免每章触发一次统计落盘。
+  void publishDraftsImported({
+    required String projectId,
+    required Map<String, String> textsBySceneScopeId,
+  }) {
+    try {
+      eventBus?.publish(
+        DraftsImportedEvent(
+          projectId: projectId,
+          drafts: [
+            for (final entry in textsBySceneScopeId.entries)
+              ImportedDraftText(sceneScopeId: entry.key, text: entry.value),
+          ],
+        ),
+      );
+    } on StateError {
+      // eventBus 可能已 disposed
+    }
+  }
+
   Future<void> updateTextAndPersist(String text) async {
     final previousSnapshot = _snapshot;
     final previousStatus = _persistenceStatus;

@@ -106,6 +106,21 @@ class DraftUpdatedEvent extends AppDomainEvent {
   }
 }
 
+/// 导入完成后发布的批量正文导入事件，用于一次性更新写作统计。
+class DraftsImportedEvent extends AppDomainEvent {
+  const DraftsImportedEvent({required this.projectId, required this.drafts});
+
+  final String projectId;
+  final List<ImportedDraftText> drafts;
+}
+
+class ImportedDraftText {
+  const ImportedDraftText({required this.sceneScopeId, required this.text});
+
+  final String sceneScopeId;
+  final String text;
+}
+
 // ---------------------------------------------------------------------------
 // Story generation
 // ---------------------------------------------------------------------------

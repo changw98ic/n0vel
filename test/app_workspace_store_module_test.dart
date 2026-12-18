@@ -887,7 +887,63 @@ void main() {
         expect(store.selectedStyleProfile!.id, 'style-imported');
       },
     );
+
+    test(
+      'coalesces a synchronous burst of workspace mutations into one save',
+      () async {
+        final storage = _CountingWorkspaceStorage(
+          InMemoryAppWorkspaceStorage(),
+        );
+        final store = AppWorkspaceStore(storage: storage);
+        addTearDown(store.dispose);
+
+        store.createProject(projectName: '批量导入');
+        for (var i = 1; i <= 40; i++) {
+          store.createScene('第$i章', chapterLabel: '第 $i 章');
+        }
+        for (var i = 1; i <= 20; i++) {
+          store.createWorldNode(title: '设定$i', summary: '说明$i');
+        }
+
+        expect(storage.saves, 0);
+        await store.flushPersistence();
+        expect(storage.saves, 1);
+
+        final saved = await storage.load();
+        expect(saved, isNotNull);
+        final projectId = store.currentProjectId;
+        final scenes = (saved!['scenesByProject'] as Map)[projectId] as List;
+        expect(scenes, hasLength(40));
+        final nodes = (saved['worldNodesByProject'] as Map)[projectId] as List;
+        expect(nodes, hasLength(20));
+      },
+    );
   });
+}
+
+class _CountingWorkspaceStorage implements AppWorkspaceStorage {
+  _CountingWorkspaceStorage(this._inner);
+
+  final InMemoryAppWorkspaceStorage _inner;
+  int saves = 0;
+
+  @override
+  Future<Map<String, Object?>?> load() => _inner.load();
+
+  @override
+  Future<void> save(Map<String, Object?> data) {
+    saves++;
+    return _inner.save(data);
+  }
+
+  @override
+  Future<void> clear() => _inner.clear();
+
+  @override
+  Future<void> deleteProject(
+    String projectId,
+    Map<String, Object?> workspace,
+  ) => _inner.deleteProject(projectId, workspace);
 }
 
 Map<String, Object?> _validStyleJson({required String name}) {

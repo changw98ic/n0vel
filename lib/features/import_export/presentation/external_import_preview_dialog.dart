@@ -113,6 +113,7 @@ class _ExternalImportPreviewDialogState
               : null,
           sourceFileTitle: _fileStem(item.sourceName),
           separateGroupNotes: item.role == ImportedDocumentRole.detailedOutline,
+          detailedOutline: item.role == ImportedDocumentRole.detailedOutline,
         );
         final total =
             document.entries.length +
@@ -154,6 +155,7 @@ class _ExternalImportPreviewDialogState
               : null,
           sourceFileTitle: _fileStem(item.sourceName),
           separateGroupNotes: item.role == ImportedDocumentRole.detailedOutline,
+          detailedOutline: item.role == ImportedDocumentRole.detailedOutline,
         );
         return [
           for (final row in document.unclassifiedRows)

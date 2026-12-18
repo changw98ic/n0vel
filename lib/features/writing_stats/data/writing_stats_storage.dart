@@ -32,6 +32,15 @@ abstract class WritingStatsStorage {
   Future<void> clearProject(String projectId);
 }
 
+/// 支持批量写入日级统计和项目级统计的可选存储能力。
+abstract interface class WritingStatsBatchStorage {
+  /// 在一个事务内写入多条日级统计和一条项目级统计。
+  Future<void> applyDraftImportBatch({
+    required List<Map<String, Object?>> dailyStats,
+    required Map<String, Object?> projectStat,
+  });
+}
+
 /// 生产环境工厂。
 WritingStatsStorage createDefaultWritingStatsStorage() =>
     SqliteWritingStatsStorage();

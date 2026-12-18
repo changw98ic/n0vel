@@ -6,6 +6,7 @@ mixin _ResourceStyleOps on _WorkspaceFields {
   // ---------------------------------------------------------------------------
 
   CharacterRecord createCharacter({
+    String? projectId,
     String? name,
     String? role,
     String? note,
@@ -13,8 +14,8 @@ mixin _ResourceStyleOps on _WorkspaceFields {
     String? summary,
     String? referenceSummary,
   }) {
-    final projectId = _currentProjectId;
-    final existing = _charactersForProject(projectId);
+    final targetProjectId = projectId ?? _currentProjectId;
+    final existing = _charactersForProject(targetProjectId);
     final nextIndex = _nextNumberedIndex(
       existing.map((character) => character.name),
       prefix: '新角色',
@@ -28,7 +29,7 @@ mixin _ResourceStyleOps on _WorkspaceFields {
       summary: summary ?? '新角色已创建，可继续补充设定、关系和场景引用。',
       referenceSummary: referenceSummary ?? '创建后可补充角色引用摘要与关联场景。',
     );
-    _charactersByProjectId[projectId] = [character, ...existing];
+    _charactersByProjectId[targetProjectId] = [character, ...existing];
     _commitMutation();
     return character;
   }
@@ -116,6 +117,7 @@ mixin _ResourceStyleOps on _WorkspaceFields {
   // ---------------------------------------------------------------------------
 
   WorldNodeRecord? createWorldNode({
+    String? projectId,
     String? title,
     String? location,
     String? type,
@@ -124,11 +126,11 @@ mixin _ResourceStyleOps on _WorkspaceFields {
     String? ruleSummary,
     String? referenceSummary,
   }) {
-    final projectId = _currentProjectId;
-    if (projectId.isEmpty) {
+    final targetProjectId = projectId ?? _currentProjectId;
+    if (targetProjectId.isEmpty) {
       return null;
     }
-    final existing = _worldNodesForProject(projectId);
+    final existing = _worldNodesForProject(targetProjectId);
     final nextIndex = _nextNumberedIndex(
       existing.map((node) => node.title),
       prefix: '新节点',
@@ -143,7 +145,7 @@ mixin _ResourceStyleOps on _WorkspaceFields {
       ruleSummary: ruleSummary ?? '',
       referenceSummary: referenceSummary ?? '',
     );
-    _worldNodesByProjectId[projectId] = [created, ...existing];
+    _worldNodesByProjectId[targetProjectId] = [created, ...existing];
     _commitMutation();
     return created;
   }

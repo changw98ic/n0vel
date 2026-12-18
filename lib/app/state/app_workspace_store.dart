@@ -48,6 +48,9 @@ mixin _WorkspaceFields on AppStoreListenable {
   abstract ProjectTransferState _projectTransferState;
   abstract bool _hasLocalMutations;
   Future<void> _persistenceTail = Future<void>.value();
+  Future<void>? _pendingFullSave;
+  Completer<void>? _pendingFullSaveCompleter;
+  Timer? _fullSaveTimer;
   final Map<String, Future<DeleteProjectResult>> _projectDeletionOperations =
       <String, Future<DeleteProjectResult>>{};
   AppEventBus? get _eventBus;
@@ -351,8 +354,47 @@ mixin _WorkspaceFields on AppStoreListenable {
     notifyListeners();
   }
 
-  Future<void> saveCurrentWorkspace() =>
-      _queueWorkspaceWrite(_persist, failureAction: 'workspace.save.failed');
+  Future<void> saveCurrentWorkspace() {
+    final pending = _pendingFullSave;
+    if (pending != null) {
+      return pending;
+    }
+    final completer = Completer<void>();
+    final pendingFuture = completer.future;
+    _pendingFullSave = pendingFuture;
+    _pendingFullSaveCompleter = completer;
+    // Defer to the next event-loop turn so a synchronous burst of mutations
+    // (for example a bulk import creating hundreds of chapters) produces one
+    // full-snapshot write instead of one write per mutation.
+    _fullSaveTimer = Timer(Duration.zero, () {
+      _fullSaveTimer = null;
+      _enqueueFullSave(completer);
+    });
+    return pendingFuture;
+  }
+
+  void _enqueueFullSave(Completer<void> completer) {
+    final write = _queueWorkspaceWrite(() async {
+      // Clear before building the snapshot so mutations that happen while this
+      // write is in flight queue a trailing save for the newest state instead
+      // of being swallowed by the snapshot already being written.
+      _pendingFullSave = null;
+      _pendingFullSaveCompleter = null;
+      await _persist();
+    }, failureAction: 'workspace.save.failed');
+    write.then(
+      (_) {
+        if (!completer.isCompleted) {
+          completer.complete();
+        }
+      },
+      onError: (Object error, StackTrace stackTrace) {
+        if (!completer.isCompleted) {
+          completer.completeError(error, stackTrace);
+        }
+      },
+    );
+  }
 
   Future<void> _queueWorkspaceWrite(
     Future<void> Function() write, {
@@ -377,7 +419,18 @@ mixin _WorkspaceFields on AppStoreListenable {
   }
 
   @override
-  Future<void> flushPersistence() => _persistenceTail;
+  Future<void> flushPersistence() {
+    final timer = _fullSaveTimer;
+    if (timer != null) {
+      timer.cancel();
+      _fullSaveTimer = null;
+      final completer = _pendingFullSaveCompleter;
+      if (completer != null) {
+        _enqueueFullSave(completer);
+      }
+    }
+    return _persistenceTail;
+  }
 
   void _publishWorkspaceEvent(AppDomainEvent event) {
     final bus = _eventBus;

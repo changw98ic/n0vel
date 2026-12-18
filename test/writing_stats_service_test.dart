@@ -560,6 +560,65 @@ void main() {
   });
 
   // =========================================================================
+  // WritingStatsService: 批量导入
+  // =========================================================================
+
+  group('WritingStatsService.handleDraftsImported', () {
+    setUp(() => ensureSchema());
+
+    test('writes all imported chapters in one batch', () async {
+      const projectId = 'proj-batch';
+      await service.handleDraftsImported(
+        const DraftsImportedEvent(
+          projectId: projectId,
+          drafts: [
+            ImportedDraftText(sceneScopeId: 'proj-batch::s1', text: '你好'),
+            ImportedDraftText(sceneScopeId: 'proj-batch::s2', text: '世界和平'),
+            ImportedDraftText(sceneScopeId: 'proj-batch::s3', text: '   \n\t'),
+            ImportedDraftText(sceneScopeId: 'proj-batch::s4', text: '终章文字'),
+          ],
+        ),
+      );
+
+      final daily = await storage.loadDailyStats(projectId: projectId);
+      expect(daily, hasLength(3));
+      final byScene = {
+        for (final row in daily) row['sceneScopeId'] as String: row,
+      };
+      expect(byScene.containsKey('proj-batch::s3'), isFalse);
+      expect(byScene['proj-batch::s1']!['deltaChars'], 2);
+      expect(byScene['proj-batch::s1']!['charCount'], 2);
+      expect(byScene['proj-batch::s2']!['deltaChars'], 4);
+      expect(byScene['proj-batch::s4']!['deltaChars'], 4);
+
+      final project = await storage.loadProjectStat(projectId: projectId);
+      expect(project, isNotNull);
+      expect(project!['totalCharCount'], 10);
+      expect(project['totalDeltaChars'], 10);
+      expect(project['totalSessions'], 3);
+      expect(project['bestDayChars'], 10);
+
+      final snapshot = await service.loadSnapshot(projectId: projectId);
+      expect(snapshot.todayCharCount, 10);
+      expect(snapshot.todayDeltaChars, 10);
+    });
+
+    test('ignores empty imported drafts without writing stats', () async {
+      await service.handleDraftsImported(
+        const DraftsImportedEvent(
+          projectId: 'proj-empty',
+          drafts: [
+            ImportedDraftText(sceneScopeId: 'proj-empty::s1', text: ' \n\t '),
+          ],
+        ),
+      );
+
+      expect(await storage.loadDailyStats(projectId: 'proj-empty'), isEmpty);
+      expect(await storage.loadProjectStat(projectId: 'proj-empty'), isNull);
+    });
+  });
+
+  // =========================================================================
   // WritingStatsSnapshot goalProgress
   // =========================================================================
 

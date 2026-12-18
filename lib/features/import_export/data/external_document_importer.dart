@@ -864,7 +864,13 @@ String? _volumeTitleFromRelativePath(String relativePath) {
     (segment) => segment == '正文',
   );
   if (manuscriptIndex >= 0 && manuscriptIndex + 1 < directories.length) {
-    final volume = _normalizedVolumeTitle(directories.last);
+    for (var i = directories.length - 1; i > manuscriptIndex; i--) {
+      if (_looksLikeVolumeDirectory(directories[i])) {
+        final volume = _normalizedVolumeTitle(directories[i]);
+        return volume.isEmpty ? null : volume;
+      }
+    }
+    final volume = _normalizedVolumeTitle(directories[manuscriptIndex + 1]);
     return volume.isEmpty ? null : volume;
   }
   for (var i = directories.length - 1; i >= 0; i--) {
@@ -2129,9 +2135,7 @@ bool _isRelationshipNotesHeading(String raw) {
   final title = _cleanInlineMarkdown(raw).trim();
   if (title.isEmpty) return false;
   final normalized = title.replaceAll(RegExp(r'[\s：:·\-—()（）]'), '');
-  if (RegExp(
-    r'^(?:人物|角色)?(?:关系|羁绊)(?:说明|备注|总览|一览|表|图|网)?$',
-  ).hasMatch(normalized)) {
+  if (RegExp(r'(关系|羁绊)').hasMatch(normalized)) {
     return true;
   }
   return _looksLikeProseHeading(title);
@@ -2216,6 +2220,102 @@ bool _looksLikeWorldEntryTitle(String raw) {
   if (_looksLikeNoteLabel(title)) return false;
   if (RegExp(r'[。！？!?；;]').hasMatch(title)) return false;
   return true;
+}
+
+bool _looksLikeChapterEntryHeading(String raw) {
+  final title = _cleanInlineMarkdown(raw).trim();
+  if (title.isEmpty) return false;
+  if (RegExp(r'^第[ \t　]*[0-9零〇○一二两三四五六七八九十百千万]+[ \t　]*[章回节]').hasMatch(title)) {
+    return true;
+  }
+  if (RegExp(r'^(?:序章|楔子|引子|尾声|终章|后记|番外)(?:$|[ \t　：:·\-—])').hasMatch(title)) {
+    return true;
+  }
+  return RegExp(
+    r'^(?:chapter|ch\.?)[ \t]+(?:\d+|[IVXLCDM]+)\b',
+    caseSensitive: false,
+  ).hasMatch(title);
+}
+
+bool _looksLikeOutlineGroupHeading(String raw) {
+  final title = _cleanInlineMarkdown(raw).trim();
+  if (title.isEmpty) return false;
+  if (_looksLikeChapterEntryHeading(title)) return false;
+  if (RegExp(
+    r'^第[ \t　]*[0-9零〇○一二两三四五六七八九十百千万]+[ \t　]*(?:册|部|篇|卷|集)(?:$|[ \t　：:·\-—])',
+  ).hasMatch(title)) {
+    return true;
+  }
+  return RegExp(
+    r'^(?:book|volume|vol\.?)[ \t]*(?:\d+|[IVXLCDM]+|[零〇一二两三四五六七八九十百千万]+)(?:$|[ \t　：:·\-—])',
+    caseSensitive: false,
+  ).hasMatch(title);
+}
+
+int? _inferWorldEntryLevel(
+  List<_HeadingLine> headings, {
+  required bool detailedOutline,
+}) {
+  for (var level = 6; level >= 2; level--) {
+    final candidates = headings
+        .where(
+          (heading) =>
+              heading.level == level &&
+              !_genericDocumentHeading.hasMatch(heading.title.trim()),
+        )
+        .toList();
+    if (candidates.isEmpty) continue;
+    final chapterLike = candidates
+        .where((heading) => _looksLikeChapterEntryHeading(heading.title))
+        .length;
+    if (chapterLike * 2 > candidates.length) return level;
+  }
+  if (detailedOutline) {
+    var deepestGroupLevel = 0;
+    for (var level = 2; level <= 6; level++) {
+      final candidates = headings
+          .where(
+            (heading) =>
+                heading.level == level &&
+                !_genericDocumentHeading.hasMatch(heading.title.trim()),
+          )
+          .toList();
+      if (candidates.isEmpty) continue;
+      final groupLike = candidates
+          .where((heading) => _looksLikeOutlineGroupHeading(heading.title))
+          .length;
+      if (groupLike * 2 > candidates.length) deepestGroupLevel = level;
+    }
+    if (deepestGroupLevel > 0) {
+      for (var level = 6; level > deepestGroupLevel; level--) {
+        final candidates = headings
+            .where(
+              (heading) =>
+                  heading.level == level &&
+                  !_genericDocumentHeading.hasMatch(heading.title.trim()) &&
+                  !_looksLikeWorldFieldHeading(heading.title) &&
+                  !_looksLikeOutlineGroupHeading(heading.title),
+            )
+            .toList();
+        if (candidates.isNotEmpty) return level;
+      }
+    }
+  }
+  final h2 = headings
+      .where(
+        (heading) =>
+            heading.level == 2 &&
+            !_genericDocumentHeading.hasMatch(heading.title.trim()),
+      )
+      .toList();
+  final h3 = headings.where((heading) => heading.level == 3).toList();
+  if (h2.isEmpty && h3.isEmpty) return null;
+  if (h2.isEmpty) return 3;
+  if (h3.isEmpty) return 2;
+  final fieldLikeCount = h3
+      .where((heading) => _looksLikeWorldFieldHeading(heading.title))
+      .length;
+  return fieldLikeCount * 2 > h3.length ? 2 : 3;
 }
 
 bool _isGenericCharacterSectionHeading(String heading) {
@@ -2870,21 +2970,33 @@ ParsedCharacterDocument parseCharacterDocument(
   }
 
   final orphanSections = <String>[];
-  var parentTitle = '';
+  final headingStack = <_HeadingLine>[];
   final bodyLines = <String>[];
+
+  String orphanHeadingPath() {
+    final titles = <String>[];
+    for (final heading in headingStack) {
+      if (heading.level < 2) continue;
+      final title = heading.title.trim();
+      if (title.isEmpty) continue;
+      if (_genericDocumentHeading.hasMatch(title)) continue;
+      titles.add(title);
+    }
+    return titles.join('\n');
+  }
 
   void flushOuterSection() {
     final body = bodyLines.join('\n').trim();
     bodyLines.clear();
-    final title = parentTitle;
-    parentTitle = '';
     if (body.isEmpty) return;
+    final title = orphanHeadingPath();
     orphanSections.add(title.isEmpty ? body : '$title\n$body');
   }
 
   for (var i = 0; i < lines.length; i++) {
     if (coveredLines[i]) {
       flushOuterSection();
+      headingStack.clear();
       continue;
     }
     if (tableLines.contains(i)) continue;
@@ -2899,10 +3011,10 @@ ParsedCharacterDocument parseCharacterDocument(
       flushOuterSection();
       final level = headingMatch.group(1)!.length;
       final title = _cleanInlineMarkdown(headingMatch.group(2)!);
-      parentTitle =
-          level >= 2 && !_genericDocumentHeading.hasMatch(title.trim())
-          ? title
-          : '';
+      while (headingStack.isNotEmpty && headingStack.last.level >= level) {
+        headingStack.removeLast();
+      }
+      headingStack.add(_HeadingLine(level: level, title: title, lineIndex: i));
       continue;
     }
     bodyLines.add(rawLine.trimRight());
@@ -3146,6 +3258,7 @@ List<ParsedWorldEntry> parseWorldEntries(
   int? declaredEntryLevel,
   String? singleEntryTitle,
   String? sourceFileTitle,
+  bool detailedOutline = false,
 }) {
   final document = parseWorldDocument(
     content,
@@ -3153,6 +3266,7 @@ List<ParsedWorldEntry> parseWorldEntries(
     declaredEntryLevel: declaredEntryLevel,
     singleEntryTitle: singleEntryTitle,
     sourceFileTitle: sourceFileTitle,
+    detailedOutline: detailedOutline,
   );
   return [
     ...document.entries,
@@ -3167,6 +3281,7 @@ ParsedWorldDocument parseWorldDocument(
   String? singleEntryTitle,
   String? sourceFileTitle,
   bool separateGroupNotes = false,
+  bool detailedOutline = false,
 }) {
   if (singleEntryTitle != null && singleEntryTitle.trim().isNotEmpty) {
     if (content.trim().isEmpty) return const ParsedWorldDocument(entries: []);
@@ -3416,29 +3531,9 @@ ParsedWorldDocument parseWorldDocument(
     }
   }
 
-  final h2 = headings
-      .where(
-        (heading) =>
-            heading.level == 2 &&
-            !_genericDocumentHeading.hasMatch(heading.title.trim()),
-      )
-      .toList();
-  final h3 = headings.where((heading) => heading.level == 3).toList();
-  int? entryLevel = declaredEntryLevel;
-  if (entryLevel == null) {
-    if (h2.isEmpty && h3.isEmpty) {
-      entryLevel = null;
-    } else if (h2.isEmpty) {
-      entryLevel = 3;
-    } else if (h3.isEmpty) {
-      entryLevel = 2;
-    } else {
-      final fieldLikeCount = h3
-          .where((heading) => _looksLikeWorldFieldHeading(heading.title))
-          .length;
-      entryLevel = fieldLikeCount * 2 > h3.length ? 2 : 3;
-    }
-  }
+  final entryLevel =
+      declaredEntryLevel ??
+      _inferWorldEntryLevel(headings, detailedOutline: detailedOutline);
 
   final orphanSections = <({int lineIndex, String text})>[];
   var firstOrphanLine = lines.length;
@@ -3764,6 +3859,7 @@ Future<ExternalImportResult> applyExternalImportPlan({
           : null,
       sourceFileTitle: _stripExtension(item.sourceName),
       separateGroupNotes: isDetailed,
+      detailedOutline: isDetailed,
     );
     final pendingGroups = List<ParsedWorldGroup>.from(parsed.groups);
     String? groupPathFromSummary(String summary) {
@@ -3950,26 +4046,36 @@ Future<ExternalImportResult> applyExternalImportPlan({
       volumeChapterCounts[volume] = nextIndex + 1;
       labelIndex = nextIndex;
     }
-    workspaceStore.createScene(
+    final scene = workspaceStore.createSceneInProject(
+      project.id,
       chapter.title,
       chapterLabel: _chapterLabelFor(chapter, labelIndex),
       summary: chapterSummaries[i],
       volumeTitle: volume,
-      selectNewScene: true,
     );
-    final scene = workspaceStore.currentSceneOrNull;
     if (scene != null) {
       createdScenes.add(scene);
       createdBodies.add(chapter.body);
-      draftStore.updateText(chapter.body);
+      await draftStore.importTextForScope(
+        sceneScopeId: '${project.id}::${scene.id}',
+        text: chapter.body,
+      );
     }
     completedSteps++;
     await reportStage('正在导入正文（${i + 1}/${allChapters.length} 章）…');
   }
 
   if (createdScenes.isNotEmpty) {
+    draftStore.publishDraftsImported(
+      projectId: project.id,
+      textsBySceneScopeId: {
+        for (var i = 0; i < createdScenes.length; i++)
+          '${project.id}::${createdScenes[i].id}': createdBodies[i],
+      },
+    );
     final first = createdScenes.first;
-    workspaceStore.updateCurrentScene(
+    workspaceStore.updateProjectCurrentScene(
+      projectId: project.id,
       sceneId: first.id,
       recentLocation: first.displayLocation,
     );
@@ -3983,6 +4089,7 @@ Future<ExternalImportResult> applyExternalImportPlan({
   for (var i = 0; i < mergedCharacterEntries.length; i++) {
     final entry = mergedCharacterEntries[mergedCharacterEntries.length - 1 - i];
     workspaceStore.createCharacter(
+      projectId: project.id,
       name: entry.name,
       role: entry.role,
       note: entry.note,
@@ -4002,6 +4109,7 @@ Future<ExternalImportResult> applyExternalImportPlan({
   for (var i = 0; i < worldEntries.length; i++) {
     final entry = worldEntries[worldEntries.length - 1 - i];
     final created = workspaceStore.createWorldNode(
+      projectId: project.id,
       title: entry.title,
       type: entry.type,
       location: entry.location,

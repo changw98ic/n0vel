@@ -46,6 +46,91 @@ class WritingStatsService {
     );
   }
 
+  /// 处理一次批量导入正文事件，一次性更新日级与项目级统计。
+  ///
+  /// 每个非空章节按“从空白正文导入”计入当日增量，结果与逐章调用
+  /// [handleDraftUpdated] 一致，但只读取一次已有统计并批量写入。
+  Future<void> handleDraftsImported(DraftsImportedEvent event) async {
+    final imported = <({String sceneScopeId, int charCount})>[];
+    var totalDelta = 0;
+    for (final draft in event.drafts) {
+      final charCount = countNonWhitespace(draft.text);
+      if (charCount == 0) continue;
+      imported.add((sceneScopeId: draft.sceneScopeId, charCount: charCount));
+      totalDelta += charCount;
+    }
+    if (imported.isEmpty) return;
+
+    final now = DateTime.now();
+    final today = _dateString(now);
+    final nowMs = now.millisecondsSinceEpoch;
+
+    final existingRows = await _storage.loadDailyStats(
+      projectId: event.projectId,
+      fromDate: today,
+      toDate: today,
+    );
+    final existingByScene = {
+      for (final row in existingRows) row['sceneScopeId'] as String: row,
+    };
+    var todayTotalDelta = existingRows.fold<int>(
+      0,
+      (sum, row) => sum + ((row['deltaChars'] as int?) ?? 0),
+    );
+
+    final dailyRows = <Map<String, Object?>>[];
+    for (final item in imported) {
+      final existing = existingByScene[item.sceneScopeId];
+      final row = <String, Object?>{
+        'date': today,
+        'sceneScopeId': item.sceneScopeId,
+        'projectId': event.projectId,
+        'charCount': item.charCount,
+        'deltaChars': ((existing?['deltaChars'] as int?) ?? 0) + item.charCount,
+        'chaptersCompleted': existing?['chaptersCompleted'] ?? 0,
+        'goalReached': existing?['goalReached'] ?? 0,
+        'updatedAtMs': nowMs,
+      };
+      dailyRows.add(row);
+      existingByScene[item.sceneScopeId] = row;
+    }
+    todayTotalDelta += totalDelta;
+
+    final projectStat = await _loadOrCreateProjectStat(event.projectId, nowMs);
+    var bestDayChars = projectStat.bestDayChars;
+    var bestDayDate = projectStat.bestDayDate;
+    if (todayTotalDelta > bestDayChars) {
+      bestDayChars = todayTotalDelta;
+      bestDayDate = today;
+    }
+    final projectRow = <String, Object?>{
+      'projectId': event.projectId,
+      'totalCharCount': projectStat.totalCharCount + totalDelta,
+      'totalDeltaChars': projectStat.totalDeltaChars + totalDelta,
+      'totalChapters': projectStat.totalChapters,
+      'totalSessions': projectStat.totalSessions + imported.length,
+      'firstWriteAtMs': projectStat.firstWriteAtMs == 0
+          ? nowMs
+          : projectStat.firstWriteAtMs,
+      'lastWriteAtMs': nowMs,
+      'bestDayChars': bestDayChars,
+      'bestDayDate': bestDayDate,
+    };
+
+    final storage = _storage;
+    if (storage is WritingStatsBatchStorage) {
+      await (storage as WritingStatsBatchStorage).applyDraftImportBatch(
+        dailyStats: dailyRows,
+        projectStat: projectRow,
+      );
+      return;
+    }
+    for (final row in dailyRows) {
+      await storage.upsertDailyStat(row);
+    }
+    await storage.upsertProjectStat(projectRow);
+  }
+
   /// 记录一个章节完成事件。
   Future<void> handleChapterCompleted({
     required String projectId,

@@ -6,7 +6,8 @@ import 'writing_stats_storage.dart';
 /// SQLite 实现的写作统计存储。
 ///
 /// 每次操作独立打开/关闭数据库连接，与项目其他 IO 存储保持一致。
-class SqliteWritingStatsStorage implements WritingStatsStorage {
+class SqliteWritingStatsStorage
+    implements WritingStatsStorage, WritingStatsBatchStorage {
   SqliteWritingStatsStorage({String? dbPath})
     : _dbPath = dbPath ?? resolveAuthoringDbPath();
 
@@ -58,33 +59,55 @@ class SqliteWritingStatsStorage implements WritingStatsStorage {
   Future<void> upsertDailyStat(Map<String, Object?> row) async {
     final db = _open();
     try {
-      db.execute(
-        '''
-        INSERT INTO writing_daily_stats (
-          stat_date, scene_scope_id, project_id, char_count,
-          delta_chars, chapters_completed, goal_reached, updated_at_ms
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(stat_date, scene_scope_id) DO UPDATE SET
-          char_count = excluded.char_count,
-          delta_chars = excluded.delta_chars,
-          chapters_completed = excluded.chapters_completed,
-          goal_reached = excluded.goal_reached,
-          updated_at_ms = excluded.updated_at_ms
-        ''',
-        [
-          row['date'],
-          row['sceneScopeId'],
-          row['projectId'],
-          row['charCount'],
-          row['deltaChars'],
-          row['chaptersCompleted'],
-          row['goalReached'],
-          row['updatedAtMs'],
-        ],
-      );
+      _writeDailyStat(db, row);
     } finally {
       db.dispose();
     }
+  }
+
+  @override
+  Future<void> applyDraftImportBatch({
+    required List<Map<String, Object?>> dailyStats,
+    required Map<String, Object?> projectStat,
+  }) async {
+    final db = _open();
+    try {
+      runInTransaction(db, () {
+        for (final row in dailyStats) {
+          _writeDailyStat(db, row);
+        }
+        _writeProjectStat(db, projectStat);
+      });
+    } finally {
+      db.dispose();
+    }
+  }
+
+  void _writeDailyStat(sqlite3.Database db, Map<String, Object?> row) {
+    db.execute(
+      '''
+      INSERT INTO writing_daily_stats (
+        stat_date, scene_scope_id, project_id, char_count,
+        delta_chars, chapters_completed, goal_reached, updated_at_ms
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(stat_date, scene_scope_id) DO UPDATE SET
+        char_count = excluded.char_count,
+        delta_chars = excluded.delta_chars,
+        chapters_completed = excluded.chapters_completed,
+        goal_reached = excluded.goal_reached,
+        updated_at_ms = excluded.updated_at_ms
+      ''',
+      [
+        row['date'],
+        row['sceneScopeId'],
+        row['projectId'],
+        row['charCount'],
+        row['deltaChars'],
+        row['chaptersCompleted'],
+        row['goalReached'],
+        row['updatedAtMs'],
+      ],
+    );
   }
 
   @override
@@ -122,38 +145,42 @@ class SqliteWritingStatsStorage implements WritingStatsStorage {
   Future<void> upsertProjectStat(Map<String, Object?> row) async {
     final db = _open();
     try {
-      db.execute(
-        '''
-        INSERT INTO writing_project_stats (
-          project_id, total_char_count, total_delta_chars,
-          total_chapters, total_sessions, first_write_at_ms,
-          last_write_at_ms, best_day_chars, best_day_date
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(project_id) DO UPDATE SET
-          total_char_count = excluded.total_char_count,
-          total_delta_chars = excluded.total_delta_chars,
-          total_chapters = excluded.total_chapters,
-          total_sessions = excluded.total_sessions,
-          first_write_at_ms = excluded.first_write_at_ms,
-          last_write_at_ms = excluded.last_write_at_ms,
-          best_day_chars = excluded.best_day_chars,
-          best_day_date = excluded.best_day_date
-        ''',
-        [
-          row['projectId'],
-          row['totalCharCount'],
-          row['totalDeltaChars'],
-          row['totalChapters'],
-          row['totalSessions'],
-          row['firstWriteAtMs'],
-          row['lastWriteAtMs'],
-          row['bestDayChars'],
-          row['bestDayDate'],
-        ],
-      );
+      _writeProjectStat(db, row);
     } finally {
       db.dispose();
     }
+  }
+
+  void _writeProjectStat(sqlite3.Database db, Map<String, Object?> row) {
+    db.execute(
+      '''
+      INSERT INTO writing_project_stats (
+        project_id, total_char_count, total_delta_chars,
+        total_chapters, total_sessions, first_write_at_ms,
+        last_write_at_ms, best_day_chars, best_day_date
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(project_id) DO UPDATE SET
+        total_char_count = excluded.total_char_count,
+        total_delta_chars = excluded.total_delta_chars,
+        total_chapters = excluded.total_chapters,
+        total_sessions = excluded.total_sessions,
+        first_write_at_ms = excluded.first_write_at_ms,
+        last_write_at_ms = excluded.last_write_at_ms,
+        best_day_chars = excluded.best_day_chars,
+        best_day_date = excluded.best_day_date
+      ''',
+      [
+        row['projectId'],
+        row['totalCharCount'],
+        row['totalDeltaChars'],
+        row['totalChapters'],
+        row['totalSessions'],
+        row['firstWriteAtMs'],
+        row['lastWriteAtMs'],
+        row['bestDayChars'],
+        row['bestDayDate'],
+      ],
+    );
   }
 
   @override

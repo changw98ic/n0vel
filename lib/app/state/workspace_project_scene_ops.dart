@@ -315,6 +315,96 @@ mixin _ProjectSceneOps on _WorkspaceFields {
     );
   }
 
+  /// 为指定项目创建场景或重命名首个场景，不改变当前选中的项目。
+  SceneRecord? createSceneInProject(
+    String projectId,
+    String title, {
+    String? chapterLabel,
+    String summary = '',
+    String volumeTitle = '',
+  }) {
+    final project = projectById(projectId);
+    if (project == null) {
+      return null;
+    }
+    final trimmedTitle = title.trim();
+    if (trimmedTitle.isEmpty) {
+      return null;
+    }
+    final trimmedChapter = chapterLabel?.trim() ?? '';
+    final trimmedSummary = summary.trim();
+    final trimmedVolume = volumeTitle.trim();
+    final currentScenes = _scenesForProject(projectId);
+    final SceneRecord created;
+    if (currentScenes.length == 1 &&
+        (currentScenes.single.id != project.sceneId ||
+            currentScenes.single.title.trim() == '等待命名')) {
+      final currentScene = currentScenes.single;
+      created = currentScene.copyWith(
+        chapterLabel: trimmedChapter.isEmpty
+            ? currentScene.chapterLabel
+            : trimmedChapter,
+        title: trimmedTitle,
+        summary: trimmedSummary.isEmpty ? currentScene.summary : trimmedSummary,
+        volumeTitle: trimmedVolume,
+      );
+      _scenesByProjectId[projectId] = [created];
+    } else {
+      created = SceneRecord(
+        id: generateSceneId(),
+        chapterLabel: trimmedChapter.isEmpty
+            ? nextSceneChapterLabel(currentScenes)
+            : trimmedChapter,
+        title: trimmedTitle,
+        summary: trimmedSummary,
+        volumeTitle: trimmedVolume,
+      );
+      _scenesByProjectId[projectId] = [...currentScenes, created];
+    }
+    _commitMutation();
+    return created;
+  }
+
+  /// 更新指定项目的当前场景，不改变当前选中的项目。
+  void updateProjectCurrentScene({
+    required String projectId,
+    required String sceneId,
+    required String recentLocation,
+  }) {
+    if (!hasProjectWithId(projectId)) {
+      return;
+    }
+    final scenes = _scenesForProject(projectId);
+    final sceneExists = scenes.any((scene) => scene.id == sceneId);
+    _scenesByProjectId[projectId] = [
+      if (!sceneExists)
+        SceneRecord(
+          id: sceneId,
+          chapterLabel: chapterLabelFromRecentLocation(recentLocation),
+          title: sceneTitleFromRecentLocation(recentLocation),
+          summary: '',
+        ),
+      for (final scene in scenes) scene,
+    ];
+    _projects = [
+      for (final project in _projects)
+        if (project.id == projectId)
+          project.copyWith(sceneId: sceneId, recentLocation: recentLocation)
+        else
+          project,
+    ];
+    _commitMutation();
+    if (projectId == _currentProjectId) {
+      _publishWorkspaceEvent(
+        SceneChangedEvent(
+          projectId: _currentProjectId,
+          sceneId: sceneId,
+          sceneScopeId: currentSceneScopeId,
+        ),
+      );
+    }
+  }
+
   void createScene(
     String title, {
     String? chapterLabel,
