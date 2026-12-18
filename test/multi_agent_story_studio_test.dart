@@ -241,7 +241,8 @@ void main() {
       expect(find.text('检测到未完成的 AI 试写'), findsOneWidget);
 
       await _openStudioCommands(tester);
-      expect(find.text('打开沙盒监控'), findsOneWidget);
+      expect(find.text('打开沙盒监控'), findsNothing);
+      expect(find.text('在右侧打开多 Agent 试写'), findsOneWidget);
       await tester.tap(find.text('在右侧打开多 Agent 试写'));
       await tester.pumpAndSettle();
       expect(find.text('启动多 Agent 试写'), findsOneWidget);

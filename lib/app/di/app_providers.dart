@@ -11,7 +11,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../features/account/data/account_session_store.dart';
 import '../../features/author_feedback/data/author_feedback_store.dart';
 import '../../features/review_tasks/data/review_task_store.dart';
-import '../../features/writing_stats/data/writing_stats_store.dart';
 import '../events/app_event_bus.dart';
 import '../logging/app_event_log.dart';
 import '../llm/acp/acp_process_manager.dart';
@@ -117,10 +116,6 @@ final reviewTaskStoreProvider = _storeProvider<ReviewTaskStore>();
 
 final storyGenerationRunStoreProvider =
     _storeProvider<StoryGenerationRunStore>();
-
-// -- Writing stats store provider --
-
-final writingStatsStoreProvider = _storeProvider<WritingStatsStore>();
 
 final quickMarkStoreProvider = _storeProvider<QuickMarkStore>();
 

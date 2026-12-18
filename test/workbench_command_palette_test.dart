@@ -2,19 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:novel_writer/app/di/app_providers.dart';
-import 'package:novel_writer/app/di/service_registry.dart';
-import 'package:novel_writer/app/state/app_draft_storage.dart';
-import 'package:novel_writer/app/state/app_draft_store.dart';
-import 'package:novel_writer/app/state/app_settings_storage.dart';
-import 'package:novel_writer/app/state/app_settings_store.dart';
-import 'package:novel_writer/app/state/app_version_storage.dart';
 import 'package:novel_writer/app/state/app_version_store.dart';
 import 'package:novel_writer/app/theme/app_theme.dart';
 import 'package:novel_writer/app/widgets/desktop_theme.dart';
-import 'package:novel_writer/features/versions/presentation/version_history_page.dart';
 import 'package:novel_writer/features/workbench/editor/workbench_editor_controller.dart';
 import 'package:novel_writer/features/workbench/editor/workbench_editor_models.dart';
 import 'package:novel_writer/features/workbench/presentation/workbench_command_palette.dart';
@@ -365,68 +356,6 @@ void main() {
     undo.undo();
     await tester.pumpAndSettle();
     expect(editor.text, '旧词 旧词');
-  });
-
-  testWidgets('version history compares and restores a single saved snapshot', (
-    tester,
-  ) async {
-    final versionStorage = InMemoryAppVersionStorage();
-    final versionStore = AppVersionStore(storage: versionStorage);
-    final draftStore = AppDraftStore(storage: InMemoryAppDraftStorage());
-    final registry = ServiceRegistry()
-      ..registerSingleton<AppSettingsStore>(
-        AppSettingsStore(storage: InMemoryAppSettingsStorage()),
-      )
-      ..registerSingleton<AppVersionStore>(versionStore)
-      ..registerSingleton<AppDraftStore>(draftStore);
-    addTearDown(registry.disposeAll);
-    versionStore.importJson({
-      'entries': [
-        const VersionEntry(
-          label: '第一稿',
-          content: '旧词',
-          kind: VersionSnapshotKind.manual,
-        ).toJson(),
-      ],
-    });
-    draftStore.updateText('新句子。');
-
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [serviceRegistryProvider.overrideWithValue(registry)],
-        child: MaterialApp(
-          theme: AppTheme.light(),
-          home: const VersionHistoryPage(),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('早期快照'), findsOneWidget);
-    expect(find.text('手动'), findsOneWidget);
-    expect(find.text('2 字'), findsOneWidget);
-    expect(find.widgetWithText(SelectableText, '旧词'), findsOneWidget);
-    expect(find.text('恢复前会自动保存当前草稿的保护快照'), findsOneWidget);
-    final restoreButton = find.widgetWithText(FilledButton, '恢复此版本');
-    expect(tester.widget<FilledButton>(restoreButton).onPressed, isNotNull);
-
-    await tester.tap(find.text('对比当前正文'));
-    await tester.pumpAndSettle();
-    expect(find.text('有效字数变化 +1 字'), findsOneWidget);
-    await tester.tap(restoreButton.hitTestable());
-    await tester.pumpAndSettle();
-    expect(find.text('确定要恢复到此版本吗？当前草稿内容会被替换。'), findsOneWidget);
-    await tester.tap(find.widgetWithText(FilledButton, '恢复'));
-    await tester.pumpAndSettle();
-    expect(draftStore.snapshot.text, '旧词');
-    expect(versionStore.entries, hasLength(2));
-    final protected = versionStore.entries.first;
-    expect(protected.kind, VersionSnapshotKind.restore);
-    expect(protected.content, '新句子。');
-    final saved = await versionStorage.load(
-      projectId: versionStore.activeProjectId,
-    );
-    expect((saved!['entries'] as List).first, protected.toJson());
-    expect(tester.widget<FilledButton>(restoreButton).onPressed, isNull);
   });
 
   for (final brightness in Brightness.values) {

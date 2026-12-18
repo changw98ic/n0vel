@@ -5336,6 +5336,128 @@ $groupNote
   );
 
   test(
+    'keeps mixed-level detailed outline chapters separate with their groups',
+    () async {
+      final root = Directory.systemTemp.createTempSync('n0vel_mixed_outline_');
+      addTearDown(() => root.deleteSync(recursive: true));
+      _writeRelative(root, '细纲.md', '''
+# 细纲
+
+## 第一卷 海港
+
+### 第1章 启航
+
+第一章正文。
+
+### 第2章 旧桥
+
+第二章正文。
+
+## 第二卷 故乡
+
+### 上篇
+
+#### 第3章 归来
+
+第三章正文。
+
+#### 第4章 重逢
+
+第四章正文。
+''');
+      final plan = await prepareExternalImportFromPaths([root.path]);
+      final registry = createTestRegistry();
+      addTearDown(registry.disposeAll);
+      final workspace = registry.resolve<AppWorkspaceStore>();
+      await applyExternalImportPlan(
+        plan: plan,
+        workspaceStore: workspace,
+        draftStore: registry.resolve<AppDraftStore>(),
+      );
+      final chapters = workspace.worldNodes
+          .where((node) => node.type == '细纲')
+          .toList();
+      expect(chapters.map((node) => node.title), [
+        '第1章 启航',
+        '第2章 旧桥',
+        '第3章 归来',
+        '第4章 重逢',
+      ]);
+      expect(chapters[0].summary, contains('第一章正文。'));
+      expect(chapters[0].summary, contains('分组：第一卷 海港'));
+      expect(chapters[0].summary, isNot(contains('第二章正文。')));
+      expect(chapters[1].summary, contains('第二章正文。'));
+      expect(chapters[1].summary, contains('分组：第一卷 海港'));
+      expect(chapters[2].summary, contains('第三章正文。'));
+      expect(chapters[2].summary, contains('分组：第二卷 故乡 / 上篇'));
+      expect(chapters[3].summary, contains('第四章正文。'));
+      expect(chapters[3].summary, contains('分组：第二卷 故乡 / 上篇'));
+      expect(
+        workspace.worldNodes.any(
+          (node) => node.type == '细纲' && node.title == '细纲',
+        ),
+        isFalse,
+      );
+    },
+  );
+
+  test(
+    'keeps character cards under relationship-named group headings',
+    () async {
+      for (final groupTitle in ['与主角有亲属关系的人', '主角的家人']) {
+        final root = Directory.systemTemp.createTempSync('n0vel_rel_group_');
+        addTearDown(() => root.deleteSync(recursive: true));
+        _writeRelative(root, '人物设定.md', '''
+# 人物设定
+
+## $groupTitle
+
+### 赵平
+
+- 身份：主角父亲
+- 备注：退休教师，沉默寡言。
+
+### 赵岚
+
+- 身份：主角母亲
+- 备注：医院护士。
+
+### 赵阳
+
+- 身份：主角妹妹
+- 备注：大学生。
+''');
+        final plan = await prepareExternalImportFromPaths([root.path]);
+        final registry = createTestRegistry();
+        addTearDown(registry.disposeAll);
+        final workspace = registry.resolve<AppWorkspaceStore>();
+        await applyExternalImportPlan(
+          plan: plan,
+          workspaceStore: workspace,
+          draftStore: registry.resolve<AppDraftStore>(),
+        );
+        expect(
+          workspace.characters.map((item) => item.name),
+          unorderedEquals(['赵平', '赵岚', '赵阳']),
+          reason: groupTitle,
+        );
+        final supplementalText = workspace.worldNodes
+            .where((node) => node.type == '补充资料')
+            .map((node) => node.summary)
+            .join('\n');
+        expect(supplementalText, isNot(contains('赵平')), reason: groupTitle);
+        expect(supplementalText, isNot(contains('赵岚')), reason: groupTitle);
+        expect(supplementalText, isNot(contains('赵阳')), reason: groupTitle);
+        final father = workspace.characters.singleWhere(
+          (item) => item.name == '赵平',
+        );
+        expect(father.summary, contains('身份：主角父亲'));
+        expect(father.note, contains('退休教师'));
+      }
+    },
+  );
+
+  test(
     'preserves relationship parties when relationship notes use nested headings',
     () async {
       final root = Directory.systemTemp.createTempSync('n0vel_rel_parties_');
@@ -5466,7 +5588,7 @@ $groupNote
   );
 
   test(
-    'imports many chapters with one batch stats event and no per-chapter scene switches',
+    'imports many chapters without per-chapter draft events or scene switches',
     () async {
       final root = Directory.systemTemp.createTempSync('n0vel_bulk_import_');
       addTearDown(() => root.deleteSync(recursive: true));
@@ -5481,11 +5603,9 @@ $groupNote
       final workspace = registry.resolve<AppWorkspaceStore>();
       final draft = registry.resolve<AppDraftStore>();
       final draftEvents = <DraftUpdatedEvent>[];
-      final importedEvents = <DraftsImportedEvent>[];
       final sceneChanges = <SceneChangedEvent>[];
       final subscriptions = [
         bus.listen<DraftUpdatedEvent>(draftEvents.add),
-        bus.listen<DraftsImportedEvent>(importedEvents.add),
         bus.listen<SceneChangedEvent>(sceneChanges.add),
       ];
       addTearDown(() async {
@@ -5505,9 +5625,6 @@ $groupNote
       expect(sceneChanges, hasLength(1));
       expect(sceneChanges.single.sceneId, workspace.scenes.first.id);
       expect(workspace.currentScene.id, workspace.scenes.first.id);
-      expect(importedEvents, hasLength(1));
-      expect(importedEvents.single.projectId, imported.project.id);
-      expect(importedEvents.single.drafts, hasLength(12));
       expect(draft.snapshot.text, contains('本章正文1。'));
       expect(workspace.scenes, hasLength(12));
       for (var i = 0; i < workspace.scenes.length; i++) {

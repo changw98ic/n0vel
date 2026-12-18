@@ -1,10 +1,7 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:novel_writer/app/theme/app_theme.dart';
 import 'package:novel_writer/features/review_tasks/data/review_task_mapper.dart';
 import 'package:novel_writer/features/review_tasks/data/review_task_store.dart';
 import 'package:novel_writer/features/review_tasks/domain/review_task_models.dart';
-import 'package:novel_writer/features/review_tasks/presentation/review_task_panel.dart';
 import 'package:novel_writer/features/story_generation/data/story_generation_models.dart';
 
 void main() {
@@ -127,41 +124,6 @@ void main() {
 
       expect(restored.tasks.single.id, 'task-1');
       expect(restored.tasks.single.status, ReviewTaskStatus.open);
-    });
-  });
-
-  group('ReviewTaskPanel', () {
-    testWidgets('groups tasks and changes status from the status dialog', (
-      tester,
-    ) async {
-      final store = ReviewTaskStore(
-        initialTasks: [
-          _task(id: 'task-1', status: ReviewTaskStatus.open),
-          _task(id: 'task-2', status: ReviewTaskStatus.resolved),
-        ],
-      );
-
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: AppTheme.light(),
-          home: Scaffold(
-            body: SizedBox(height: 500, child: ReviewTaskPanel(store: store)),
-          ),
-        ),
-      );
-
-      expect(find.text('Open (1)'), findsOneWidget);
-      expect(find.text('Resolved (1)'), findsOneWidget);
-
-      await tester.tap(find.text('Open').first);
-      await tester.pumpAndSettle();
-      expect(find.text('调整任务状态'), findsOneWidget);
-
-      await tester.tap(find.text('In progress').last);
-      await tester.pumpAndSettle();
-
-      expect(store.tasks.first.status, ReviewTaskStatus.inProgress);
-      expect(find.text('In progress (1)'), findsOneWidget);
     });
   });
 }

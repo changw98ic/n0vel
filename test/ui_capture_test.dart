@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:novel_writer/main.dart';
+import 'test_support/fake_crash_detector.dart';
 import 'test_support/test_registry.dart';
 
 void main() {
@@ -25,7 +26,9 @@ void main() {
       tester,
     ) async {
       await setDesktopSize(tester);
-      await tester.pumpWidget(const NovelWriterApp());
+      await tester.pumpWidget(
+        NovelWriterApp(crashDetector: FakeCrashDetector()),
+      );
       await tester.pump();
 
       expect(find.byType(MaterialApp), findsOneWidget);

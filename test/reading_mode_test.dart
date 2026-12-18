@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:novel_writer/main.dart';
+import 'test_support/fake_crash_detector.dart';
 import 'test_support/test_registry.dart';
 
 void main() {
@@ -14,8 +15,9 @@ void main() {
 
   testWidgets('renders reading mode with chapter content', (tester) async {
     await tester.pumpWidget(
-      const NovelWriterApp(
-        home: ReadingModePage(
+      NovelWriterApp(
+        crashDetector: FakeCrashDetector(),
+        home: const ReadingModePage(
           session: ReadingSessionData(
             projectTitle: '月潮回声',
             initialSceneId: 'scene-01',
@@ -41,8 +43,9 @@ void main() {
 
   testWidgets('closes reading mode on button tap', (tester) async {
     await tester.pumpWidget(
-      const NovelWriterApp(
-        home: ReadingModePage(
+      NovelWriterApp(
+        crashDetector: FakeCrashDetector(),
+        home: const ReadingModePage(
           session: ReadingSessionData(
             projectTitle: '月潮回声',
             initialSceneId: 'scene-01',
@@ -77,6 +80,7 @@ void main() {
     final longText = '甲' * 500;
     await tester.pumpWidget(
       NovelWriterApp(
+        crashDetector: FakeCrashDetector(),
         home: ReadingModePage(
           session: ReadingSessionData(
             projectTitle: '月潮回声',
@@ -109,6 +113,7 @@ void main() {
     final longText = '甲' * 500;
     await tester.pumpWidget(
       NovelWriterApp(
+        crashDetector: FakeCrashDetector(),
         home: ReadingModePage(
           session: ReadingSessionData(
             projectTitle: '月潮回声',

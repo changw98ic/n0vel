@@ -614,17 +614,7 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
           () => _openRoute(AppRoutes.settings),
           group: '导航',
         ),
-        if (studioEnabled) ...[
-          WorkbenchPaletteAction(
-            id: '${MultiAgentStoryStudioPlugin.pluginId}.open_sandbox',
-            title: '打开沙盒监控',
-            subtitle: '查看角色模拟与对话记录',
-            group: '插件',
-            icon: Icons.monitor_heart_outlined,
-            onSelect: () => _navigateAfterSaving(() {
-              unawaited(AppNavigator.push(context, AppRoutes.sandbox));
-            }),
-          ),
+        if (studioEnabled)
           command(
             'panel/${MultiAgentStoryStudioPlugin.panelId}',
             '在右侧打开${MultiAgentStoryStudioPlugin.panelLabel}',
@@ -632,7 +622,6 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
             _toggleStudioPanel,
             group: '插件',
           ),
-        ],
         for (final scene in workspace.scenes)
           WorkbenchPaletteAction(
             id: scene.id,

@@ -130,26 +130,6 @@ class AppDraftStore extends AppProjectScopedStore {
     await Future.wait([pendingSave, flushForScope(sceneScopeId)]);
   }
 
-  /// 导入完成后一次性通知写作统计更新，避免每章触发一次统计落盘。
-  void publishDraftsImported({
-    required String projectId,
-    required Map<String, String> textsBySceneScopeId,
-  }) {
-    try {
-      eventBus?.publish(
-        DraftsImportedEvent(
-          projectId: projectId,
-          drafts: [
-            for (final entry in textsBySceneScopeId.entries)
-              ImportedDraftText(sceneScopeId: entry.key, text: entry.value),
-          ],
-        ),
-      );
-    } on StateError {
-      // eventBus 可能已 disposed
-    }
-  }
-
   Future<void> updateTextAndPersist(String text) async {
     final previousSnapshot = _snapshot;
     final previousStatus = _persistenceStatus;

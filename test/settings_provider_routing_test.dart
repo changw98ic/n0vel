@@ -12,6 +12,7 @@ import 'package:novel_writer/app/state/app_settings_store.dart';
 import 'package:novel_writer/app/widgets/desktop_shell.dart';
 import 'package:novel_writer/main.dart';
 import 'test_support/app_settings_fake_storages.dart';
+import 'test_support/fake_crash_detector.dart';
 import 'test_support/test_registry.dart';
 
 void main() {
@@ -30,6 +31,7 @@ void main() {
     await tester.binding.setSurfaceSize(const Size(1440, 900));
     await tester.pumpWidget(
       NovelWriterApp(
+        crashDetector: FakeCrashDetector(),
         home: withBackRoute
             ? Builder(
                 builder: (context) => Scaffold(

@@ -69,7 +69,7 @@ class SettingsSavedEvent extends AppDomainEvent {
 // Draft editing
 // ---------------------------------------------------------------------------
 
-/// 草稿文本更新事件，用于驱动写作统计增量更新。
+/// 草稿文本更新事件，用于工作台下游审阅和写作质量更新。
 class DraftUpdatedEvent extends AppDomainEvent {
   const DraftUpdatedEvent({
     required this.projectId,
@@ -82,43 +82,6 @@ class DraftUpdatedEvent extends AppDomainEvent {
   final String sceneScopeId;
   final String previousText;
   final String currentText;
-
-  /// 去除空白后的字符增量（正数 = 新增，负数 = 删除）。
-  int get charDelta {
-    final prevLen = _countNonWhitespace(previousText);
-    final currLen = _countNonWhitespace(currentText);
-    return currLen - prevLen;
-  }
-
-  static int _countNonWhitespace(String value) {
-    var count = 0;
-    for (final codeUnit in value.codeUnits) {
-      if (codeUnit != 0x20 &&
-          codeUnit != 0x09 &&
-          codeUnit != 0x0A &&
-          codeUnit != 0x0D &&
-          codeUnit != 0x0B &&
-          codeUnit != 0x0C) {
-        count++;
-      }
-    }
-    return count;
-  }
-}
-
-/// 导入完成后发布的批量正文导入事件，用于一次性更新写作统计。
-class DraftsImportedEvent extends AppDomainEvent {
-  const DraftsImportedEvent({required this.projectId, required this.drafts});
-
-  final String projectId;
-  final List<ImportedDraftText> drafts;
-}
-
-class ImportedDraftText {
-  const ImportedDraftText({required this.sceneScopeId, required this.text});
-
-  final String sceneScopeId;
-  final String text;
 }
 
 // ---------------------------------------------------------------------------

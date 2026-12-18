@@ -44,7 +44,7 @@ const List<SchemaMigration> authoringSchemaMigrations = [
   SchemaMigration(
     version: 6,
     description:
-        'Add writing_daily_stats, writing_project_stats, and writing_goals tables.',
+        'Retired writing stats tables; feature removed and no new tables created.',
     migrate: _migrateAuthoringV6,
   ),
   SchemaMigration(
@@ -273,8 +273,8 @@ void _migrateAuthoringV5(Database db) {
   createFulltextSearchTables(db);
 }
 
-void _migrateAuthoringV6(Database db) {
-  createWritingStatsTables(db);
+void _migrateAuthoringV6(Database _) {
+  // 写作统计功能已移除；保留 V6 版本号以兼容已有数据库的迁移顺序。
 }
 
 void _migrateAuthoringV7(Database db) {

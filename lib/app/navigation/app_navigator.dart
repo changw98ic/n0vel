@@ -1,7 +1,5 @@
 import 'package:flutter/material.dart';
 
-import '../state/app_simulation_store.dart';
-
 abstract final class AppRoutes {
   static const String shelf = 'shelf';
   static const String workbench = 'workbench';
@@ -10,25 +8,10 @@ abstract final class AppRoutes {
   static const String worldbuilding = 'worldbuilding';
   static const String scenes = 'scenes';
   static const String style = 'style';
-  static const String audit = 'audit';
   static const String importExport = 'import_export';
-  static const String productionBoard = 'production_board';
-  static const String reviewTasks = 'review_tasks';
-  static const String versions = 'versions';
   static const String workSettingsHub = 'work_settings_hub';
-  static const String revisionHub = 'revision_hub';
   static const String reading = 'reading';
-  static const String sandbox = 'sandbox';
-  static const String storyArc = 'story_arc';
   static const String fulltextSearch = 'fulltext_search';
-  static const String writingStats = 'writing_stats';
-}
-
-class SandboxRouteArgs {
-  const SandboxRouteArgs({this.failureMode = false, this.previewStatus});
-
-  final bool failureMode;
-  final SimulationStatus? previewStatus;
 }
 
 typedef AppRouteBuilder =

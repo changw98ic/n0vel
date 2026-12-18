@@ -17,7 +17,6 @@ import '../state/app_workspace_store.dart';
 import '../state/story_generation_store.dart';
 import '../state/story_outline_store.dart';
 import '../state/story_arc_store.dart';
-import '../../features/writing_stats/data/writing_stats_store.dart';
 import '../../features/author_feedback/data/author_feedback_store.dart';
 import '../../features/review_tasks/data/review_task_store.dart';
 import '../../features/story_generation/data/story_context_cache.dart';
@@ -37,7 +36,6 @@ void registerCoreServices(ServiceRegistry registry) {
           r.resolve<StoryOutlineStore>().flushPersistence(),
           r.resolve<StoryGenerationStore>().flushPersistence(),
           r.resolve<StoryArcStore>().flushPersistence(),
-          r.resolve<WritingStatsStore>().flushPersistence(),
           r.resolve<AuthorFeedbackStore>().flushPersistence(),
           r.resolve<ReviewTaskStore>().flushPersistence(),
         ]);
@@ -132,13 +130,6 @@ void registerCoreServices(ServiceRegistry registry) {
       llmClient: r.resolve<AppLlmClient>(),
       requestPool: r.resolve<AppLlmRequestPool>(),
       eventLog: r.resolve<AppEventLog>(),
-      eventBus: r.resolve<AppEventBus>(),
-    ),
-  );
-
-  registry.registerFactory<WritingStatsStore>(
-    (r) => WritingStatsStore(
-      workspaceStore: r.resolve<AppWorkspaceStore>(),
       eventBus: r.resolve<AppEventBus>(),
     ),
   );

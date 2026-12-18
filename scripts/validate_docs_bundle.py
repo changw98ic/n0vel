@@ -84,19 +84,11 @@ def main() -> None:
         "`worldbuilding`",
         "`scenes`",
         "`style`",
-        "`audit`",
-        "`versions`",
         "`import_export`",
         "`settings`",
         "`work_settings_hub`",
-        "`revision_hub`",
-        "`production_board`",
-        "`review_tasks`",
         "`reading`",
-        "`sandbox`",
-        "`story_arc`",
         "`fulltext_search`",
-        "`writing_stats`",
     ):
         expect_contains(arch_text, route_name, "docs/architecture.md")
 

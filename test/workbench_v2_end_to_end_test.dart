@@ -9,15 +9,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:novel_writer/app/di/app_providers.dart';
 import 'package:novel_writer/app/di/service_registry.dart';
+import 'package:novel_writer/app/events/app_event_bus.dart';
 import 'package:novel_writer/app/llm/app_llm_client.dart';
 import 'package:novel_writer/app/state/app_draft_store.dart';
 import 'package:novel_writer/app/state/app_settings_store.dart';
+import 'package:novel_writer/app/state/app_version_storage.dart';
 import 'package:novel_writer/app/state/app_version_store.dart';
 import 'package:novel_writer/app/state/app_workspace_store.dart';
 import 'package:novel_writer/app/state/story_arc_store.dart';
 import 'package:novel_writer/app/theme/app_theme.dart';
 import 'package:novel_writer/app/widgets/desktop_theme.dart';
-import 'package:novel_writer/features/story_arc/presentation/story_arc_timeline_page.dart';
 import 'package:novel_writer/features/story_generation/data/narrative_arc_models.dart';
 import 'package:novel_writer/features/workbench/data/chapter_quality_report_store.dart';
 import 'package:novel_writer/features/workbench/data/dialogue_speaker_store.dart';
@@ -780,50 +781,56 @@ void main() {
     },
   );
 
-  testWidgets('story arc shows payoff labels in wide and compact layouts', (
-    tester,
-  ) async {
-    final registry = await _start(tester, '一封旧信。');
-    final workspace = registry.resolve<AppWorkspaceStore>();
-    final planted = workspace.currentScene;
-    workspace.createScene('拆信', chapterLabel: '第 2 章');
-    final payoff = workspace.currentScene;
-    final arc = registry.resolve<StoryArcStore>();
-    arc.updateArcState(
-      NarrativeArcState(
-        pendingForeshadowing: [
-          Foreshadowing(
-            id: 'letter',
-            hint: '一封旧信',
-            plantedInScene: planted.id,
-            plannedPayoff: payoff.id,
-          ),
-          Foreshadowing(
-            id: 'stamp',
-            hint: '信封上的印记',
-            plantedInScene: planted.id,
-            plannedPayoff: '辨认寄件人',
-          ),
+  testWidgets(
+    'restoring a snapshot protects the current draft and persists it',
+    (tester) async {
+      final versionStorage = InMemoryAppVersionStorage();
+      const currentText = '新句子。';
+      final registry = await _start(
+        tester,
+        currentText,
+        prepare: (registry) {
+          registry.registerFactory<AppVersionStore>(
+            (r) => AppVersionStore(
+              storage: versionStorage,
+              workspaceStore: r.resolve<AppWorkspaceStore>(),
+              eventBus: r.resolve<AppEventBus>(),
+            ),
+          );
+        },
+      );
+      final versions = registry.resolve<AppVersionStore>();
+      final draft = registry.resolve<AppDraftStore>();
+      versions.importJson({
+        'entries': [
+          const VersionEntry(
+            label: '第一稿',
+            content: '旧词',
+            kind: VersionSnapshotKind.manual,
+          ).toJson(),
         ],
-      ),
-    );
-    unawaited(
-      tester
-          .state<NavigatorState>(find.byType(Navigator))
-          .push<void>(
-            MaterialPageRoute(builder: (_) => const StoryArcTimelinePage()),
-          ),
-    );
-    await tester.pumpAndSettle();
-    final label = find.text('预期回收: ${payoff.displayChapterLabel}');
-    expect(label, findsOneWidget);
-    expect(find.text('预期回收: 辨认寄件人'), findsOneWidget);
-    expect(find.text('预期回收: ${payoff.id}'), findsNothing);
+      });
+      await tester.pumpAndSettle();
 
-    tester.view.physicalSize = const Size(900, 900);
-    await tester.pumpAndSettle();
-    expect(label, findsOneWidget);
-  });
+      await _tap(tester, find.byKey(WorkbenchShellPage.openVersionsButtonKey));
+      expect(find.text('版本恢复点'), findsOneWidget);
+      expect(find.text('第一稿'), findsOneWidget);
+
+      await _tap(tester, find.text('恢复'));
+
+      expect(_controller(tester).text, '旧词');
+      expect(draft.snapshot.text, '旧词');
+      expect(versions.entries, hasLength(2));
+      final protected = versions.entries.first;
+      expect(protected.label, '恢复前保护');
+      expect(protected.kind, VersionSnapshotKind.restore);
+      expect(protected.content, currentText);
+      final saved = await versionStorage.load(
+        projectId: versions.activeProjectId,
+      );
+      expect((saved!['entries'] as List).first, protected.toJson());
+    },
+  );
 
   testWidgets(
     'quick settings identifies the active AI connection in dark theme',

@@ -1,6 +1,6 @@
 # 最新架构图
 
-更新日期：2026-05-12
+更新日期：2026-12-18
 
 ## 1. 总览
 
@@ -13,19 +13,11 @@ flowchart LR
         World["worldbuilding\nWorldbuildingPage"]
         Scenes["scenes\nSceneManagementPage"]
         Style["style\nReferenceMaterialsPage"]
-        Audit["audit\nAuditCenterPage"]
-        Versions["versions\nVersionHistoryPage"]
         ImportExport["import_export\nProjectImportExportPage"]
         Settings["settings\nSettingsShellPage"]
         WorkSettings["work_settings_hub\nWorkSettingsHubPage"]
-        Revision["revision_hub\nRevisionHubPage"]
-        Production["production_board\nProductionBoardPage"]
-        ReviewTasks["review_tasks\nReviewTaskPage"]
         Reading["reading\nReadingModePage"]
-        Sandbox["sandbox\nSandboxMonitorPage"]
-        StoryArc["story_arc\nStoryArcTimelinePage"]
         FulltextSearch["fulltext_search\nFulltextSearchPage"]
-        WritingStats["writing_stats\nWritingStatsPage"]
     end
 
     subgraph State["App State / Stores"]
@@ -106,19 +98,7 @@ flowchart LR
 | `worldbuilding` | `WorldbuildingPage` | 世界与规则维护 |
 | `style` | `ReferenceMaterialsPage` | 参考资料与风格资料入口 |
 
-### 2.2 Review / Production Flow
-
-| Route | Page Class | 用途 |
-| --- | --- | --- |
-| `audit` | `AuditCenterPage` | 问题检查与一致性复核 |
-| `revision_hub` | `RevisionHubPage` | 修订动作聚合 |
-| `review_tasks` | `ReviewTaskPage` | 待审任务与状态跟踪 |
-| `production_board` | `ProductionBoardPage` | 项目推进与产出编排 |
-| `versions` | `VersionHistoryPage` | 版本回看与恢复 |
-
-说明：这些 surface 代表当前实现仍保留的辅助能力；产品默认路径应优先在 `workbench` 的结束态通过用户反馈或一次性规则检查完成判断、修订和写入，避免将作者默认转入独立后台式页面。
-
-### 2.3 System / Utility Flow
+### 2.2 Supporting / Utility Flow
 
 | Route | Page Class | 用途 |
 | --- | --- | --- |
@@ -126,12 +106,19 @@ flowchart LR
 | `settings` | `SettingsShellPage` | Provider、密钥与全局设置 |
 | `work_settings_hub` | `WorkSettingsHubPage` | 工作流相关设置中心 |
 | `reading` | `ReadingModePage` | 低干扰通读 |
-| `sandbox` | `SandboxMonitorPage` | 模拟过程与运行快照回看 |
-| `story_arc` | `StoryArcTimelinePage` | 故事弧线、情节线与伏笔追踪 |
 | `fulltext_search` | `FulltextSearchPage` | 项目正文全文检索 |
-| `writing_stats` | `WritingStatsPage` | 写作统计与目标管理 |
 
-以上三项路由已经注册到应用路由表并有对应页面实现，但当前没有在默认项目导航中列为一级入口；它们属于已实现的扩展 surface，不等同于 README 中的默认写作路径。
+以上 11 条路由已经注册到应用路由表。默认项目导航只列出书架、作品资料、设定和编辑入口；其余路由通过项目、设定或写作台入口进入，不代表默认一级导航。
+
+### 2.3 Retired Standalone Pages and Retained Data
+
+第一轮页面收敛移除了 8 个独立展示页面及其路由：问题检查中心、修订中心、审阅任务队列、生产看板、版本历史、沙盒监控、故事弧线时间线和写作统计。第二轮清理移除了不再被生产代码引用的旧展示层和写作统计实现：旧版风格面板及其组件与状态、审阅任务面板、生产看板模型、写作统计的 store/service/storage/domain 及启动注册。
+
+- 版本恢复点与“恢复前保护”快照由 `workbench` 侧栏和 `AppVersionStore` 承担。
+- `StoryArcStore`、`ReviewTaskStore`、`AppSimulationStore` 以及审计问题数据继续保留，供已有项目导入导出和后续页面整合使用。
+- 写作统计的导入批量事件、统计存储和后台采集已移除；草稿更新事件保留给工作台下游审阅和写作质量更新使用。authoring schema V6 保留版本号作为历史迁移占位，新建数据库不再创建统计表。
+- 多 Agent 试写面板保留，写作台命令面板只提供面板开关；沙盒监控入口已移除。
+- `review_task_panel.dart`、生产看板数据模型、旧版 `StylePanelPage` 及其组件和状态均已删除；`style` 路由由 `ReferenceMaterialsPage` 承担参考资料与风格资料入口。
 
 ## 3. 主数据流
 
@@ -176,7 +163,8 @@ flowchart LR
 - Local-first：项目主数据、运行快照和配置均可在本地恢复。
 - Author-in-the-loop：任何会改动正文的 AI 结果都必须先回到作者确认。
 - Feedback-driven closure：工作流结束后优先由用户反馈或用户主动发起的规则检查来决定下一步，只有少数复杂问题才进入后续跟踪。
-- Sandbox is adjacent：`sandbox` 是工作台的过程视图，正文真源仍由 `workbench` 与 `AppDraftStore` 承担。
+- Snapshot is adjacent：版本恢复点抽屉是工作台内的视图，正文真源仍由 `workbench` 与 `AppDraftStore` 承担；恢复前必须先生成保护快照。
+- Story arc data is retained：`StoryArcStore` 的数据继续由工作台故事上下文和数据层使用，独立时间线页面已下线。
 - Reading is adjacent：`reading` 是低干扰消费视图，不承担编辑真源职责。
 - External AI only：外部端点负责推理与生成，不负责持久化项目主状态。
 
