@@ -2120,6 +2120,389 @@ $synopsis
   );
 
   test(
+    'preserves world tables inside headings and keeps node counts stable through three export cycles',
+    () async {
+      final dir = Directory.systemTemp.createTempSync('n0vel_world_table_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final h3File = File('${dir.path}/制卡设定.md')
+        ..writeAsStringSync('''
+## 制卡等级
+
+制卡分两级。
+
+| 星级 | 称谓 | 规矩 |
+| --- | --- | --- |
+| 1星 | 绿袍学徒 | 只能用铜刀。 |
+| 2星 | 蓝袍师傅 | 可以用银刀。 |
+
+### 制卡工具
+
+制卡工具说明。
+''');
+      final h2File = File('${dir.path}/登神设定.md')
+        ..writeAsStringSync('''
+## 制卡等级
+
+制卡分两级。
+
+| 星级 | 称谓 | 规矩 |
+| --- | --- | --- |
+| 1星 | 绿袍学徒 | 只能用铜刀。 |
+| 2星 | 蓝袍师傅 | 可以用银刀。 |
+
+## 制卡工具
+
+制卡工具说明。
+''');
+      final plan = await prepareExternalImportFromFiles([h3File, h2File]);
+      final registry = createTestRegistry();
+      addTearDown(registry.disposeAll);
+      var workspace = registry.resolve<AppWorkspaceStore>();
+      var draft = registry.resolve<AppDraftStore>();
+      await applyExternalImportPlan(
+        plan: plan,
+        workspaceStore: workspace,
+        draftStore: draft,
+      );
+      void expectTablesPresent(AppWorkspaceStore target, String phase) {
+        final text = target.worldNodes
+            .map(
+              (node) => [
+                node.title,
+                node.summary,
+                node.detail,
+                node.ruleSummary,
+                node.referenceSummary,
+              ].join('\n'),
+            )
+            .join('\n');
+        for (final marker in [
+          '制卡分两级。',
+          '| 星级 | 称谓 | 规矩 |',
+          '| 1星 | 绿袍学徒 | 只能用铜刀。 |',
+          '| 2星 | 蓝袍师傅 | 可以用银刀。 |',
+        ]) {
+          expect(text, contains(marker), reason: '$phase 缺少 $marker');
+        }
+      }
+
+      expectTablesPresent(workspace, '初始导入');
+      final expectedCount = workspace.worldNodes.length;
+      for (var cycle = 1; cycle <= 3; cycle++) {
+        final exportDir = Directory.systemTemp.createTempSync(
+          'n0vel_world_table_cycle_${cycle}_',
+        );
+        addTearDown(() => exportDir.deleteSync(recursive: true));
+        final exported = await exportProjectAsMarkdownZip(
+          workspaceStore: workspace,
+          draftStore: draft,
+          outputDirectory: exportDir,
+        );
+        final reimportPlan = await prepareExternalImportFromPaths([
+          exported.zipPath,
+        ]);
+        final nextRegistry = createTestRegistry();
+        addTearDown(nextRegistry.disposeAll);
+        workspace = nextRegistry.resolve<AppWorkspaceStore>();
+        draft = nextRegistry.resolve<AppDraftStore>();
+        await applyExternalImportPlan(
+          plan: reimportPlan,
+          workspaceStore: workspace,
+          draftStore: draft,
+        );
+        expect(
+          workspace.worldNodes.length,
+          expectedCount,
+          reason: 'cycle $cycle',
+        );
+        expectTablesPresent(workspace, '第 $cycle 轮');
+      }
+    },
+  );
+
+  test(
+    'keeps world table columns containing name or node words across three export cycles',
+    () async {
+      final dir = Directory.systemTemp.createTempSync('n0vel_world_columns_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/怪物设定.md')
+        ..writeAsStringSync('''
+# 怪物设定
+
+| 编号与名称 | 规则 | 破局关键节点 | 奖励 |
+| --- | --- | --- | --- |
+| 守门铜像 | 不许出声。 | 递上木牌。 | 两把铜钥匙。 |
+''');
+      final plan = await prepareExternalImportFromFiles([file]);
+      final registry = createTestRegistry();
+      addTearDown(registry.disposeAll);
+      var workspace = registry.resolve<AppWorkspaceStore>();
+      var draft = registry.resolve<AppDraftStore>();
+      await applyExternalImportPlan(
+        plan: plan,
+        workspaceStore: workspace,
+        draftStore: draft,
+      );
+      void expectRow(AppWorkspaceStore target, String phase) {
+        expect(target.worldNodes, hasLength(1), reason: phase);
+        final node = target.worldNodes.single;
+        expect(node.title, '守门铜像', reason: phase);
+        expect(node.ruleSummary, '不许出声。', reason: phase);
+        expect(node.summary, contains('破局关键节点：递上木牌。'), reason: phase);
+        expect(node.summary, contains('奖励：两把铜钥匙。'), reason: phase);
+      }
+
+      expectRow(workspace, '初始导入');
+      for (var cycle = 1; cycle <= 3; cycle++) {
+        final exportDir = Directory.systemTemp.createTempSync(
+          'n0vel_world_columns_cycle_${cycle}_',
+        );
+        addTearDown(() => exportDir.deleteSync(recursive: true));
+        final exported = await exportProjectAsMarkdownZip(
+          workspaceStore: workspace,
+          draftStore: draft,
+          outputDirectory: exportDir,
+        );
+        final reimportPlan = await prepareExternalImportFromPaths([
+          exported.zipPath,
+        ]);
+        final nextRegistry = createTestRegistry();
+        addTearDown(nextRegistry.disposeAll);
+        workspace = nextRegistry.resolve<AppWorkspaceStore>();
+        draft = nextRegistry.resolve<AppDraftStore>();
+        await applyExternalImportPlan(
+          plan: reimportPlan,
+          workspaceStore: workspace,
+          draftStore: draft,
+        );
+        expectRow(workspace, '第 $cycle 轮');
+      }
+    },
+  );
+
+  test(
+    'keeps world orphan section headings inside their parent entry across three export cycles',
+    () async {
+      final dir = Directory.systemTemp.createTempSync('n0vel_world_orphan_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/设定资料.md')
+        ..writeAsStringSync('''
+# 设定资料
+
+## 制卡等级
+
+制卡分两级。
+
+| 名称 | 规则 |
+| --- | --- |
+| 绿袍学徒 | 只能用铜刀。 |
+| 蓝袍师傅 | 可以用银刀。 |
+
+## 制卡工具
+
+制卡工具由工坊发放。
+''');
+      final plan = await prepareExternalImportFromFiles([file]);
+      final registry = createTestRegistry();
+      addTearDown(registry.disposeAll);
+      var workspace = registry.resolve<AppWorkspaceStore>();
+      var draft = registry.resolve<AppDraftStore>();
+      await applyExternalImportPlan(
+        plan: plan,
+        workspaceStore: workspace,
+        draftStore: draft,
+      );
+      void expectStructure(AppWorkspaceStore target, String phase) {
+        final nodes = target.worldNodes.toList();
+        expect(nodes, hasLength(4), reason: phase);
+        expect(nodes.map((node) => node.title).toSet(), {
+          '设定资料',
+          '绿袍学徒',
+          '蓝袍师傅',
+          '制卡工具',
+        }, reason: phase);
+        final fallback = nodes.singleWhere((node) => node.title == '设定资料');
+        expect(fallback.summary, contains('制卡等级'), reason: phase);
+        expect(fallback.summary, contains('制卡分两级。'), reason: phase);
+      }
+
+      expectStructure(workspace, '初始导入');
+      for (var cycle = 1; cycle <= 3; cycle++) {
+        final exportDir = Directory.systemTemp.createTempSync(
+          'n0vel_world_orphan_cycle_${cycle}_',
+        );
+        addTearDown(() => exportDir.deleteSync(recursive: true));
+        final exported = await exportProjectAsMarkdownZip(
+          workspaceStore: workspace,
+          draftStore: draft,
+          outputDirectory: exportDir,
+        );
+        final reimportPlan = await prepareExternalImportFromPaths([
+          exported.zipPath,
+        ]);
+        final nextRegistry = createTestRegistry();
+        addTearDown(nextRegistry.disposeAll);
+        workspace = nextRegistry.resolve<AppWorkspaceStore>();
+        draft = nextRegistry.resolve<AppDraftStore>();
+        await applyExternalImportPlan(
+          plan: reimportPlan,
+          workspaceStore: workspace,
+          draftStore: draft,
+        );
+        expectStructure(workspace, '第 $cycle 轮');
+      }
+    },
+  );
+
+  test(
+    'does not turn group headings into character cards while keeping long and special names',
+    () async {
+      final dir = Directory.systemTemp.createTempSync('n0vel_char_groups_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final tableFile = File('${dir.path}/人物志.md')
+        ..writeAsStringSync('''
+# 人物志
+
+## 第一部　黑街蛰伏
+
+| 姓名 | 身份 | 性格 |
+| --- | --- | --- |
+| 周烬 | 师父 | 沉静克制 |
+| 林小满 | 徒弟 | 执拗敏锐 |
+
+## 有些话只肯跟另一个人讲
+
+| 姓名 | 身份 | 性格 |
+| --- | --- | --- |
+| 白鸦 | 流浪者 | 寡言 |
+
+## 第二部　天枢内环
+
+| 姓名 | 身份 | 性格 |
+| --- | --- | --- |
+| 陈铁 | 铁匠 | 嘴硬心软 |
+''');
+      final headingFile = File('${dir.path}/人物志分部.md')
+        ..writeAsStringSync('''
+# 人物志
+
+## 第一部　黑街蛰伏
+
+### 司徒长夜（黑街笑面虎）
+
+第一阶段。
+
+### Agent 07
+
+第二阶段。
+
+## 第二部　天枢内环
+
+### 第三个人
+
+第三阶段。
+''');
+      final plan = await prepareExternalImportFromFiles([
+        tableFile,
+        headingFile,
+      ]);
+      final registry = createTestRegistry();
+      addTearDown(registry.disposeAll);
+      final workspace = registry.resolve<AppWorkspaceStore>();
+      final draft = registry.resolve<AppDraftStore>();
+      final result = await applyExternalImportPlan(
+        plan: plan,
+        workspaceStore: workspace,
+        draftStore: draft,
+      );
+      expect(result.characterCount, 7);
+      expect(result.worldNodeCount, 0);
+      final names = workspace.characters.map((c) => c.name).toList();
+      expect(
+        names,
+        unorderedEquals([
+          '周烬',
+          '林小满',
+          '白鸦',
+          '陈铁',
+          '司徒长夜（黑街笑面虎）',
+          'Agent 07',
+          '第三个人',
+        ]),
+      );
+      for (final heading in ['第一部　黑街蛰伏', '第二部　天枢内环', '有些话只肯跟另一个人讲']) {
+        expect(names, isNot(contains(heading)));
+      }
+      final zhou = workspace.characters.firstWhere((c) => c.name == '周烬');
+      expect(zhou.summary, contains('第一部　黑街蛰伏'));
+      final bai = workspace.characters.firstWhere((c) => c.name == '白鸦');
+      expect(bai.summary, contains('有些话只肯跟另一个人讲'));
+    },
+  );
+
+  test(
+    'preserves non-roster tables inside character cards through three export cycles',
+    () async {
+      final dir = Directory.systemTemp.createTempSync('n0vel_char_table_body_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/人物设定.md')
+        ..writeAsStringSync('''
+### 林澄
+
+性格沉稳。
+
+| 阶段 | 能力 |
+| --- | --- |
+| 第一年 | 观察 |
+| 第三年 | 决断 |
+''');
+      final plan = await prepareExternalImportFromFiles([file]);
+      final registry = createTestRegistry();
+      addTearDown(registry.disposeAll);
+      var workspace = registry.resolve<AppWorkspaceStore>();
+      var draft = registry.resolve<AppDraftStore>();
+      await applyExternalImportPlan(
+        plan: plan,
+        workspaceStore: workspace,
+        draftStore: draft,
+      );
+      void expectTable(AppWorkspaceStore target, String phase) {
+        final character = target.characters.single;
+        expect(character.name, '林澄', reason: phase);
+        expect(character.summary, contains('| 阶段 | 能力 |'), reason: phase);
+        expect(character.summary, contains('| 第一年 | 观察 |'), reason: phase);
+        expect(character.summary, contains('| 第三年 | 决断 |'), reason: phase);
+      }
+
+      expectTable(workspace, '初始导入');
+      for (var cycle = 1; cycle <= 3; cycle++) {
+        final exportDir = Directory.systemTemp.createTempSync(
+          'n0vel_char_table_body_cycle_${cycle}_',
+        );
+        addTearDown(() => exportDir.deleteSync(recursive: true));
+        final exported = await exportProjectAsMarkdownZip(
+          workspaceStore: workspace,
+          draftStore: draft,
+          outputDirectory: exportDir,
+        );
+        final reimportPlan = await prepareExternalImportFromPaths([
+          exported.zipPath,
+        ]);
+        final nextRegistry = createTestRegistry();
+        addTearDown(nextRegistry.disposeAll);
+        workspace = nextRegistry.resolve<AppWorkspaceStore>();
+        draft = nextRegistry.resolve<AppDraftStore>();
+        await applyExternalImportPlan(
+          plan: reimportPlan,
+          workspaceStore: workspace,
+          draftStore: draft,
+        );
+        expectTable(workspace, '第 $cycle 轮');
+      }
+    },
+  );
+
+  test(
     'reports progress while preparing and applying an import and exporting',
     () async {
       final dir = Directory.systemTemp.createTempSync('n0vel_progress_');

@@ -1228,7 +1228,9 @@ bool _looksLikeCharacterName(String raw) {
   if (name.isEmpty) return false;
   if (_nameSectionKeywords.hasMatch(name)) return false;
   if (_looksLikeWorldFieldHeading(name)) return false;
-  if (RegExp(r'第.+[章节回卷]').hasMatch(name)) return false;
+  if (RegExp(r'^第\s*[0-9一二三四五六七八九十百千万零〇两]+\s*[章节回卷部篇册集]').hasMatch(name)) {
+    return false;
+  }
   if (RegExp(r'[，,。！？!?；;]').hasMatch(name)) return false;
   if (RegExp(r'^[A-Za-z0-9]').hasMatch(name)) {
     return RegExp(r"^[A-Za-z0-9][A-Za-z0-9 .'’()（）\-]*$").hasMatch(name);
@@ -1300,6 +1302,7 @@ String _stripTableRangesFromLines(
   String? currentFieldKey;
   int? currentFieldLevel;
   int? rawSectionLevel;
+  int? rawSectionExportLevel;
 
   void putField(String key, String value) {
     final trimmedValue = value.trim();
@@ -1312,15 +1315,9 @@ String _stripTableRangesFromLines(
     }
   }
 
-  String normalizeNestedHeading(
-    String rawTitle,
-    int originalLevel, {
-    required int parentOriginalLevel,
-    required int parentExportLevel,
-  }) {
-    final delta = originalLevel - parentOriginalLevel;
-    final exportedLevel = (parentExportLevel + delta).clamp(1, 6);
-    return '${'#' * exportedLevel} ${rawTitle.trim()}';
+  String nestedHeadingLine(String rawTitle, int exportedLevel) {
+    final level = exportedLevel.clamp(1, 6);
+    return '${'#' * level} ${rawTitle.trim()}';
   }
 
   for (final line in lines) {
@@ -1336,28 +1333,23 @@ String _stripTableRangesFromLines(
 
       if (rawSectionLevel != null) {
         if (level > rawSectionLevel) {
+          final parentExportedLevel = rawSectionExportLevel ?? 4;
           summaryLines.add(
-            normalizeNestedHeading(
+            nestedHeadingLine(
               rawTitle,
-              level,
-              parentOriginalLevel: entryLevel,
-              parentExportLevel: 3,
+              parentExportedLevel + (level - rawSectionLevel),
             ),
           );
           continue;
         }
         rawSectionLevel = null;
+        rawSectionExportLevel = null;
       }
 
       if (currentFieldKey != null) {
         if (currentFieldLevel != null && level > currentFieldLevel) {
           sectionLines[currentFieldKey]!.add(
-            normalizeNestedHeading(
-              rawTitle,
-              level,
-              parentOriginalLevel: currentFieldLevel,
-              parentExportLevel: 4,
-            ),
+            nestedHeadingLine(rawTitle, 4 + (level - currentFieldLevel)),
           );
           continue;
         }
@@ -1371,14 +1363,9 @@ String _stripTableRangesFromLines(
         sectionLines.putIfAbsent(key, () => <String>[]);
       } else {
         rawSectionLevel = level;
-        summaryLines.add(
-          normalizeNestedHeading(
-            rawTitle,
-            level,
-            parentOriginalLevel: entryLevel,
-            parentExportLevel: 3,
-          ),
-        );
+        final exportedLevel = level > entryLevel ? 3 + (level - entryLevel) : 4;
+        rawSectionExportLevel = exportedLevel.clamp(4, 6);
+        summaryLines.add(nestedHeadingLine(rawTitle, exportedLevel));
       }
       continue;
     }
@@ -1524,9 +1511,6 @@ ParsedCharacterEntry? _parseCharacterTableRow({
     final value = _cellAt(row, i);
     if (value.isEmpty || _tablePlaceholderValue.hasMatch(value)) continue;
     final normalized = label.replaceAll(RegExp(r'[\s*`：:]'), '').toLowerCase();
-    if (RegExp(r'(姓名|名字|人名|名称|name|人物名|角色名)').hasMatch(normalized)) {
-      continue;
-    }
     if (RegExp(r'(身份|定位|职位|头衔|阵营|职业|role)').hasMatch(normalized)) {
       appendValue('role', value);
     } else if (RegExp(
@@ -1613,7 +1597,7 @@ ParsedCharacterDocument parseCharacterDocument(
       const ['姓名', '名字', '角色名', '人物名'],
     );
     if (nameColumn < 0) continue;
-    characterTables.add(table);
+    var converted = false;
     for (final row in table.rows) {
       final parsed = _parseCharacterTableRow(
         header: table.header,
@@ -1622,8 +1606,10 @@ ParsedCharacterDocument parseCharacterDocument(
         sectionHeading: table.sectionHeading,
       );
       if (parsed == null) continue;
+      converted = true;
       entries.add((lineIndex: table.startLine, order: order++, entry: parsed));
     }
+    if (converted) characterTables.add(table);
   }
 
   final h2 = headings
@@ -1659,10 +1645,6 @@ ParsedCharacterDocument parseCharacterDocument(
     ];
     for (final entryHeading in entryHeadings) {
       final heading = entryHeading.heading;
-      if (declaredEntryLevel == null &&
-          !_looksLikeCharacterName(heading.title)) {
-        continue;
-      }
       var endLine = lines.length;
       for (
         var next = entryHeading.headingIndex + 1;
@@ -1674,12 +1656,25 @@ ParsedCharacterDocument parseCharacterDocument(
           break;
         }
       }
+      final contentStart = heading.lineIndex + 1;
+      if (declaredEntryLevel == null) {
+        if (!_looksLikeCharacterName(heading.title)) continue;
+        final hasCharacterTable = characterTables.any(
+          (table) =>
+              table.startLine >= contentStart && table.startLine < endLine,
+        );
+        if (hasCharacterTable) continue;
+      }
       for (var line = heading.lineIndex; line < endLine; line++) {
         coveredLines[line] = true;
       }
-      final contentStart = heading.lineIndex + 1;
       final rawBody = contentStart < endLine
-          ? _stripTableRangesFromLines(lines, tables, contentStart, endLine)
+          ? _stripTableRangesFromLines(
+              lines,
+              characterTables,
+              contentStart,
+              endLine,
+            )
           : '';
       entries.add((
         lineIndex: heading.lineIndex,
@@ -1694,7 +1689,7 @@ ParsedCharacterDocument parseCharacterDocument(
   }
 
   final tableLines = <int>{};
-  for (final table in tables) {
+  for (final table in characterTables) {
     for (var line = table.startLine; line < table.endLine; line++) {
       tableLines.add(line);
     }
@@ -1841,9 +1836,6 @@ ParsedWorldEntry? _parseWorldTableRow({
     final value = _cellAt(row, i);
     if (value.isEmpty || _tablePlaceholderValue.hasMatch(value)) continue;
     final normalized = label.replaceAll(RegExp(r'[\s*`：:]'), '').toLowerCase();
-    if (RegExp(r'(名称|标题|地名|设定名|条目|项目|节点|title|name)').hasMatch(normalized)) {
-      continue;
-    }
     if (RegExp(r'(分类|类型|type|category)').hasMatch(normalized)) {
       type = type.isEmpty ? value : '$type\n$value';
     } else if (RegExp(r'(地点|位置|所在地|location)').hasMatch(normalized)) {
@@ -1908,7 +1900,7 @@ List<ParsedWorldEntry> parseWorldEntries(
       const ['名称', '标题', '地名', '设定名'],
     );
     if (titleColumn < 0) continue;
-    worldTables.add(table);
+    var converted = false;
     for (final row in table.rows) {
       final parsed = _parseWorldTableRow(
         header: table.header,
@@ -1917,8 +1909,10 @@ List<ParsedWorldEntry> parseWorldEntries(
         sectionHeading: table.sectionHeading,
       );
       if (parsed == null) continue;
+      converted = true;
       entries.add((lineIndex: table.startLine, order: order++, entry: parsed));
     }
+    if (converted) worldTables.add(table);
   }
 
   final h2 = headings
@@ -1977,7 +1971,7 @@ List<ParsedWorldEntry> parseWorldEntries(
       );
       final rawBody = _stripTableRangesFromLines(
         lines,
-        tables,
+        worldTables,
         contentStart,
         endLine,
       );
@@ -1988,7 +1982,7 @@ List<ParsedWorldEntry> parseWorldEntries(
               : heading.lineIndex;
           orphanSections.add((
             lineIndex: heading.lineIndex,
-            text: '## ${heading.title}\n\n${rawBody.trim()}',
+            text: '${'#' * entryLevel} ${heading.title}\n\n${rawBody.trim()}',
           ));
         }
         continue;
@@ -2007,7 +2001,7 @@ List<ParsedWorldEntry> parseWorldEntries(
     }
 
     final tableLines = <int>{};
-    for (final table in tables) {
+    for (final table in worldTables) {
       for (var line = table.startLine; line < table.endLine; line++) {
         tableLines.add(line);
       }
@@ -2060,15 +2054,16 @@ List<ParsedWorldEntry> parseWorldEntries(
   } else if (worldTables.isEmpty) {
     return [_toWorldEntry(fallbackTitle, content.trim(), entryLevel: 2)];
   } else {
-    final remaining = _stripTableRangesFromLines(lines, tables, 0, lines.length)
-        .split('\n')
-        .where(
-          (line) =>
-              line.trim().isNotEmpty &&
-              _anyMarkdownHeading.firstMatch(line.trim()) == null,
-        )
-        .join('\n')
-        .trim();
+    final remaining =
+        _stripTableRangesFromLines(lines, worldTables, 0, lines.length)
+            .split('\n')
+            .where(
+              (line) =>
+                  line.trim().isNotEmpty &&
+                  _anyMarkdownHeading.firstMatch(line.trim()) == null,
+            )
+            .join('\n')
+            .trim();
     if (remaining.isNotEmpty) {
       orphanSections.add((lineIndex: 0, text: remaining));
       firstOrphanLine = 0;
