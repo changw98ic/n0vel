@@ -11,6 +11,7 @@ import '../../workbench/data/sub_scene_store.dart';
 import '../../workbench/domain/chapter_sub_scene_models.dart';
 import '../../workbench/domain/dialogue_parser.dart';
 import 'external_document_importer.dart';
+import 'import_export_progress.dart';
 import 'standard_format_exporter.dart';
 
 final _existingChapterPrefixPattern = RegExp(
@@ -44,6 +45,7 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
   QuickMarkStore? quickMarkStore,
   SubSceneStore? subSceneStore,
   DialogueSpeakerStore? dialogueSpeakerStore,
+  ImportExportProgressCallback? onProgress,
 }) async {
   final project = workspaceStore.currentProjectOrNull;
   if (project == null) {
@@ -63,6 +65,46 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
     outputDirectory.createSync(recursive: true);
   }
 
+  final characters = workspaceStore.characters;
+  final detailedNodes = workspaceStore.worldNodes
+      .where((n) => n.type.trim() == '细纲')
+      .toList();
+  final settingNodes = workspaceStore.worldNodes
+      .where((n) => n.type.trim() != '细纲')
+      .toList();
+  final totalSteps =
+      1 +
+      characters.length +
+      detailedNodes.length +
+      settingNodes.length +
+      indexedScenes.length +
+      (quickMarkStore != null && indexedScenes.isNotEmpty
+          ? indexedScenes.length
+          : 0) +
+      ((subSceneStore != null || dialogueSpeakerStore != null) &&
+              indexedScenes.isNotEmpty
+          ? indexedScenes.length
+          : 0) +
+      1;
+  final reportEvery = totalSteps <= 50 ? 1 : (totalSteps / 50).ceil();
+  var completedSteps = 0;
+  var lastReportedStep = -1;
+  Future<void> reportProgress(String message, {bool force = false}) async {
+    if (onProgress == null) return;
+    if (!force &&
+        completedSteps - lastReportedStep < reportEvery &&
+        completedSteps < totalSteps) {
+      return;
+    }
+    lastReportedStep = completedSteps;
+    await onProgress(
+      ImportExportProgress(
+        message: message,
+        fraction: completedSteps / totalSteps,
+      ),
+    );
+  }
+
   final safeTitle = _sanitizeFileName(project.title, fallback: '未命名作品');
   final stagingDir = Directory.systemTemp.createTempSync('n0vel_md_export_');
   try {
@@ -76,6 +118,7 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
       relativePaths.add(path);
     }
 
+    await reportProgress('正在整理导出资料…', force: true);
     final outlineBuf = StringBuffer()..writeln('# ${project.title}');
     if (project.genre.trim().isNotEmpty) {
       outlineBuf
@@ -104,10 +147,12 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
       }
     }
     writeEntry('大纲.md', '${outlineBuf.toString().trim()}\n');
+    completedSteps++;
 
-    final characters = workspaceStore.characters;
     if (characters.isNotEmpty) {
+      await reportProgress('正在导出人物设定（共 ${characters.length} 位）…', force: true);
       final charBuf = StringBuffer()..writeln('# 人物设定');
+      var processedCharacters = 0;
       for (final c in characters) {
         _writeStructuredEntry(
           charBuf,
@@ -120,19 +165,19 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
             ('引用摘要', c.referenceSummary),
           ],
         );
+        processedCharacters++;
+        completedSteps++;
+        await reportProgress(
+          '正在导出人物设定（$processedCharacters/${characters.length} 位）…',
+        );
       }
       writeEntry('人物设定.md', '${charBuf.toString().trim()}\n');
     }
 
-    final detailedNodes = workspaceStore.worldNodes
-        .where((n) => n.type.trim() == '细纲')
-        .toList();
-    final settingNodes = workspaceStore.worldNodes
-        .where((n) => n.type.trim() != '细纲')
-        .toList();
-
     if (detailedNodes.isNotEmpty) {
+      await reportProgress('正在导出细纲（共 ${detailedNodes.length} 条）…', force: true);
       final buf = StringBuffer()..writeln('# 细纲');
+      var processedNodes = 0;
       for (final node in detailedNodes) {
         _writeStructuredEntry(
           buf,
@@ -146,12 +191,22 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
             ('引用摘要', node.referenceSummary),
           ],
         );
+        processedNodes++;
+        completedSteps++;
+        await reportProgress(
+          '正在导出细纲（$processedNodes/${detailedNodes.length} 条）…',
+        );
       }
       writeEntry('细纲.md', '${buf.toString().trim()}\n');
     }
 
     if (settingNodes.isNotEmpty) {
+      await reportProgress(
+        '正在导出设定资料（共 ${settingNodes.length} 条）…',
+        force: true,
+      );
       final buf = StringBuffer()..writeln('# 设定资料');
+      var processedNodes = 0;
       for (final node in settingNodes) {
         _writeStructuredEntry(
           buf,
@@ -165,13 +220,23 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
             ('引用摘要', node.referenceSummary),
           ],
         );
+        processedNodes++;
+        completedSteps++;
+        await reportProgress(
+          '正在导出设定资料（$processedNodes/${settingNodes.length} 条）…',
+        );
       }
       writeEntry('设定资料.md', '${buf.toString().trim()}\n');
     }
 
     if (indexedScenes.isNotEmpty) {
+      await reportProgress(
+        '正在读取并写入正文（共 ${indexedScenes.length} 章）…',
+        force: true,
+      );
       final usedFileNames = <String>{};
-      for (final (chapterNumber, scene) in indexedScenes) {
+      for (var i = 0; i < indexedScenes.length; i++) {
+        final (chapterNumber, scene) = indexedScenes[i];
         final rawBody = await draftStore.readTextForScope(
           '${project.id}::${scene.id}',
         );
@@ -181,35 +246,45 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
           usedFileNames,
         );
         writeEntry('正文/$chapterFileName', '# ${scene.title}\n\n$rawBody');
+        completedSteps++;
+        await reportProgress('正在读取并写入正文（${i + 1}/${indexedScenes.length} 章）…');
       }
     }
 
     if (quickMarkStore != null && indexedScenes.isNotEmpty) {
+      await reportProgress(
+        '正在导出批改标注（共 ${indexedScenes.length} 章）…',
+        force: true,
+      );
       final annotationScenes = <ImportedSceneAnnotations>[];
-      for (final (_, scene) in indexedScenes) {
+      for (var i = 0; i < indexedScenes.length; i++) {
+        final (_, scene) = indexedScenes[i];
         final annotations = quickMarkStore.annotationsForScene(
           '${project.id}::${scene.id}',
         );
-        if (annotations.isEmpty) continue;
-        annotationScenes.add(
-          ImportedSceneAnnotations(
-            sceneTitle: scene.title,
-            chapterLabel: scene.chapterLabel,
-            annotations: [
-              for (final annotation in annotations)
-                ImportedAnnotationRecord(
-                  category: annotation.category.name,
-                  note: annotation.note,
-                  status: annotation.status.name,
-                  quotedText: annotation.anchor.quotedText,
-                  startOffset: annotation.anchor.startOffset,
-                  endOffset: annotation.anchor.endOffset,
-                  createdAtMs: annotation.createdAtMs,
-                  updatedAtMs: annotation.updatedAtMs,
-                ),
-            ],
-          ),
-        );
+        if (annotations.isNotEmpty) {
+          annotationScenes.add(
+            ImportedSceneAnnotations(
+              sceneTitle: scene.title,
+              chapterLabel: scene.chapterLabel,
+              annotations: [
+                for (final annotation in annotations)
+                  ImportedAnnotationRecord(
+                    category: annotation.category.name,
+                    note: annotation.note,
+                    status: annotation.status.name,
+                    quotedText: annotation.anchor.quotedText,
+                    startOffset: annotation.anchor.startOffset,
+                    endOffset: annotation.anchor.endOffset,
+                    createdAtMs: annotation.createdAtMs,
+                    updatedAtMs: annotation.updatedAtMs,
+                  ),
+              ],
+            ),
+          );
+        }
+        completedSteps++;
+        await reportProgress('正在导出批改标注（${i + 1}/${indexedScenes.length} 章）…');
       }
       if (annotationScenes.isNotEmpty) {
         writeEntry(
@@ -224,8 +299,13 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
 
     if ((subSceneStore != null || dialogueSpeakerStore != null) &&
         indexedScenes.isNotEmpty) {
+      await reportProgress(
+        '正在导出分场、审阅记录与对白分类（共 ${indexedScenes.length} 章）…',
+        force: true,
+      );
       final workbenchScenes = <ImportedSceneWorkbenchData>[];
-      for (final (_, scene) in indexedScenes) {
+      for (var i = 0; i < indexedScenes.length; i++) {
+        final (_, scene) = indexedScenes[i];
         final sceneScopeId = '${project.id}::${scene.id}';
         final subScenes = subSceneStore == null
             ? const <ChapterSubScene>[]
@@ -236,7 +316,13 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
         final dialogueOverrides = dialogueSpeakerStore == null
             ? const <DialogueSpeakerOverride>[]
             : dialogueSpeakerStore.overridesForScope(sceneScopeId);
-        if (subScenes.isEmpty && dialogueOverrides.isEmpty) continue;
+        if (subScenes.isEmpty && dialogueOverrides.isEmpty) {
+          completedSteps++;
+          await reportProgress(
+            '正在导出分场、审阅记录与对白分类（${i + 1}/${indexedScenes.length} 章）…',
+          );
+          continue;
+        }
         final reviewsBySubScene = <String, List<SubSceneReviewEntry>>{};
         for (final review in reviews) {
           reviewsBySubScene
@@ -290,6 +376,10 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
             ],
           ),
         );
+        completedSteps++;
+        await reportProgress(
+          '正在导出分场、审阅记录与对白分类（${i + 1}/${indexedScenes.length} 章）…',
+        );
       }
       if (workbenchScenes.isNotEmpty) {
         writeEntry(
@@ -302,6 +392,7 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
       }
     }
 
+    await reportProgress('正在生成压缩包…', force: true);
     final outputZip = File(
       '${outputDirectory.path}/$safeTitle-导出.zip',
     ).absolute;
@@ -317,6 +408,7 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
       throw StateError('生成压缩包失败：${zipResult.stderr}');
     }
     ensureZipUtf8FilenameFlags(outputZip);
+    completedSteps++;
 
     return MarkdownZipExportResult(
       zipPath: outputZip.path,
@@ -340,6 +432,7 @@ Future<File> exportProjectAsSingleFile({
   required StandardExportFormat format,
   required StandardExportMode mode,
   Set<String>? selectedSceneIds,
+  ImportExportProgressCallback? onProgress,
 }) async {
   final project = workspaceStore.currentProjectOrNull;
   if (project == null) {
@@ -358,10 +451,32 @@ Future<File> exportProjectAsSingleFile({
     outputDirectory.createSync(recursive: true);
   }
 
+  final totalSteps = scenes.length + 1;
+  final reportEvery = totalSteps <= 50 ? 1 : (totalSteps / 50).ceil();
+  var completedSteps = 0;
+  var lastReportedStep = -1;
+  Future<void> reportProgress(String message, {bool force = false}) async {
+    if (onProgress == null) return;
+    if (!force &&
+        completedSteps - lastReportedStep < reportEvery &&
+        completedSteps < totalSteps) {
+      return;
+    }
+    lastReportedStep = completedSteps;
+    await onProgress(
+      ImportExportProgress(
+        message: message,
+        fraction: completedSteps / totalSteps,
+      ),
+    );
+  }
+
+  await reportProgress('正在读取正文（共 ${scenes.length} 章）…', force: true);
   final characters = workspaceStore.characters;
   final worldNodes = workspaceStore.worldNodes;
   final sceneTexts = <String>[];
-  for (final scene in scenes) {
+  for (var i = 0; i < scenes.length; i++) {
+    final scene = scenes[i];
     final text = await draftStore.readTextForScope(
       '${project.id}::${scene.id}',
     );
@@ -369,8 +484,11 @@ Future<File> exportProjectAsSingleFile({
     if (trimmed.isNotEmpty) {
       sceneTexts.add('${scene.title}\n\n$trimmed');
     }
+    completedSteps++;
+    await reportProgress('正在读取正文（${i + 1}/${scenes.length} 章）…');
   }
 
+  await reportProgress('正在生成导出文件…', force: true);
   final input = StandardExportInput(
     project: project,
     characters: characters,
@@ -398,6 +516,7 @@ Future<File> exportProjectAsSingleFile({
   }
   final outputFile = File('${outputDirectory.path}/$outputStem.$ext').absolute;
   outputFile.writeAsStringSync(exported);
+  completedSteps++;
   return outputFile;
 }
 

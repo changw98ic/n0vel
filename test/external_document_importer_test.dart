@@ -12,6 +12,7 @@ import 'package:novel_writer/app/state/app_draft_store.dart';
 import 'package:novel_writer/app/state/app_workspace_store.dart';
 import 'package:novel_writer/app/theme/app_theme.dart';
 import 'package:novel_writer/features/import_export/data/external_document_importer.dart';
+import 'package:novel_writer/features/import_export/data/import_export_progress.dart';
 import 'package:novel_writer/features/import_export/data/local_file_picker.dart';
 import 'package:novel_writer/features/import_export/data/markdown_zip_exporter.dart';
 import 'package:novel_writer/features/import_export/data/standard_format_exporter.dart';
@@ -1502,6 +1503,240 @@ $synopsis
             .classification,
         DialogueClassification.written.name,
       );
+    },
+  );
+
+  test(
+    'reports progress while preparing and applying an import and exporting',
+    () async {
+      final dir = Directory.systemTemp.createTempSync('n0vel_progress_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      File('${dir.path}/人物设定.md').writeAsStringSync('### 林澄\n\n冷静。\n');
+      File('${dir.path}/设定资料.md').writeAsStringSync('### 旧港\n\n雾气终年不散。\n');
+      File('${dir.path}/第一章 起雾.md').writeAsStringSync('# 第一章 起雾\n\n码头钟声。\n');
+
+      final previewEvents = <ImportExportProgress>[];
+      final plan = await prepareExternalImportFromPaths([
+        dir.path,
+      ], onProgress: previewEvents.add);
+      expect(previewEvents.first.message, '正在读取文件或解压压缩包…');
+      expect(
+        previewEvents.map((event) => event.message),
+        containsAllInOrder([
+          '正在读取批注与工作台记录…',
+          '正在识别导入文件（共 3 个）…',
+          '正在识别导入文件（1/3 个）…',
+          '正在识别导入文件（2/3 个）…',
+          '正在识别导入文件（3/3 个）…',
+        ]),
+      );
+      expect(previewEvents.first.fraction, isNull);
+      expect(previewEvents.last.fraction, 1.0);
+
+      final registry = createTestRegistry();
+      addTearDown(registry.disposeAll);
+      final workspace = registry.resolve<AppWorkspaceStore>();
+      final draft = registry.resolve<AppDraftStore>();
+      final applyEvents = <ImportExportProgress>[];
+      await applyExternalImportPlan(
+        plan: plan,
+        workspaceStore: workspace,
+        draftStore: draft,
+        onProgress: applyEvents.add,
+      );
+      expect(applyEvents.first.message, '正在整理导入资料…');
+      expect(
+        applyEvents.map((event) => event.message),
+        containsAllInOrder([
+          '正在导入正文（共 1 章）…',
+          '正在导入正文（1/1 章）…',
+          '正在导入人物设定（共 1 张人物卡）…',
+          '正在导入人物设定（1/1 张人物卡）…',
+          '正在导入细纲与设定资料（共 1 条）…',
+          '正在导入细纲与设定资料（1/1 条）…',
+          '正在保存导入结果…',
+        ]),
+      );
+      final applyFractions = [
+        for (final event in applyEvents)
+          if (event.fraction != null) event.fraction!,
+      ];
+      expect(applyFractions.first, 0);
+      for (var i = 1; i < applyFractions.length; i++) {
+        expect(applyFractions[i], greaterThanOrEqualTo(applyFractions[i - 1]));
+      }
+      expect(applyFractions.last, lessThan(1.0));
+
+      final zipEvents = <ImportExportProgress>[];
+      await exportProjectAsMarkdownZip(
+        workspaceStore: workspace,
+        draftStore: draft,
+        outputDirectory: dir,
+        onProgress: zipEvents.add,
+      );
+      expect(zipEvents.first.message, '正在整理导出资料…');
+      expect(
+        zipEvents.map((event) => event.message),
+        containsAllInOrder([
+          '正在整理导出资料…',
+          '正在导出人物设定（共 1 位）…',
+          '正在导出设定资料（共 1 条）…',
+          '正在读取并写入正文（共 1 章）…',
+          '正在生成压缩包…',
+        ]),
+      );
+      final zipFractions = [for (final event in zipEvents) event.fraction!];
+      for (var i = 1; i < zipFractions.length; i++) {
+        expect(zipFractions[i], greaterThanOrEqualTo(zipFractions[i - 1]));
+      }
+
+      final singleEvents = <ImportExportProgress>[];
+      await exportProjectAsSingleFile(
+        workspaceStore: workspace,
+        draftStore: draft,
+        outputDirectory: dir,
+        format: StandardExportFormat.markdown,
+        mode: StandardExportMode.manuscript,
+        onProgress: singleEvents.add,
+      );
+      expect(
+        singleEvents.map((event) => event.message),
+        containsAllInOrder(['正在读取正文（共 1 章）…', '正在读取正文（1/1 章）…', '正在生成导出文件…']),
+      );
+      final singleFractions = [
+        for (final event in singleEvents) event.fraction!,
+      ];
+      expect(singleFractions.first, 0);
+      expect(singleFractions.last, lessThan(1.0));
+    },
+  );
+
+  test(
+    'throttles preview progress for large file batches and still reads every file',
+    () async {
+      final dir = Directory.systemTemp.createTempSync('n0vel_many_files_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      for (var i = 1; i <= 60; i++) {
+        File('${dir.path}/设定$i.md').writeAsStringSync('### 第$i卷\n\n第$i卷内容。\n');
+      }
+      final events = <ImportExportProgress>[];
+      final plan = await prepareExternalImportFromPaths([
+        dir.path,
+      ], onProgress: events.add);
+      expect(plan.items, hasLength(60));
+      final fileEvents = events
+          .where((event) => event.message.startsWith('正在识别导入文件'))
+          .toList();
+      expect(fileEvents.length, lessThanOrEqualTo(51));
+      expect(fileEvents.first.message, '正在识别导入文件（共 60 个）…');
+      expect(fileEvents.last.message, '正在识别导入文件（60/60 个）…');
+      expect(fileEvents.last.fraction, 1.0);
+    },
+  );
+
+  testWidgets(
+    'shows live progress during export and import and clears it afterwards',
+    (tester) async {
+      registerAppRoutes();
+      await tester.binding.setSurfaceSize(const Size(1440, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final exportDir = Directory.systemTemp.createTempSync(
+        'n0vel_ui_progress_',
+      );
+      addTearDown(() => exportDir.deleteSync(recursive: true));
+      debugExportDirectoryPickerOverride = () async => exportDir.path;
+
+      final registry = createTestRegistry();
+      addTearDown(registry.disposeAll);
+      final workspace = registry.resolve<AppWorkspaceStore>();
+      final draft = registry.resolve<AppDraftStore>();
+      workspace.createProject(projectName: '进度笔记', summary: '验证进度展示。');
+      for (var i = 1; i <= 3; i++) {
+        workspace.createScene('第$i章', chapterLabel: '第 $i 章');
+        draft.updateText('第$i章正文。');
+        await draft.flushPersistence();
+      }
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [serviceRegistryProvider.overrideWithValue(registry)],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: const ProjectImportExportPage(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      Future<void> pumpUntilProgressVisible() async {
+        for (var i = 0; i < 20; i++) {
+          if (find
+              .byKey(ProjectImportExportPage.progressBarKey)
+              .evaluate()
+              .isNotEmpty) {
+            return;
+          }
+          await tester.pump(const Duration(milliseconds: 10));
+        }
+        expect(
+          find.byKey(ProjectImportExportPage.progressBarKey),
+          findsOneWidget,
+        );
+      }
+
+      await tester.tap(find.byKey(ProjectImportExportPage.exportZipButtonKey));
+      await pumpUntilProgressVisible();
+      expect(
+        tester
+            .widget<LinearProgressIndicator>(
+              find.byKey(ProjectImportExportPage.progressBarKey),
+            )
+            .value,
+        isNotNull,
+      );
+      expect(
+        find.byKey(ProjectImportExportPage.progressPercentKey),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<Text>(find.byKey(ProjectImportExportPage.statusMessageKey))
+            .data,
+        startsWith('正在'),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(ProjectImportExportPage.progressBarKey), findsNothing);
+      expect(find.textContaining('已导出《进度笔记》压缩包'), findsOneWidget);
+
+      debugLocalFilePickerOverride = ({required bool pickFolder}) async => [
+        '${exportDir.path}/进度笔记-导出.zip',
+      ];
+      await tester.tap(
+        find.byKey(const ValueKey<String>('external-import-pick-files')),
+      );
+      await pumpUntilProgressVisible();
+      expect(
+        tester
+            .widget<Text>(find.byKey(ProjectImportExportPage.statusMessageKey))
+            .data,
+        startsWith('正在'),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('导入预览与分类确认'), findsOneWidget);
+      expect(find.byKey(ProjectImportExportPage.progressBarKey), findsNothing);
+
+      await tester.tap(
+        find.byKey(const ValueKey<String>('external-import-confirm-button')),
+      );
+      await pumpUntilProgressVisible();
+      expect(
+        tester
+            .widget<Text>(find.byKey(ProjectImportExportPage.statusMessageKey))
+            .data,
+        startsWith('正在'),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(ProjectImportExportPage.progressBarKey), findsNothing);
+      expect(workspace.projects, hasLength(2));
     },
   );
 }

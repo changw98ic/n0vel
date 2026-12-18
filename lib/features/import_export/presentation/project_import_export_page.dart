@@ -10,6 +10,7 @@ import '../../../app/widgets/app_scrollbar.dart';
 import '../../../app/widgets/desktop_shell.dart';
 import '../../../domain/workspace_models.dart';
 import '../data/external_document_importer.dart';
+import '../data/import_export_progress.dart';
 import '../data/local_file_picker.dart';
 import '../data/markdown_zip_exporter.dart';
 import '../data/standard_format_exporter.dart';
@@ -33,6 +34,15 @@ class ProjectImportExportPage extends ConsumerStatefulWidget {
   static const exportOutputDirectoryFieldKey = ValueKey<String>(
     'export-output-directory-field',
   );
+  static const statusMessageKey = ValueKey<String>(
+    'project-import-export-status-message',
+  );
+  static const progressBarKey = ValueKey<String>(
+    'project-import-export-progress-bar',
+  );
+  static const progressPercentKey = ValueKey<String>(
+    'project-import-export-progress-percent',
+  );
 
   @override
   ConsumerState<ProjectImportExportPage> createState() =>
@@ -55,6 +65,8 @@ class _ProjectImportExportPageState
       TextEditingController();
   final TextEditingController _externalPathController = TextEditingController();
   bool _busy = false;
+  bool _progressActive = false;
+  double? _progressFraction;
   String? _lastStatusMessage;
   bool _lastStatusIsError = false;
 
@@ -78,9 +90,22 @@ class _ProjectImportExportPageState
   void _setErrorStatus(String message) {
     if (!mounted) return;
     setState(() {
+      _progressActive = false;
+      _progressFraction = null;
       _lastStatusMessage = message;
       _lastStatusIsError = true;
     });
+  }
+
+  Future<void> _reportProgress(ImportExportProgress progress) async {
+    if (!mounted) return;
+    setState(() {
+      _progressActive = true;
+      _progressFraction = progress.fraction;
+      _lastStatusMessage = progress.message;
+      _lastStatusIsError = false;
+    });
+    await WidgetsBinding.instance.endOfFrame;
   }
 
   Future<void> _handleExportMarkdownZip() async {
@@ -96,7 +121,13 @@ class _ProjectImportExportPageState
       _setErrorStatus('导出压缩包失败：请至少选择一个要导出的章节');
       return;
     }
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _progressActive = false;
+      _progressFraction = null;
+      _lastStatusMessage = null;
+      _lastStatusIsError = false;
+    });
     try {
       final dirPath = await _resolveExportDirectory();
       if (dirPath == null || !mounted) return;
@@ -108,11 +139,14 @@ class _ProjectImportExportPageState
         quickMarkStore: ref.read(quickMarkStoreProvider),
         subSceneStore: ref.read(subSceneStoreProvider),
         dialogueSpeakerStore: ref.read(dialogueSpeakerStoreProvider),
+        onProgress: _reportProgress,
       );
       if (!mounted) return;
       final message =
           '已导出《${result.bookTitle}》压缩包（${result.chapterCount} 章、共 ${result.fileCount} 个文件）：${result.zipPath}';
       setState(() {
+        _progressActive = false;
+        _progressFraction = null;
         _lastStatusMessage = message;
         _lastStatusIsError = false;
       });
@@ -125,7 +159,13 @@ class _ProjectImportExportPageState
     } on StateError catch (error) {
       _setErrorStatus('导出压缩包失败：${error.message}');
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _progressActive = false;
+          _progressFraction = null;
+        });
+      }
     }
   }
 
@@ -154,7 +194,13 @@ class _ProjectImportExportPageState
         }
         selectedIds = filtered;
     }
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _progressActive = false;
+      _progressFraction = null;
+      _lastStatusMessage = null;
+      _lastStatusIsError = false;
+    });
     try {
       final dirPath = await _resolveExportDirectory();
       if (dirPath == null || !mounted) return;
@@ -165,10 +211,13 @@ class _ProjectImportExportPageState
         format: _selectedFormat,
         mode: _selectedMode,
         selectedSceneIds: selectedIds,
+        onProgress: _reportProgress,
       );
       if (!mounted) return;
       final message = '已导出单文件：${file.path}';
       setState(() {
+        _progressActive = false;
+        _progressFraction = null;
         _lastStatusMessage = message;
         _lastStatusIsError = false;
       });
@@ -181,7 +230,13 @@ class _ProjectImportExportPageState
     } on StateError catch (error) {
       _setErrorStatus('导出单文件失败：${error.message}');
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _progressActive = false;
+          _progressFraction = null;
+        });
+      }
     }
   }
 
@@ -215,22 +270,30 @@ class _ProjectImportExportPageState
     if (_busy) return;
     setState(() {
       _busy = true;
+      _progressActive = false;
+      _progressFraction = null;
       _lastStatusMessage = '正在读取文件并生成导入预览…';
       _lastStatusIsError = false;
     });
-    await Future<void>.delayed(Duration.zero);
     try {
-      final initialPlan = await prepareExternalImportFromPaths(paths);
+      final initialPlan = await prepareExternalImportFromPaths(
+        paths,
+        onProgress: _reportProgress,
+      );
       if (!mounted) return;
       if (initialPlan.items.isEmpty && initialPlan.unreadableFiles.isEmpty) {
         const message = '未找到可导入的 .md 或 .txt 文稿内容';
         setState(() {
+          _progressActive = false;
+          _progressFraction = null;
           _lastStatusMessage = message;
           _lastStatusIsError = true;
         });
         return;
       }
       setState(() {
+        _progressActive = false;
+        _progressFraction = null;
         _lastStatusMessage = null;
         _lastStatusIsError = false;
       });
@@ -247,13 +310,7 @@ class _ProjectImportExportPageState
         quickMarkStore: ref.read(quickMarkStoreProvider),
         subSceneStore: ref.read(subSceneStoreProvider),
         dialogueSpeakerStore: ref.read(dialogueSpeakerStoreProvider),
-        onProgress: (stage) {
-          if (!mounted) return;
-          setState(() {
-            _lastStatusMessage = stage;
-            _lastStatusIsError = false;
-          });
-        },
+        onProgress: _reportProgress,
       );
       if (!mounted) return;
       final unreadableCount = confirmed.unreadableFiles.length;
@@ -272,6 +329,8 @@ class _ProjectImportExportPageState
           '${workbenchSuffix.isEmpty ? '' : '、$workbenchSuffix'}）'
           '${incomplete ? '。有 $unreadableCount 个文件未能读取，未导入。' : ''}';
       setState(() {
+        _progressActive = false;
+        _progressFraction = null;
         _lastStatusMessage = message;
         _lastStatusIsError = incomplete;
       });
@@ -288,7 +347,13 @@ class _ProjectImportExportPageState
     } on FileSystemException catch (error) {
       _setErrorStatus('读取导入文件失败：${error.message}');
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _progressActive = false;
+          _progressFraction = null;
+        });
+      }
     }
   }
 
@@ -298,6 +363,11 @@ class _ProjectImportExportPageState
     final palette = desktopPalette(context);
     final workspace = ref.watch(appWorkspaceStoreProvider);
     final currentProject = workspace.currentProjectOrNull;
+    final statusColor = _lastStatusIsError
+        ? appDangerColor
+        : _progressActive
+        ? theme.colorScheme.primary
+        : appSuccessColor;
 
     return DesktopShellFrame(
       header: const DesktopHeaderBar(
@@ -345,32 +415,59 @@ class _ProjectImportExportPageState
               width: double.infinity,
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               decoration: BoxDecoration(
-                color: (_lastStatusIsError ? appDangerColor : appSuccessColor)
-                    .withValues(alpha: 0.08),
+                color: statusColor.withValues(alpha: 0.08),
                 borderRadius: AppDesignTokens.borderRadiusMedium,
-                border: Border.all(
-                  color: (_lastStatusIsError ? appDangerColor : appSuccessColor)
-                      .withValues(alpha: 0.35),
-                ),
+                border: Border.all(color: statusColor.withValues(alpha: 0.35)),
               ),
-              child: Row(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(
-                    _lastStatusIsError
-                        ? Icons.error_outline
-                        : Icons.check_circle_outline,
-                    size: 18,
-                    color: _lastStatusIsError
-                        ? appDangerColor
-                        : appSuccessColor,
+                  Row(
+                    children: [
+                      Icon(
+                        _lastStatusIsError
+                            ? Icons.error_outline
+                            : _progressActive
+                            ? Icons.hourglass_top_rounded
+                            : Icons.check_circle_outline,
+                        size: 18,
+                        color: statusColor,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          _lastStatusMessage!,
+                          key: ProjectImportExportPage.statusMessageKey,
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ),
+                      if (_progressActive && _progressFraction != null) ...[
+                        const SizedBox(width: 12),
+                        Text(
+                          '${(_progressFraction! * 100).round()}%',
+                          key: ProjectImportExportPage.progressPercentKey,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: statusColor,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      _lastStatusMessage!,
-                      style: theme.textTheme.bodySmall,
+                  if (_progressActive) ...[
+                    const SizedBox(height: 8),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(999),
+                      child: LinearProgressIndicator(
+                        key: ProjectImportExportPage.progressBarKey,
+                        value: _progressFraction,
+                        minHeight: 6,
+                        backgroundColor: theme.colorScheme.primary.withValues(
+                          alpha: 0.12,
+                        ),
+                      ),
                     ),
-                  ),
+                  ],
                 ],
               ),
             ),

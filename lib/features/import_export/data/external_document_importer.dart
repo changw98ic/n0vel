@@ -10,6 +10,7 @@ import '../../workbench/domain/chapter_sub_scene_models.dart';
 import '../../workbench/domain/dialogue_parser.dart';
 import '../../workbench/domain/quick_mark_models.dart';
 import '../../workbench/editor/workbench_word_counter.dart';
+import 'import_export_progress.dart';
 import 'local_file_picker.dart';
 
 enum ImportedDocumentRole {
@@ -652,13 +653,16 @@ List<ImportedDocumentItem>? _trySplitStandardSections(
 Future<ExternalImportPlan> prepareExternalImportFromPaths(
   List<String> rawPaths, {
   String? suggestedTitle,
+  ImportExportProgressCallback? onProgress,
 }) async {
+  await reportImportExportProgress(onProgress, '正在读取文件或解压压缩包…');
   final collected = collectImportFilesSync(rawPaths);
   try {
     final resolvedSuggested =
         suggestedTitle ??
         _inferSuggestedTitleFromExtracted(collected) ??
         _inferSuggestedTitle(rawPaths);
+    await reportImportExportProgress(onProgress, '正在读取批注与工作台记录…');
     final payload = _loadImportedPayload(
       collected: collected,
       rawPaths: rawPaths,
@@ -669,6 +673,7 @@ Future<ExternalImportPlan> prepareExternalImportFromPaths(
       unreadableFiles: [...collected.unreadableFiles, ...payload.errors],
       annotationScenes: payload.annotationScenes,
       workbenchScenes: payload.workbenchScenes,
+      onProgress: onProgress,
     );
   } finally {
     collected.cleanup();
@@ -796,9 +801,17 @@ Future<ExternalImportPlan> prepareExternalImportFromFiles(
   List<String> unreadableFiles = const [],
   List<ImportedSceneAnnotations> annotationScenes = const [],
   List<ImportedSceneWorkbenchData> workbenchScenes = const [],
+  ImportExportProgressCallback? onProgress,
 }) async {
   final items = <ImportedDocumentItem>[];
-  for (final file in files) {
+  await reportImportExportProgress(
+    onProgress,
+    files.isEmpty ? '正在整理导入预览…' : '正在识别导入文件（共 ${files.length} 个）…',
+    fraction: files.isEmpty ? null : 0,
+  );
+  final reportEvery = files.length <= 50 ? 1 : (files.length / 50).ceil();
+  for (var i = 0; i < files.length; i++) {
+    final file = files[i];
     final rawContent = file.readAsStringSync();
     final name = file.uri.pathSegments.isEmpty
         ? file.path
@@ -818,23 +831,32 @@ Future<ExternalImportPlan> prepareExternalImportFromFiles(
           ),
         ),
       );
-      continue;
-    }
-    final content = rawContent
-        .replaceAll('\r\n', '\n')
-        .replaceAll(_blankBoundaryLines, '')
-        .replaceFirst(_yamlFrontmatterPattern, '');
-    if (content.trim().isEmpty) continue;
-    final split = _trySplitStandardSections(name, content);
-    if (split != null) {
-      items.addAll(split);
     } else {
-      items.add(
-        ImportedDocumentItem(
-          sourceName: name,
-          content: content,
-          role: inferDocumentRole(name, content, fullPath: file.path),
-        ),
+      final content = rawContent
+          .replaceAll('\r\n', '\n')
+          .replaceAll(_blankBoundaryLines, '')
+          .replaceFirst(_yamlFrontmatterPattern, '');
+      if (content.trim().isNotEmpty) {
+        final split = _trySplitStandardSections(name, content);
+        if (split != null) {
+          items.addAll(split);
+        } else {
+          items.add(
+            ImportedDocumentItem(
+              sourceName: name,
+              content: content,
+              role: inferDocumentRole(name, content, fullPath: file.path),
+            ),
+          );
+        }
+      }
+    }
+    final processedFiles = i + 1;
+    if (processedFiles % reportEvery == 0 || processedFiles == files.length) {
+      await reportImportExportProgress(
+        onProgress,
+        '正在识别导入文件（$processedFiles/${files.length} 个）…',
+        fraction: processedFiles / files.length,
       );
     }
   }
@@ -1892,8 +1914,10 @@ Future<ExternalImportResult> applyExternalImportPlan({
   QuickMarkStore? quickMarkStore,
   SubSceneStore? subSceneStore,
   DialogueSpeakerStore? dialogueSpeakerStore,
-  void Function(String stage)? onProgress,
+  ImportExportProgressCallback? onProgress,
 }) async {
+  await reportImportExportProgress(onProgress, '正在整理导入资料…');
+
   final outlineTexts = [
     for (final item in plan.items)
       if (item.role == ImportedDocumentRole.outline) item.content.trim(),
@@ -1919,14 +1943,6 @@ Future<ExternalImportResult> applyExternalImportPlan({
             ?.trim()
       : null;
 
-  final project = workspaceStore.createProject(
-    projectName: plan.bookTitle.trim().isEmpty ? '导入作品' : plan.bookTitle.trim(),
-    genre: (extractedGenre != null && extractedGenre.isNotEmpty)
-        ? extractedGenre
-        : '长篇',
-    summary: projectSummary,
-  );
-
   final allChapters = <ParsedChapter>[];
   for (final item in plan.items) {
     if (item.role == ImportedDocumentRole.manuscript) {
@@ -1938,38 +1954,6 @@ Future<ExternalImportResult> applyExternalImportPlan({
     detailedOutlineTexts: detailedOutlineTexts,
     chapters: allChapters,
   );
-
-  final createdScenes = <SceneRecord>[];
-  final createdBodies = <String>[];
-  onProgress?.call(
-    allChapters.isEmpty ? '正在整理作品资料…' : '正在导入正文（共 ${allChapters.length} 章）…',
-  );
-  for (var i = 0; i < allChapters.length; i++) {
-    final chapter = allChapters[i];
-    workspaceStore.createScene(
-      chapter.title,
-      chapterLabel: _chapterLabelFor(chapter, i),
-      summary: chapterSummaries[i],
-      selectNewScene: true,
-    );
-    final scene = workspaceStore.currentSceneOrNull;
-    if (scene != null) {
-      createdScenes.add(scene);
-      createdBodies.add(chapter.body);
-      draftStore.updateText(chapter.body);
-    }
-    if (i % 25 == 24) {
-      onProgress?.call('正在导入正文（${i + 1}/${allChapters.length} 章）…');
-    }
-  }
-
-  if (createdScenes.isNotEmpty) {
-    final first = createdScenes.first;
-    workspaceStore.updateCurrentScene(
-      sceneId: first.id,
-      recentLocation: first.displayLocation,
-    );
-  }
 
   final characterEntries = <ParsedCharacterEntry>[];
   final characterSupplements = <ParsedCharacterSupplement>[];
@@ -1986,19 +1970,6 @@ Future<ExternalImportResult> applyExternalImportPlan({
     characterEntries,
     plan.mergeDuplicateCharacters,
   );
-  onProgress?.call('正在导入人物设定（共 ${mergedCharacterEntries.length} 张人物卡）…');
-  var characterCount = 0;
-  for (final entry in mergedCharacterEntries.reversed) {
-    workspaceStore.createCharacter(
-      name: entry.name,
-      role: entry.role,
-      note: entry.note,
-      need: entry.need,
-      summary: entry.summary,
-      referenceSummary: entry.referenceSummary,
-    );
-    characterCount++;
-  }
 
   final worldEntries = <ParsedWorldEntry>[];
   for (final item in plan.items) {
@@ -2034,9 +2005,118 @@ Future<ExternalImportResult> applyExternalImportPlan({
       referenceSummary: '',
     ));
   }
-  onProgress?.call('正在导入细纲与设定资料（共 ${worldEntries.length} 条）…');
+
+  final annotationTotal = quickMarkStore == null
+      ? 0
+      : plan.annotationScenes.fold<int>(
+          0,
+          (sum, bundle) => sum + bundle.annotations.length,
+        );
+  final workbenchTotal = (subSceneStore == null && dialogueSpeakerStore == null)
+      ? 0
+      : plan.workbenchScenes.fold<int>(
+          0,
+          (sum, bundle) =>
+              sum +
+              _workbenchBundleStepCount(
+                bundle,
+                includeSubScenes: subSceneStore != null,
+                includeDialogueOverrides: dialogueSpeakerStore != null,
+              ),
+        );
+
+  final totalSteps =
+      1 +
+      allChapters.length +
+      mergedCharacterEntries.length +
+      worldEntries.length +
+      annotationTotal +
+      workbenchTotal;
+  final reportEvery = totalSteps <= 50 ? 1 : (totalSteps / 50).ceil();
+  var completedSteps = 0;
+  var lastReportedStep = -1;
+  Future<void> reportStage(String message, {bool force = false}) async {
+    if (onProgress == null) return;
+    if (!force &&
+        completedSteps - lastReportedStep < reportEvery &&
+        completedSteps < totalSteps) {
+      return;
+    }
+    lastReportedStep = completedSteps;
+    await onProgress(
+      ImportExportProgress(
+        message: message,
+        fraction: completedSteps / totalSteps,
+      ),
+    );
+  }
+
+  final project = workspaceStore.createProject(
+    projectName: plan.bookTitle.trim().isEmpty ? '导入作品' : plan.bookTitle.trim(),
+    genre: (extractedGenre != null && extractedGenre.isNotEmpty)
+        ? extractedGenre
+        : '长篇',
+    summary: projectSummary,
+  );
+
+  final createdScenes = <SceneRecord>[];
+  final createdBodies = <String>[];
+  await reportStage(
+    allChapters.isEmpty ? '正在整理作品资料…' : '正在导入正文（共 ${allChapters.length} 章）…',
+    force: true,
+  );
+  for (var i = 0; i < allChapters.length; i++) {
+    final chapter = allChapters[i];
+    workspaceStore.createScene(
+      chapter.title,
+      chapterLabel: _chapterLabelFor(chapter, i),
+      summary: chapterSummaries[i],
+      selectNewScene: true,
+    );
+    final scene = workspaceStore.currentSceneOrNull;
+    if (scene != null) {
+      createdScenes.add(scene);
+      createdBodies.add(chapter.body);
+      draftStore.updateText(chapter.body);
+    }
+    completedSteps++;
+    await reportStage('正在导入正文（${i + 1}/${allChapters.length} 章）…');
+  }
+
+  if (createdScenes.isNotEmpty) {
+    final first = createdScenes.first;
+    workspaceStore.updateCurrentScene(
+      sceneId: first.id,
+      recentLocation: first.displayLocation,
+    );
+  }
+
+  await reportStage(
+    '正在导入人物设定（共 ${mergedCharacterEntries.length} 张人物卡）…',
+    force: true,
+  );
+  var characterCount = 0;
+  for (var i = 0; i < mergedCharacterEntries.length; i++) {
+    final entry = mergedCharacterEntries[mergedCharacterEntries.length - 1 - i];
+    workspaceStore.createCharacter(
+      name: entry.name,
+      role: entry.role,
+      note: entry.note,
+      need: entry.need,
+      summary: entry.summary,
+      referenceSummary: entry.referenceSummary,
+    );
+    characterCount++;
+    completedSteps++;
+    await reportStage(
+      '正在导入人物设定（${i + 1}/${mergedCharacterEntries.length} 张人物卡）…',
+    );
+  }
+
+  await reportStage('正在导入细纲与设定资料（共 ${worldEntries.length} 条）…', force: true);
   var worldNodeCount = 0;
-  for (final entry in worldEntries.reversed) {
+  for (var i = 0; i < worldEntries.length; i++) {
+    final entry = worldEntries[worldEntries.length - 1 - i];
     final created = workspaceStore.createWorldNode(
       title: entry.title,
       type: entry.type,
@@ -2049,18 +2129,28 @@ Future<ExternalImportResult> applyExternalImportPlan({
     if (created != null) {
       worldNodeCount++;
     }
+    completedSteps++;
+    await reportStage('正在导入细纲与设定资料（${i + 1}/${worldEntries.length} 条）…');
   }
 
   var annotationCount = 0;
+  var processedAnnotations = 0;
   if (quickMarkStore != null && plan.annotationScenes.isNotEmpty) {
-    onProgress?.call('正在恢复批改标注…');
+    await reportStage('正在恢复批改标注（共 $annotationTotal 条）…', force: true);
     for (final bundle in plan.annotationScenes) {
       final sceneIndex = _findTargetScene(
         createdScenes,
         sceneTitle: bundle.sceneTitle,
         chapterLabel: bundle.chapterLabel,
       );
-      if (sceneIndex == null || sceneIndex >= createdBodies.length) continue;
+      if (sceneIndex == null || sceneIndex >= createdBodies.length) {
+        processedAnnotations += bundle.annotations.length;
+        completedSteps += bundle.annotations.length;
+        await reportStage(
+          '正在恢复批改标注（$processedAnnotations/$annotationTotal 条）…',
+        );
+        continue;
+      }
       final scene = createdScenes[sceneIndex];
       final documentText = createdBodies[sceneIndex];
       final sceneScopeId = '${project.id}::${scene.id}';
@@ -2071,21 +2161,27 @@ Future<ExternalImportResult> applyExternalImportPlan({
           startOffset: record.startOffset,
           endOffset: record.endOffset,
         );
-        if (range == null) continue;
-        final category = QuickMarkCategory.values.byName(record.category);
-        final status = QuickMarkStatus.values.byName(record.status);
-        await quickMarkStore.importAnnotation(
-          sceneScopeId: sceneScopeId,
-          category: category,
-          note: record.note,
-          status: status,
-          documentText: documentText,
-          startOffset: range.$1,
-          endOffset: range.$2,
-          createdAtMs: record.createdAtMs,
-          updatedAtMs: record.updatedAtMs,
+        if (range != null) {
+          final category = QuickMarkCategory.values.byName(record.category);
+          final status = QuickMarkStatus.values.byName(record.status);
+          await quickMarkStore.importAnnotation(
+            sceneScopeId: sceneScopeId,
+            category: category,
+            note: record.note,
+            status: status,
+            documentText: documentText,
+            startOffset: range.$1,
+            endOffset: range.$2,
+            createdAtMs: record.createdAtMs,
+            updatedAtMs: record.updatedAtMs,
+          );
+          annotationCount++;
+        }
+        processedAnnotations++;
+        completedSteps++;
+        await reportStage(
+          '正在恢复批改标注（$processedAnnotations/$annotationTotal 条）…',
         );
-        annotationCount++;
       }
     }
   }
@@ -2093,28 +2189,49 @@ Future<ExternalImportResult> applyExternalImportPlan({
   var subSceneCount = 0;
   var reviewEntryCount = 0;
   var dialogueOverrideCount = 0;
+  var processedWorkbenchSteps = 0;
   if ((subSceneStore != null || dialogueSpeakerStore != null) &&
       plan.workbenchScenes.isNotEmpty) {
-    onProgress?.call('正在恢复分场、审阅记录与对白分类…');
+    await reportStage('正在恢复分场、审阅记录与对白分类（共 $workbenchTotal 项）…', force: true);
     for (final bundle in plan.workbenchScenes) {
       final sceneIndex = _findTargetScene(
         createdScenes,
         sceneTitle: bundle.sceneTitle,
         chapterLabel: bundle.chapterLabel,
       );
-      if (sceneIndex == null || sceneIndex >= createdBodies.length) continue;
+      if (sceneIndex == null || sceneIndex >= createdBodies.length) {
+        final skippedSteps = _workbenchBundleStepCount(
+          bundle,
+          includeSubScenes: subSceneStore != null,
+          includeDialogueOverrides: dialogueSpeakerStore != null,
+        );
+        processedWorkbenchSteps += skippedSteps;
+        completedSteps += skippedSteps;
+        await reportStage(
+          '正在恢复分场、审阅记录与对白分类（$processedWorkbenchSteps/$workbenchTotal 项）…',
+        );
+        continue;
+      }
       final scene = createdScenes[sceneIndex];
       final documentText = createdBodies[sceneIndex];
       final sceneScopeId = '${project.id}::${scene.id}';
       if (subSceneStore != null) {
         for (final record in bundle.subScenes) {
+          final recordSteps = 1 + record.reviews.length;
           final range = _resolveTextRange(
             documentText,
             quotedText: record.quotedText,
             startOffset: record.startOffset,
             endOffset: record.endOffset,
           );
-          if (range == null) continue;
+          if (range == null) {
+            processedWorkbenchSteps += recordSteps;
+            completedSteps += recordSteps;
+            await reportStage(
+              '正在恢复分场、审阅记录与对白分类（$processedWorkbenchSteps/$workbenchTotal 项）…',
+            );
+            continue;
+          }
           final subScene = await subSceneStore.importSubScene(
             sceneScopeId: sceneScopeId,
             title: record.title,
@@ -2125,6 +2242,11 @@ Future<ExternalImportResult> applyExternalImportPlan({
             updatedAtMs: record.updatedAtMs,
           );
           subSceneCount++;
+          processedWorkbenchSteps++;
+          completedSteps++;
+          await reportStage(
+            '正在恢复分场、审阅记录与对白分类（$processedWorkbenchSteps/$workbenchTotal 项）…',
+          );
           for (final review in record.reviews) {
             await subSceneStore.importReviewEntry(
               sceneScopeId: sceneScopeId,
@@ -2136,6 +2258,11 @@ Future<ExternalImportResult> applyExternalImportPlan({
               updatedAtMs: review.updatedAtMs,
             );
             reviewEntryCount++;
+            processedWorkbenchSteps++;
+            completedSteps++;
+            await reportStage(
+              '正在恢复分场、审阅记录与对白分类（$processedWorkbenchSteps/$workbenchTotal 项）…',
+            );
           }
         }
       }
@@ -2147,23 +2274,31 @@ Future<ExternalImportResult> applyExternalImportPlan({
             startOffset: record.startOffset,
             endOffset: record.endOffset,
           );
-          if (range == null) continue;
-          await dialogueSpeakerStore.importOverride(
-            sceneScopeId: sceneScopeId,
-            documentText: documentText,
-            startOffset: range.$1,
-            endOffset: range.$2,
-            speakerName: record.speakerName,
-            classification: _parseDialogueClassification(record.classification),
-            updatedAtMs: record.updatedAtMs,
+          if (range != null) {
+            await dialogueSpeakerStore.importOverride(
+              sceneScopeId: sceneScopeId,
+              documentText: documentText,
+              startOffset: range.$1,
+              endOffset: range.$2,
+              speakerName: record.speakerName,
+              classification: _parseDialogueClassification(
+                record.classification,
+              ),
+              updatedAtMs: record.updatedAtMs,
+            );
+            dialogueOverrideCount++;
+          }
+          processedWorkbenchSteps++;
+          completedSteps++;
+          await reportStage(
+            '正在恢复分场、审阅记录与对白分类（$processedWorkbenchSteps/$workbenchTotal 项）…',
           );
-          dialogueOverrideCount++;
         }
       }
     }
   }
 
-  onProgress?.call('正在保存导入结果…');
+  await reportStage('正在保存导入结果…', force: true);
   await Future.wait([
     draftStore.flushPersistence(),
     workspaceStore.flushPersistence(),
@@ -2178,6 +2313,23 @@ Future<ExternalImportResult> applyExternalImportPlan({
     reviewEntryCount: reviewEntryCount,
     dialogueOverrideCount: dialogueOverrideCount,
   );
+}
+
+int _workbenchBundleStepCount(
+  ImportedSceneWorkbenchData bundle, {
+  required bool includeSubScenes,
+  required bool includeDialogueOverrides,
+}) {
+  var steps = 0;
+  if (includeSubScenes) {
+    for (final subScene in bundle.subScenes) {
+      steps += 1 + subScene.reviews.length;
+    }
+  }
+  if (includeDialogueOverrides) {
+    steps += bundle.dialogueOverrides.length;
+  }
+  return steps;
 }
 
 bool _isSubSceneReviewCategoryWire(String value) =>
