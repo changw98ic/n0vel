@@ -15,7 +15,7 @@ import 'import_export_progress.dart';
 import 'standard_format_exporter.dart';
 
 final _existingChapterPrefixPattern = RegExp(
-  r'^(?:第[一二三四五六七八九十百千万零〇0-9]+[章回节卷]|Chapter\s+\d+)',
+  r'^(?:第[ \t]*[一二三四五六七八九十百千万零〇○两0-9]+[ \t]*[章回节卷]|Chapter[ \t]+(?:\d+|[IVXLCDM]+)(?=$|[ \t_.\-:\]]))',
   caseSensitive: false,
 );
 
@@ -258,6 +258,12 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
           usedFileNames,
         );
         writeEntry('正文/$chapterFileName', '# ${scene.title}\n\n$rawBody');
+        structuredFiles.add({
+          'path': '正文/$chapterFileName',
+          'role': 'manuscript',
+          'entryLevel': 1,
+          'order': chapterNumber,
+        });
         completedSteps++;
         await reportProgress('正在读取并写入正文（${i + 1}/${indexedScenes.length} 章）…');
       }

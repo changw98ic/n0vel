@@ -311,7 +311,7 @@ int? parseChineseNumeral(String raw) {
   for (final rune in raw.runes) {
     final ch = String.fromCharCode(rune);
     if (digits.containsKey(ch)) {
-      current = digits[ch]!;
+      current = current * 10 + digits[ch]!;
     } else if (units.containsKey(ch)) {
       final unit = units[ch]!;
       if (unit == 10000) {

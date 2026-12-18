@@ -37,10 +37,14 @@ class ImportedDocumentStructure {
   const ImportedDocumentStructure({
     required this.role,
     required this.entryLevel,
+    this.chapterOrder,
   });
 
   final ImportedDocumentRole role;
   final int entryLevel;
+
+  /// 导出时记录的章节顺序，仅正文文件有值。
+  final int? chapterOrder;
 }
 
 class ImportedDocumentItem {
@@ -50,6 +54,9 @@ class ImportedDocumentItem {
     required this.role,
     ParsedChapter? exportedChapter,
     this.declaredEntryLevel,
+    this.declaredChapterOrder,
+    this.preferredTitle,
+    this.singleEntry = false,
   }) : _exportedChapter = exportedChapter;
 
   final String sourceName;
@@ -57,16 +64,25 @@ class ImportedDocumentItem {
   final ImportedDocumentRole role;
   final ParsedChapter? _exportedChapter;
   final int? declaredEntryLevel;
+  final int? declaredChapterOrder;
+
+  /// 文件前置元数据提供的显示名称（章节标题、人物名或设定名）。
+  final String? preferredTitle;
+
+  /// 文件本身就是一条人物或设定档案，而不是包含多条记录的汇总文件。
+  final bool singleEntry;
 
   int get charCount => countEffectiveWords(content);
+
+  String get fallbackName {
+    final title = preferredTitle?.trim();
+    return title == null || title.isEmpty ? _stripExtension(sourceName) : title;
+  }
 
   List<ParsedChapter> get chapters {
     if (role != ImportedDocumentRole.manuscript) return const [];
     if (_exportedChapter case final chapter?) return [chapter];
-    return splitManuscriptChapters(
-      content,
-      fallbackTitle: _stripExtension(sourceName),
-    );
+    return splitManuscriptChapters(content, fallbackTitle: fallbackName);
   }
 
   ImportedDocumentItem copyWith({ImportedDocumentRole? role}) {
@@ -76,6 +92,9 @@ class ImportedDocumentItem {
       role: role ?? this.role,
       exportedChapter: _exportedChapter,
       declaredEntryLevel: declaredEntryLevel,
+      declaredChapterOrder: declaredChapterOrder,
+      preferredTitle: preferredTitle,
+      singleEntry: singleEntry,
     );
   }
 }
@@ -514,7 +533,7 @@ class ExternalImportResult {
 }
 
 final _chapterFileStemPattern = RegExp(
-  r'^(?:第[一二三四五六七八九十百千万零〇0-9]+[章回节卷]|Chapter\s+\d+)',
+  r'^(?:第[ \t]*[一二三四五六七八九十百千万零〇○两0-9]+[ \t]*[章回节卷]|Chapter[ \t]+(?:\d+|[IVXLCDM]+)(?=$|[ \t_.\-:\]]))',
   caseSensitive: false,
 );
 final _characterNamePattern = RegExp(
@@ -539,7 +558,7 @@ final _yamlFrontmatterPattern = RegExp(
 final _exportedChapterHeading = RegExp(r'^# ([^\r\n]+)\n(?:\n|$)');
 final _blankBoundaryLines = RegExp(r'^(?:[ \t]*\n)+|(?:\n[ \t]*)+$');
 final _chapterUnderscorePattern = RegExp(
-  r'^(第[一二三四五六七八九十百千万零〇0-9]+[章回节卷])[_\-]+',
+  r'^(第[一二三四五六七八九十百千万零〇○0-9]+[章回节卷])[_\-]+',
 );
 final _numericPrefixPattern = RegExp(r'^\d+[_\-]+');
 final _structuredFieldLinePattern = RegExp(
@@ -567,9 +586,162 @@ String _outlineSynopsis(String outline) {
       .trim();
 }
 
+const _manuscriptDirectoryNames = {'正文', '章节', 'chapters', 'manuscript'};
+const _characterDirectoryNames = {
+  '人物',
+  '角色',
+  '人物设定',
+  '角色设定',
+  '人物卡',
+  '角色卡',
+  'character',
+  'characters',
+  'cast',
+  'casts',
+};
+const _worldDirectoryNames = {
+  '世界观',
+  '设定',
+  '设定资料',
+  'world',
+  'worldbuilding',
+  'lore',
+  'setting',
+  'settings',
+};
+
+List<String> _pathParts(String fullPath) {
+  return fullPath
+      .replaceAll('\\', '/')
+      .split('/')
+      .where((part) => part.isNotEmpty)
+      .toList();
+}
+
+List<String> _directorySegments(String fullPath) {
+  final parts = _pathParts(fullPath);
+  if (parts.isNotEmpty) parts.removeLast();
+  return parts;
+}
+
+List<String> _commonDirectoryParts(List<File> files) {
+  if (files.isEmpty) return const <String>[];
+  var common = _directorySegments(files.first.absolute.path);
+  for (final file in files.skip(1)) {
+    final parts = _directorySegments(file.absolute.path);
+    var matched = 0;
+    while (matched < common.length &&
+        matched < parts.length &&
+        common[matched] == parts[matched]) {
+      matched++;
+    }
+    common = common.sublist(0, matched);
+    if (common.isEmpty) break;
+  }
+  return common;
+}
+
+String _relativeImportPath(File file, List<String> rootParts) {
+  if (rootParts.isEmpty) return file.absolute.path;
+  final parts = _pathParts(file.absolute.path);
+  if (rootParts.length >= parts.length) return file.absolute.path;
+  for (var i = 0; i < rootParts.length; i++) {
+    if (parts[i] != rootParts[i]) return file.absolute.path;
+  }
+  return parts.sublist(rootParts.length).join('/');
+}
+
+ImportedDocumentRole? _inferRoleFromDirectory(String fullPath) {
+  for (final segment in _directorySegments(fullPath).reversed) {
+    final normalized = segment.toLowerCase();
+    if (_manuscriptDirectoryNames.contains(normalized)) {
+      return ImportedDocumentRole.manuscript;
+    }
+    if (_characterDirectoryNames.contains(normalized)) {
+      return ImportedDocumentRole.characterSetting;
+    }
+    if (_worldDirectoryNames.contains(normalized)) {
+      return ImportedDocumentRole.worldSetting;
+    }
+  }
+  return null;
+}
+
 bool _isInManuscriptDirectory(String fullPath) {
-  final normalized = fullPath.replaceAll('\\', '/');
-  return normalized.contains('/正文/') || normalized.contains('/chapters/');
+  return _directorySegments(
+    fullPath,
+  ).any((segment) => _manuscriptDirectoryNames.contains(segment.toLowerCase()));
+}
+
+bool _isInCharacterDirectory(String fullPath) {
+  return _directorySegments(
+    fullPath,
+  ).any((segment) => _characterDirectoryNames.contains(segment.toLowerCase()));
+}
+
+Map<String, String> _parseFrontmatterFields(String content) {
+  final match = _yamlFrontmatterPattern.firstMatch(content);
+  if (match == null) return const <String, String>{};
+  final lines = match.group(0)!.split('\n');
+  final fields = <String, String>{};
+  for (var i = 1; i < lines.length - 1; i++) {
+    final line = lines[i];
+    if (line.isEmpty ||
+        line.startsWith(' ') ||
+        line.startsWith('\t') ||
+        line.startsWith('#')) {
+      continue;
+    }
+    final separator = line.indexOf(':');
+    if (separator <= 0) continue;
+    final key = line.substring(0, separator).trim().toLowerCase();
+    final value = _unquoteYamlScalar(line.substring(separator + 1));
+    if (value.isNotEmpty) fields[key] = value;
+  }
+  return fields;
+}
+
+String _unquoteYamlScalar(String raw) {
+  var value = raw.trim();
+  if (value.length >= 2) {
+    final first = value[0];
+    final last = value[value.length - 1];
+    if (first == '"' && last == '"') {
+      return value.substring(1, value.length - 1).replaceAll(r'\"', '"').trim();
+    }
+    if (first == "'" && last == "'") {
+      return value.substring(1, value.length - 1).replaceAll("''", "'").trim();
+    }
+  }
+  final comment = value.indexOf(' #');
+  if (comment >= 0) value = value.substring(0, comment).trim();
+  return value;
+}
+
+String? _frontmatterPreferredTitle(
+  Map<String, String> fields,
+  ImportedDocumentRole role,
+) {
+  final title = fields['title']?.trim();
+  final name = fields['name']?.trim();
+  final preferred = role == ImportedDocumentRole.manuscript
+      ? (title ?? name)
+      : (name ?? title);
+  return preferred == null || preferred.isEmpty ? null : preferred;
+}
+
+bool _isSingleEntryDocument({
+  required ImportedDocumentRole role,
+  required Map<String, String> frontmatter,
+  required String fullPath,
+}) {
+  final hasName = (frontmatter['name']?.trim().isNotEmpty ?? false);
+  return switch (role) {
+    ImportedDocumentRole.characterSetting =>
+      hasName || _isInCharacterDirectory(fullPath),
+    ImportedDocumentRole.worldSetting => hasName,
+    _ => false,
+  };
 }
 
 bool _isExportedChapter(File file, String name) {
@@ -619,8 +791,12 @@ ImportedDocumentRole inferDocumentRole(
   String content, {
   String? fullPath,
 }) {
-  if (fullPath != null && _isInManuscriptDirectory(fullPath)) {
-    return ImportedDocumentRole.manuscript;
+  if (fullPath != null) {
+    if (_isInManuscriptDirectory(fullPath)) {
+      return ImportedDocumentRole.manuscript;
+    }
+    final directoryRole = _inferRoleFromDirectory(fullPath);
+    if (directoryRole != null) return directoryRole;
   }
   final stem = _stripExtension(fileName);
   if (_chapterFileStemPattern.hasMatch(stem)) {
@@ -869,6 +1045,7 @@ void _readImportedFileStructures(
     final path = rawFile['path'];
     final roleName = rawFile['role'];
     final entryLevel = rawFile['entryLevel'];
+    final rawOrder = rawFile['order'];
     if (path is! String ||
         path.trim().isEmpty ||
         roleName is! String ||
@@ -878,11 +1055,19 @@ void _readImportedFileStructures(
       throw const FormatException('作品结构文件条目字段缺失');
     }
     final role = switch (roleName) {
+      'manuscript' => ImportedDocumentRole.manuscript,
       'characterSetting' => ImportedDocumentRole.characterSetting,
       'worldSetting' => ImportedDocumentRole.worldSetting,
       'detailedOutline' => ImportedDocumentRole.detailedOutline,
       _ => throw const FormatException('作品结构文件条目用途无效'),
     };
+    if (rawOrder != null && (rawOrder is! int || rawOrder < 1)) {
+      throw const FormatException('作品结构文件条目顺序无效');
+    }
+    final chapterOrder = rawOrder as int?;
+    if (role == ImportedDocumentRole.manuscript && chapterOrder == null) {
+      throw const FormatException('作品结构文件条目缺少章节顺序');
+    }
     final resolved = File.fromUri(manifestDirectory.uri.resolve(path)).absolute;
     if (!resolved.path.startsWith(directoryPrefix)) {
       throw const FormatException('作品结构文件条目路径无效');
@@ -890,6 +1075,7 @@ void _readImportedFileStructures(
     parsedEntries[resolved.path] = ImportedDocumentStructure(
       role: role,
       entryLevel: entryLevel,
+      chapterOrder: chapterOrder,
     );
   }
   target.addAll(parsedEntries);
@@ -911,8 +1097,12 @@ Future<ExternalImportPlan> prepareExternalImportFromFiles(
     fraction: files.isEmpty ? null : 0,
   );
   final reportEvery = files.length <= 50 ? 1 : (files.length / 50).ceil();
+  final importRootParts = files.length > 1
+      ? _commonDirectoryParts(files)
+      : const <String>[];
   for (var i = 0; i < files.length; i++) {
     final file = files[i];
+    final relativePath = _relativeImportPath(file, importRootParts);
     final rawContent = file.readAsStringSync();
     final name = file.uri.pathSegments.isEmpty
         ? file.path
@@ -931,21 +1121,30 @@ Future<ExternalImportPlan> prepareExternalImportFromFiles(
             title: heading.group(1)!.trim(),
             body: rawContent.substring(heading.end),
           ),
+          declaredChapterOrder: declaredStructure?.chapterOrder,
         ),
       );
     } else {
-      final content = rawContent
-          .replaceAll('\r\n', '\n')
+      final normalizedRaw = rawContent.replaceAll('\r\n', '\n');
+      final frontmatter = _parseFrontmatterFields(normalizedRaw);
+      final content = normalizedRaw
           .replaceAll(_blankBoundaryLines, '')
           .replaceFirst(_yamlFrontmatterPattern, '');
       if (content.trim().isNotEmpty) {
         if (declaredStructure != null) {
+          final role = declaredStructure.role;
           items.add(
             ImportedDocumentItem(
               sourceName: name,
               content: content,
-              role: declaredStructure.role,
+              role: role,
               declaredEntryLevel: declaredStructure.entryLevel,
+              preferredTitle: _frontmatterPreferredTitle(frontmatter, role),
+              singleEntry: _isSingleEntryDocument(
+                role: role,
+                frontmatter: frontmatter,
+                fullPath: relativePath,
+              ),
             ),
           );
         } else {
@@ -953,11 +1152,22 @@ Future<ExternalImportPlan> prepareExternalImportFromFiles(
           if (split != null) {
             items.addAll(split);
           } else {
+            final role = inferDocumentRole(
+              name,
+              content,
+              fullPath: relativePath,
+            );
             items.add(
               ImportedDocumentItem(
                 sourceName: name,
                 content: content,
-                role: inferDocumentRole(name, content, fullPath: file.path),
+                role: role,
+                preferredTitle: _frontmatterPreferredTitle(frontmatter, role),
+                singleEntry: _isSingleEntryDocument(
+                  role: role,
+                  frontmatter: frontmatter,
+                  fullPath: relativePath,
+                ),
               ),
             );
           }
@@ -971,6 +1181,26 @@ Future<ExternalImportPlan> prepareExternalImportFromFiles(
         '正在识别导入文件（$processedFiles/${files.length} 个）…',
         fraction: processedFiles / files.length,
       );
+    }
+  }
+  final orderedChapterItems =
+      [
+        for (final item in items)
+          if (item.role == ImportedDocumentRole.manuscript &&
+              item.declaredChapterOrder != null)
+            item,
+      ]..sort(
+        (left, right) =>
+            left.declaredChapterOrder!.compareTo(right.declaredChapterOrder!),
+      );
+  if (orderedChapterItems.isNotEmpty) {
+    var nextOrderedIndex = 0;
+    for (var i = 0; i < items.length; i++) {
+      final item = items[i];
+      if (item.role == ImportedDocumentRole.manuscript &&
+          item.declaredChapterOrder != null) {
+        items[i] = orderedChapterItems[nextOrderedIndex++];
+      }
     }
   }
   final resolvedTitle = suggestedTitle?.trim().isNotEmpty == true
@@ -992,7 +1222,7 @@ Future<ExternalImportPlan> prepareExternalImportFromFiles(
 }
 
 final _chapterHeadingLine = RegExp(
-  r'^(?:#{1,3}[ \t]+)?(第[一二三四五六七八九十百千万零〇0-9]+[章回节卷](?:(?:[ \t\u3000]+|[:：·—\-_]+)[^\n。！？；，]{0,36})?|Chapter[ \t]+\d+(?:[ \t:.\-]+[^\n]{0,40})?)$',
+  r'^[ \t\u3000]*(?:#{1,3}[ \t]+)?(第[ \t\u3000]*[一二三四五六七八九十百千万零〇○两0-9]+[ \t\u3000]*[章回节卷](?:(?:[ \t\u3000]+|[:：·—\-_]+)[^\n。]{0,80})?|Chapter[ \t]+(?:\d+|[IVXLCDM]+)(?=[ \t:.\-\]]|$)(?:[ \t:.\-]+[^\n]{0,80})?)[ \t\u3000]*$',
   multiLine: true,
   caseSensitive: false,
 );
@@ -1561,7 +1791,20 @@ ParsedCharacterDocument parseCharacterDocument(
   String content, {
   required String fallbackName,
   int? declaredEntryLevel,
+  String? singleEntryName,
 }) {
+  if (singleEntryName != null && singleEntryName.trim().isNotEmpty) {
+    final trimmed = content.trim();
+    if (trimmed.isEmpty) {
+      return const ParsedCharacterDocument(entries: [], supplements: []);
+    }
+    return ParsedCharacterDocument(
+      entries: [
+        _toCharacterEntry(singleEntryName.trim(), trimmed, entryLevel: 2),
+      ],
+      supplements: const [],
+    );
+  }
   final lines = content.replaceAll('\r\n', '\n').split('\n');
   final tables = _extractMarkdownTables(lines);
   final headings = <_HeadingLine>[
@@ -1769,8 +2012,9 @@ List<DuplicateCharacterGroup> findDuplicateCharacterGroups(
     if (item.role != ImportedDocumentRole.characterSetting) continue;
     final parsed = parseCharacterDocument(
       item.content,
-      fallbackName: item.sourceName,
+      fallbackName: item.fallbackName,
       declaredEntryLevel: item.declaredEntryLevel,
+      singleEntryName: item.singleEntry ? item.fallbackName : null,
     );
     for (final entry in parsed.entries) {
       final name = entry.name.trim();
@@ -1877,7 +2121,13 @@ List<ParsedWorldEntry> parseWorldEntries(
   String content, {
   required String fallbackTitle,
   int? declaredEntryLevel,
+  String? singleEntryTitle,
 }) {
+  if (singleEntryTitle != null && singleEntryTitle.trim().isNotEmpty) {
+    final trimmed = content.trim();
+    if (trimmed.isEmpty) return const <ParsedWorldEntry>[];
+    return [_toWorldEntry(singleEntryTitle.trim(), trimmed, entryLevel: 2)];
+  }
   final lines = content.replaceAll('\r\n', '\n').split('\n');
   final tables = _extractMarkdownTables(lines);
   final headings = <_HeadingLine>[
@@ -2151,8 +2401,9 @@ Future<ExternalImportResult> applyExternalImportPlan({
     if (item.role != ImportedDocumentRole.characterSetting) continue;
     final parsed = parseCharacterDocument(
       item.content,
-      fallbackName: _stripExtension(item.sourceName),
+      fallbackName: item.fallbackName,
       declaredEntryLevel: item.declaredEntryLevel,
+      singleEntryName: item.singleEntry ? item.fallbackName : null,
     );
     characterEntries.addAll(parsed.entries);
     characterSupplements.addAll(parsed.supplements);
@@ -2171,8 +2422,12 @@ Future<ExternalImportResult> applyExternalImportPlan({
     final isDetailed = item.role == ImportedDocumentRole.detailedOutline;
     final entries = parseWorldEntries(
       item.content,
-      fallbackTitle: _stripExtension(item.sourceName),
+      fallbackTitle: item.fallbackName,
       declaredEntryLevel: item.declaredEntryLevel,
+      singleEntryTitle:
+          item.singleEntry && item.role == ImportedDocumentRole.worldSetting
+          ? item.fallbackName
+          : null,
     );
     for (final entry in entries) {
       worldEntries.add((
@@ -2664,24 +2919,54 @@ String _chapterLabelFor(ParsedChapter chapter, int index) {
 (int, String)? _parseChapterHeading(String rawTitle) {
   final trimmed = rawTitle.trim();
   final chineseMatch = RegExp(
-    r'^第\s*([零〇一二两三四五六七八九十百千万0-9]+)\s*([章回节卷])',
+    r'^第[ \t　]*([零〇○一二两三四五六七八九十百千万0-9]+)[ \t　]*([章回节卷])',
   ).firstMatch(trimmed);
   if (chineseMatch != null) {
-    final rawNumber = chineseMatch.group(1)!;
+    final rawNumber = chineseMatch.group(1)!.replaceAll('○', '〇');
     final value = RegExp(r'^\d+$').hasMatch(rawNumber)
         ? int.tryParse(rawNumber)
         : parseChineseNumeral(rawNumber);
     if (value != null) return (value, chineseMatch.group(2)!);
   }
   final englishMatch = RegExp(
-    r'^Chapter\s+(\d+)',
+    r'^Chapter[ \t]+(\d+|[IVXLCDM]+)(?=$|[ \t:.\-\]])',
     caseSensitive: false,
   ).firstMatch(trimmed);
   if (englishMatch != null) {
-    final value = int.tryParse(englishMatch.group(1)!);
+    final rawNumber = englishMatch.group(1)!;
+    final value = RegExp(r'^\d+$').hasMatch(rawNumber)
+        ? int.tryParse(rawNumber)
+        : _parseRomanNumeral(rawNumber);
     if (value != null) return (value, '章');
   }
   return null;
+}
+
+int? _parseRomanNumeral(String raw) {
+  if (raw.isEmpty) return null;
+  const values = <String, int>{
+    'I': 1,
+    'V': 5,
+    'X': 10,
+    'L': 50,
+    'C': 100,
+    'D': 500,
+    'M': 1000,
+  };
+  final upper = raw.toUpperCase();
+  var total = 0;
+  var previous = 0;
+  for (var i = upper.length - 1; i >= 0; i--) {
+    final value = values[upper[i]];
+    if (value == null) return null;
+    if (value < previous) {
+      total -= value;
+    } else {
+      total += value;
+      previous = value;
+    }
+  }
+  return total > 0 ? total : null;
 }
 
 int? _chapterNumberFromTitle(String rawTitle) =>
@@ -2690,11 +2975,11 @@ int? _chapterNumberFromTitle(String rawTitle) =>
 String _chapterTitleBody(String rawTitle) {
   final trimmed = rawTitle.trim();
   final match = RegExp(
-    r'^第\s*[零〇一二两三四五六七八九十百千万0-9]+\s*[章回节卷][ \t　:：·—\-_]*',
+    r'^第[ \t　]*[零〇○一二两三四五六七八九十百千万0-9]+[ \t　]*[章回节卷][ \t　:：·—\-_]*',
   ).firstMatch(trimmed);
   if (match != null) return trimmed.substring(match.end).trim();
   final english = RegExp(
-    r'^Chapter\s+\d+[ \t:.\-]*',
+    r'^Chapter[ \t]+(?:\d+|[IVXLCDM]+)(?=$|[ \t:.\-\]])(?:[ \t:.\-]*\])?',
     caseSensitive: false,
   ).firstMatch(trimmed);
   if (english != null) return trimmed.substring(english.end).trim();

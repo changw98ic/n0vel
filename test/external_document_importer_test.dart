@@ -2735,6 +2735,264 @@ $synopsis
       expect(workspace.projects, hasLength(2));
     },
   );
+
+  test(
+    'recognizes padded, punctuated, circled, and Roman-numeral chapter headings',
+    () async {
+      final dir = Directory.systemTemp.createTempSync('n0vel_public_headings_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/公开章节.txt')
+        ..writeAsStringSync('''
+ 第八三回     心猿識得丹頭　姹女還歸本性
+第八三回正文。
+
+第一○○回：漢兵劫寨破曹真，武侯鬥陣辱仲達
+第一百回正文。
+
+第一二○回：薦杜預老將獻新謀，降孫皓三分歸一統
+第一百二十回正文。
+
+第二回：張翼德怒鞭督郵，何國舅謀誅宦豎
+第二回正文。
+
+## 第2章 面试？我是来教你们写代码的
+第二章正文。
+
+ Chapter I.]
+第一章英文正文。
+
+CHAPTER II.
+第二章英文正文。
+
+CHAPTER LXI.
+第六十一章英文正文。
+''');
+      final plan = await prepareExternalImportFromFiles([file]);
+      expect(plan.chapterCount, 8);
+      final titles = plan.items.single.chapters
+          .map((chapter) => chapter.title)
+          .toList();
+      expect(titles[0], startsWith('第八三回'));
+      expect(titles[0], contains('心猿識得丹頭'));
+      expect(titles[1], '第一○○回：漢兵劫寨破曹真，武侯鬥陣辱仲達');
+      expect(titles[2], '第一二○回：薦杜預老將獻新謀，降孫皓三分歸一統');
+      expect(titles[3], '第二回：張翼德怒鞭督郵，何國舅謀誅宦豎');
+      expect(titles[4], '第2章 面试？我是来教你们写代码的');
+      expect(titles[5], 'Chapter I.]');
+      expect(titles[6], 'CHAPTER II.');
+      expect(titles[7], 'CHAPTER LXI.');
+
+      final registry = createTestRegistry();
+      addTearDown(registry.disposeAll);
+      final workspace = registry.resolve<AppWorkspaceStore>();
+      final draft = registry.resolve<AppDraftStore>();
+      await applyExternalImportPlan(
+        plan: plan,
+        workspaceStore: workspace,
+        draftStore: draft,
+      );
+      expect(workspace.scenes.map((scene) => scene.chapterLabel).toList(), [
+        '第 83 章',
+        '第 100 章',
+        '第 120 章',
+        '第 2 章',
+        '第 2 章',
+        '第 1 章',
+        '第 2 章',
+        '第 61 章',
+      ]);
+      final firstBody = await draft.readTextForScope(
+        '${workspace.currentProjectId}::${workspace.scenes[0].id}',
+      );
+      expect(firstBody, contains('第八三回正文。'));
+      expect(firstBody, isNot(contains('心猿識得丹頭')));
+      final chinesePunctuationBody = await draft.readTextForScope(
+        '${workspace.currentProjectId}::${workspace.scenes[4].id}',
+      );
+      expect(chinesePunctuationBody, contains('第二章正文。'));
+      expect(chinesePunctuationBody, isNot(contains('面试？')));
+    },
+  );
+
+  test(
+    'classifies folder-based character and world documents and uses frontmatter titles',
+    () async {
+      final dir = Directory.systemTemp.createTempSync('n0vel_public_folders_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final root = Directory('${dir.path}/content');
+      final storyDir = Directory('${root.path}/story/chapters/001-C1')
+        ..createSync(recursive: true);
+      final characterDir = Directory('${root.path}/world/characters')
+        ..createSync(recursive: true);
+      final loreDir = Directory('${root.path}/world/lore')
+        ..createSync(recursive: true);
+      final itemsDir = Directory('${root.path}/world/items')
+        ..createSync(recursive: true);
+      File('${storyDir.path}/s001-all-hands.md').writeAsStringSync('''
+---
+scene_id: od-c1-s1
+title: "All-Hands"
+chapter: C1
+characters_present: [hero]
+---
+
+## Beat
+See Yi Oh announces a 15% cut.
+''');
+      File('${characterDir.path}/hero.md').writeAsStringSync('''
+---
+id: hero
+name: Hero Name
+role: protagonist
+---
+
+## Description
+A careful engineer.
+
+## Relationships
+### Mentor
+Knows the ropes.
+''');
+      File('${loreDir.path}/polsia.md').writeAsStringSync('''
+---
+name: Polsia
+type: faction
+---
+
+## Overview
+A 200-person AI company.
+''');
+      File('${itemsDir.path}/the-q3-list.md').writeAsStringSync('''
+---
+name: The Q3 List
+type: document
+---
+
+## Description
+The ranked list of who gets cut.
+''');
+
+      final plan = await prepareExternalImportFromPaths([
+        root.path,
+      ], suggestedTitle: 'Office Drama');
+      expect(plan.chapterCount, 1);
+      expect(plan.characterCount, 1);
+      expect(plan.worldSettingCount, 2);
+      final chapterItem = plan.items.singleWhere(
+        (item) => item.role == ImportedDocumentRole.manuscript,
+      );
+      expect(chapterItem.chapters.single.title, 'All-Hands');
+
+      final registry = createTestRegistry();
+      addTearDown(registry.disposeAll);
+      final workspace = registry.resolve<AppWorkspaceStore>();
+      final draft = registry.resolve<AppDraftStore>();
+      final result = await applyExternalImportPlan(
+        plan: plan,
+        workspaceStore: workspace,
+        draftStore: draft,
+      );
+      expect(result.chapterCount, 1);
+      expect(result.characterCount, 1);
+      expect(result.worldNodeCount, 2);
+      expect(workspace.scenes.single.title, 'All-Hands');
+      final body = await draft.readTextForScope(
+        '${workspace.currentProjectId}::${workspace.scenes.single.id}',
+      );
+      expect(body, contains('See Yi Oh announces a 15% cut.'));
+      expect(body, isNot(contains('scene_id:')));
+
+      final character = workspace.characters.single;
+      expect(character.name, 'Hero Name');
+      expect(character.summary, contains('A careful engineer.'));
+      expect(character.summary, contains('Mentor'));
+      expect(
+        workspace.characters.map((item) => item.name),
+        isNot(contains('Description')),
+      );
+
+      expect(workspace.worldNodes.map((node) => node.title).toSet(), {
+        'Polsia',
+        'The Q3 List',
+      });
+      final polsia = workspace.worldNodes.singleWhere(
+        (node) => node.title == 'Polsia',
+      );
+      expect(polsia.summary, contains('A 200-person AI company.'));
+      expect(
+        workspace.worldNodes.where((node) => node.type == '补充资料'),
+        isEmpty,
+      );
+    },
+  );
+
+  test('parses short and positional Chinese chapter numerals', () {
+    expect(parseChineseNumeral('八三'), 83);
+    expect(parseChineseNumeral('一〇〇'), 100);
+    expect(parseChineseNumeral('一二〇'), 120);
+    expect(parseChineseNumeral('一百零八'), 108);
+    expect(parseChineseNumeral('十'), 10);
+    expect(parseChineseNumeral('两千零二十四'), 2024);
+  });
+
+  test(
+    'keeps exported chapter order across mixed chapter numbering styles',
+    () async {
+      final exportDir = Directory.systemTemp.createTempSync(
+        'n0vel_mixed_order_',
+      );
+      addTearDown(() => exportDir.deleteSync(recursive: true));
+      final cases = [
+        ['序言', '第一回 灵根', '第二回 大道'],
+        ['序言', 'Chapter I.]', 'CHAPTER II.'],
+      ];
+      for (var caseIndex = 0; caseIndex < cases.length; caseIndex++) {
+        final titles = cases[caseIndex];
+        final sourceRegistry = createTestRegistry();
+        addTearDown(sourceRegistry.disposeAll);
+        final sourceWorkspace = sourceRegistry.resolve<AppWorkspaceStore>();
+        final sourceDraft = sourceRegistry.resolve<AppDraftStore>();
+        sourceWorkspace.createProject(projectName: '混排章序$caseIndex');
+        for (var i = 0; i < titles.length; i++) {
+          sourceWorkspace.createScene(titles[i], summary: '摘要${i + 1}');
+          sourceDraft.updateText('正文${caseIndex}_${i + 1}');
+          await sourceDraft.flushPersistence();
+        }
+        final caseDir = Directory('${exportDir.path}/case$caseIndex')
+          ..createSync();
+        final exported = await exportProjectAsMarkdownZip(
+          workspaceStore: sourceWorkspace,
+          draftStore: sourceDraft,
+          outputDirectory: caseDir,
+        );
+
+        final targetRegistry = createTestRegistry();
+        addTearDown(targetRegistry.disposeAll);
+        final targetWorkspace = targetRegistry.resolve<AppWorkspaceStore>();
+        final targetDraft = targetRegistry.resolve<AppDraftStore>();
+        await applyExternalImportPlan(
+          plan: await prepareExternalImportFromPaths([exported.zipPath]),
+          workspaceStore: targetWorkspace,
+          draftStore: targetDraft,
+        );
+        expect(
+          targetWorkspace.scenes.map((scene) => scene.title).toList(),
+          titles,
+        );
+        expect(targetWorkspace.scenes.map((scene) => scene.summary).toList(), [
+          '摘要1',
+          '摘要2',
+          '摘要3',
+        ]);
+        for (var i = 0; i < titles.length; i++) {
+          final body = await targetDraft.readTextForScope(
+            '${targetWorkspace.currentProjectId}::${targetWorkspace.scenes[i].id}',
+          );
+          expect(body, contains('正文${caseIndex}_${i + 1}'));
+        }
+      }
+    },
+  );
 }
 
 Future<Map<String, Object?>> _cycleSnapshot({

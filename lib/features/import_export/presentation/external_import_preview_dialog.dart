@@ -80,8 +80,9 @@ class _ExternalImportPreviewDialogState
       case ImportedDocumentRole.characterSetting:
         final parsed = parseCharacterDocument(
           item.content,
-          fallbackName: item.sourceName,
+          fallbackName: item.fallbackName,
           declaredEntryLevel: item.declaredEntryLevel,
+          singleEntryName: item.singleEntry ? item.fallbackName : null,
         );
         final entries = parsed.entries;
         final names = [
@@ -100,8 +101,12 @@ class _ExternalImportPreviewDialogState
       case ImportedDocumentRole.detailedOutline:
         final entries = parseWorldEntries(
           item.content,
-          fallbackTitle: item.sourceName,
+          fallbackTitle: item.fallbackName,
           declaredEntryLevel: item.declaredEntryLevel,
+          singleEntryTitle:
+              item.singleEntry && item.role == ImportedDocumentRole.worldSetting
+              ? item.fallbackName
+              : null,
         );
         return '将生成 ${entries.length} 条资料 · $textCount';
       case ImportedDocumentRole.outline:
@@ -119,8 +124,9 @@ class _ExternalImportPreviewDialogState
       if (item.role != ImportedDocumentRole.characterSetting) continue;
       before += parseCharacterDocument(
         item.content,
-        fallbackName: item.sourceName,
+        fallbackName: item.fallbackName,
         declaredEntryLevel: item.declaredEntryLevel,
+        singleEntryName: item.singleEntry ? item.fallbackName : null,
       ).entries.length;
     }
     var removed = 0;
