@@ -98,7 +98,7 @@ class SqliteAppWorkspaceStorage implements AppWorkspaceStorage {
       final scenes = database.select(
         '''
         SELECT project_id, position_no, id, chapter_label, title, summary,
-          writing_status
+          writing_status, volume_title
         FROM workspace_scenes
         WHERE scope_key = ?
         ORDER BY project_id ASC, position_no ASC
@@ -153,6 +153,7 @@ class SqliteAppWorkspaceStorage implements AppWorkspaceStorage {
         }
       }
 
+      final projectWorkbenchUi = _decodeProjectWorkbenchUi(projectPreferences);
       final result = <String, Object?>{
         'projects': [
           for (final row in projects)
@@ -189,6 +190,8 @@ class SqliteAppWorkspaceStorage implements AppWorkspaceStorage {
             'title': row['title'] as String,
             'summary': row['summary'] as String,
             'writingStatus': row['writing_status'] as String,
+            if ((row['volume_title'] as String? ?? '').isNotEmpty)
+              'volumeTitle': row['volume_title'] as String,
           },
         ),
         'worldNodesByProject': WorkspaceStorageHelpers.groupRowsByProject(
@@ -240,6 +243,8 @@ class SqliteAppWorkspaceStorage implements AppWorkspaceStorage {
             'audit_action_feedback': 'auditActionFeedback',
           },
         ),
+        if (projectWorkbenchUi.isNotEmpty)
+          'projectWorkbenchUi': projectWorkbenchUi,
         'projectDeletionTombstones': deletionTombstones ?? const {},
         'projectTransferState': preferenceMap['project_transfer_state'],
         'currentProjectId': preferenceMap['current_project_id'],
@@ -287,6 +292,8 @@ class SqliteAppWorkspaceStorage implements AppWorkspaceStorage {
           (data['projectStyles'] as Map<Object?, Object?>?) ?? const {};
       final projectAuditStates =
           (data['projectAuditStates'] as Map<Object?, Object?>?) ?? const {};
+      final projectWorkbenchUi =
+          (data['projectWorkbenchUi'] as Map<Object?, Object?>?) ?? const {};
       final preferences = <String, String>{
         'project_transfer_state':
             data['projectTransferState']?.toString() ?? '',
@@ -369,6 +376,7 @@ class SqliteAppWorkspaceStorage implements AppWorkspaceStorage {
             'title',
             'summary',
             'writing_status',
+            'volume_title',
           ],
           valuesBuilder: (row) => [
             row['id']?.toString() ?? '',
@@ -376,6 +384,7 @@ class SqliteAppWorkspaceStorage implements AppWorkspaceStorage {
             row['title']?.toString() ?? '',
             row['summary']?.toString() ?? '',
             SceneWritingStatus.fromWireValue(row['writingStatus']).wireValue,
+            row['volumeTitle']?.toString() ?? '',
           ],
         );
         WorkspaceStorageHelpers.insertProjectScopedRows(
@@ -463,6 +472,25 @@ class SqliteAppWorkspaceStorage implements AppWorkspaceStorage {
             'auditActionFeedback': 'audit_action_feedback',
           },
         );
+        final workbenchPrefStmt = database.prepare('''
+          INSERT INTO workspace_project_preferences (
+            scope_key, project_id, preference_key, preference_value
+          ) VALUES (?, ?, ?, ?)
+          ''');
+        try {
+          for (final entry in projectWorkbenchUi.entries) {
+            final value = entry.value;
+            if (value is! Map || value.isEmpty) continue;
+            workbenchPrefStmt.execute([
+              _scopeKey,
+              entry.key.toString(),
+              'workbench_ui',
+              jsonEncode(value),
+            ]);
+          }
+        } finally {
+          workbenchPrefStmt.dispose();
+        }
         final journal = GenerationMaterialManifestRepository(db: database);
         final projectIds = <String>{
           for (final entry in charactersByProject.entries) entry.key.toString(),
@@ -634,6 +662,28 @@ class SqliteAppWorkspaceStorage implements AppWorkspaceStorage {
     final database = openAuthoringDatabase(_dbPath, verifyIntegrity: false);
     WorkspaceSchema.ensureSchema(database);
     return database;
+  }
+
+  static Map<String, Map<String, Object?>> _decodeProjectWorkbenchUi(
+    List<sqlite3.Row> rows,
+  ) {
+    final result = <String, Map<String, Object?>>{};
+    for (final row in rows) {
+      if (row['preference_key'] != 'workbench_ui') continue;
+      final raw = row['preference_value'] as String?;
+      if (raw == null || raw.trim().isEmpty) continue;
+      final Object? decoded;
+      try {
+        decoded = jsonDecode(raw);
+      } on FormatException {
+        continue;
+      }
+      if (decoded is! Map) continue;
+      result[row['project_id'] as String] = decoded.map(
+        (key, value) => MapEntry(key.toString(), value),
+      );
+    }
+    return result;
   }
 
   String _fingerprint(Map<String, Object?> data) => jsonEncode(data);

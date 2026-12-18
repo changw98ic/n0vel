@@ -34,6 +34,9 @@ class ProjectImportExportPage extends ConsumerStatefulWidget {
   static const exportOutputDirectoryFieldKey = ValueKey<String>(
     'export-output-directory-field',
   );
+  static const exportBackupScopeCardKey = ValueKey<String>(
+    'export-backup-scope-card',
+  );
   static const statusMessageKey = ValueKey<String>(
     'project-import-export-status-message',
   );
@@ -510,6 +513,61 @@ class _ProjectImportExportPageState
                   : '当前作品：《$projectTitle》（$chapterCount 章正文 · $characterCount 个人物 · $worldNodeCount 条设定）',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: palette.secondaryText,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Container(
+              key: ProjectImportExportPage.exportBackupScopeCardKey,
+              width: double.infinity,
+              padding: const EdgeInsets.all(14),
+              decoration: appPanelDecoration(context, color: palette.subtle),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.info_outline,
+                        size: 18,
+                        color: theme.colorScheme.primary,
+                      ),
+                      const SizedBox(width: 8),
+                      Text('导出与备份范围', style: theme.textTheme.titleSmall),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    '这里导出的是当前作品，文件写入你选择的文件夹，不会改动本机数据。',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: palette.foregroundPrimary,
+                      height: 1.5,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    '· Markdown 压缩包：包含大纲、人物设定、细纲、设定资料、正文、批注、分场/审阅记录/对白分类和作品结构，可重新导入恢复这些记录；不包含 AI 对话、生成记录和版本历史。',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: palette.secondaryText,
+                      height: 1.5,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '· 单文件：仅正文只含正文内容；完整作品额外包含大纲、人物、设定和版本历史列表。两种范围都不包含批注、AI 对话和生成记录。',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: palette.secondaryText,
+                      height: 1.5,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '· 自动备份：不会定时执行，只在删除作品前自动创建；整库备份位于应用数据目录的 backups 文件夹，包含所有作品、设置、批注、版本历史、AI 对话和生成记录，最多保留最近 10 份，只能整库恢复。',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: palette.secondaryText,
+                      height: 1.5,
+                    ),
+                  ),
+                ],
               ),
             ),
             const SizedBox(height: 12),

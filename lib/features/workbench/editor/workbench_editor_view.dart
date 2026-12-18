@@ -276,7 +276,7 @@ class WorkbenchEditorState extends State<WorkbenchEditor>
           editable.textEditingValue,
           SelectionChangedCause.tap,
         );
-        editable.showToolbar();
+        editable.toggleToolbar(false);
     }
   }
 

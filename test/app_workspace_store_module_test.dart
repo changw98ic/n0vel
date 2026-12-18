@@ -369,6 +369,159 @@ void main() {
     });
 
     test(
+      'writing positions and pinned outlines stay per project and clean up with scenes',
+      () {
+        final storage = InMemoryAppWorkspaceStorage();
+        final store = AppWorkspaceStore(storage: storage);
+        addTearDown(store.dispose);
+        store.createProject(projectName: '位置恢复测试');
+        store.createScene('第一场');
+        final firstSceneId = store.currentScene.id;
+        store.createScene('第二场');
+        final secondSceneId = store.currentScene.id;
+
+        store.saveWritingPosition(
+          sceneId: firstSceneId,
+          caretOffset: 42,
+          scrollOffset: 180.5,
+        );
+        store.saveWritingPosition(
+          sceneId: secondSceneId,
+          caretOffset: -5,
+          scrollOffset: double.nan,
+        );
+        expect(store.writingPositionForScene(firstSceneId)!.caretOffset, 42);
+        expect(
+          store.writingPositionForScene(firstSceneId)!.scrollOffset,
+          180.5,
+        );
+        expect(store.writingPositionForScene(secondSceneId)!.caretOffset, 0);
+        expect(store.writingPositionForScene(secondSceneId)!.scrollOffset, 0);
+
+        store.setPinnedOutlineNodeId(
+          sceneId: firstSceneId,
+          nodeId: 'outline-1',
+        );
+        expect(store.pinnedOutlineNodeIdForScene(firstSceneId), 'outline-1');
+        expect(
+          store.exportJson()['projectWorkbenchUi'],
+          contains(store.currentProjectId),
+        );
+        expect(
+          store.exportJson()['projectWorkbenchUi'],
+          isNot(contains('project-without-workbench-ui')),
+        );
+
+        store.deleteCurrentScene();
+        expect(store.scenes.single.id, firstSceneId);
+        expect(store.writingPositionForScene(secondSceneId), isNull);
+        expect(store.pinnedOutlineNodeIdForScene(secondSceneId), isNull);
+        expect(store.writingPositionForScene(firstSceneId), isNotNull);
+        expect(store.pinnedOutlineNodeIdForScene(firstSceneId), 'outline-1');
+
+        store.setPinnedOutlineNodeId(
+          sceneId: firstSceneId,
+          nodeId: 'outline-1',
+        );
+        store.setPinnedOutlineNodeId(sceneId: firstSceneId, nodeId: null);
+        expect(store.pinnedOutlineNodeIdForScene(firstSceneId), isNull);
+      },
+    );
+
+    test(
+      'workbench ui state round-trips through export and single-project import',
+      () {
+        final storage = InMemoryAppWorkspaceStorage();
+        final store = AppWorkspaceStore(storage: storage);
+        addTearDown(store.dispose);
+        store.createProject(projectName: '导入导出位置测试');
+        final projectId = store.currentProjectId;
+        final sceneId = store.currentScene.id;
+        store.saveWritingPosition(
+          sceneId: sceneId,
+          caretOffset: 15,
+          scrollOffset: 90.0,
+        );
+        store.setPinnedOutlineNodeId(sceneId: sceneId, nodeId: 'node-a');
+        final exported = store.exportCurrentProjectJson();
+        store.setPinnedOutlineNodeId(sceneId: sceneId, nodeId: null);
+        store.importProjectJson(exported, overwriteExisting: true);
+        expect(store.currentProjectId, projectId);
+        expect(store.writingPositionForScene(sceneId)!.caretOffset, 15);
+        expect(store.pinnedOutlineNodeIdForScene(sceneId), 'node-a');
+      },
+    );
+
+    test('creating a chapter matches its detailed outline and pins it', () {
+      final store = AppWorkspaceStore(storage: InMemoryAppWorkspaceStorage());
+      addTearDown(store.dispose);
+      store.createProject(projectName: '细纲匹配测试');
+      store.createWorldNode();
+      final node = store.worldNodes.single;
+      store.updateWorldNode(
+        nodeId: node.id,
+        title: '第 3 章 归航',
+        type: '细纲',
+        summary: '- 分组：第二卷\n归航当天，主角回到旧港。\n- 分组说明：终局卷',
+      );
+      store.createScene('第三章 归航');
+      final scene = store.currentScene;
+      expect(scene.title, '第三章 归航');
+      expect(scene.summary, '归航当天，主角回到旧港。');
+      expect(store.pinnedOutlineNodeIdForScene(scene.id), node.id);
+      expect(store.worldNodes.single.linkedSceneIds, contains(scene.id));
+
+      store.setPinnedOutlineNodeId(sceneId: scene.id, nodeId: null);
+      expect(store.pinnedOutlineNodeIdForScene(scene.id), isNull);
+      expect(store.scenes.single.summary, '归航当天，主角回到旧港。');
+    });
+
+    test('names a lone scene and builds chapter grouping with volume title', () {
+      final store = AppWorkspaceStore(storage: InMemoryAppWorkspaceStorage());
+      addTearDown(store.dispose);
+      store.createProject(projectName: '分卷分组测试');
+      store.updateCurrentSceneChapterLabel('第 2 章 / 场景 01');
+      store.createWorldNode();
+      final node = store.worldNodes.single;
+      store.updateWorldNode(
+        nodeId: node.id,
+        title: '第二章 雾港',
+        type: '细纲',
+        summary: '雾港的码头起雾。',
+      );
+      store.renameCurrentScene('雾港');
+      final scene = store.currentScene;
+      expect(scene.volumeTitle, '');
+      store.createSceneInProject(
+        store.currentProjectId,
+        '第 4 章 灯塔',
+        volumeTitle: '第二卷 · 归航',
+      );
+      final created = store.scenes.last;
+      expect(created.volumeTitle, '第二卷 · 归航');
+      expect(created.chapterOnlyLabel, startsWith('第二卷 · 归航 · '));
+      // Route through createSceneInProject with an outline match in a second project.
+      final second = store.createProject(projectName: '导入作品');
+      store.createWorldNode();
+      final secondNode = store.worldNodes.single;
+      store.updateWorldNode(
+        nodeId: secondNode.id,
+        title: '第 1 章 启程',
+        type: '细纲',
+        summary: '清晨出发。',
+      );
+      final imported = store.createSceneInProject(
+        second.id,
+        '第一章 启程',
+        volumeTitle: '第一卷',
+      );
+      expect(imported, isNotNull);
+      expect(imported!.summary, '清晨出发。');
+      expect(imported.volumeTitle, '第一卷');
+      expect(store.pinnedOutlineNodeIdForScene(imported.id), isNotNull);
+    });
+
+    test(
       'project deletion cascades workspace partitions and persists',
       () async {
         final storage = InMemoryAppWorkspaceStorage();

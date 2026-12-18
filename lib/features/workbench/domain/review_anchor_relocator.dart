@@ -90,8 +90,11 @@ final class ReviewAnchorRelocator {
       final contextScore = context.at(offset, end);
       exactQuotes.add(_Candidate(offset, end, contextScore, contextScore));
     }
-    final exact = _bestCandidate(exactQuotes, quote.length);
-    if (exact != null) {
+    final exact = exactQuotes.length == 1
+        ? exactQuotes.single
+        : _bestCandidate(exactQuotes, quote.length);
+    if (exact != null &&
+        (exactQuotes.length > 1 || exact.contextScore >= _minimumSimilarity)) {
       return _resolved(
         anchor,
         exact.start,
@@ -107,6 +110,31 @@ final class ReviewAnchorRelocator {
       quote.length,
       fuzzy: true,
     );
+    if (exact != null) {
+      // A unique intact quote survives edits to the surrounding paragraphs.
+      // Only replace it with a fuzzy match when an edited copy has stronger
+      // surrounding context at a different span.
+      if (fuzzy != null &&
+          (fuzzy.start != exact.start || fuzzy.end != exact.end) &&
+          fuzzy.score > exact.contextScore) {
+        return _resolved(
+          anchor,
+          fuzzy.start,
+          fuzzy.end,
+          currentText,
+          fuzzy.score,
+          AnchorRelocationStrategy.fuzzy,
+        );
+      }
+      return _resolved(
+        anchor,
+        exact.start,
+        exact.end,
+        currentText,
+        exact.score,
+        AnchorRelocationStrategy.scoredContext,
+      );
+    }
     if (fuzzy == null) return _unresolved(anchor);
     return _resolved(
       anchor,

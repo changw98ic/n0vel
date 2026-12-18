@@ -13,46 +13,16 @@ import '../../../app/widgets/app_empty_state.dart';
 import '../../../app/widgets/app_scrollbar.dart';
 import '../../../app/widgets/app_list_filter.dart';
 import '../../../app/widgets/desktop_shell.dart';
+import '../../../domain/character_search.dart';
 import 'character_library_components.dart';
+
+export '../../../domain/character_search.dart' show characterSearchMatchRank;
 
 enum CharacterLibraryUiState {
   ready,
   empty,
   searchNoResults,
   missingRequiredFields,
-}
-
-List<String> _characterAliases(CharacterRecord character) {
-  final aliases = <String>[];
-  for (final match in RegExp(
-    r'[（(【\[《]([^（）()【】\[\]《》]+)[）)】\]》]',
-  ).allMatches(character.name)) {
-    final raw = match.group(1)!;
-    for (final part in raw.split(RegExp(r'[/／、,，·•|｜]'))) {
-      final normalized = part.trim().toLowerCase();
-      if (normalized.isNotEmpty) aliases.add(normalized);
-    }
-  }
-  return aliases;
-}
-
-/// 人物搜索相关度：姓名完全匹配 → 别名完全匹配 → 姓名包含 → 资料正文包含。
-int characterSearchMatchRank(CharacterRecord character, String query) {
-  final normalizedQuery = query.trim().toLowerCase();
-  if (normalizedQuery.isEmpty) return 0;
-  final name = character.name.trim().toLowerCase();
-  if (name == normalizedQuery) return 0;
-  if (_characterAliases(character).contains(normalizedQuery)) return 1;
-  if (name.contains(normalizedQuery)) return 2;
-  final profile = [
-    character.role,
-    character.need,
-    character.note,
-    character.summary,
-    character.referenceSummary,
-  ].join(' ').toLowerCase();
-  if (profile.contains(normalizedQuery)) return 3;
-  return 4;
 }
 
 class CharacterLibraryPage extends ConsumerStatefulWidget {

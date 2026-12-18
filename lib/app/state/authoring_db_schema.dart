@@ -6,7 +6,7 @@ import 'authoring_legacy_migrations.dart';
 import 'authoring_table_definitions.dart';
 import 'fulltext_search_storage.dart';
 
-const authoringDatabaseVersion = 32;
+const authoringDatabaseVersion = 33;
 
 const List<SchemaMigration> authoringSchemaMigrations = [
   SchemaMigration(
@@ -224,6 +224,11 @@ const List<SchemaMigration> authoringSchemaMigrations = [
     description:
         'Save unfinished book planning conversations before project creation.',
     migrate: _migrateAuthoringV32,
+  ),
+  SchemaMigration(
+    version: 33,
+    description: 'Persist scene volume titles across workspace reloads.',
+    migrate: _migrateAuthoringV33,
   ),
 ];
 
@@ -557,6 +562,26 @@ void _migrateAuthoringV32(Database db) {
       32, 32, 32,
       '{"policy":"forward-only-v32","requiresBackup":true}',
       '{"policy":"restore-v31-backup","inPlaceDowngrade":false}',
+      0
+    )
+  ''');
+}
+
+void _migrateAuthoringV33(Database db) {
+  _addColumnIfMissing(
+    db,
+    table: 'workspace_scenes',
+    column: 'volume_title',
+    definition: "TEXT NOT NULL DEFAULT ''",
+  );
+  db.execute('''
+    INSERT OR IGNORE INTO schema_compatibility_contracts (
+      schema_version, min_reader_version, min_writer_version,
+      upgrade_policy_json, rollback_policy_json, created_at_ms
+    ) VALUES (
+      33, 33, 33,
+      '{"policy":"forward-only-v33","requiresBackup":true}',
+      '{"policy":"restore-v32-backup","inPlaceDowngrade":false}',
       0
     )
   ''');

@@ -35,6 +35,7 @@ import 'package:novel_writer/app/state/story_outline_store.dart';
 import 'package:novel_writer/app/theme/app_theme.dart';
 import 'package:novel_writer/features/author_feedback/data/author_feedback_storage.dart';
 import 'package:novel_writer/features/author_feedback/data/author_feedback_store.dart';
+import 'package:novel_writer/features/import_export/presentation/project_import_export_page.dart';
 import 'package:novel_writer/features/review_tasks/data/review_task_storage.dart';
 import 'package:novel_writer/features/review_tasks/data/review_task_store.dart';
 import 'package:novel_writer/features/scenes/presentation/scene_management_page.dart';
@@ -858,6 +859,160 @@ void main() {
       expect(generation.snapshot.downstreamReviewSceneIds, isEmpty);
     },
   );
+
+  testWidgets('restores, saves and flushes the last writing position', (
+    tester,
+  ) async {
+    final registry = ServiceRegistry();
+    addTearDown(registry.disposeAll);
+    _registerWorkbenchStores(registry);
+    final workspace = registry.resolve<AppWorkspaceStore>();
+    workspace.createProject(projectName: '写作位置测试');
+    workspace.renameCurrentScene('第一场');
+    final first = workspace.currentScene;
+    workspace.createScene('第二场', selectNewScene: false);
+    final longText = List.generate(
+      80,
+      (index) => '第${index + 1}段，旧港的潮声漫过石阶，船灯在雾里忽明忽暗。',
+    ).join('\n');
+
+    await _pumpWorkbench(tester, registry);
+    final editorFinder = find.byKey(WorkbenchShellPage.editorTextFieldKey);
+    await tester.enterText(editorFinder, longText);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    final field = tester.widget<TextField>(editorFinder);
+    final controller = field.controller!;
+    final scroll = field.scrollController!;
+    expect(scroll.position.maxScrollExtent, greaterThan(220));
+
+    controller.selection = const TextSelection.collapsed(offset: 450);
+    scroll.jumpTo(180);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(workspace.writingPositionForScene(first.id)?.caretOffset, 450);
+    expect(
+      workspace.writingPositionForScene(first.id)?.scrollOffset,
+      closeTo(180, 1),
+    );
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+    await _pumpWorkbench(tester, registry);
+    await tester.pumpAndSettle();
+    final restoredField = tester.widget<TextField>(editorFinder);
+    expect(restoredField.controller!.selection.baseOffset, 450);
+    expect(restoredField.controller!.selection.extentOffset, 450);
+    expect(restoredField.scrollController!.offset, closeTo(180, 1));
+
+    restoredField.controller!.selection = const TextSelection.collapsed(
+      offset: 520,
+    );
+    restoredField.scrollController!.jumpTo(210);
+    await tester.tap(find.byKey(WorkbenchShellPage.chapterListToggleKey));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(WorkbenchShellPage.menuDrawerPanelKey),
+        matching: find.text('第二场'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(workspace.currentScene.title, '第二场');
+    expect(workspace.writingPositionForScene(first.id)?.caretOffset, 520);
+    expect(
+      workspace.writingPositionForScene(first.id)?.scrollOffset,
+      closeTo(210, 1),
+    );
+
+    await tester.tap(find.byKey(WorkbenchShellPage.chapterListToggleKey));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(WorkbenchShellPage.menuDrawerPanelKey),
+        matching: find.text('第一场'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final backField = tester.widget<TextField>(editorFinder);
+    expect(backField.controller!.selection.baseOffset, 520);
+    expect(backField.scrollController!.offset, closeTo(210, 1));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('new chapter matches detailed outline and toggles pinned card', (
+    tester,
+  ) async {
+    final registry = ServiceRegistry();
+    addTearDown(registry.disposeAll);
+    _registerWorkbenchStores(registry);
+    final workspace = registry.resolve<AppWorkspaceStore>();
+    workspace.createProject(projectName: '细纲固定显示测试');
+    workspace.createWorldNode();
+    final node = workspace.worldNodes.single;
+    workspace.updateWorldNode(
+      nodeId: node.id,
+      title: '第 3 章 归航',
+      type: '细纲',
+      summary: '- 分组：第二卷\n归航当天，主角回到旧港。\n- 分组说明：终局卷',
+    );
+
+    await _pumpWorkbench(tester, registry);
+    await tester.tap(find.byKey(WorkbenchShellPage.chapterListToggleKey));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(OutlinedButton, '新建章节'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(WorkbenchShellPage.sceneTitleFieldKey),
+      '第三章 归航',
+    );
+    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await tester.pumpAndSettle();
+
+    final scene = workspace.currentScene;
+    expect(scene.title, '第三章 归航');
+    expect(scene.summary, '归航当天，主角回到旧港。');
+    expect(workspace.pinnedOutlineNodeIdForScene(scene.id), node.id);
+    expect(find.byKey(WorkbenchShellPage.pinnedOutlineCardKey), findsOneWidget);
+    expect(find.text('本章细纲 · 第 3 章 归航'), findsOneWidget);
+    expect(find.text('归航当天，主角回到旧港。'), findsOneWidget);
+    expect(find.textContaining('分组说明'), findsNothing);
+
+    final toggle = find.byKey(WorkbenchShellPage.pinnedOutlineToggleKey);
+    expect(toggle, findsOneWidget);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(workspace.pinnedOutlineNodeIdForScene(scene.id), isNull);
+    expect(find.byKey(WorkbenchShellPage.pinnedOutlineCardKey), findsNothing);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(workspace.pinnedOutlineNodeIdForScene(scene.id), node.id);
+    expect(find.byKey(WorkbenchShellPage.pinnedOutlineCardKey), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('writing menu opens export page with backup scope summary', (
+    tester,
+  ) async {
+    registerAppRoutes();
+    final registry = ServiceRegistry();
+    addTearDown(registry.disposeAll);
+    _registerWorkbenchStores(registry);
+    registry.resolve<AppWorkspaceStore>().createProject(projectName: '导出入口测试');
+
+    await _pumpWorkbench(tester, registry);
+    await _openWritingMenu(tester);
+    await tester.tap(find.text('导出与备份'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(ProjectImportExportPage.titleKey), findsOneWidget);
+    expect(
+      find.byKey(ProjectImportExportPage.exportBackupScopeCardKey),
+      findsOneWidget,
+    );
+    expect(find.text('导出与备份范围'), findsOneWidget);
+    expect(find.textContaining('不会定时执行'), findsOneWidget);
+    expect(find.textContaining('最多保留最近 10 份'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }
 
 Future<void> _pumpWorkbench(

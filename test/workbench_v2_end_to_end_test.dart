@@ -377,12 +377,14 @@ void main() {
     tester,
   ) async {
     const original = '“请等一下。”\n“水位开始涨了。”';
+    late String characterId;
     final registry = await _start(
       tester,
       original,
       prepare: (registry) {
         final workspace = registry.resolve<AppWorkspaceStore>();
         final character = workspace.createCharacter();
+        characterId = character.id;
         workspace.updateCharacter(characterId: character.id, name: '温舟');
       },
     );
@@ -410,7 +412,7 @@ void main() {
     );
     expect(_controller(tester).selection.textInside(original), '“水位开始涨了。”');
     await _tap(tester, find.byTooltip('指定第 2 条对白的说话人'));
-    await _tap(tester, find.widgetWithText(PopupMenuItem<Object>, '温舟'));
+    await _tap(tester, find.byKey(ValueKey('speaker-option-$characterId')));
     final speaker = registry.resolve<DialogueSpeakerStore>();
     expect(speaker.overrides.single.speakerName, '温舟');
     final saved = speaker.overrides.single;

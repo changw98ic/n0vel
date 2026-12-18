@@ -195,6 +195,7 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
         final scopeId = _draftStore.activeProjectId;
         if (await _confirmDraftNavigation() && _isActiveScope(scopeId)) {
           if (_revisionToolsAvailable) _flushDraftReview();
+          _flushWritingPosition();
           await navigate();
         }
       });
@@ -706,17 +707,24 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
       pendingAnchor.selection,
       controller.text.length,
     );
-    controller.selection = clampedSelection;
-    _lastEditorSelection = clampedSelection;
-    if (_editorScrollController.hasClients) {
-      final maxOffset = _editorScrollController.position.maxScrollExtent;
-      final targetOffset = pendingAnchor.scrollOffset
-          .clamp(0.0, maxOffset)
-          .toDouble();
-      _editorScrollController.jumpTo(targetOffset);
+    _restoringEditorPosition = true;
+    try {
+      controller.selection = clampedSelection;
+      _lastEditorSelection = clampedSelection;
+      if (_editorScrollController.hasClients) {
+        final maxOffset = _editorScrollController.position.maxScrollExtent;
+        final targetOffset = pendingAnchor.scrollOffset
+            .clamp(0.0, maxOffset)
+            .toDouble();
+        _editorScrollController.jumpTo(targetOffset);
+      }
+    } finally {
+      _restoringEditorPosition = false;
     }
     _draftFocusNode.requestFocus();
     _pendingReturnAnchor = null;
+    _pendingOpeningPosition = false;
+    _scheduleWritingPositionSave();
   }
 
   Future<void> _addCurrentSelectionFromEditor() async {

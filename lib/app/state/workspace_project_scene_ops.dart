@@ -110,6 +110,7 @@ mixin _ProjectSceneOps on _WorkspaceFields {
     _auditIssuesByProjectId.remove(project.id);
     _styleByProjectId.remove(project.id);
     _auditUiByProjectId.remove(project.id);
+    _workbenchUiByProject.remove(project.id);
     _currentProjectId = _normalizeCurrentProjectId(
       preferredProjectId: _currentProjectId == project.id
           ? null
@@ -216,6 +217,7 @@ mixin _ProjectSceneOps on _WorkspaceFields {
     _auditIssuesByProjectId.remove(project.id);
     _styleByProjectId.remove(project.id);
     _auditUiByProjectId.remove(project.id);
+    _workbenchUiByProject.remove(project.id);
     _currentProjectId = _normalizeCurrentProjectId(
       preferredProjectId: _currentProjectId == project.id
           ? null
@@ -334,6 +336,11 @@ mixin _ProjectSceneOps on _WorkspaceFields {
     final trimmedChapter = chapterLabel?.trim() ?? '';
     final trimmedSummary = summary.trim();
     final trimmedVolume = volumeTitle.trim();
+    final outlineMatch = matchDetailedOutlineTitle(
+      title: trimmedTitle,
+      worldNodes: _worldNodesForProject(projectId),
+    );
+    final matchedSummary = outlineMatch?.body ?? '';
     final currentScenes = _scenesForProject(projectId);
     final SceneRecord created;
     if (currentScenes.length == 1 &&
@@ -345,7 +352,11 @@ mixin _ProjectSceneOps on _WorkspaceFields {
             ? currentScene.chapterLabel
             : trimmedChapter,
         title: trimmedTitle,
-        summary: trimmedSummary.isEmpty ? currentScene.summary : trimmedSummary,
+        summary: trimmedSummary.isNotEmpty
+            ? trimmedSummary
+            : (matchedSummary.isNotEmpty
+                  ? matchedSummary
+                  : currentScene.summary),
         volumeTitle: trimmedVolume,
       );
       _scenesByProjectId[projectId] = [created];
@@ -356,11 +367,16 @@ mixin _ProjectSceneOps on _WorkspaceFields {
             ? nextSceneChapterLabel(currentScenes)
             : trimmedChapter,
         title: trimmedTitle,
-        summary: trimmedSummary,
+        summary: trimmedSummary.isNotEmpty ? trimmedSummary : matchedSummary,
         volumeTitle: trimmedVolume,
       );
       _scenesByProjectId[projectId] = [...currentScenes, created];
     }
+    _applyOutlineMatch(
+      projectId: projectId,
+      sceneId: created.id,
+      match: outlineMatch,
+    );
     _commitMutation();
     return created;
   }
@@ -422,6 +438,11 @@ mixin _ProjectSceneOps on _WorkspaceFields {
     final trimmedChapter = chapterLabel?.trim() ?? '';
     final trimmedSummary = summary.trim();
     final trimmedVolume = volumeTitle.trim();
+    final outlineMatch = matchDetailedOutlineTitle(
+      title: trimmedTitle,
+      worldNodes: _worldNodesForCurrentProject(),
+    );
+    final matchedSummary = outlineMatch?.body ?? '';
     final currentScenes = _scenesForCurrentProject();
     if (currentScenes.length == 1 &&
         (currentScenes.single.id != currentProject.sceneId ||
@@ -432,10 +453,19 @@ mixin _ProjectSceneOps on _WorkspaceFields {
             ? currentScene.chapterLabel
             : trimmedChapter,
         title: trimmedTitle,
-        summary: trimmedSummary.isEmpty ? currentScene.summary : trimmedSummary,
+        summary: trimmedSummary.isNotEmpty
+            ? trimmedSummary
+            : (matchedSummary.isNotEmpty
+                  ? matchedSummary
+                  : currentScene.summary),
         volumeTitle: trimmedVolume,
       );
       _scenesByProjectId[_currentProjectId] = [renamedScene];
+      _applyOutlineMatch(
+        projectId: _currentProjectId,
+        sceneId: renamedScene.id,
+        match: outlineMatch,
+      );
       if (selectNewScene) {
         updateCurrentScene(
           sceneId: renamedScene.id,
@@ -454,10 +484,15 @@ mixin _ProjectSceneOps on _WorkspaceFields {
           ? nextSceneChapterLabel(currentScenes)
           : trimmedChapter,
       title: trimmedTitle,
-      summary: trimmedSummary,
+      summary: trimmedSummary.isNotEmpty ? trimmedSummary : matchedSummary,
       volumeTitle: trimmedVolume,
     );
     _scenesByProjectId[_currentProjectId] = [...currentScenes, scene];
+    _applyOutlineMatch(
+      projectId: _currentProjectId,
+      sceneId: scene.id,
+      match: outlineMatch,
+    );
     if (selectNewScene) {
       updateCurrentScene(
         sceneId: scene.id,
@@ -467,6 +502,39 @@ mixin _ProjectSceneOps on _WorkspaceFields {
       _commitMutation();
     }
     notifyListeners();
+  }
+
+  void _applyOutlineMatch({
+    required String projectId,
+    required String sceneId,
+    required ChapterOutlineMatch? match,
+  }) {
+    final nodeId = match?.nodeId;
+    if (nodeId == null || nodeId.isEmpty) return;
+    final nodes = _worldNodesForProject(projectId);
+    var linkedChanged = false;
+    final updatedNodes = [
+      for (final node in nodes)
+        if (node.id == nodeId && !node.linkedSceneIds.contains(sceneId))
+          (() {
+            linkedChanged = true;
+            return node.copyWith(
+              linkedSceneIds: [...node.linkedSceneIds, sceneId],
+            );
+          })()
+        else
+          node,
+    ];
+    if (linkedChanged) {
+      _worldNodesByProjectId[projectId] = updatedNodes;
+    }
+    final currentUi =
+        _workbenchUiByProject[projectId] ?? const ProjectWorkbenchUiState();
+    final pinned = Map<String, String>.from(currentUi.pinnedOutlineNodeIds)
+      ..[sceneId] = nodeId;
+    _workbenchUiByProject[projectId] = currentUi.copyWith(
+      pinnedOutlineNodeIds: pinned,
+    );
   }
 
   void renameCurrentScene(String title) {
@@ -613,6 +681,19 @@ mixin _ProjectSceneOps on _WorkspaceFields {
           ],
         ),
     ];
+    final ui = _workbenchUiForProject(projectId);
+    if (ui.writingPositions.containsKey(currentSceneId) ||
+        ui.pinnedOutlineNodeIds.containsKey(currentSceneId)) {
+      final positions = Map<String, WritingPositionRecord>.from(
+        ui.writingPositions,
+      )..remove(currentSceneId);
+      final pinned = Map<String, String>.from(ui.pinnedOutlineNodeIds)
+        ..remove(currentSceneId);
+      _setWorkbenchUiForProject(
+        projectId,
+        ui.copyWith(writingPositions: positions, pinnedOutlineNodeIds: pinned),
+      );
+    }
     updateCurrentScene(
       sceneId: remaining.first.id,
       recentLocation: remaining.first.displayLocation,
@@ -634,6 +715,7 @@ mixin _ProjectSceneOps on _WorkspaceFields {
     _auditUiByProjectId[targetProjectId] = _auditUiStateForProject(
       targetProjectId,
     );
+    _workbenchUiByProject[targetProjectId] = const ProjectWorkbenchUiState();
   }
 
   int _nextNewProjectIndex() {

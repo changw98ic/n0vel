@@ -73,6 +73,13 @@ class _WorkSettingsHubPageState extends ConsumerState<WorkSettingsHubPage> {
             },
             actions: [
               DesignActionButton(
+                icon: Icons.import_export_outlined,
+                label: '导出与备份',
+                onPressed: () =>
+                    AppNavigator.push(context, AppRoutes.importExport),
+              ),
+              const SizedBox(width: 8),
+              DesignActionButton(
                 icon: Icons.edit_note,
                 label: '进入编辑',
                 onPressed: () =>

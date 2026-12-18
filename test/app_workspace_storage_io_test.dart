@@ -47,7 +47,45 @@ void main() {
             .single['writing_status'],
         'drafting',
       );
+      expect(
+        db
+            .select('SELECT volume_title FROM workspace_scenes')
+            .single['volume_title'],
+        '',
+      );
     }
+  });
+
+  test('workspace schema upgrades existing scenes with volume_title', () {
+    final db = sqlite3.openInMemory();
+    addTearDown(db.dispose);
+    db.execute('''
+      CREATE TABLE workspace_scenes (
+        scope_key TEXT NOT NULL,
+        project_id TEXT NOT NULL,
+        position_no INTEGER NOT NULL,
+        id TEXT NOT NULL,
+        chapter_label TEXT NOT NULL,
+        title TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        writing_status TEXT NOT NULL DEFAULT 'drafting',
+        PRIMARY KEY (scope_key, project_id, position_no)
+      )
+    ''');
+    db.execute('''
+      INSERT INTO workspace_scenes (
+        scope_key, project_id, position_no, id, chapter_label, title, summary
+      ) VALUES ('workspace', 'project', 0, 'scene', 'chapter', 'title', '')
+    ''');
+    DatabaseSchemaManager(
+      migrations: authoringSchemaMigrations,
+    ).ensureSchema(db);
+    expect(
+      db
+          .select('SELECT volume_title FROM workspace_scenes')
+          .single['volume_title'],
+      '',
+    );
   });
 
   late Directory tempDir;
@@ -113,6 +151,39 @@ void main() {
     expect(reopened.auditIssues, hasLength(defaultAuditIssues.length));
     await reopened.flushPersistence();
   });
+
+  test(
+    'workspace dataset keeps volume titles and workbench positions across reopen',
+    () async {
+      final workspace = AppWorkspaceStore(
+        storage: SqliteAppWorkspaceStorage(dbPath: dbPath),
+      );
+      workspace.createProject(projectName: '重启恢复测试');
+      workspace.createScene('第一卷开篇', volumeTitle: '第一卷 · 雾港');
+      final sceneId = workspace.currentScene.id;
+      workspace.saveWritingPosition(
+        sceneId: sceneId,
+        caretOffset: 120,
+        scrollOffset: 360.0,
+      );
+      workspace.createWorldNode();
+      final node = workspace.worldNodes.first;
+      workspace.setPinnedOutlineNodeId(sceneId: sceneId, nodeId: node.id);
+      await workspace.flushPersistence();
+      workspace.dispose();
+
+      final reopened = await reopenWorkspace();
+      final scene = reopened.currentSceneOrNull;
+      expect(scene, isNotNull);
+      expect(scene!.volumeTitle, '第一卷 · 雾港');
+      expect(scene.chapterOnlyLabel, '第一卷 · 雾港 · 第 1 章');
+      expect(reopened.writingPositionForScene(sceneId), isNotNull);
+      expect(reopened.writingPositionForScene(sceneId)!.caretOffset, 120);
+      expect(reopened.writingPositionForScene(sceneId)!.scrollOffset, 360.0);
+      expect(reopened.pinnedOutlineNodeIdForScene(sceneId), node.id);
+      await reopened.flushPersistence();
+    },
+  );
 
   test('migrates single-project resource lists to SQLite', () async {
     final workspace = AppWorkspaceStore(
@@ -193,6 +264,7 @@ void main() {
             'chapterLabel': '第 3 章 / 场景 05',
             'title': '证人房间对峙',
             'summary': '证人与柳溪的对峙停在最危险的地方。',
+            'volumeTitle': '第一卷 · 雾港',
           },
         ],
         'project-beta': [
@@ -240,6 +312,14 @@ void main() {
         'project-alpha': {
           'selectedAuditIssueIndex': '1',
           'auditActionFeedback': '已标记为已处理。',
+        },
+      },
+      'projectWorkbenchUi': {
+        'project-alpha': {
+          'writingPositions': {
+            'scene-01': {'caretOffset': 18, 'scrollOffset': 245.5},
+          },
+          'pinnedOutlineNodeIds': {'scene-01': 'outline-node-1'},
         },
       },
       'projectTransferState': 'exportSuccess',
@@ -302,6 +382,7 @@ void main() {
       expect(alphaScenes.first['chapterLabel'], '第 3 章 / 场景 05');
       expect(alphaScenes.first['title'], '证人房间对峙');
       expect(alphaScenes.first['summary'], '证人与柳溪的对峙停在最危险的地方。');
+      expect(alphaScenes.first['volumeTitle'], '第一卷 · 雾港');
 
       final worldNodes = loaded['worldNodesByProject'] as Map<String, Object?>;
       final alphaNodes = (worldNodes['project-alpha'] as List<Object?>)
@@ -334,6 +415,17 @@ void main() {
           auditStates['project-alpha'] as Map<String, Object?>;
       expect(alphaAuditState['selectedAuditIssueIndex'], '1');
       expect(alphaAuditState['auditActionFeedback'], '已标记为已处理。');
+
+      final workbenchUi = loaded['projectWorkbenchUi'] as Map<String, Object?>;
+      final alphaWorkbenchUi =
+          workbenchUi['project-alpha'] as Map<String, Object?>;
+      final positions =
+          alphaWorkbenchUi['writingPositions'] as Map<String, Object?>;
+      expect(positions['scene-01'], {'caretOffset': 18, 'scrollOffset': 245.5});
+      expect(alphaWorkbenchUi['pinnedOutlineNodeIds'], {
+        'scene-01': 'outline-node-1',
+      });
+      expect(workbenchUi['project-beta'], isNull);
 
       expect(loaded['projectTransferState'], 'exportSuccess');
       expect(loaded['currentProjectId'], 'project-alpha');

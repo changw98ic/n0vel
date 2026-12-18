@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:novel_writer/app/theme/app_design_tokens.dart';
 import 'package:novel_writer/app/theme/app_theme.dart';
 import 'package:novel_writer/app/widgets/desktop_theme.dart';
+import 'package:novel_writer/domain/workspace_models.dart';
 import 'package:novel_writer/features/workbench/domain/dialogue_parser.dart';
 import 'package:novel_writer/features/workbench/domain/quick_mark_models.dart';
 import 'package:novel_writer/features/workbench/domain/story_context_models.dart';
@@ -509,6 +510,87 @@ void main() {
         expect(closed, isTrue);
       });
 
+      testWidgets('dialogue speaker picker searches aliases and profiles', (
+        tester,
+      ) async {
+        const pending = DialogueSegment(
+          index: 1,
+          startOffset: 0,
+          endOffset: 6,
+          quoteText: '「我们走吧」',
+          innerText: '我们走吧',
+          paragraphIndex: 1,
+        );
+        final assignments = <(DialogueSegment, String)>[];
+        await tester.pumpWidget(
+          _host(
+            theme,
+            WorkbenchDialoguePanel(
+              segments: const [pending],
+              diagnostics: const [],
+              knownCharacterNames: const ['林舟（阿舟）', '周十'],
+              characters: const [
+                CharacterRecord(
+                  id: 'lin',
+                  name: '林舟（阿舟）',
+                  role: '渡船船工',
+                  summary: '熟悉暗礁和潮汐。',
+                ),
+                CharacterRecord(id: 'zhou', name: '周十', role: '码头账房'),
+              ],
+              activeSegmentIndex: pending.index,
+              onSelectSegment: (_) {},
+              onAssignSpeaker: (segment, name) async =>
+                  assignments.add((segment, name)),
+              onClearManualSpeaker: (_) async {},
+              onSelectDiagnostic: (_) {},
+              onClose: () {},
+            ),
+          ),
+        );
+
+        await _tap(tester, find.byTooltip('指定第 1 条对白的说话人'));
+        expect(find.text('渡船船工'), findsOneWidget);
+        expect(find.text('码头账房'), findsOneWidget);
+        final searchField = find.byKey(
+          WorkbenchDialoguePanel.speakerSearchFieldKey,
+        );
+
+        await tester.enterText(searchField, '阿舟');
+        await tester.pumpAndSettle();
+        expect(find.text('林舟（阿舟）'), findsOneWidget);
+        expect(find.text('周十'), findsNothing);
+
+        await tester.enterText(searchField, '暗礁');
+        await tester.pumpAndSettle();
+        expect(find.text('林舟（阿舟）'), findsOneWidget);
+        await _tap(tester, find.text('林舟（阿舟）'));
+        expect(assignments, [(pending, '林舟（阿舟）')]);
+
+        await _tap(tester, find.byTooltip('指定第 1 条对白的说话人'));
+        await tester.enterText(
+          find.byKey(WorkbenchDialoguePanel.speakerSearchFieldKey),
+          '码头账房',
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('周十'), findsOneWidget);
+        await _tap(tester, find.text('周十'));
+        expect(assignments, [(pending, '林舟（阿舟）'), (pending, '周十')]);
+
+        await _tap(tester, find.byTooltip('指定第 1 条对白的说话人'));
+        await tester.enterText(
+          find.byKey(WorkbenchDialoguePanel.speakerSearchFieldKey),
+          '不存在的人',
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('没有找到匹配的人物'), findsOneWidget);
+        await _tap(tester, find.text('自定义说话人…'));
+        await tester.enterText(find.byType(TextField), '码头守夜人');
+        await tester.pump();
+        await _tap(tester, find.text('确认'));
+        expect(assignments.last, (pending, '码头守夜人'));
+      });
+
       testWidgets('hover card shows point-in-time details and provenance', (
         tester,
       ) async {
@@ -595,6 +677,15 @@ void main() {
         }
 
         await _tap(tester, find.text('人物与设定'));
+        expect(find.text(_character.title), findsOneWidget);
+        expect(find.text(_character.subtitle), findsOneWidget);
+        expect(find.text('此时持有'), findsNothing);
+        expect(find.text('铜钥匙'), findsNothing);
+        expect(find.text('来源：世界设定 · 作者设定'), findsNWidgets(3));
+        await _tap(
+          tester,
+          find.byKey(const ValueKey<String>('story-context-entity-toggle-lin')),
+        );
         expect(find.text('此时持有'), findsOneWidget);
         expect(find.text('铜钥匙'), findsOneWidget);
         expect(find.text(_character.provenance.conflictNote!), findsOneWidget);
@@ -602,8 +693,20 @@ void main() {
         expect(find.text('封存的账簿'), findsOneWidget);
         expect(find.text('怕黑'), findsOneWidget);
         expect(find.text('来源：世界设定 · 作者设定'), findsNWidgets(3));
+        await _tap(
+          tester,
+          find.byKey(const ValueKey<String>('story-context-entity-toggle-lin')),
+        );
+        expect(find.text('此时持有'), findsNothing);
+        expect(find.text('来源：旧港渡口 · 已定稿正文'), findsNothing);
         await _tap(tester, find.text('打开人物库'));
         expect(opened, isTrue);
+
+        await tester.pumpWidget(_host(theme, drawer(focusedId: _character.id)));
+        await tester.pumpAndSettle();
+        expect(find.text(_character.title).hitTestable(), findsOneWidget);
+        expect(find.text('此时持有'), findsOneWidget);
+        expect(find.text(_continuity.title), findsNothing);
 
         await _tap(tester, find.text('前情记忆'));
         expect(find.text(_continuity.title), findsOneWidget);
@@ -627,7 +730,7 @@ void main() {
       });
 
       testWidgets(
-        'story drawer keeps project-library entities collapsed and deduplicates authorBible source label',
+        'story drawer folds character profiles and keeps project-library entities collapsed',
         (tester) async {
           const ch1Char = ContextEntityCard(
             id: 'ch1-char',
@@ -668,6 +771,13 @@ void main() {
 
           expect(find.text('本章角色'), findsOneWidget);
           expect(find.text('次章独有角色'), findsNothing);
+          expect(find.text('来源：作者设定'), findsNothing);
+          await _tap(
+            tester,
+            find.byKey(
+              const ValueKey<String>('story-context-entity-toggle-ch1-char'),
+            ),
+          );
           expect(find.text('来源：作者设定'), findsOneWidget);
           expect(find.text('来源：作者设定 · 作者设定'), findsNothing);
           expect(find.text('项目资料（全书 · 1）'), findsOneWidget);

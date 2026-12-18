@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import '../../domain/chapter_outline_matcher.dart';
 import '../events/app_domain_events.dart';
 import '../events/app_event_bus.dart';
 import 'app_store_listenable.dart';
@@ -39,6 +40,7 @@ mixin _WorkspaceFields on AppStoreListenable {
   abstract Map<String, List<AuditIssueRecord>> _auditIssuesByProjectId;
   abstract Map<String, ProjectStyleState> _styleByProjectId;
   abstract Map<String, ProjectAuditUiState> _auditUiByProjectId;
+  abstract Map<String, ProjectWorkbenchUiState> _workbenchUiByProject;
 
   /// Durable deletion intent keyed by project id. A tombstone is retained
   /// until all external project cleaners have completed, so a crash or a
@@ -225,6 +227,85 @@ mixin _WorkspaceFields on AppStoreListenable {
   String get auditActionFeedback =>
       _selectedAuditStateForCurrentProject().actionFeedback;
 
+  WritingPositionRecord? writingPositionForScene(String sceneId) =>
+      _workbenchUiForProject(_currentProjectId).writingPositions[sceneId];
+
+  String? pinnedOutlineNodeIdForScene(String sceneId) =>
+      _workbenchUiForProject(_currentProjectId).pinnedOutlineNodeIds[sceneId];
+
+  void saveWritingPosition({
+    String? projectId,
+    required String sceneId,
+    required int caretOffset,
+    required double scrollOffset,
+  }) {
+    final targetProjectId = projectId ?? _currentProjectId;
+    if (targetProjectId.isEmpty || sceneId.isEmpty) return;
+    if (!hasProjectWithId(targetProjectId)) return;
+    final safeCaret = caretOffset < 0 ? 0 : caretOffset;
+    final safeScroll = scrollOffset.isFinite && scrollOffset > 0
+        ? scrollOffset
+        : 0.0;
+    final current = _workbenchUiForProject(targetProjectId);
+    final existing = current.writingPositions[sceneId];
+    if (existing != null &&
+        existing.caretOffset == safeCaret &&
+        existing.scrollOffset == safeScroll) {
+      return;
+    }
+    final positions =
+        Map<String, WritingPositionRecord>.from(current.writingPositions)
+          ..[sceneId] = WritingPositionRecord(
+            caretOffset: safeCaret,
+            scrollOffset: safeScroll,
+          );
+    _setWorkbenchUiForProject(
+      targetProjectId,
+      current.copyWith(writingPositions: positions),
+    );
+    _commitMutation();
+  }
+
+  void setPinnedOutlineNodeId({required String sceneId, String? nodeId}) {
+    final projectId = _currentProjectId;
+    if (projectId.isEmpty || sceneId.isEmpty) return;
+    final current = _workbenchUiForProject(projectId);
+    final existing = current.pinnedOutlineNodeIds[sceneId];
+    final nextNodeId = nodeId?.trim() ?? '';
+    if (nextNodeId.isEmpty) {
+      if (existing == null) return;
+      final next = Map<String, String>.from(current.pinnedOutlineNodeIds)
+        ..remove(sceneId);
+      _setWorkbenchUiForProject(
+        projectId,
+        current.copyWith(pinnedOutlineNodeIds: next),
+      );
+    } else {
+      if (existing == nextNodeId) return;
+      final next = Map<String, String>.from(current.pinnedOutlineNodeIds)
+        ..[sceneId] = nextNodeId;
+      _setWorkbenchUiForProject(
+        projectId,
+        current.copyWith(pinnedOutlineNodeIds: next),
+      );
+    }
+    _commitMutation();
+  }
+
+  void _setWorkbenchUiForProject(
+    String projectId,
+    ProjectWorkbenchUiState state,
+  ) {
+    if (state.isEmpty) {
+      _workbenchUiByProject.remove(projectId);
+    } else {
+      _workbenchUiByProject[projectId] = state;
+    }
+  }
+
+  ProjectWorkbenchUiState _workbenchUiForProject(String projectId) =>
+      _workbenchUiByProject[projectId] ?? const ProjectWorkbenchUiState();
+
   bool get canDeleteCurrentScene => scenes.length > 1;
 
   // -------------------------------------------------------------------------
@@ -294,6 +375,11 @@ mixin _WorkspaceFields on AppStoreListenable {
         for (final entry in _auditUiByProjectId.entries)
           if (entry.key != withoutProject) entry.key: entry.value.toJson(),
       },
+      'projectWorkbenchUi': {
+        for (final entry in _workbenchUiByProject.entries)
+          if (entry.key != withoutProject && !entry.value.isEmpty)
+            entry.key: entry.value.toJson(),
+      },
       'projectDeletionTombstones': {
         for (final entry in _projectDeletionTombstones.entries)
           if (entry.key != withoutProject)
@@ -338,6 +424,10 @@ mixin _WorkspaceFields on AppStoreListenable {
       'projectStyles': {project.id: _styleStateForProject(project.id).toJson()},
       'projectAuditStates': {
         project.id: _auditUiStateForProject(project.id).toJson(),
+      },
+      'projectWorkbenchUi': {
+        if (!_workbenchUiForProject(project.id).isEmpty)
+          project.id: _workbenchUiForProject(project.id).toJson(),
       },
       'projectTransferState': ProjectTransferState.ready.name,
       'currentProjectId': project.id,
@@ -575,6 +665,7 @@ class AppWorkspaceStore extends AppStoreListenable
        ),
        _styleByProjectId = buildDefaultProjectStyles(buildDefaultProjects()),
        _auditUiByProjectId = buildDefaultProjectAuditUi(buildDefaultProjects()),
+       _workbenchUiByProject = {},
        _currentProjectId = (() {
          final projects = sortProjects(buildDefaultProjects());
          return projects.isEmpty ? '' : projects.first.id;
@@ -651,6 +742,9 @@ class AppWorkspaceStore extends AppStoreListenable
 
   @override
   Map<String, ProjectAuditUiState> _auditUiByProjectId;
+
+  @override
+  Map<String, ProjectWorkbenchUiState> _workbenchUiByProject;
 
   @override
   Map<String, Map<String, Object?>> _projectDeletionTombstones = {};

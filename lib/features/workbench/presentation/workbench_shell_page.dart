@@ -22,6 +22,7 @@ import '../../../app/state/fulltext_search_service.dart';
 import '../../../app/state/story_generation_run_store.dart';
 import '../../../app/state/story_outline_store.dart';
 import '../../../app/theme/app_design_tokens.dart';
+import '../../../domain/chapter_outline_matcher.dart';
 import '../../../app/widgets/app_dialog.dart';
 import '../../../app/widgets/desktop_shell.dart';
 import '../../account/data/account_session_store.dart';
@@ -97,6 +98,12 @@ class WorkbenchShellPage extends ConsumerStatefulWidget {
   );
   static const editorTextFieldKey = ValueKey<String>(
     'workbench-editor-text-field',
+  );
+  static const pinnedOutlineCardKey = ValueKey<String>(
+    'workbench-pinned-outline-card',
+  );
+  static const pinnedOutlineToggleKey = ValueKey<String>(
+    'workbench-pinned-outline-toggle',
   );
   static const chapterListToggleKey = ValueKey<String>(
     'workbench-chapter-list-toggle',
@@ -182,6 +189,9 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
   ({String scopeId, String previousText})? _pendingDownstreamDraft;
   Timer? _draftReviewTimer;
   Timer? _ratingDraftTimer;
+  Timer? _writingPositionTimer;
+  bool _restoringEditorPosition = false;
+  static const _writingPositionDelay = Duration(milliseconds: 300);
   DraftUpdatedEvent? _pendingRatingDraft;
   String? _pendingQuickMarkRestoreScope;
   int _dialogueOverridesRevision = 0;
@@ -244,13 +254,23 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
   void initState() {
     super.initState();
     _draftStore = ref.read(appDraftStoreProvider);
-    _editorScrollController.addListener(_dismissEntityHover);
+    _editorScrollController.addListener(_handleEditorScrollChanged);
     _revisionToolsAvailable = ref
         .read(serviceRegistryProvider)
         .isRegistered<QuickMarkStore>();
     _lastDraftText = _draftStore.snapshot.text;
     _activeDraftScopeId = _draftStore.activeProjectId;
+    final workspace = ref.read(appWorkspaceStoreProvider);
+    final openingScene = workspace.currentSceneOrNull;
+    final openingSaved = openingScene == null
+        ? null
+        : workspace.writingPositionForScene(openingScene.id);
+    final openingCaret = openingSaved == null
+        ? 0
+        : openingSaved.caretOffset.clamp(0, _lastDraftText.length).toInt();
+    _lastEditorSelection = TextSelection.collapsed(offset: openingCaret);
     _draftController = WorkbenchTextEditingController(text: _lastDraftText)
+      ..selection = _lastEditorSelection
       ..addListener(_onEditorChanged);
     _draftFocusNode.addListener(_handleDraftFocusChanged);
     if (_revisionToolsAvailable) {
@@ -349,6 +369,57 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
     if (_draftFocusNode.hasFocus) _scheduleOpeningPosition();
   }
 
+  void _handleEditorScrollChanged() {
+    _dismissEntityHover();
+    _scheduleWritingPositionSave();
+  }
+
+  void _scheduleWritingPositionSave() {
+    if (!mounted ||
+        _syncingDraft ||
+        _restoringEditorPosition ||
+        _pendingOpeningPosition ||
+        _pendingReturnAnchor != null) {
+      return;
+    }
+    _writingPositionTimer?.cancel();
+    _writingPositionTimer = Timer(_writingPositionDelay, () {
+      _writingPositionTimer = null;
+      if (!mounted) return;
+      _persistWritingPositionForScope(_activeDraftScopeId);
+    });
+  }
+
+  void _flushWritingPosition({String? scopeId}) {
+    _writingPositionTimer?.cancel();
+    _writingPositionTimer = null;
+    _persistWritingPositionForScope(scopeId ?? _activeDraftScopeId);
+  }
+
+  void _persistWritingPositionForScope(String scopeId) {
+    final separator = scopeId.indexOf('::');
+    if (separator <= 0 || separator + 2 > scopeId.length) return;
+    final projectId = scopeId.substring(0, separator);
+    final sceneId = scopeId.substring(separator + 2);
+    if (sceneId.isEmpty) return;
+    final textLength = _draftController.text.length;
+    final selection = _draftController.selection;
+    final caret = selection.isValid
+        ? selection.extentOffset.clamp(0, textLength).toInt()
+        : 0;
+    final scrollOffset = _editorScrollController.hasClients
+        ? _editorScrollController.offset
+        : 0.0;
+    ref
+        .read(appWorkspaceStoreProvider)
+        .saveWritingPosition(
+          projectId: projectId,
+          sceneId: sceneId,
+          caretOffset: caret,
+          scrollOffset: scrollOffset,
+        );
+  }
+
   void _scheduleOpeningPosition() {
     if (!_pendingOpeningPosition ||
         _openingPositionScheduled ||
@@ -360,10 +431,59 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
       _openingPositionScheduled = false;
       if (!mounted || !_pendingOpeningPosition) return;
       if (!_isRouteReadyForOpeningPosition) return;
-      _draftController.selection = const TextSelection.collapsed(offset: 0);
-      _lastEditorSelection = const TextSelection.collapsed(offset: 0);
-      if (_editorScrollController.hasClients) {
-        _editorScrollController.jumpTo(0);
+      if (_pendingReturnAnchor != null) {
+        _pendingOpeningPosition = false;
+        return;
+      }
+      final workspace = ref.read(appWorkspaceStoreProvider);
+      final scene = workspace.currentSceneOrNull;
+      final saved = scene == null
+          ? null
+          : workspace.writingPositionForScene(scene.id);
+      final textLength = _draftController.text.length;
+      final caret = saved == null
+          ? 0
+          : saved.caretOffset.clamp(0, textLength).toInt();
+      final selection = TextSelection.collapsed(offset: caret);
+      _restoringEditorPosition = true;
+      try {
+        _draftController.selection = selection;
+        _lastEditorSelection = selection;
+        if (_editorScrollController.hasClients) {
+          final position = _editorScrollController.position;
+          final target = saved == null
+              ? 0.0
+              : saved.scrollOffset
+                    .clamp(0.0, position.maxScrollExtent)
+                    .toDouble();
+          _editorScrollController.jumpTo(target);
+          if (saved != null &&
+              position.maxScrollExtent < saved.scrollOffset - 0.5) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (!mounted || _pendingReturnAnchor != null) return;
+              if (ref.read(appWorkspaceStoreProvider).currentSceneOrNull?.id !=
+                  scene?.id) {
+                return;
+              }
+              if (!_editorScrollController.hasClients) return;
+              final maxOffset =
+                  _editorScrollController.position.maxScrollExtent;
+              final nextTarget = saved.scrollOffset
+                  .clamp(0.0, maxOffset)
+                  .toDouble();
+              _restoringEditorPosition = true;
+              try {
+                if ((_editorScrollController.offset - nextTarget).abs() > 0.5) {
+                  _editorScrollController.jumpTo(nextTarget);
+                }
+              } finally {
+                _restoringEditorPosition = false;
+              }
+            });
+          }
+        }
+      } finally {
+        _restoringEditorPosition = false;
       }
       _pendingOpeningPosition = false;
     });
@@ -398,7 +518,11 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
     if (_pendingReturnAnchor == null) {
       _lastEditorSelection = _draftController.selection;
     }
-    if (_syncingDraft || _lastDraftText == _draftController.text) return;
+    if (_syncingDraft) return;
+    if (_lastDraftText == _draftController.text) {
+      _scheduleWritingPositionSave();
+      return;
+    }
     _pendingOpeningPosition = false;
     _lastDraftText = _draftController.text;
     _dismissedLocalFindingIds.clear();
@@ -407,6 +531,7 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
     _draftStore.updateText(_lastDraftText);
     _inferSceneStatusAfterAuthorEdit(_lastDraftText);
     if (_revisionToolsAvailable) _refreshReviewForDraft(defer: true);
+    _scheduleWritingPositionSave();
   }
 
   void _inferSceneStatusAfterAuthorEdit(String text) {
@@ -458,6 +583,11 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
     _syncingDraft = true;
     try {
       if (changedScene) {
+        _writingPositionTimer?.cancel();
+        _writingPositionTimer = null;
+        if (!_pendingOpeningPosition && !_restoringEditorPosition) {
+          _persistWritingPositionForScope(_activeDraftScopeId);
+        }
         _pendingOpeningPosition = true;
         _openingPositionScheduled = false;
         _orb.saveChatDraftInput(_activeDraftScopeId, _aiPromptController.text);
@@ -524,6 +654,7 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
 
   @override
   void dispose() {
+    _writingPositionTimer?.cancel();
     if (_revisionToolsAvailable) _flushDraftReview(refreshHints: false);
     _hoverExitTimer?.cancel();
     unawaited(_draftUpdateSubscription?.cancel());
@@ -537,7 +668,7 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
     _draftFocusNode.dispose();
     _findFocusNode.dispose();
     _editorScrollController
-      ..removeListener(_dismissEntityHover)
+      ..removeListener(_handleEditorScrollChanged)
       ..dispose();
     _draftController.dispose();
     _undoController.dispose();

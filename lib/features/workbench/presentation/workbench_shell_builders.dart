@@ -83,6 +83,21 @@ Widget _buildShellBody(_WorkbenchShellPageState state, BuildContext context) {
       : toolDrawer;
   final isRightDrawerOpen = activeRightDrawer != null;
   final isRightDrawerVisible = isRightDrawerOpen && !isDeep;
+  final pinnedOutlineNodeId = scene == null
+      ? null
+      : workspace.pinnedOutlineNodeIdForScene(scene.id);
+  final outlineNode = scene == null
+      ? null
+      : detailedOutlineNodeForScene(
+          scene: scene,
+          worldNodes: workspace.worldNodes,
+          pinnedNodeId: pinnedOutlineNodeId,
+        );
+  final outlineBody = outlineNode == null
+      ? ''
+      : detailedOutlineBody(outlineNode);
+  final isOutlinePinned =
+      outlineNode != null && pinnedOutlineNodeId == outlineNode.id;
 
   return PopScope(
     canPop: !state._isEditorDirty && !state._draftOperationInProgress,
@@ -172,6 +187,16 @@ Widget _buildShellBody(_WorkbenchShellPageState state, BuildContext context) {
                             state._toggleToolPanel(WorkbenchToolPanel.ai),
                         onAutoFormat: state._autoFormatManuscript,
                         onOpenTutorial: state._openOnboardingTutorial,
+                        pinnedOutlineTitle: outlineNode?.title,
+                        pinnedOutlineBody: outlineBody,
+                        isPinnedOutline: isOutlinePinned,
+                        onTogglePinnedOutline:
+                            scene == null || outlineNode == null
+                            ? null
+                            : () => workspace.setPinnedOutlineNodeId(
+                                sceneId: scene.id,
+                                nodeId: isOutlinePinned ? null : outlineNode.id,
+                              ),
                         moreActions: {
                           if (registry.isRegistered<FulltextSearchService>())
                             '全文搜索': () =>
@@ -179,6 +204,8 @@ Widget _buildShellBody(_WorkbenchShellPageState state, BuildContext context) {
                           '大纲规划': () => state._openRoute(AppRoutes.scenes),
                           '作品资料': () =>
                               state._openRoute(AppRoutes.workSettingsHub),
+                          '导出与备份': () =>
+                              state._openRoute(AppRoutes.importExport),
                           if (hasAccount) '免费 AI 账号': state._openFreeAiAccount,
                           '设置': () => state._openSettingsAndRestoreAnchor(
                             closeToolPanel: false,
@@ -632,11 +659,13 @@ Widget _buildRightDrawer(
 
 Widget _buildDialogueDrawer(_WorkbenchShellPageState state) {
   state.ref.watch(dialogueSpeakerStoreProvider);
+  final workspace = state.ref.watch(appWorkspaceStoreProvider);
   final segments = state._dialogueSegments;
   return WorkbenchDialoguePanel(
     segments: segments,
     diagnostics: state._dialogueCache!.diagnostics,
     knownCharacterNames: state._dialogueCache!.names,
+    characters: workspace.characters,
     activeSegmentIndex: state._activeDialogueIndex,
     onSelectSegment: state._selectDialogue,
     onAssignSpeaker: state._assignSpeaker,

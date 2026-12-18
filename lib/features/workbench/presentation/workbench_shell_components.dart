@@ -41,7 +41,7 @@ class _ChapterListPanel extends ConsumerWidget {
     };
     final groups = <String, List<SceneRecord>>{};
     for (final scene in scenes) {
-      final chapter = chapterLabelOnly(scene.chapterLabel);
+      final chapter = scene.chapterOnlyLabel;
       groups.putIfAbsent(chapter, () => []).add(scene);
     }
     return DecoratedBox(

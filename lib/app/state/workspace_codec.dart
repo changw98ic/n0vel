@@ -46,6 +46,10 @@ mixin _WorkspaceCodec on _WorkspaceFields {
       legacyRaw: restored,
       projects: _projects,
     );
+    _workbenchUiByProject = _decodeWorkbenchUiByProject(
+      restored['projectWorkbenchUi'],
+      projects: _projects,
+    );
     _projectDeletionTombstones = _decodeProjectDeletionTombstones(
       restored['projectDeletionTombstones'],
     );
@@ -76,6 +80,7 @@ mixin _WorkspaceCodec on _WorkspaceFields {
     _auditIssuesByProjectId = buildDefaultProjectAuditIssues(projects);
     _styleByProjectId = buildDefaultProjectStyles(projects);
     _auditUiByProjectId = buildDefaultProjectAuditUi(projects);
+    _workbenchUiByProject = {};
     _projectDeletionTombstones = {};
     _currentProjectId = _normalizeCurrentProjectId(
       preferredProjectId: null,
@@ -280,6 +285,24 @@ mixin _WorkspaceCodec on _WorkspaceFields {
           defaultAuditActionFeedback,
     );
     return {for (final project in projects) project.id: fallback};
+  }
+
+  Map<String, ProjectWorkbenchUiState> _decodeWorkbenchUiByProject(
+    Object? raw, {
+    required List<ProjectRecord> projects,
+  }) {
+    if (raw is! Map) return {};
+    final projectIds = {for (final project in projects) project.id};
+    final result = <String, ProjectWorkbenchUiState>{};
+    for (final entry in raw.entries) {
+      final projectId = entry.key.toString();
+      if (!projectIds.contains(projectId)) continue;
+      final decoded = ProjectWorkbenchUiState.fromJson(entry.value);
+      if (!decoded.isEmpty) {
+        result[projectId] = decoded;
+      }
+    }
+    return result;
   }
 
   Map<String, Map<String, Object?>> _decodeProjectDeletionTombstones(

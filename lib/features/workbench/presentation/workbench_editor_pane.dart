@@ -47,6 +47,10 @@ class WorkbenchEditorPane extends StatefulWidget {
     this.contextMenuBuilder,
     this.topEdgeBanner,
     this.onOpenTutorial,
+    this.pinnedOutlineTitle,
+    this.pinnedOutlineBody,
+    this.isPinnedOutline = false,
+    this.onTogglePinnedOutline,
     this.moreActions = const {},
   });
 
@@ -83,6 +87,10 @@ class WorkbenchEditorPane extends StatefulWidget {
   final EditableTextContextMenuBuilder? contextMenuBuilder;
   final Widget? topEdgeBanner;
   final VoidCallback? onOpenTutorial;
+  final String? pinnedOutlineTitle;
+  final String? pinnedOutlineBody;
+  final bool isPinnedOutline;
+  final VoidCallback? onTogglePinnedOutline;
   final Map<String, VoidCallback> moreActions;
 
   @override
@@ -129,6 +137,11 @@ class _WorkbenchEditorPaneState extends State<WorkbenchEditorPane> {
                         ],
                       ),
               ),
+              if (!isDeep &&
+                  scene != null &&
+                  widget.isPinnedOutline &&
+                  (widget.pinnedOutlineTitle?.trim().isNotEmpty ?? false))
+                _withinMeasure(_pinnedOutlineCard(context)),
               if (widget.topEdgeBanner case final banner?)
                 _withinMeasure(banner),
               Expanded(
@@ -251,6 +264,76 @@ class _WorkbenchEditorPaneState extends State<WorkbenchEditorPane> {
       );
     },
   );
+
+  Widget _pinnedOutlineCard(BuildContext context) {
+    final theme = Theme.of(context);
+    final palette = desktopPalette(context);
+    final body = widget.pinnedOutlineBody?.trim() ?? '';
+    final title = widget.pinnedOutlineTitle?.trim() ?? '';
+    return Container(
+      key: WorkbenchShellPage.pinnedOutlineCardKey,
+      margin: const EdgeInsets.only(top: AppDesignTokens.space8),
+      padding: const EdgeInsets.fromLTRB(
+        AppDesignTokens.space12,
+        AppDesignTokens.space8,
+        AppDesignTokens.space4,
+        AppDesignTokens.space8,
+      ),
+      decoration: BoxDecoration(
+        color: palette.elevated,
+        border: Border.all(color: palette.border),
+        borderRadius: AppDesignTokens.borderRadiusMedium,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.push_pin, size: 14, color: palette.primary),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  '本章细纲 · $title',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: palette.foregroundPrimary,
+                    fontWeight: AppDesignTokens.weightSemibold,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              IconButton(
+                tooltip: '取消固定显示细纲',
+                iconSize: 15,
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints.tightFor(
+                  width: 28,
+                  height: 28,
+                ),
+                padding: EdgeInsets.zero,
+                onPressed: widget.onTogglePinnedOutline,
+                icon: Icon(Icons.close, color: palette.tertiaryText),
+              ),
+            ],
+          ),
+          if (body.isNotEmpty)
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 112),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.only(right: AppDesignTokens.space8),
+                child: SelectableText(
+                  body,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: palette.foregroundPrimary,
+                    height: 1.5,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 
   Widget _toolbar(
     BuildContext context,
@@ -394,6 +477,7 @@ class _WorkbenchEditorPaneState extends State<WorkbenchEditorPane> {
               ),
             ),
           );
+    final hasOutline = widget.pinnedOutlineTitle?.trim().isNotEmpty ?? false;
     final ai = button(
       Icons.auto_awesome_outlined,
       'AI 对话',
@@ -455,6 +539,19 @@ class _WorkbenchEditorPaneState extends State<WorkbenchEditorPane> {
                           tooltip: '一键自动排版（首行缩进与段距）',
                           onPressed: widget.onAutoFormat!,
                         ),
+                      if (hasOutline && !compact)
+                        subtleAction(
+                          key: WorkbenchShellPage.pinnedOutlineToggleKey,
+                          icon: widget.isPinnedOutline
+                              ? Icons.push_pin
+                              : Icons.push_pin_outlined,
+                          label: widget.isPinnedOutline ? '已固定细纲' : '细纲',
+                          tooltip: widget.isPinnedOutline
+                              ? '取消固定显示本章细纲'
+                              : '固定显示本章细纲',
+                          selected: widget.isPinnedOutline,
+                          onPressed: widget.onTogglePinnedOutline ?? () {},
+                        ),
                       if (!compact)
                         subtleAction(
                           icon: Icons.center_focus_strong_outlined,
@@ -481,10 +578,18 @@ class _WorkbenchEditorPaneState extends State<WorkbenchEditorPane> {
                         itemBuilder: (_) {
                           final undo = widget.undoController;
                           return [
-                            if (compact && widget.onAutoFormat != null)
+                            if (compact && widget.onAutoFormat != null) ...[
                               PopupMenuItem(
                                 value: widget.onAutoFormat!,
                                 child: const Text('自动排版'),
+                              ),
+                            ],
+                            if (compact && hasOutline)
+                              PopupMenuItem(
+                                value: widget.onTogglePinnedOutline ?? () {},
+                                child: Text(
+                                  widget.isPinnedOutline ? '取消固定细纲' : '固定显示细纲',
+                                ),
                               ),
                             if (widget.onOpenReadingMode != null)
                               PopupMenuItem(

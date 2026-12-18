@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../../../app/theme/app_design_tokens.dart';
 import '../../../app/widgets/desktop_theme.dart';
+import '../../../domain/character_search.dart';
+import '../../../domain/workspace_models.dart';
 import '../domain/dialogue_parser.dart';
 import 'workbench_quick_mark_menu.dart';
 
@@ -19,6 +21,7 @@ class WorkbenchDialoguePanel extends StatefulWidget {
     required this.segments,
     required this.diagnostics,
     required this.knownCharacterNames,
+    this.characters = const [],
     this.activeSegmentIndex,
     required this.onSelectSegment,
     required this.onAssignSpeaker,
@@ -29,9 +32,14 @@ class WorkbenchDialoguePanel extends StatefulWidget {
     this.onSpeakerFilterChanged,
   });
 
+  static const speakerSearchFieldKey = ValueKey<String>(
+    'dialogue-speaker-search-field',
+  );
+
   final List<DialogueSegment> segments;
   final List<DialogueDiagnostic> diagnostics;
   final List<String> knownCharacterNames;
+  final List<CharacterRecord> characters;
   final int? activeSegmentIndex;
   final ValueChanged<DialogueSegment> onSelectSegment;
   final Future<void> Function(DialogueSegment segment, String speakerName)
@@ -299,79 +307,57 @@ class _WorkbenchDialoguePanelState extends State<WorkbenchDialoguePanel> {
             children: [
               Row(
                 children: [
-                  PopupMenuButton<Object>(
-                    tooltip: '指定第 ${segment.index} 条对白的说话人',
-                    padding: EdgeInsets.zero,
-                    color: palette.elevated,
-                    surfaceTintColor: palette.elevated,
-                    itemBuilder: (context) => [
-                      for (final name in widget.knownCharacterNames)
-                        PopupMenuItem(value: name, child: Text(name)),
-                      const PopupMenuItem(
-                        value: _SpeakerEdit.custom,
-                        child: Text('自定义说话人…'),
-                      ),
-                      if (widget.onClassifySegment != null) ...[
-                        const PopupMenuDivider(),
-                        for (final classification
-                            in DialogueClassification.values)
-                          PopupMenuItem(
-                            value: _ClassifyChoice(classification),
-                            child: Text(classification.label),
+                  Tooltip(
+                    message: '指定第 ${segment.index} 条对白的说话人',
+                    child: InkWell(
+                      borderRadius: AppDesignTokens.borderRadiusSmall,
+                      onTap: () => _pickSpeaker(segment),
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: active ? palette.elevated : palette.surface,
+                          borderRadius: AppDesignTokens.borderRadiusSmall,
+                          border: Border.all(color: palette.border),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2,
                           ),
-                      ],
-                      if (segment.isSpeakerManual)
-                        const PopupMenuItem(
-                          value: _SpeakerEdit.clear,
-                          child: Text('清除手动指定'),
-                        ),
-                    ],
-                    onSelected: (choice) => _editSpeaker(segment, choice),
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: active ? palette.elevated : palette.surface,
-                        borderRadius: AppDesignTokens.borderRadiusSmall,
-                        border: Border.all(color: palette.border),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 2,
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              segment.isNonDialogue
-                                  ? segment.classification!.label
-                                  : (segment.speaker ?? '待确认'),
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color:
-                                    segment.isNonDialogue ||
-                                        segment.speaker != null
-                                    ? palette.foregroundPrimary
-                                    : palette.tertiaryText,
-                                fontWeight: AppDesignTokens.weightMedium,
-                              ),
-                            ),
-                            if (segment.isSpeakerManual) ...[
-                              const SizedBox(width: 4),
-                              Tooltip(
-                                message: '已手动指定',
-                                child: Icon(
-                                  Icons.person_outline,
-                                  size: 12,
-                                  color: palette.primary,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                segment.isNonDialogue
+                                    ? segment.classification!.label
+                                    : (segment.speaker ?? '待确认'),
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color:
+                                      segment.isNonDialogue ||
+                                          segment.speaker != null
+                                      ? palette.foregroundPrimary
+                                      : palette.tertiaryText,
+                                  fontWeight: AppDesignTokens.weightMedium,
                                 ),
                               ),
+                              if (segment.isSpeakerManual) ...[
+                                const SizedBox(width: 4),
+                                Tooltip(
+                                  message: '已手动指定',
+                                  child: Icon(
+                                    Icons.person_outline,
+                                    size: 12,
+                                    color: palette.primary,
+                                  ),
+                                ),
+                              ],
+                              const SizedBox(width: 2),
+                              Icon(
+                                Icons.keyboard_arrow_down,
+                                size: 13,
+                                color: palette.tertiaryText,
+                              ),
                             ],
-                            const SizedBox(width: 2),
-                            Icon(
-                              Icons.keyboard_arrow_down,
-                              size: 13,
-                              color: palette.tertiaryText,
-                            ),
-                          ],
+                          ),
                         ),
                       ),
                     ),
@@ -395,6 +381,37 @@ class _WorkbenchDialoguePanelState extends State<WorkbenchDialoguePanel> {
     );
   }
 
+  List<CharacterRecord> _speakerCandidates() {
+    final candidates = <CharacterRecord>[];
+    final seenNames = <String>{};
+    for (final character in widget.characters) {
+      final name = character.name.trim();
+      if (name.isEmpty || !seenNames.add(name)) continue;
+      candidates.add(character);
+    }
+    for (final rawName in widget.knownCharacterNames) {
+      final name = rawName.trim();
+      if (name.isEmpty || !seenNames.add(name)) continue;
+      candidates.add(CharacterRecord(id: 'speaker:$name', name: name));
+    }
+    return candidates;
+  }
+
+  Future<void> _pickSpeaker(DialogueSegment segment) async {
+    final choice = await showDialog<Object>(
+      context: context,
+      barrierLabel: '关闭说话人选择',
+      builder: (_) => _SpeakerPickerDialog(
+        segment: segment,
+        candidates: _speakerCandidates(),
+        canClassify: widget.onClassifySegment != null,
+      ),
+    );
+    if (mounted && choice != null) {
+      await _editSpeaker(segment, choice);
+    }
+  }
+
   Future<void> _editSpeaker(DialogueSegment segment, Object choice) async {
     switch (choice) {
       case final String name:
@@ -413,5 +430,153 @@ class _WorkbenchDialoguePanelState extends State<WorkbenchDialoguePanel> {
       case _SpeakerEdit.clear:
         await widget.onClearManualSpeaker(segment);
     }
+  }
+}
+
+class _SpeakerPickerDialog extends StatefulWidget {
+  const _SpeakerPickerDialog({
+    required this.segment,
+    required this.candidates,
+    required this.canClassify,
+  });
+
+  final DialogueSegment segment;
+  final List<CharacterRecord> candidates;
+  final bool canClassify;
+
+  @override
+  State<_SpeakerPickerDialog> createState() => _SpeakerPickerDialogState();
+}
+
+class _SpeakerPickerDialogState extends State<_SpeakerPickerDialog> {
+  final _queryController = TextEditingController();
+
+  @override
+  void dispose() {
+    _queryController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final palette = desktopPalette(context);
+    final query = _queryController.text;
+    final filtered = filterCharactersByQuery(widget.candidates, query);
+    final currentSpeaker = widget.segment.speaker;
+    final bodyStyle = theme.textTheme.bodySmall?.copyWith(
+      color: palette.secondaryText,
+    );
+    return Dialog(
+      backgroundColor: palette.elevated,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 380, maxHeight: 520),
+        child: Padding(
+          padding: const EdgeInsets.all(AppDesignTokens.space16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '指定第 ${widget.segment.index} 条对白的说话人',
+                      style: theme.textTheme.titleSmall,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: '关闭说话人选择',
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(Icons.close, size: 18),
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppDesignTokens.space8),
+              TextField(
+                key: WorkbenchDialoguePanel.speakerSearchFieldKey,
+                controller: _queryController,
+                autofocus: true,
+                onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(
+                  isDense: true,
+                  prefixIcon: Icon(Icons.search, size: 18),
+                  hintText: '搜索姓名、别名或人物设定',
+                ),
+              ),
+              const SizedBox(height: AppDesignTokens.space8),
+              Flexible(
+                child: filtered.isEmpty
+                    ? Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 24),
+                        child: Center(
+                          child: Text('没有找到匹配的人物', style: bodyStyle),
+                        ),
+                      )
+                    : ListView.builder(
+                        shrinkWrap: true,
+                        itemCount: filtered.length,
+                        itemBuilder: (context, index) {
+                          final character = filtered[index];
+                          final name = character.name.trim();
+                          final selected = name == currentSpeaker;
+                          final subtitle = character.role.trim();
+                          return ListTile(
+                            key: ValueKey('speaker-option-${character.id}'),
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            selected: selected,
+                            title: Text(name),
+                            subtitle: subtitle.isEmpty
+                                ? null
+                                : Text(subtitle, maxLines: 1),
+                            trailing: selected
+                                ? const Icon(Icons.check, size: 16)
+                                : null,
+                            onTap: () => Navigator.of(context).pop(name),
+                          );
+                        },
+                      ),
+              ),
+              Divider(color: palette.border),
+              ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.edit_outlined, size: 18),
+                title: const Text('自定义说话人…'),
+                onTap: () => Navigator.of(context).pop(_SpeakerEdit.custom),
+              ),
+              if (widget.segment.isSpeakerManual)
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.clear, size: 18),
+                  title: const Text('清除手动指定'),
+                  onTap: () => Navigator.of(context).pop(_SpeakerEdit.clear),
+                ),
+              if (widget.canClassify) ...[
+                Divider(color: palette.border),
+                Text(
+                  '文本分类',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: palette.secondaryText,
+                  ),
+                ),
+                const SizedBox(height: AppDesignTokens.space4),
+                for (final classification in DialogueClassification.values)
+                  ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(classification.label),
+                    onTap: () => Navigator.of(
+                      context,
+                    ).pop(_ClassifyChoice(classification)),
+                  ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }

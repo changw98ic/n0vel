@@ -40,6 +40,7 @@ void createWorkspaceTables(Database db) {
       title TEXT NOT NULL,
       summary TEXT NOT NULL,
       writing_status TEXT NOT NULL DEFAULT 'drafting',
+      volume_title TEXT NOT NULL DEFAULT '',
       PRIMARY KEY (scope_key, project_id, position_no)
     )
   ''');

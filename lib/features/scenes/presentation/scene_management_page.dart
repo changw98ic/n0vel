@@ -219,7 +219,7 @@ class _SceneManagementPageState extends ConsumerState<SceneManagementPage> {
                           const SizedBox(width: 10),
                           Expanded(
                             child: Text(
-                              '${chapterLabelOnly(currentScene.chapterLabel)} · ${currentScene.title}',
+                              '${currentScene.chapterOnlyLabel} · ${currentScene.title}',
                               style: theme.textTheme.titleMedium?.copyWith(
                                 fontWeight: FontWeight.w700,
                               ),
@@ -294,7 +294,7 @@ class _SceneManagementPageState extends ConsumerState<SceneManagementPage> {
                       const SizedBox(height: 12),
                       SceneDetailField(
                         label: '所属分卷 / 章号',
-                        value: chapterLabelOnly(currentScene.chapterLabel),
+                        value: currentScene.chapterOnlyLabel,
                       ),
                     ],
                   ),
@@ -414,7 +414,7 @@ class _SceneManagementPageState extends ConsumerState<SceneManagementPage> {
       ),
       statusBar: DesktopStatusStrip(
         leftText: '当前项目共 ${store.scenes.length} 个章节',
-        rightText: chapterLabelOnly(currentScene.displayChapterLabel),
+        rightText: currentScene.chapterOnlyLabel,
       ),
     );
   }
@@ -427,7 +427,7 @@ class _SceneManagementPageState extends ConsumerState<SceneManagementPage> {
     return scenes
         .where((scene) {
           final haystack =
-              '${scene.chapterLabel} ${scene.title} ${scene.summary}'
+              '${scene.chapterLabel} ${scene.chapterOnlyLabel} ${scene.volumeTitle} ${scene.title} ${scene.summary}'
                   .toLowerCase();
           return haystack.contains(query);
         })

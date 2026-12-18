@@ -226,6 +226,10 @@ mixin _AuditTransferOps on _WorkspaceCodec {
       legacyRaw: data,
       projects: _projects,
     );
+    _workbenchUiByProject = _decodeWorkbenchUiByProject(
+      data['projectWorkbenchUi'],
+      projects: _projects,
+    );
     _projectTransferState = decodeProjectTransferState(
       data['projectTransferState'],
     );
@@ -304,6 +308,10 @@ mixin _AuditTransferOps on _WorkspaceCodec {
       legacyRaw: data,
       projects: [incomingProject],
     );
+    final incomingWorkbenchUi = _decodeWorkbenchUiByProject(
+      data['projectWorkbenchUi'],
+      projects: [incomingProject],
+    )[incomingProject.id];
 
     _charactersByProjectId[incomingProject.id] =
         incomingCharacters[incomingProject.id] ?? const [];
@@ -324,6 +332,11 @@ mixin _AuditTransferOps on _WorkspaceCodec {
           filter: AuditIssueFilter.all,
           actionFeedback: defaultAuditActionFeedback,
         );
+    if (incomingWorkbenchUi == null) {
+      _workbenchUiByProject.remove(incomingProject.id);
+    } else {
+      _workbenchUiByProject[incomingProject.id] = incomingWorkbenchUi;
+    }
 
     _currentProjectId = incomingProject.id;
     _commitMutation();

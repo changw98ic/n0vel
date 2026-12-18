@@ -52,6 +52,7 @@ class _WorkbenchStoryContextDrawerState
   bool _showPreviousTail = false;
   bool _showProjectLibrary = false;
   bool _editingGoal = false;
+  final Set<String> _expandedCharacterIds = <String>{};
   String? _goalSaveError;
   late final TextEditingController _goalController = TextEditingController(
     text: widget.sceneGoal,
@@ -86,6 +87,14 @@ class _WorkbenchStoryContextDrawerState
     final data = widget.contextData;
     final id = widget.initialFocusedEntityId;
     if (data == null || id == null) return;
+
+    final focusedCharacter = [
+      ...data.entities,
+      ...data.projectLibraryEntities,
+    ].any((card) => card.id == id && card.kind == ContextEntityKind.character);
+    if (focusedCharacter) {
+      _expandedCharacterIds.add(id);
+    }
 
     bool hasEntity(List<ContextEntityCard> cards) =>
         cards.any((card) => card.id == id);
@@ -547,6 +556,8 @@ class _WorkbenchStoryContextDrawerState
     final theme = Theme.of(context);
     final palette = desktopPalette(context);
     final focused = card.id == widget.initialFocusedEntityId;
+    final collapsible = card.kind == ContextEntityKind.character;
+    final expanded = !collapsible || _expandedCharacterIds.contains(card.id);
     return Container(
       key: focused ? _focusedEntry : null,
       decoration: focused
@@ -559,12 +570,43 @@ class _WorkbenchStoryContextDrawerState
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(card.title, style: theme.textTheme.titleSmall),
+          Row(
+            children: [
+              Expanded(
+                child: Text(card.title, style: theme.textTheme.titleSmall),
+              ),
+              if (collapsible)
+                IconButton(
+                  key: ValueKey('story-context-entity-toggle-${card.id}'),
+                  tooltip: expanded ? '折叠人物档案' : '展开人物档案',
+                  onPressed: () => setState(() {
+                    if (expanded) {
+                      _expandedCharacterIds.remove(card.id);
+                    } else {
+                      _expandedCharacterIds.add(card.id);
+                    }
+                  }),
+                  iconSize: 18,
+                  visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints.tightFor(
+                    width: 28,
+                    height: 28,
+                  ),
+                  padding: EdgeInsets.zero,
+                  icon: Icon(
+                    expanded ? Icons.expand_less : Icons.expand_more,
+                    color: palette.secondaryText,
+                  ),
+                ),
+            ],
+          ),
           if (card.subtitle.isNotEmpty)
             Text(card.subtitle, style: theme.textTheme.labelMedium),
-          WorkbenchContextEntityDetails(card: card),
-          const SizedBox(height: AppDesignTokens.space8),
-          WorkbenchContextSourceLabel(provenance: card.provenance),
+          if (expanded) ...[
+            WorkbenchContextEntityDetails(card: card),
+            const SizedBox(height: AppDesignTokens.space8),
+            WorkbenchContextSourceLabel(provenance: card.provenance),
+          ],
         ],
       ),
     );

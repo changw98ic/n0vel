@@ -354,35 +354,45 @@ void main() {
         expect(result.strategy, AnchorRelocationStrategy.fuzzy);
         _expectRelocated(result, updated, edited, updated.indexOf(edited));
 
-        _expectUnresolved(
-          _relocator.relocate(anchor, currentText: copy),
-          anchor,
-        );
+        final copyResult = _relocator.relocate(anchor, currentText: copy);
+        expect(copyResult.strategy, AnchorRelocationStrategy.scoredContext);
+        _expectRelocated(copyResult, copy, quote, copy.indexOf(quote));
       },
     );
 
-    test('deleting all 32 prefix characters leaves the anchor unresolved', () {
+    test('keeps a unique quote anchored after adjacent paragraphs change', () {
+      const prefix = '门外的脚步声越来越近，';
+      const quote = '她把灯吹灭了。';
+      const suffix = '屋子一下子安静下来。';
+      final anchor = _select('$prefix$quote$suffix', quote);
+      const updated =
+          '新写的上一段完全改换了人物和动作，气氛也更紧绷。$quote'
+          '下一段则换成了窗外的雨声和远处的车鸣。';
+      final result = _relocator.relocate(anchor, currentText: updated);
+      expect(result.strategy, AnchorRelocationStrategy.scoredContext);
+      _expectRelocated(result, updated, quote, updated.indexOf(quote));
+    });
+
+    test('resolves a unique quote when the prefix is deleted', () {
       final prefix = '甲' * 32;
       const quote = '她把灯吹灭了。';
       const suffix = '屋子一下子安静下来。';
       final anchor = _select('$prefix$quote$suffix', quote);
-
-      _expectUnresolved(
-        _relocator.relocate(anchor, currentText: '$quote$suffix'),
-        anchor,
-      );
+      const updated = '$quote$suffix';
+      final result = _relocator.relocate(anchor, currentText: updated);
+      expect(result.strategy, AnchorRelocationStrategy.scoredContext);
+      _expectRelocated(result, updated, quote, updated.indexOf(quote));
     });
 
-    test('deleting all 32 suffix characters leaves the anchor unresolved', () {
+    test('resolves a unique quote when the suffix is deleted', () {
       const prefix = '门外的脚步声越来越近，';
       const quote = '她把灯吹灭了。';
       final suffix = '乙' * 32;
       final anchor = _select('$prefix$quote$suffix', quote);
-
-      _expectUnresolved(
-        _relocator.relocate(anchor, currentText: '$prefix$quote'),
-        anchor,
-      );
+      const updated = '$prefix$quote';
+      final result = _relocator.relocate(anchor, currentText: updated);
+      expect(result.strategy, AnchorRelocationStrategy.scoredContext);
+      _expectRelocated(result, updated, quote, updated.indexOf(quote));
     });
 
     test('clears previous resolved offsets when the quote is deleted', () {

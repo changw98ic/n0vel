@@ -8,6 +8,7 @@ import 'package:novel_writer/app/llm/app_llm_prompt_invocation.dart';
 import 'package:novel_writer/app/llm/app_llm_prompt_release.dart';
 import 'package:novel_writer/app/llm/app_llm_prompt_version.dart';
 import 'package:novel_writer/app/state/app_authoring_storage_io_support.dart';
+import 'package:novel_writer/app/state/authoring_db_schema.dart';
 import 'package:novel_writer/domain/prompt_language.dart';
 import 'package:novel_writer/features/story_generation/data/scene_literary_quality_evaluator.dart';
 import 'package:novel_writer/features/story_generation/domain/contracts/memory_policy.dart';
@@ -246,7 +247,7 @@ void main() {
             dbPath,
             (db) => db.select('PRAGMA user_version').single['user_version'],
           ),
-          32,
+          authoringDatabaseVersion,
         );
         reopenedStorage.clearProject(_project);
         expect(reopenedStorage.loadForScene(_scope), isEmpty);
