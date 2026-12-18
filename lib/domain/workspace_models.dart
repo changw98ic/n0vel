@@ -117,6 +117,7 @@ class SceneRecord {
     this.title = '等待命名',
     this.summary = '等待补充目标、冲突和收束条件。',
     this.writingStatus = SceneWritingStatus.drafting,
+    this.volumeTitle = '',
   });
 
   final String id;
@@ -125,10 +126,17 @@ class SceneRecord {
   final String summary;
   final SceneWritingStatus writingStatus;
 
+  /// 章节所属卷名；空字符串表示未分卷。
+  final String volumeTitle;
+
   SceneLocationParts get locationParts =>
       SceneLocationParts.fromLabel(displayChapterLabel);
 
-  String get chapterOnlyLabel => locationParts.chapterLabel;
+  String get chapterOnlyLabel {
+    final base = locationParts.chapterLabel;
+    final volume = volumeTitle.trim();
+    return volume.isEmpty ? base : '$volume · $base';
+  }
 
   String get displayChapterLabel {
     final trimmed = chapterLabel.trim();
@@ -150,6 +158,7 @@ class SceneRecord {
     String? title,
     String? summary,
     SceneWritingStatus? writingStatus,
+    String? volumeTitle,
   }) {
     return SceneRecord(
       id: id ?? this.id,
@@ -157,16 +166,19 @@ class SceneRecord {
       title: title ?? this.title,
       summary: summary ?? this.summary,
       writingStatus: writingStatus ?? this.writingStatus,
+      volumeTitle: volumeTitle ?? this.volumeTitle,
     );
   }
 
   Map<String, Object?> toJson() {
+    final volume = volumeTitle.trim();
     return {
       'id': id,
       'chapterLabel': chapterLabel,
       'title': title,
       'summary': summary,
       'writingStatus': writingStatus.wireValue,
+      if (volume.isNotEmpty) 'volumeTitle': volume,
     };
   }
 
@@ -177,6 +189,7 @@ class SceneRecord {
       title: json['title']?.toString() ?? '等待命名',
       summary: json['summary']?.toString() ?? '等待补充目标、冲突和收束条件。',
       writingStatus: SceneWritingStatus.fromWireValue(json['writingStatus']),
+      volumeTitle: json['volumeTitle']?.toString() ?? '',
     );
   }
 }

@@ -58,6 +58,18 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
           selectedSceneIds.contains(allScenes[i].id))
         (i + 1, allScenes[i]),
   ];
+  final sceneVolumeNumbers = <int>[];
+  final volumeCounters = <String, int>{};
+  for (final (chapterNumber, scene) in indexedScenes) {
+    final volume = scene.volumeTitle.trim();
+    if (volume.isEmpty) {
+      sceneVolumeNumbers.add(chapterNumber);
+    } else {
+      final next = (volumeCounters[volume] ?? 0) + 1;
+      volumeCounters[volume] = next;
+      sceneVolumeNumbers.add(next);
+    }
+  }
   if (selectedSceneIds != null && indexedScenes.isEmpty) {
     throw StateError('请至少选择一个要导出的章节');
   }
@@ -147,8 +159,12 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
         ..writeln()
         ..writeln('## 章节目录')
         ..writeln();
-      for (final (chapterNumber, scene) in indexedScenes) {
-        final displayTitle = _formatChapterHeading(chapterNumber, scene.title);
+      for (var i = 0; i < indexedScenes.length; i++) {
+        final (_, scene) = indexedScenes[i];
+        final displayTitle = _formatChapterHeading(
+          sceneVolumeNumbers[i],
+          scene.title,
+        );
         final summary = scene.summary.trim();
         outlineBuf.writeln(
           summary.isEmpty ? '- $displayTitle' : '- $displayTitle：$summary',
@@ -246,23 +262,48 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
         '正在读取并写入正文（共 ${indexedScenes.length} 章）…',
         force: true,
       );
-      final usedFileNames = <String>{};
+      final usedFileNamesByVolume = <String, Set<String>>{};
+      final volumeFolders = <String, String>{};
+      final usedVolumeFolders = <String>{};
+      String volumeFolderFor(String volume) {
+        final existing = volumeFolders[volume];
+        if (existing != null) return existing;
+        final base = _sanitizeFileName(volume, fallback: '未分卷');
+        var candidate = base;
+        var suffix = 2;
+        while (!usedVolumeFolders.add(candidate)) {
+          candidate = '${base}_$suffix';
+          suffix++;
+        }
+        volumeFolders[volume] = candidate;
+        return candidate;
+      }
+
       for (var i = 0; i < indexedScenes.length; i++) {
         final (chapterNumber, scene) = indexedScenes[i];
+        final volume = scene.volumeTitle.trim();
         final rawBody = await draftStore.readTextForScope(
           '${project.id}::${scene.id}',
         );
+        final usedFileNames = usedFileNamesByVolume.putIfAbsent(
+          volume,
+          () => <String>{},
+        );
         final chapterFileName = _buildChapterFileName(
-          chapterNumber,
+          sceneVolumeNumbers[i],
           scene.title,
           usedFileNames,
         );
-        writeEntry('正文/$chapterFileName', '# ${scene.title}\n\n$rawBody');
+        final relativePath = volume.isEmpty
+            ? '正文/$chapterFileName'
+            : '正文/${volumeFolderFor(volume)}/$chapterFileName';
+        writeEntry(relativePath, '# ${scene.title}\n\n$rawBody');
         structuredFiles.add({
-          'path': '正文/$chapterFileName',
+          'path': relativePath,
           'role': 'manuscript',
           'entryLevel': 1,
           'order': chapterNumber,
+          if (volume.isNotEmpty) 'volume': volume,
         });
         completedSteps++;
         await reportProgress('正在读取并写入正文（${i + 1}/${indexedScenes.length} 章）…');
@@ -285,6 +326,7 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
             ImportedSceneAnnotations(
               sceneTitle: scene.title,
               chapterLabel: scene.chapterLabel,
+              volumeTitle: scene.volumeTitle,
               annotations: [
                 for (final annotation in annotations)
                   ImportedAnnotationRecord(
@@ -351,6 +393,7 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
           ImportedSceneWorkbenchData(
             sceneTitle: scene.title,
             chapterLabel: scene.chapterLabel,
+            volumeTitle: scene.volumeTitle,
             subScenes: [
               for (final subScene in subScenes)
                 ImportedSubSceneRecord(

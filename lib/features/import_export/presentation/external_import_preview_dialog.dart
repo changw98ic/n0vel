@@ -95,11 +95,15 @@ class _ExternalImportPreviewDialogState
         final supplementText = parsed.supplements.isEmpty
             ? ''
             : ' · 补充资料 ${parsed.supplements.length} 条';
-        return '将生成 ${entries.length} 张人物卡$supplementText · $textCount'
+        final unclassifiedText = parsed.unclassifiedRows.isEmpty
+            ? ''
+            : ' · 未归类 ${parsed.unclassifiedRows.length} 行';
+        return '将生成 ${entries.length} 张人物卡$supplementText'
+            '$unclassifiedText · $textCount'
             '${previewNames.isEmpty ? '' : ' · $previewNames'}';
       case ImportedDocumentRole.worldSetting:
       case ImportedDocumentRole.detailedOutline:
-        final entries = parseWorldEntries(
+        final document = parseWorldDocument(
           item.content,
           fallbackTitle: item.fallbackName,
           declaredEntryLevel: item.declaredEntryLevel,
@@ -107,12 +111,52 @@ class _ExternalImportPreviewDialogState
               item.singleEntry && item.role == ImportedDocumentRole.worldSetting
               ? item.fallbackName
               : null,
+          sourceFileTitle: _fileStem(item.sourceName),
         );
-        return '将生成 ${entries.length} 条资料 · $textCount';
+        final total =
+            document.entries.length + document.unclassifiedRows.length;
+        final unclassifiedText = document.unclassifiedRows.isEmpty
+            ? ''
+            : ' · 未归类 ${document.unclassifiedRows.length} 行';
+        return '将生成 $total 条资料$unclassifiedText · $textCount';
       case ImportedDocumentRole.outline:
         return '大纲 · $textCount';
       case ImportedDocumentRole.ignore:
         return '暂不导入 · $textCount';
+    }
+  }
+
+  List<String> _unclassifiedLines(ImportedDocumentItem item) {
+    switch (item.role) {
+      case ImportedDocumentRole.characterSetting:
+        final parsed = parseCharacterDocument(
+          item.content,
+          fallbackName: item.fallbackName,
+          declaredEntryLevel: item.declaredEntryLevel,
+          singleEntryName: item.singleEntry ? item.fallbackName : null,
+        );
+        return [
+          for (final row in parsed.unclassifiedRows)
+            '未归类第 ${row.rowNumber} 行：${row.summary.replaceAll('\n', '；')}',
+        ];
+      case ImportedDocumentRole.worldSetting:
+      case ImportedDocumentRole.detailedOutline:
+        final document = parseWorldDocument(
+          item.content,
+          fallbackTitle: item.fallbackName,
+          declaredEntryLevel: item.declaredEntryLevel,
+          singleEntryTitle:
+              item.singleEntry && item.role == ImportedDocumentRole.worldSetting
+              ? item.fallbackName
+              : null,
+          sourceFileTitle: _fileStem(item.sourceName),
+        );
+        return [
+          for (final row in document.unclassifiedRows)
+            '未归类第 ${row.rowNumber} 行：${row.summary.replaceAll('\n', '；')}',
+        ];
+      default:
+        return const [];
     }
   }
 
@@ -198,6 +242,8 @@ class _ExternalImportPreviewDialogState
                   final itemIndex = index - plan.unreadableFiles.length;
                   final item = _items[itemIndex];
                   final meta = _itemMeta(item);
+                  final unclassifiedLines = _unclassifiedLines(item);
+                  final tocInfo = item.manuscriptTocInfo;
                   return Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 14,
@@ -228,6 +274,85 @@ class _ExternalImportPreviewDialogState
                                   color: palette.secondaryText,
                                 ),
                               ),
+                              if (unclassifiedLines.isNotEmpty) ...[
+                                const SizedBox(height: 4),
+                                for (final line in unclassifiedLines)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 2),
+                                    child: Text(
+                                      line,
+                                      style: theme.textTheme.bodySmall
+                                          ?.copyWith(
+                                            color: theme.colorScheme.error,
+                                          ),
+                                    ),
+                                  ),
+                              ],
+                              if (tocInfo.hasSkippedToc ||
+                                  tocInfo.hasAmbiguousLeading) ...[
+                                const SizedBox(height: 4),
+                                if (tocInfo.hasSkippedToc) ...[
+                                  Text(
+                                    item.keepSkippedTocChapters
+                                        ? '已保留目录条目为章节：${tocInfo.skippedTocTitles.join(' / ')}'
+                                        : '已跳过 ${tocInfo.skippedTocTitles.length} 条目录条目：${tocInfo.skippedTocTitles.join(' / ')}',
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: palette.secondaryText,
+                                    ),
+                                  ),
+                                  Row(
+                                    children: [
+                                      Checkbox(
+                                        key: ValueKey<String>(
+                                          'external-import-keep-toc-$itemIndex',
+                                        ),
+                                        value: item.keepSkippedTocChapters,
+                                        onChanged: (value) {
+                                          setState(() {
+                                            _items[itemIndex] = item.copyWith(
+                                              keepSkippedTocChapters:
+                                                  value ?? false,
+                                            );
+                                          });
+                                        },
+                                      ),
+                                      const Expanded(
+                                        child: Text('保留这些目录条目为章节'),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                                if (tocInfo.hasAmbiguousLeading) ...[
+                                  Text(
+                                    item.skipAmbiguousLeadingTocChapters
+                                        ? '已跳过开头空章节：${tocInfo.ambiguousLeadingTitles.join(' / ')}'
+                                        : '开头有 ${tocInfo.ambiguousLeadingTitles.length} 个空章节，无法确定是目录还是故意留空，默认保留：${tocInfo.ambiguousLeadingTitles.join(' / ')}',
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: palette.secondaryText,
+                                    ),
+                                  ),
+                                  Row(
+                                    children: [
+                                      Checkbox(
+                                        key: ValueKey<String>(
+                                          'external-import-skip-leading-blank-$itemIndex',
+                                        ),
+                                        value: item
+                                            .skipAmbiguousLeadingTocChapters,
+                                        onChanged: (value) {
+                                          setState(() {
+                                            _items[itemIndex] = item.copyWith(
+                                              skipAmbiguousLeadingTocChapters:
+                                                  value ?? false,
+                                            );
+                                          });
+                                        },
+                                      ),
+                                      const Expanded(child: Text('跳过这些开头空章节')),
+                                    ],
+                                  ),
+                                ],
+                              ],
                             ],
                           ),
                         ),
@@ -427,4 +552,9 @@ class _ExternalImportPreviewDialogState
       ],
     );
   }
+}
+
+String _fileStem(String name) {
+  final dot = name.lastIndexOf('.');
+  return dot <= 0 ? name : name.substring(0, dot);
 }

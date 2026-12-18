@@ -319,6 +319,7 @@ mixin _ProjectSceneOps on _WorkspaceFields {
     String title, {
     String? chapterLabel,
     String summary = '',
+    String volumeTitle = '',
     bool selectNewScene = true,
   }) {
     if (_currentProjectId.isEmpty) {
@@ -330,6 +331,7 @@ mixin _ProjectSceneOps on _WorkspaceFields {
     }
     final trimmedChapter = chapterLabel?.trim() ?? '';
     final trimmedSummary = summary.trim();
+    final trimmedVolume = volumeTitle.trim();
     final currentScenes = _scenesForCurrentProject();
     if (currentScenes.length == 1 &&
         (currentScenes.single.id != currentProject.sceneId ||
@@ -341,6 +343,7 @@ mixin _ProjectSceneOps on _WorkspaceFields {
             : trimmedChapter,
         title: trimmedTitle,
         summary: trimmedSummary.isEmpty ? currentScene.summary : trimmedSummary,
+        volumeTitle: trimmedVolume,
       );
       _scenesByProjectId[_currentProjectId] = [renamedScene];
       if (selectNewScene) {
@@ -362,6 +365,7 @@ mixin _ProjectSceneOps on _WorkspaceFields {
           : trimmedChapter,
       title: trimmedTitle,
       summary: trimmedSummary,
+      volumeTitle: trimmedVolume,
     );
     _scenesByProjectId[_currentProjectId] = [...currentScenes, scene];
     if (selectNewScene) {
