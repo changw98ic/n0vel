@@ -185,6 +185,47 @@ class _ExternalImportPreviewDialogState
     return (before: before, after: before - removed);
   }
 
+  int _worldEntryCount() {
+    var total = 0;
+    for (final item in _items) {
+      switch (item.role) {
+        case ImportedDocumentRole.characterSetting:
+          final parsed = parseCharacterDocument(
+            item.content,
+            fallbackName: item.fallbackName,
+            declaredEntryLevel: item.declaredEntryLevel,
+            singleEntryName: item.singleEntry ? item.fallbackName : null,
+          );
+          total += parsed.unclassifiedRows.length + parsed.supplements.length;
+        case ImportedDocumentRole.worldSetting:
+        case ImportedDocumentRole.detailedOutline:
+          final document = parseWorldDocument(
+            item.content,
+            fallbackTitle: item.fallbackName,
+            declaredEntryLevel: item.declaredEntryLevel,
+            singleEntryTitle:
+                item.singleEntry &&
+                    item.role == ImportedDocumentRole.worldSetting
+                ? item.fallbackName
+                : null,
+            sourceFileTitle: _fileStem(item.sourceName),
+            separateGroupNotes:
+                item.role == ImportedDocumentRole.detailedOutline,
+            detailedOutline: item.role == ImportedDocumentRole.detailedOutline,
+          );
+          total +=
+              document.entries.length +
+              document.groups.length +
+              document.unclassifiedRows.length;
+        case ImportedDocumentRole.manuscript:
+        case ImportedDocumentRole.outline:
+        case ImportedDocumentRole.ignore:
+          break;
+      }
+    }
+    return total;
+  }
+
   String _entryLine(DuplicateCharacterEntry entry) {
     final parts = <String>[
       if (entry.role.trim().isNotEmpty) '身份：${entry.role.trim()}',
@@ -206,6 +247,7 @@ class _ExternalImportPreviewDialogState
     final characterCardCounts = _characterCardCounts(duplicateGroups);
     final mergedAwayCount =
         characterCardCounts.before - characterCardCounts.after;
+    final worldEntryCount = _worldEntryCount();
     final hasAnyImportable = _items.any(
       (item) => item.role != ImportedDocumentRole.ignore,
     );
@@ -216,6 +258,16 @@ class _ExternalImportPreviewDialogState
     final ambiguousAnnotationCount = findAmbiguousAnnotationPlacements(
       plan,
     ).length;
+    final lossParts = <String>[
+      if (plan.invalidAnnotationCount > 0) '${plan.invalidAnnotationCount} 条批注',
+      if (plan.invalidSubSceneCount > 0) '${plan.invalidSubSceneCount} 个分场',
+      if (plan.invalidReviewEntryCount > 0)
+        '${plan.invalidReviewEntryCount} 条审阅记录',
+      if (plan.invalidDialogueOverrideCount > 0)
+        '${plan.invalidDialogueOverrideCount} 条对白分类',
+    ];
+    final hasLossNotice =
+        lossParts.isNotEmpty || plan.unreadableFiles.isNotEmpty;
 
     return DesktopModalDialog(
       title: '导入预览与分类确认',
@@ -244,8 +296,12 @@ class _ExternalImportPreviewDialogState
                 separatorBuilder: (_, _) => const SizedBox(height: 8),
                 itemBuilder: (context, index) {
                   if (index < plan.unreadableFiles.length) {
+                    final unreadable = plan.unreadableFiles[index];
+                    final impact = _unreadableFileImpact(unreadable);
                     return Text(
-                      '未能读取文件 ${plan.unreadableFiles[index]}',
+                      impact == null
+                          ? '未能读取文件 $unreadable'
+                          : '未能读取文件 $unreadable：$impact。',
                       style: TextStyle(color: theme.colorScheme.error),
                     );
                   }
@@ -524,9 +580,10 @@ class _ExternalImportPreviewDialogState
               const SizedBox(height: 8),
             ],
             Text(
-              '将导入：${plan.chapterCount} 章正文 · ${plan.outlineCount} 份大纲/细纲 · '
-              '${plan.characterCount} 份人物设定 · ${plan.worldSettingCount} 份设定资料'
+              '将导入：${plan.chapterCount} 章正文 · ${characterCardCounts.after} 张人物卡 · '
+              '$worldEntryCount 条设定 · ${plan.outlineCount} 份大纲/细纲'
               '${annotationCount > 0 ? ' · $annotationCount 条批注' : ''}',
+              key: const ValueKey<String>('external-import-importable-summary'),
               style: theme.textTheme.bodySmall?.copyWith(
                 color: palette.secondaryText,
                 fontWeight: AppDesignTokens.weightMedium,
@@ -557,6 +614,63 @@ class _ExternalImportPreviewDialogState
                 fontWeight: AppDesignTokens.weightSemibold,
               ),
             ),
+            if (hasLossNotice) ...[
+              const SizedBox(height: 10),
+              Container(
+                key: const ValueKey<String>('external-import-loss-notice'),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.error.withValues(alpha: 0.08),
+                  borderRadius: AppDesignTokens.borderRadiusMedium,
+                  border: Border.all(
+                    color: theme.colorScheme.error.withValues(alpha: 0.4),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (lossParts.isNotEmpty)
+                      Text(
+                        '无法恢复：${lossParts.join('、')}。',
+                        key: const ValueKey<String>(
+                          'external-import-loss-counts',
+                        ),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.error,
+                          fontWeight: AppDesignTokens.weightSemibold,
+                        ),
+                      ),
+                    if (plan.unreadableFiles.isNotEmpty) ...[
+                      if (lossParts.isNotEmpty) const SizedBox(height: 4),
+                      Text(
+                        '有 ${plan.unreadableFiles.length} 个文件未能读取，未导入。',
+                        key: const ValueKey<String>(
+                          'external-import-unreadable-summary',
+                        ),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.error,
+                          fontWeight: AppDesignTokens.weightSemibold,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 4),
+                    Text(
+                      '请保留原始备份。当前版本只读取当前备份格式，不会自动转换旧版备份。',
+                      key: const ValueKey<String>(
+                        'external-import-backup-notice',
+                      ),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: palette.foregroundPrimary,
+                        height: 1.4,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ],
         ),
       ),
@@ -580,4 +694,14 @@ class _ExternalImportPreviewDialogState
 String _fileStem(String name) {
   final dot = name.lastIndexOf('.');
   return dot <= 0 ? name : name.substring(0, dot);
+}
+
+String? _unreadableFileImpact(String path) {
+  final name = path.replaceAll('\\', '/').split('/').last;
+  return switch (name) {
+    '批注.json' => '其中的批注无法恢复',
+    '工作台记录.json' => '其中的分场、审阅记录和对白分类无法恢复',
+    '作品结构.json' => '其中的章节结构信息和细纲关联状态无法恢复',
+    _ => null,
+  };
 }

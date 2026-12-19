@@ -445,6 +445,121 @@ void main() {
       expect(moved.toTextEvidenceSpan(), isNull);
     });
 
+    test('keeps historical annotations unresolved when final text appears', () {
+      const oldQuote = '“你今天还能回来吗？”';
+      const finalQuote = '“你今晚能赶上末班车吗？”';
+      const original = '甲问：$oldQuote\n乙答：“我尽量赶回来。”';
+      final anchor = ReviewAnchor(
+        id: 'review',
+        sceneScopeId: _sceneScopeId,
+        quotedText: oldQuote,
+        prefixContext: '',
+        suffixContext: '',
+        startOffset: original.indexOf(oldQuote),
+        endOffset: original.indexOf(oldQuote) + oldQuote.length,
+        sourceVersionHash: ReviewAnchor.hashDocument(original),
+        matchState: AnchorMatchState.needsRelocation,
+        finalQuotedText: finalQuote,
+        historicalOnly: true,
+      );
+      const later = '甲问：$finalQuote\n旁白：她没再说话。';
+      final result = _relocator.relocate(anchor, currentText: later);
+      _expectUnresolved(result, anchor);
+      expect(result.anchor.historicalOnly, isTrue);
+      expect(result.anchor.finalQuotedText, finalQuote);
+    });
+
+    test(
+      'keeps restored original anchored after nearby edits with final text',
+      () {
+        const leftOld = '前一句旧话又长又拖沓。';
+        const oldQuote = '中句旧话又长又拖沓。';
+        const rightOld = '后一句旧话又长又拖沓。';
+        const leftFinal = '他把门轻轻带上。';
+        const finalQuote = '她低头收好钥匙。';
+        const rightFinal = '窗外忽然下起雨。';
+        const original =
+            '甲说：“$leftOld”乙说：“$oldQuote”丙说：“$rightOld”'
+            '远处有人说：“$finalQuote”';
+        const revised =
+            '甲说：“$leftFinal”乙说：“$finalQuote”丙说：“$rightFinal”'
+            '远处有人说：“$finalQuote”';
+        final base = _select(original, oldQuote);
+        final finalStart = revised.indexOf(finalQuote);
+        final accepted = base.withResolvedRange(
+          documentText: revised,
+          startOffset: finalStart,
+          endOffset: finalStart + finalQuote.length,
+          resolvedText: finalQuote,
+        );
+        final restoredAndEdited =
+            '${original.replaceFirst('丙说：“$rightOld', '丙忽然说：“$rightOld')}'
+            '\n尾声。';
+        final result = _relocator.relocate(
+          accepted,
+          currentText: restoredAndEdited,
+        );
+        _expectRelocated(
+          result,
+          restoredAndEdited,
+          oldQuote,
+          restoredAndEdited.indexOf(oldQuote),
+        );
+        expect(result.anchor.finalQuotedText, finalQuote);
+        expect(result.anchor.resolvedQuotedText, isNull);
+      },
+    );
+
+    test('tracks small edits to accepted final text', () {
+      const oldQuote = '他把门轻轻带上。';
+      const finalQuote = '她低头收好钥匙。';
+      const original = '夜色很深。$oldQuote远处有人咳嗽。';
+      const revised = '夜色很深。$finalQuote远处有人咳嗽。';
+      final finalStart = revised.indexOf(finalQuote);
+      final accepted = _select(original, oldQuote).withResolvedRange(
+        documentText: revised,
+        startOffset: finalStart,
+        endOffset: finalStart + finalQuote.length,
+        resolvedText: finalQuote,
+      );
+      const editedQuote = '她低头收起钥匙。';
+      const edited = '夜色很深。$editedQuote远处有人咳嗽。';
+      final result = _relocator.relocate(accepted, currentText: edited);
+      _expectRelocated(
+        result,
+        edited,
+        editedQuote,
+        edited.indexOf(editedQuote),
+      );
+      expect(result.anchor.finalQuotedText, finalQuote);
+      expect(result.anchor.resolvedQuotedText, editedQuote);
+    });
+
+    test('tracks small edits to restored original sentence', () {
+      const oldQuote = '他把门轻轻带上。';
+      const finalQuote = '她低头收好钥匙。';
+      const original = '夜色很深。$oldQuote远处有人咳嗽。';
+      const revised = '夜色很深。$finalQuote远处有人咳嗽。';
+      final finalStart = revised.indexOf(finalQuote);
+      final accepted = _select(original, oldQuote).withResolvedRange(
+        documentText: revised,
+        startOffset: finalStart,
+        endOffset: finalStart + finalQuote.length,
+        resolvedText: finalQuote,
+      );
+      const editedOldQuote = '他把门轻轻关上。';
+      final restoredEdited = original.replaceFirst(oldQuote, editedOldQuote);
+      final result = _relocator.relocate(accepted, currentText: restoredEdited);
+      _expectRelocated(
+        result,
+        restoredEdited,
+        editedOldQuote,
+        restoredEdited.indexOf(editedOldQuote),
+      );
+      expect(result.anchor.finalQuotedText, finalQuote);
+      expect(result.anchor.resolvedQuotedText, editedOldQuote);
+    });
+
     test('relocates a batch in input order with a shared hash', () {
       const text = '甲说完后，乙还在原地。';
       const updated = '雨停了。$text';

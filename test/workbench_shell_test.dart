@@ -804,6 +804,43 @@ void main() {
       expect(find.text('书架测试页'), findsOneWidget);
       expect(field, findsNothing);
     });
+
+    testWidgets('command palette chapter switch returns focus to the editor', (
+      tester,
+    ) async {
+      await _pumpWorkbench(tester, registry);
+      final field = find.byKey(WorkbenchShellPage.editorTextFieldKey);
+      await tester.enterText(field, '第二章正文。');
+      await tester.pumpAndSettle();
+
+      Future<void> switchTo(String title) async {
+        await _shortcut(tester, LogicalKeyboardKey.keyK);
+        await tester.enterText(
+          find.descendant(
+            of: find.byType(WorkbenchCommandPalette),
+            matching: find.byType(TextField),
+          ),
+          title,
+        );
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+      }
+
+      await switchTo('第一场');
+      expect(workspace.currentScene.title, '第一场');
+      await switchTo('晚潮');
+      expect(workspace.currentScene.title, '晚潮');
+
+      final editor = tester.widget<TextField>(field);
+      expect(editor.focusNode!.hasPrimaryFocus, isTrue);
+      expect(FocusManager.instance.primaryFocus, same(editor.focusNode));
+      expect(tester.testTextInput.hasAnyClients, isTrue);
+      final controller = editor.controller!;
+      tester.testTextInput.enterText('133');
+      await tester.pump();
+      expect(controller.text, contains('133'));
+    });
   });
 
   testWidgets(

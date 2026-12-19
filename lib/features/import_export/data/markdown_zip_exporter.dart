@@ -10,6 +10,8 @@ import '../../workbench/data/quick_mark_store.dart';
 import '../../workbench/data/sub_scene_store.dart';
 import '../../workbench/domain/chapter_sub_scene_models.dart';
 import '../../workbench/domain/dialogue_parser.dart';
+import '../../workbench/domain/quick_mark_models.dart';
+import '../../story_generation/domain/literary_quality_models.dart';
 import '../../workbench/domain/review_anchor.dart';
 import '../../workbench/domain/review_anchor_relocator.dart';
 import 'external_document_importer.dart';
@@ -400,7 +402,7 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
                 for (final annotation in annotations)
                   () {
                     final resolved = _resolveExportAnnotationSpan(
-                      annotation.anchor,
+                      annotation,
                       rawBody,
                     );
                     return ImportedAnnotationRecord(
@@ -411,6 +413,9 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
                       startOffset: resolved.start,
                       endOffset: resolved.end,
                       offsetReliable: resolved.offsetReliable,
+                      resolvedQuotedText: resolved.resolvedQuotedText,
+                      resolvedStartOffset: resolved.resolvedStartOffset,
+                      resolvedEndOffset: resolved.resolvedEndOffset,
                       createdAtMs: annotation.createdAtMs,
                       updatedAtMs: annotation.updatedAtMs,
                     );
@@ -536,9 +541,7 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
         '${const JsonEncoder.withIndent('  ').convert({
           'schemaVersion': 1,
           'files': structuredFiles,
-          'sceneStates': [
-            for (final state in sceneOutlineStates) state.toJson(),
-          ],
+          'sceneStates': [for (final state in sceneOutlineStates) state.toJson()],
         })}\n',
       );
     }
@@ -911,51 +914,93 @@ String _buildChapterFileName(String baseName, Set<String> usedNames) {
   return '${baseName}_$suffix.md';
 }
 
-({int start, int end, String quotedText, bool offsetReliable})
-_resolveExportAnnotationSpan(ReviewAnchor anchor, String rawBody) {
+({
+  int start,
+  int end,
+  String quotedText,
+  bool offsetReliable,
+  String? resolvedQuotedText,
+  int? resolvedStartOffset,
+  int? resolvedEndOffset,
+})
+_resolveExportAnnotationSpan(QuickMarkAnnotation annotation, String rawBody) {
+  final anchor = annotation.anchor;
+  final oldQuote = anchor.quotedText;
   final rawHash = ReviewAnchor.hashDocument(rawBody);
-  final currentSpan = anchor.toTextEvidenceSpan();
-  final canTrustStoredSpan =
-      anchor.matchState == AnchorMatchState.reanchored ||
-      anchor.sourceVersionHash == rawHash;
-  if (canTrustStoredSpan &&
-      currentSpan != null &&
-      currentSpan.startOffset >= 0 &&
-      currentSpan.endOffset <= rawBody.length &&
-      currentSpan.startOffset < currentSpan.endOffset &&
-      rawBody.substring(currentSpan.startOffset, currentSpan.endOffset) ==
-          currentSpan.localExcerpt) {
+  bool spanMatches(ReviewAnchor candidate, TextEvidenceSpan? span) =>
+      span != null &&
+      span.startOffset >= 0 &&
+      span.endOffset <= rawBody.length &&
+      span.startOffset < span.endOffset &&
+      rawBody.substring(span.startOffset, span.endOffset) == span.localExcerpt;
+  bool trustStoredSpan(ReviewAnchor candidate, TextEvidenceSpan? span) =>
+      (candidate.matchState == AnchorMatchState.reanchored ||
+          candidate.sourceVersionHash == rawHash) &&
+      spanMatches(candidate, span);
+
+  var effective = anchor;
+  var span = anchor.toTextEvidenceSpan();
+  if (!trustStoredSpan(anchor, span)) {
+    final skipRelocation =
+        annotation.status == QuickMarkStatus.resolved &&
+        anchor.matchState == AnchorMatchState.needsRelocation &&
+        anchor.finalQuotedText == null;
+    if (!skipRelocation) {
+      effective = const ReviewAnchorRelocator()
+          .relocate(anchor, currentText: rawBody, currentHash: rawHash)
+          .anchor;
+    }
+    span = effective.toTextEvidenceSpan();
+    if (!spanMatches(effective, span)) {
+      effective = effective.copyWith(
+        matchState: AnchorMatchState.needsRelocation,
+        lastResolvedStart: null,
+        lastResolvedEnd: null,
+        resolvedQuotedText: null,
+      );
+      span = null;
+    }
+  }
+
+  if (span != null && span.localExcerpt == oldQuote) {
+    final finalText = anchor.finalQuotedText;
+    final hasFinal = finalText != null && finalText != oldQuote;
     return (
-      start: currentSpan.startOffset,
-      end: currentSpan.endOffset,
-      quotedText: currentSpan.localExcerpt,
+      start: span.startOffset,
+      end: span.endOffset,
+      quotedText: oldQuote,
       offsetReliable: true,
+      resolvedQuotedText: hasFinal ? finalText : null,
+      resolvedStartOffset: null,
+      resolvedEndOffset: null,
     );
   }
-  final relocated = const ReviewAnchorRelocator().relocate(
-    anchor,
-    currentText: rawBody,
-    currentHash: rawHash,
-  );
-  final relocatedSpan = relocated.anchor.toTextEvidenceSpan();
-  if (relocatedSpan != null &&
-      relocatedSpan.startOffset >= 0 &&
-      relocatedSpan.endOffset <= rawBody.length &&
-      relocatedSpan.startOffset < relocatedSpan.endOffset &&
-      rawBody.substring(relocatedSpan.startOffset, relocatedSpan.endOffset) ==
-          relocatedSpan.localExcerpt) {
-    return (
-      start: relocatedSpan.startOffset,
-      end: relocatedSpan.endOffset,
-      quotedText: relocatedSpan.localExcerpt,
-      offsetReliable: true,
-    );
+
+  if (span != null) {
+    final resolvedText = anchor.finalQuotedText ?? span.localExcerpt;
+    if (resolvedText != oldQuote) {
+      return (
+        start: anchor.startOffset,
+        end: anchor.endOffset,
+        quotedText: oldQuote,
+        offsetReliable: false,
+        resolvedQuotedText: resolvedText,
+        resolvedStartOffset: span.startOffset,
+        resolvedEndOffset: span.endOffset,
+      );
+    }
   }
+
+  final finalText = anchor.finalQuotedText;
+  final hasFinal = finalText != null && finalText != oldQuote;
   return (
     start: anchor.startOffset,
     end: anchor.endOffset,
-    quotedText: anchor.quotedText,
+    quotedText: oldQuote,
     offsetReliable: false,
+    resolvedQuotedText: hasFinal ? finalText : null,
+    resolvedStartOffset: null,
+    resolvedEndOffset: null,
   );
 }
 

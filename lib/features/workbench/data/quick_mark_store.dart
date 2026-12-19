@@ -45,6 +45,7 @@ class QuickMarkStore extends AppProjectScopedStore {
     required int endOffset,
     required int createdAtMs,
     required int updatedAtMs,
+    ReviewAnchor Function(String id, String sceneScopeId)? anchorBuilder,
   }) async {
     final id = _newAnnotationId();
     final annotation = QuickMarkAnnotation(
@@ -53,13 +54,15 @@ class QuickMarkStore extends AppProjectScopedStore {
       category: category,
       note: note,
       status: status,
-      anchor: ReviewAnchor.fromSelection(
-        id: id,
-        sceneScopeId: sceneScopeId,
-        documentText: documentText,
-        startOffset: startOffset,
-        endOffset: endOffset,
-      ),
+      anchor:
+          anchorBuilder?.call(id, sceneScopeId) ??
+          ReviewAnchor.fromSelection(
+            id: id,
+            sceneScopeId: sceneScopeId,
+            documentText: documentText,
+            startOffset: startOffset,
+            endOffset: endOffset,
+          ),
       createdAtMs: createdAtMs,
       updatedAtMs: updatedAtMs,
     );
@@ -115,20 +118,28 @@ class QuickMarkStore extends AppProjectScopedStore {
     QuickMarkCategory? category,
     String? note,
     QuickMarkStatus? status,
+    ReviewAnchor? anchor,
   }) async {
     final annotation = _annotation(id).copyWith(
       category: category,
       note: note,
       status: status,
+      anchor: anchor,
       updatedAtMs: DateTime.now().millisecondsSinceEpoch,
     );
-    final sourceAnchor = annotation.anchor.copyWith(
-      matchState: AnchorMatchState.exact,
-      lastResolvedStart: null,
-      lastResolvedEnd: null,
-      resolvedQuotedText: null,
-    );
-    _storage.update(annotation.copyWith(anchor: sourceAnchor));
+    final preserveAnchor =
+        anchor != null ||
+        annotation.anchor.finalQuotedText != null ||
+        annotation.anchor.historicalOnly;
+    final persistedAnchor = preserveAnchor
+        ? annotation.anchor
+        : annotation.anchor.copyWith(
+            matchState: AnchorMatchState.exact,
+            lastResolvedStart: null,
+            lastResolvedEnd: null,
+            resolvedQuotedText: null,
+          );
+    _storage.update(annotation.copyWith(anchor: persistedAnchor));
     _annotations[id] = annotation;
     notifyListeners();
     return annotation;

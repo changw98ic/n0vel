@@ -36,6 +36,129 @@ void main() {
   });
 
   test(
+    'reports legacy payload losses and keeps valid workbench scenes',
+    () async {
+      final root = Directory.systemTemp.createTempSync('n0vel_legacy_payload_');
+      addTearDown(() => root.deleteSync(recursive: true));
+      const body = '甲说：“知道了。”\n乙说：“知道了。”';
+      _writeRelative(root, '正文/第一章 对白.md', body);
+      _writeRelative(
+        root,
+        '作品结构.json',
+        jsonEncode({
+          'schemaVersion': 1,
+          'files': [
+            {
+              'path': '正文/第一章 对白.md',
+              'role': 'manuscript',
+              'entryLevel': 1,
+              'order': 1,
+              'volume': '',
+              'chapterLabel': '第 1 章',
+              'title': '第一章 对白',
+            },
+          ],
+          'sceneStates': [],
+        }),
+      );
+      _writeRelative(
+        root,
+        '批注.json',
+        jsonEncode({
+          'schemaVersion': 1,
+          'scenes': [
+            {
+              'sceneTitle': '第一章 对白',
+              'chapterLabel': '第 1 章',
+              'volumeTitle': '',
+              'annotations': [
+                {
+                  'category': 'custom',
+                  'note': '旧批注',
+                  'status': 'open',
+                  'quotedText': '知道了。',
+                  'startOffset': 4,
+                  'endOffset': 8,
+                  'createdAtMs': 1,
+                  'updatedAtMs': 1,
+                },
+              ],
+            },
+          ],
+        }),
+      );
+      _writeRelative(
+        root,
+        '工作台记录.json',
+        jsonEncode({
+          'schemaVersion': 1,
+          'scenes': [
+            {
+              'sceneTitle': '第一章 对白',
+              'chapterLabel': '第 1 章',
+              'volumeTitle': '',
+              'manuscriptPath': '正文/第一章 对白.md',
+              'subScenes': [
+                {
+                  'title': '开场',
+                  'quotedText': '甲说：“知道了。”',
+                  'startOffset': 0,
+                  'endOffset': '甲说：“知道了。”'.length,
+                  'createdAtMs': 1,
+                  'updatedAtMs': 1,
+                  'reviews': [],
+                },
+              ],
+              'dialogueOverrides': [],
+            },
+            {
+              'sceneTitle': '第二章 旧记录',
+              'chapterLabel': '第 2 章',
+              'volumeTitle': '',
+              'subScenes': [],
+              'dialogueOverrides': [
+                {
+                  'classification': 'spoken',
+                  'speakerName': '白鸦',
+                  'quotedText': '知道了。',
+                  'startOffset': 0,
+                  'endOffset': 4,
+                  'updatedAtMs': 1,
+                },
+              ],
+            },
+          ],
+        }),
+      );
+
+      final plan = await prepareExternalImportFromPaths([root.path]);
+      expect(plan.chapterCount, 1);
+      expect(plan.unreadableFiles, isEmpty);
+      expect(plan.invalidAnnotationCount, 1);
+      expect(plan.invalidSubSceneCount, 0);
+      expect(plan.invalidReviewEntryCount, 0);
+      expect(plan.invalidDialogueOverrideCount, 1);
+      expect(plan.workbenchScenes, hasLength(1));
+
+      final registry = createTestRegistry();
+      addTearDown(registry.disposeAll);
+      final result = await applyExternalImportPlan(
+        plan: plan,
+        workspaceStore: registry.resolve<AppWorkspaceStore>(),
+        draftStore: registry.resolve<AppDraftStore>(),
+        quickMarkStore: registry.resolve<QuickMarkStore>(),
+        subSceneStore: registry.resolve<SubSceneStore>(),
+        dialogueSpeakerStore: registry.resolve<DialogueSpeakerStore>(),
+      );
+      expect(result.invalidAnnotationCount, 1);
+      expect(result.invalidDialogueOverrideCount, 1);
+      expect(result.annotationCount, 0);
+      expect(result.subSceneCount, 1);
+      expect(result.dialogueOverrideCount, 0);
+    },
+  );
+
+  test(
     'exports formatted Markdown zip and round-trips cleanly on re-import',
     () async {
       final exportDir = Directory.systemTemp.createTempSync('n0vel_zip_rt_');

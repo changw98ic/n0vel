@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -306,4 +307,72 @@ void main() async {
       expect(await protoClient.getRules('p1'), ['R1']);
     },
   );
+
+  test('IoPiSidecarClient cancels a timed-out chat before the retry', () async {
+    final dir = await Directory.systemTemp.createTemp('pi-sidecar-cancel-');
+    addTearDown(() => dir.delete(recursive: true));
+    final executable = File(Platform.resolvedExecutable);
+    final dartName = Platform.isWindows ? 'dart.exe' : 'dart';
+    final dartBin = executable.uri.pathSegments.last == dartName
+        ? executable.path
+        : File.fromUri(
+            executable.uri.resolve('../../../dart-sdk/bin/$dartName'),
+          ).path;
+    final script = await File('${dir.path}/hang.dart').writeAsString('''
+import 'dart:convert';
+import 'dart:io';
+void main() async {
+  var chatCount = 0;
+  var cancelReceived = false;
+  await for (final line in stdin.transform(utf8.decoder).transform(const LineSplitter())) {
+    final req = jsonDecode(line) as Map<String, dynamic>;
+    final id = req['id'];
+    final method = req['method'];
+    if (method == 'cancel_chat') {
+      cancelReceived = true;
+      stdout.writeln(jsonEncode({'id': id, 'ok': true, 'result': {'cancelled': true}}));
+      await stdout.flush();
+      continue;
+    }
+    if (method == 'chat') {
+      chatCount++;
+      if (chatCount == 1) continue;
+      stdout.writeln(jsonEncode({
+        'id': id,
+        'ok': true,
+        'result': {'text': cancelReceived ? '重试成功' : '缺少取消'},
+      }));
+      await stdout.flush();
+      continue;
+    }
+    stdout.writeln(jsonEncode({'id': id, 'ok': false, 'error': 'unexpected'}));
+    await stdout.flush();
+  }
+}
+''');
+    final client = IoPiSidecarClient(
+      executableOverride: dartBin,
+      argumentsOverride: [script.path],
+      chatTimeout: const Duration(milliseconds: 200),
+    );
+    addTearDown(client.dispose);
+    await expectLater(
+      client.chat(
+        sessionKey: 'cancel-session',
+        message: '同一个问题',
+        storyContext: '',
+        draftExcerpt: '',
+        openMarkCount: 0,
+      ),
+      throwsA(isA<TimeoutException>()),
+    );
+    final reply = await client.chat(
+      sessionKey: 'cancel-session',
+      message: '同一个问题',
+      storyContext: '',
+      draftExcerpt: '',
+      openMarkCount: 0,
+    );
+    expect(reply, '重试成功');
+  });
 }

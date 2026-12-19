@@ -9,6 +9,7 @@ import '../../workbench/data/sub_scene_store.dart';
 import '../../workbench/domain/chapter_sub_scene_models.dart';
 import '../../workbench/domain/dialogue_parser.dart';
 import '../../workbench/domain/quick_mark_models.dart';
+import '../../workbench/domain/review_anchor.dart';
 import '../../workbench/editor/workbench_word_counter.dart';
 import 'import_export_progress.dart';
 import 'local_file_picker.dart';
@@ -210,6 +211,9 @@ class ImportedAnnotationRecord {
     required this.createdAtMs,
     required this.updatedAtMs,
     required this.offsetReliable,
+    this.resolvedQuotedText,
+    this.resolvedStartOffset,
+    this.resolvedEndOffset,
   });
 
   final String category;
@@ -221,6 +225,14 @@ class ImportedAnnotationRecord {
   final int createdAtMs;
   final int updatedAtMs;
   final bool offsetReliable;
+  final String? resolvedQuotedText;
+  final int? resolvedStartOffset;
+  final int? resolvedEndOffset;
+
+  bool get hasResolvedSpan =>
+      resolvedQuotedText != null &&
+      resolvedStartOffset != null &&
+      resolvedEndOffset != null;
 
   Map<String, Object?> toJson() => {
     'category': category,
@@ -230,6 +242,9 @@ class ImportedAnnotationRecord {
     'startOffset': startOffset,
     'endOffset': endOffset,
     'offsetReliable': offsetReliable,
+    if (resolvedQuotedText != null) 'resolvedQuotedText': resolvedQuotedText,
+    if (resolvedStartOffset != null) 'resolvedStartOffset': resolvedStartOffset,
+    if (resolvedEndOffset != null) 'resolvedEndOffset': resolvedEndOffset,
     'createdAtMs': createdAtMs,
     'updatedAtMs': updatedAtMs,
   };
@@ -245,6 +260,9 @@ class ImportedAnnotationRecord {
     final createdAtMs = raw['createdAtMs'];
     final updatedAtMs = raw['updatedAtMs'];
     final rawOffsetReliable = raw['offsetReliable'];
+    final resolvedQuotedText = raw['resolvedQuotedText'];
+    final resolvedStartOffset = raw['resolvedStartOffset'];
+    final resolvedEndOffset = raw['resolvedEndOffset'];
     if (category is! String ||
         note is! String ||
         status is! String ||
@@ -256,11 +274,33 @@ class ImportedAnnotationRecord {
         rawOffsetReliable is! bool) {
       throw const FormatException('批注条目字段缺失');
     }
+    if (resolvedQuotedText != null && resolvedQuotedText is! String) {
+      throw const FormatException('批注最终文字格式错误');
+    }
+    if ((resolvedStartOffset == null) != (resolvedEndOffset == null)) {
+      throw const FormatException('批注最终位置不完整');
+    }
+    if (resolvedStartOffset != null &&
+        (resolvedQuotedText == null ||
+            resolvedStartOffset is! int ||
+            resolvedEndOffset is! int)) {
+      throw const FormatException('批注最终位置字段缺失');
+    }
     if (!QuickMarkCategory.values.any((item) => item.name == category) ||
         !QuickMarkStatus.values.any((item) => item.name == status) ||
         startOffset < 0 ||
         endOffset < startOffset) {
       throw const FormatException('批注条目取值无效');
+    }
+    if (resolvedStartOffset != null) {
+      final finalText = resolvedQuotedText as String;
+      final finalStart = resolvedStartOffset as int;
+      final finalEnd = resolvedEndOffset as int;
+      if (finalStart < 0 ||
+          finalEnd < finalStart ||
+          finalEnd - finalStart != finalText.length) {
+        throw const FormatException('批注最终位置取值无效');
+      }
     }
     return ImportedAnnotationRecord(
       category: category,
@@ -272,6 +312,9 @@ class ImportedAnnotationRecord {
       createdAtMs: createdAtMs,
       updatedAtMs: updatedAtMs,
       offsetReliable: rawOffsetReliable,
+      resolvedQuotedText: resolvedQuotedText as String?,
+      resolvedStartOffset: resolvedStartOffset as int?,
+      resolvedEndOffset: resolvedEndOffset as int?,
     );
   }
 }
@@ -798,6 +841,9 @@ class ExternalImportPlan {
     this.workbenchScenes = const [],
     this.sceneOutlineStates = const [],
     this.invalidAnnotationCount = 0,
+    this.invalidSubSceneCount = 0,
+    this.invalidReviewEntryCount = 0,
+    this.invalidDialogueOverrideCount = 0,
     this.mergeDuplicateCharacters = const {},
     this.annotationPlacementSelections = const {},
   });
@@ -809,6 +855,9 @@ class ExternalImportPlan {
   final List<ImportedSceneWorkbenchData> workbenchScenes;
   final List<ImportedSceneOutlineState> sceneOutlineStates;
   final int invalidAnnotationCount;
+  final int invalidSubSceneCount;
+  final int invalidReviewEntryCount;
+  final int invalidDialogueOverrideCount;
   final Set<String> mergeDuplicateCharacters;
 
   final Map<String, int?> annotationPlacementSelections;
@@ -821,6 +870,9 @@ class ExternalImportPlan {
     List<ImportedSceneWorkbenchData>? workbenchScenes,
     List<ImportedSceneOutlineState>? sceneOutlineStates,
     int? invalidAnnotationCount,
+    int? invalidSubSceneCount,
+    int? invalidReviewEntryCount,
+    int? invalidDialogueOverrideCount,
     Set<String>? mergeDuplicateCharacters,
     Map<String, int?>? annotationPlacementSelections,
   }) => ExternalImportPlan(
@@ -832,6 +884,11 @@ class ExternalImportPlan {
     sceneOutlineStates: sceneOutlineStates ?? this.sceneOutlineStates,
     invalidAnnotationCount:
         invalidAnnotationCount ?? this.invalidAnnotationCount,
+    invalidSubSceneCount: invalidSubSceneCount ?? this.invalidSubSceneCount,
+    invalidReviewEntryCount:
+        invalidReviewEntryCount ?? this.invalidReviewEntryCount,
+    invalidDialogueOverrideCount:
+        invalidDialogueOverrideCount ?? this.invalidDialogueOverrideCount,
     mergeDuplicateCharacters:
         mergeDuplicateCharacters ?? this.mergeDuplicateCharacters,
     annotationPlacementSelections:
@@ -873,6 +930,9 @@ class ExternalImportResult {
     this.authorSkippedAnnotationCount = 0,
     this.unmatchedAnnotationCount = 0,
     this.invalidAnnotationCount = 0,
+    this.invalidSubSceneCount = 0,
+    this.invalidReviewEntryCount = 0,
+    this.invalidDialogueOverrideCount = 0,
     this.subSceneCount = 0,
     this.reviewEntryCount = 0,
     this.dialogueOverrideCount = 0,
@@ -887,6 +947,9 @@ class ExternalImportResult {
   final int authorSkippedAnnotationCount;
   final int unmatchedAnnotationCount;
   final int invalidAnnotationCount;
+  final int invalidSubSceneCount;
+  final int invalidReviewEntryCount;
+  final int invalidDialogueOverrideCount;
   final int subSceneCount;
   final int reviewEntryCount;
   final int dialogueOverrideCount;
@@ -1430,6 +1493,9 @@ Future<ExternalImportPlan> prepareExternalImportFromPaths(
       workbenchScenes: payload.workbenchScenes,
       sceneOutlineStates: payload.sceneOutlineStates,
       invalidAnnotationCount: payload.invalidAnnotationCount,
+      invalidSubSceneCount: payload.invalidSubSceneCount,
+      invalidReviewEntryCount: payload.invalidReviewEntryCount,
+      invalidDialogueOverrideCount: payload.invalidDialogueOverrideCount,
       fileStructures: payload.fileStructures,
       relativeRootPath: relativeRootPath,
       onProgress: onProgress,
@@ -1491,6 +1557,9 @@ typedef _ImportPayload = ({
   List<ImportedSceneWorkbenchData> workbenchScenes,
   List<ImportedSceneOutlineState> sceneOutlineStates,
   int invalidAnnotationCount,
+  int invalidSubSceneCount,
+  int invalidReviewEntryCount,
+  int invalidDialogueOverrideCount,
   Map<String, ImportedDocumentStructure> fileStructures,
   List<String> errors,
 });
@@ -1528,6 +1597,9 @@ _ImportPayload _loadImportedPayload({
   final workbenchScenes = <ImportedSceneWorkbenchData>[];
   final sceneOutlineStates = <ImportedSceneOutlineState>[];
   var invalidAnnotationCount = 0;
+  var invalidSubSceneCount = 0;
+  var invalidReviewEntryCount = 0;
+  var invalidDialogueOverrideCount = 0;
   final fileStructures = <String, ImportedDocumentStructure>{};
   final errors = <String>[];
   for (final payload in payloadFiles) {
@@ -1542,8 +1614,22 @@ _ImportPayload _loadImportedPayload({
         throw const FormatException('导入记录缺少场景列表');
       }
       if (payload.isWorkbench) {
+        var hasUnrecognizedScene = false;
         for (final rawScene in rawScenes) {
-          workbenchScenes.add(ImportedSceneWorkbenchData.fromJson(rawScene));
+          try {
+            workbenchScenes.add(ImportedSceneWorkbenchData.fromJson(rawScene));
+          } on FormatException {
+            final lost = _lostWorkbenchCounts(rawScene);
+            if (!lost.recognized) {
+              hasUnrecognizedScene = true;
+            }
+            invalidSubSceneCount += lost.subScenes;
+            invalidReviewEntryCount += lost.reviews;
+            invalidDialogueOverrideCount += lost.dialogueOverrides;
+          }
+        }
+        if (hasUnrecognizedScene) {
+          errors.add(file.path);
         }
       } else {
         for (final rawScene in rawScenes) {
@@ -1576,6 +1662,9 @@ _ImportPayload _loadImportedPayload({
     workbenchScenes: workbenchScenes,
     sceneOutlineStates: sceneOutlineStates,
     invalidAnnotationCount: invalidAnnotationCount,
+    invalidSubSceneCount: invalidSubSceneCount,
+    invalidReviewEntryCount: invalidReviewEntryCount,
+    invalidDialogueOverrideCount: invalidDialogueOverrideCount,
     fileStructures: fileStructures,
     errors: errors,
   );
@@ -1587,6 +1676,38 @@ int _lostAnnotationCount(Object? rawScene) {
     if (annotations is List) return annotations.length;
   }
   return 1;
+}
+
+({bool recognized, int subScenes, int reviews, int dialogueOverrides})
+_lostWorkbenchCounts(Object? rawScene) {
+  if (rawScene is! Map) {
+    return (recognized: false, subScenes: 0, reviews: 0, dialogueOverrides: 0);
+  }
+  final rawSubScenes = rawScene['subScenes'];
+  final rawOverrides = rawScene['dialogueOverrides'];
+  var recognized = true;
+  var reviews = 0;
+  final subScenes = rawSubScenes is List ? rawSubScenes : const <Object?>[];
+  if (rawSubScenes is! List) {
+    recognized = false;
+  }
+  for (final rawSubScene in subScenes) {
+    if (rawSubScene is! Map || rawSubScene['reviews'] is! List) {
+      recognized = false;
+      continue;
+    }
+    reviews += (rawSubScene['reviews'] as List).length;
+  }
+  final dialogueOverrides = rawOverrides is List ? rawOverrides.length : 0;
+  if (rawOverrides is! List) {
+    recognized = false;
+  }
+  return (
+    recognized: recognized,
+    subScenes: subScenes.length,
+    reviews: reviews,
+    dialogueOverrides: dialogueOverrides,
+  );
 }
 
 void _readImportedFileStructures(
@@ -1661,9 +1782,7 @@ void _readImportedFileStructures(
       path: path.trim(),
       chapterOrder: chapterOrder,
       volumeTitle: rawVolume is String ? rawVolume.trim() : '',
-      chapterLabel: rawChapterLabel is String
-          ? rawChapterLabel.trim()
-          : '',
+      chapterLabel: rawChapterLabel is String ? rawChapterLabel.trim() : '',
       title: rawTitle is String ? rawTitle.trim() : '',
     );
   }
@@ -1687,6 +1806,9 @@ Future<ExternalImportPlan> prepareExternalImportFromFiles(
   List<ImportedSceneWorkbenchData> workbenchScenes = const [],
   List<ImportedSceneOutlineState> sceneOutlineStates = const [],
   int invalidAnnotationCount = 0,
+  int invalidSubSceneCount = 0,
+  int invalidReviewEntryCount = 0,
+  int invalidDialogueOverrideCount = 0,
   Map<String, ImportedDocumentStructure> fileStructures = const {},
   String? relativeRootPath,
   ImportExportProgressCallback? onProgress,
@@ -1848,6 +1970,9 @@ Future<ExternalImportPlan> prepareExternalImportFromFiles(
     workbenchScenes: workbenchScenes,
     sceneOutlineStates: sceneOutlineStates,
     invalidAnnotationCount: invalidAnnotationCount,
+    invalidSubSceneCount: invalidSubSceneCount,
+    invalidReviewEntryCount: invalidReviewEntryCount,
+    invalidDialogueOverrideCount: invalidDialogueOverrideCount,
   );
 }
 
@@ -4532,13 +4657,13 @@ Future<ExternalImportResult> applyExternalImportPlan({
             bundleIndex,
             annotationIndex,
           );
-          final range = _resolveImportedAnnotationRange(
+          final target = _resolveImportedAnnotationTarget(
             documentText,
             record: record,
             selectionKey: selectionKey,
             selections: plan.annotationPlacementSelections,
           );
-          if (range != null) {
+          if (target != null) {
             final category = QuickMarkCategory.values.byName(record.category);
             final status = QuickMarkStatus.values.byName(record.status);
             await quickMarkStore.importAnnotation(
@@ -4547,10 +4672,17 @@ Future<ExternalImportResult> applyExternalImportPlan({
               note: record.note,
               status: status,
               documentText: documentText,
-              startOffset: range.$1,
-              endOffset: range.$2,
+              startOffset: target.startOffset,
+              endOffset: target.endOffset,
               createdAtMs: record.createdAtMs,
               updatedAtMs: record.updatedAtMs,
+              anchorBuilder: (id, scopeId) => _buildImportedAnnotationAnchor(
+                id: id,
+                sceneScopeId: scopeId,
+                documentText: documentText,
+                record: record,
+                target: target,
+              ),
             );
             annotationCount++;
           } else if (plan.annotationPlacementSelections.containsKey(
@@ -4701,6 +4833,9 @@ Future<ExternalImportResult> applyExternalImportPlan({
     authorSkippedAnnotationCount: authorSkippedAnnotationCount,
     unmatchedAnnotationCount: unmatchedAnnotationCount,
     invalidAnnotationCount: invalidAnnotationCount,
+    invalidSubSceneCount: plan.invalidSubSceneCount,
+    invalidReviewEntryCount: plan.invalidReviewEntryCount,
+    invalidDialogueOverrideCount: plan.invalidDialogueOverrideCount,
     subSceneCount: subSceneCount,
     reviewEntryCount: reviewEntryCount,
     dialogueOverrideCount: dialogueOverrideCount,
@@ -4913,6 +5048,143 @@ String _textRangeCandidateSnippet(String text, int start, int end) {
   return '$prefix$before【$match】$after$suffix';
 }
 
+final class _ImportedAnnotationTarget {
+  const _ImportedAnnotationTarget({
+    required this.startOffset,
+    required this.endOffset,
+    this.resolvedQuotedText,
+    this.resolvedStartOffset,
+    this.resolvedEndOffset,
+    this.finalQuotedText,
+    this.historicalOnly = false,
+  });
+
+  final int startOffset;
+  final int endOffset;
+  final String? resolvedQuotedText;
+  final int? resolvedStartOffset;
+  final int? resolvedEndOffset;
+  final String? finalQuotedText;
+  final bool historicalOnly;
+}
+
+_ImportedAnnotationTarget? _resolveImportedAnnotationTarget(
+  String documentText, {
+  required ImportedAnnotationRecord record,
+  required String selectionKey,
+  required Map<String, int?> selections,
+}) {
+  if (selections.containsKey(selectionKey) &&
+      selections[selectionKey] == null) {
+    return null;
+  }
+  bool matchesSpan(int start, int end, String text) =>
+      start >= 0 &&
+      end <= documentText.length &&
+      end >= start &&
+      documentText.substring(start, end) == text;
+  final resolvedText = record.resolvedQuotedText;
+  final resolvedStart = record.resolvedStartOffset;
+  final resolvedEnd = record.resolvedEndOffset;
+  if (resolvedText != null && resolvedStart != null && resolvedEnd != null) {
+    if (matchesSpan(resolvedStart, resolvedEnd, resolvedText)) {
+      return _ImportedAnnotationTarget(
+        startOffset: resolvedStart,
+        endOffset: resolvedEnd,
+        resolvedQuotedText: resolvedText,
+        resolvedStartOffset: resolvedStart,
+        resolvedEndOffset: resolvedEnd,
+        finalQuotedText: resolvedText,
+      );
+    }
+    if (record.status == 'resolved') {
+      return _ImportedAnnotationTarget(
+        startOffset: record.startOffset,
+        endOffset: record.endOffset,
+        finalQuotedText: resolvedText,
+        historicalOnly: true,
+      );
+    }
+  }
+  if (record.status == 'resolved') {
+    final oldExact =
+        record.offsetReliable &&
+        matchesSpan(record.startOffset, record.endOffset, record.quotedText);
+    return _ImportedAnnotationTarget(
+      startOffset: record.startOffset,
+      endOffset: record.endOffset,
+      finalQuotedText: resolvedText,
+      historicalOnly: !oldExact,
+    );
+  }
+  final range = _resolveImportedAnnotationRange(
+    documentText,
+    record: record,
+    selectionKey: selectionKey,
+    selections: selections,
+  );
+  if (range == null) return null;
+  return _ImportedAnnotationTarget(
+    startOffset: range.$1,
+    endOffset: range.$2,
+    finalQuotedText: resolvedText,
+  );
+}
+
+ReviewAnchor _buildImportedAnnotationAnchor({
+  required String id,
+  required String sceneScopeId,
+  required String documentText,
+  required ImportedAnnotationRecord record,
+  required _ImportedAnnotationTarget target,
+}) {
+  if (target.resolvedStartOffset != null && target.resolvedEndOffset != null) {
+    final resolvedText = target.resolvedQuotedText!;
+    final isNewText = resolvedText != record.quotedText;
+    final base = ReviewAnchor(
+      id: id,
+      sceneScopeId: sceneScopeId,
+      quotedText: record.quotedText,
+      prefixContext: '',
+      suffixContext: '',
+      startOffset: record.startOffset,
+      endOffset: record.endOffset,
+      sourceVersionHash: ReviewAnchor.hashDocument(documentText),
+    );
+    return base.withResolvedRange(
+      documentText: documentText,
+      startOffset: target.resolvedStartOffset!,
+      endOffset: target.resolvedEndOffset!,
+      resolvedText: isNewText ? resolvedText : null,
+    );
+  }
+  if (target.historicalOnly) {
+    return ReviewAnchor(
+      id: id,
+      sceneScopeId: sceneScopeId,
+      quotedText: record.quotedText,
+      prefixContext: '',
+      suffixContext: '',
+      startOffset: record.startOffset,
+      endOffset: record.endOffset,
+      sourceVersionHash: ReviewAnchor.hashDocument(documentText),
+      matchState: AnchorMatchState.needsRelocation,
+      finalQuotedText: target.finalQuotedText,
+      historicalOnly: true,
+    );
+  }
+  final anchor = ReviewAnchor.fromSelection(
+    id: id,
+    sceneScopeId: sceneScopeId,
+    documentText: documentText,
+    startOffset: target.startOffset,
+    endOffset: target.endOffset,
+  );
+  final finalText = target.finalQuotedText;
+  if (finalText == null || finalText == anchor.quotedText) return anchor;
+  return anchor.copyWith(finalQuotedText: finalText);
+}
+
 (int, int)? _resolveImportedAnnotationRange(
   String documentText, {
   required ImportedAnnotationRecord record,
@@ -4977,6 +5249,20 @@ List<ImportedAnnotationPlacementPrompt> findAmbiguousAnnotationPlacements(
       annotationIndex++
     ) {
       final record = bundle.annotations[annotationIndex];
+      final resolvedText = record.resolvedQuotedText;
+      final resolvedStart = record.resolvedStartOffset;
+      final resolvedEnd = record.resolvedEndOffset;
+      final resolvedMatches =
+          resolvedText != null &&
+          resolvedStart != null &&
+          resolvedEnd != null &&
+          resolvedStart >= 0 &&
+          resolvedEnd >= resolvedStart &&
+          resolvedEnd <= body.length &&
+          body.substring(resolvedStart, resolvedEnd) == resolvedText;
+      if (record.status == 'resolved' || resolvedMatches) {
+        continue;
+      }
       final inspection = inspectImportedTextRange(
         body,
         quotedText: record.quotedText,

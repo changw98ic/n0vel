@@ -29,6 +29,7 @@ interface RpcRequest {
   method:
     | "health"
     | "chat"
+    | "cancel_chat"
     | "batch_revise"
     | "co_create_work"
     | "learn_loop"
@@ -55,8 +56,62 @@ interface LearningSample {
   note?: string;
 }
 
+interface ActiveChatTurn {
+  requestId: string;
+  session: AgentSession;
+  originLeafId: string | null;
+  cancelled: boolean;
+  settled: Promise<void>;
+  markSettled: () => void;
+}
+
+interface CompletedChatTurn {
+  requestId: string;
+  session: AgentSession;
+  originLeafId: string | null;
+}
+
 const sessions = new Map<string, { session: AgentSession; signature: string }>();
+const activeChatTurns = new Map<string, ActiveChatTurn>();
+const completedChatTurns = new Map<string, CompletedChatTurn>();
+const chatQueues = new Map<string, Promise<void>>();
 let cachedRuntime: ModelRuntime | null = null;
+
+async function withChatLock<T>(
+  sessionKey: string,
+  task: () => Promise<T>,
+): Promise<T> {
+  const previous = chatQueues.get(sessionKey) ?? Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const tail = previous.then(() => gate);
+  chatQueues.set(sessionKey, tail);
+  await previous;
+  try {
+    return await task();
+  } finally {
+    release();
+    if (chatQueues.get(sessionKey) === tail) {
+      chatQueues.delete(sessionKey);
+    }
+  }
+}
+
+function rollbackChatTurn(
+  sessionKey: string,
+  session: AgentSession,
+  originLeafId: string | null,
+): void {
+  if (sessions.get(sessionKey)?.session !== session) return;
+  if (originLeafId === null) {
+    session.sessionManager.resetLeaf();
+  } else {
+    session.sessionManager.branch(originLeafId);
+  }
+  session.refreshContext();
+}
 
 function emit(payload: Record<string, unknown>): void {
   process.stdout.write(`${JSON.stringify(payload)}\n`);
@@ -241,6 +296,7 @@ async function getOrCreateSession(
     return existing.session;
   }
   if (existing) {
+    completedChatTurns.delete(sessionKey);
     existing.session.dispose();
     sessions.delete(sessionKey);
   }
@@ -478,11 +534,38 @@ async function handleRequest(req: RpcRequest): Promise<void> {
       case "reset_session": {
         const sessionKey = String(params.sessionKey ?? "");
         const existing = sessions.get(sessionKey);
+        completedChatTurns.delete(sessionKey);
         if (existing) {
           existing.session.dispose();
           sessions.delete(sessionKey);
         }
         emit({ id: req.id, ok: true, result: { reset: true } });
+        return;
+      }
+
+      case "cancel_chat": {
+        const sessionKey = String(params.sessionKey ?? "");
+        const requestId = String(params.requestId ?? "");
+        let cancelled = false;
+        const active = activeChatTurns.get(sessionKey);
+        if (active && active.requestId === requestId) {
+          active.cancelled = true;
+          cancelled = true;
+          await active.session.abort();
+          await active.settled;
+        } else {
+          const completed = completedChatTurns.get(sessionKey);
+          if (completed && completed.requestId === requestId) {
+            completedChatTurns.delete(sessionKey);
+            rollbackChatTurn(
+              sessionKey,
+              completed.session,
+              completed.originLeafId,
+            );
+            cancelled = true;
+          }
+        }
+        emit({ id: req.id, ok: true, result: { cancelled } });
         return;
       }
 
@@ -507,13 +590,6 @@ async function handleRequest(req: RpcRequest): Promise<void> {
           "chat",
         );
         const enableWebTools = params.enableWebSearch === true;
-        const session = await getOrCreateSession(
-          sessionKey,
-          systemPrompt,
-          providerParamsFrom(params),
-          { enableWebTools },
-        );
-
         const userTurn = [
           storyContext ? `【作品与场景设定】\n${storyContext}` : "",
           draftExcerpt ? `【当前正文摘录】\n${draftExcerpt}` : "",
@@ -523,8 +599,64 @@ async function handleRequest(req: RpcRequest): Promise<void> {
           .filter(Boolean)
           .join("\n\n");
 
-        const text = await runPrompt(session, userTurn, req.id, enableWebTools);
-        emit({ id: req.id, ok: true, result: { text } });
+        const text = await withChatLock(sessionKey, async () => {
+          const session = await getOrCreateSession(
+            sessionKey,
+            systemPrompt,
+            providerParamsFrom(params),
+            { enableWebTools },
+          );
+          const originLeafId = session.sessionManager.getLeafId();
+          let markSettled!: () => void;
+          const settled = new Promise<void>((resolve) => {
+            markSettled = resolve;
+          });
+          const turn: ActiveChatTurn = {
+            requestId: req.id,
+            session,
+            originLeafId,
+            cancelled: false,
+            settled,
+            markSettled,
+          };
+          activeChatTurns.set(sessionKey, turn);
+          let succeeded = false;
+          try {
+            const reply = await runPrompt(
+              session,
+              userTurn,
+              req.id,
+              enableWebTools,
+            );
+            if (turn.cancelled) {
+              return null;
+            }
+            succeeded = true;
+            completedChatTurns.set(sessionKey, {
+              requestId: req.id,
+              session,
+              originLeafId,
+            });
+            return reply;
+          } finally {
+            if (activeChatTurns.get(sessionKey) === turn) {
+              activeChatTurns.delete(sessionKey);
+            }
+            if (!succeeded) {
+              const completed = completedChatTurns.get(sessionKey);
+              if (completed?.requestId === req.id) {
+                completedChatTurns.delete(sessionKey);
+              }
+              rollbackChatTurn(sessionKey, session, originLeafId);
+            }
+            turn.markSettled();
+          }
+        });
+        if (text === null) {
+          emit({ id: req.id, ok: false, error: "请求已取消" });
+        } else {
+          emit({ id: req.id, ok: true, result: { text } });
+        }
         return;
       }
 

@@ -451,6 +451,30 @@ class _WorkbenchRevisionStudioDrawerState
     final theme = Theme.of(context);
     final palette = desktopPalette(context);
     final anchor = item.anchor;
+    final finalText = anchor.finalQuotedText;
+    final showsFinal = finalText != null && finalText != anchor.quotedText;
+    final resolvedToOriginal =
+        showsFinal &&
+        (anchor.matchState == AnchorMatchState.exact ||
+            (anchor.matchState == AnchorMatchState.reanchored &&
+                anchor.resolvedQuotedText == null));
+    final historical =
+        item.status == QuickMarkStatus.resolved &&
+        anchor.matchState == AnchorMatchState.needsRelocation;
+    Widget quoteBlock(String text) => Container(
+      padding: const EdgeInsets.only(left: 8),
+      decoration: BoxDecoration(
+        border: Border(left: BorderSide(color: palette.borderStrong, width: 2)),
+      ),
+      child: Text(
+        text,
+        maxLines: 4,
+        overflow: TextOverflow.ellipsis,
+        style: theme.textTheme.bodySmall?.copyWith(
+          color: palette.secondaryText,
+        ),
+      ),
+    );
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -494,10 +518,16 @@ class _WorkbenchRevisionStudioDrawerState
                           fontWeight: AppDesignTokens.weightMedium,
                         ),
                       ),
-                      if (anchor.matchState == AnchorMatchState.reanchored)
+                      if (anchor.matchState == AnchorMatchState.reanchored &&
+                          !(resolvedToOriginal &&
+                              item.status == QuickMarkStatus.resolved))
                         _badge(context, '已重新定位'),
-                      if (anchor.matchState == AnchorMatchState.needsRelocation)
+                      if (historical)
+                        _badge(context, '历史记录')
+                      else if (anchor.matchState ==
+                          AnchorMatchState.needsRelocation)
                         _badge(context, '锚点需修复', warning: true),
+                      if (resolvedToOriginal) _badge(context, '当前正文为原句'),
                       if (item.status == QuickMarkStatus.resolved)
                         _badge(context, '已解决'),
                     ],
@@ -510,22 +540,35 @@ class _WorkbenchRevisionStudioDrawerState
                     ),
                   ),
                   const SizedBox(height: AppDesignTokens.space4),
-                  Container(
-                    padding: const EdgeInsets.only(left: 8),
-                    decoration: BoxDecoration(
-                      border: Border(
-                        left: BorderSide(color: palette.borderStrong, width: 2),
+                  if (showsFinal) ...[
+                    Text(
+                      '原句',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: palette.tertiaryText,
                       ),
                     ),
-                    child: Text(
-                      anchor.quotedText,
-                      maxLines: 4,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: palette.secondaryText,
+                    const SizedBox(height: AppDesignTokens.space4),
+                    quoteBlock(anchor.quotedText),
+                    const SizedBox(height: AppDesignTokens.space8),
+                    Text(
+                      '最终文字',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: palette.tertiaryText,
                       ),
                     ),
-                  ),
+                    const SizedBox(height: AppDesignTokens.space4),
+                    quoteBlock(finalText),
+                  ] else
+                    quoteBlock(anchor.quotedText),
+                  if (historical) ...[
+                    const SizedBox(height: AppDesignTokens.space4),
+                    Text(
+                      '当前无法定位原句，保留为历史记录。',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: palette.tertiaryText,
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -536,7 +579,7 @@ class _WorkbenchRevisionStudioDrawerState
           enabled: !widget.isGeneratingAi,
           onSelected: (action) => action(),
           itemBuilder: (context) => [
-            if (!anchor.isResolved)
+            if (!anchor.isResolved && item.status == QuickMarkStatus.open)
               PopupMenuItem(
                 value: () => widget.onRepairAnchor(item),
                 child: const Text('重新定位标注'),

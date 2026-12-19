@@ -11,6 +11,7 @@ import '../../../app/state/app_scene_context_store.dart';
 import '../../../app/state/app_settings_store.dart';
 import '../../../app/state/app_simulation_store.dart';
 import '../../../app/state/app_workspace_store.dart';
+import '../domain/scene_context_relevance.dart';
 import '../presentation/workbench_ai_revision_helpers.dart';
 
 class EditorialChatMessage {
@@ -45,6 +46,9 @@ class AiRequestException implements Exception {
 
   final String title;
   final String message;
+
+  @override
+  String toString() => message;
 }
 
 class WorkbenchAiController {
@@ -94,15 +98,27 @@ class WorkbenchAiController {
     return const PiProviderConfig();
   }
 
-  String _composeStoryContext(AiRequestMetadata metadata) {
+  String _composeStoryContext(AiRequestMetadata metadata, String sceneText) {
+    final scene = workspaceStore.currentSceneOrNull;
+    final worldNodeRecords = workspaceStore.worldNodes;
+    final relevance = SceneContextRelevance(
+      scene: scene,
+      sceneText: sceneText,
+      worldNodes: worldNodeRecords,
+      pinnedOutlineNodeId: scene == null
+          ? null
+          : workspaceStore.pinnedOutlineNodeIdForScene(scene.id),
+    );
     final characters = workspaceStore.characters
+        .where(relevance.includesCharacter)
         .map(
           (c) =>
               '${c.name}${c.role.isNotEmpty ? '（${c.role}）' : ''}'
               '${c.summary.isNotEmpty ? '：${c.summary}' : (c.note.isNotEmpty ? '：${c.note}' : '')}',
         )
         .join('\n');
-    final worldNodes = workspaceStore.worldNodes
+    final worldNodes = worldNodeRecords
+        .where(relevance.includesWorldNode)
         .map(
           (w) =>
               '${w.title}${w.type.isNotEmpty ? '（${w.type}）' : ''}'
@@ -231,7 +247,7 @@ class WorkbenchAiController {
     final excerpt = draftText.length > 4000
         ? '${draftText.substring(0, 4000)}\n…（正文过长，已截取前 4000 字）'
         : draftText;
-    final storyContext = _composeStoryContext(metadata);
+    final storyContext = _composeStoryContext(metadata, draftText);
     final latestUserMessage = history.last.text;
 
     if (isPiAuthorized(hasPiAuthModels: hasPiAuthModels)) {
@@ -267,7 +283,11 @@ class WorkbenchAiController {
       } on AiRequestException {
         rethrow;
       } catch (error) {
-        throw AiRequestException(title: 'Pi 内核对话失败', message: error.toString());
+        final message = error.toString();
+        if (_isContextOverflowDetail(message)) {
+          throw _contextOverflowException(message);
+        }
+        throw AiRequestException(title: 'Pi 内核对话失败', message: message);
       }
     }
 
@@ -584,14 +604,27 @@ class WorkbenchAiController {
                 : sorted[i].prompt,
           ),
       ];
-      final revisions = await piSidecarClient!.batchRevise(
-        projectId: projectId,
-        draftText: original,
-        marks: marks,
-        storyContext: _composeStoryContext(metadata),
-        learnedRules: learnedRules,
-        providerConfig: buildPiProviderConfig(hasPiAuthModels: hasPiAuthModels),
-      );
+      final Map<String, String> revisions;
+      try {
+        revisions = await piSidecarClient!.batchRevise(
+          projectId: projectId,
+          draftText: original,
+          marks: marks,
+          storyContext: _composeStoryContext(metadata, original),
+          learnedRules: learnedRules,
+          providerConfig: buildPiProviderConfig(
+            hasPiAuthModels: hasPiAuthModels,
+          ),
+        );
+      } on AiRequestException {
+        rethrow;
+      } catch (error) {
+        final message = error.toString();
+        if (_isContextOverflowDetail(message)) {
+          throw _contextOverflowException(message);
+        }
+        throw AiRequestException(title: 'Pi 内核批量修订失败', message: message);
+      }
       final piBlocks = <WorkbenchAiReviewBlock>[];
       for (var i = 0; i < sorted.length; i += 1) {
         final markId = 'mark-$i';
@@ -726,7 +759,35 @@ class WorkbenchAiController {
     );
   }
 
+  static bool _isContextOverflowDetail(String detail) {
+    final lower = detail.toLowerCase();
+    return lower.contains('exceed_context_size_error') ||
+        lower.contains('context_length_exceeded') ||
+        lower.contains('exceeds the available context size') ||
+        lower.contains('exceeds the context window') ||
+        lower.contains('maximum context length') ||
+        lower.contains('exceed context limit') ||
+        lower.contains('prompt is too long') ||
+        lower.contains('input is too long');
+  }
+
+  static AiRequestException _contextOverflowException(String detail) {
+    final trimmed = detail.trim();
+    return AiRequestException(
+      title: 'AI 请求失败：输入超出模型上下文',
+      message: [
+        '输入内容超过模型可处理的上下文范围。',
+        if (trimmed.isNotEmpty) '服务返回：$trimmed',
+        '可调整：缩小选区或减少一次修订的批注数量；减少随文附带的正文或设定资料；切换到上下文容量更大的模型后重试。',
+      ].join('\n'),
+    );
+  }
+
   AiRequestException buildRequestException(AppLlmChatResult result) {
+    final detail = result.detail?.trim() ?? '';
+    if (detail.isNotEmpty && _isContextOverflowDetail(detail)) {
+      return _contextOverflowException(detail);
+    }
     return switch (result.failureKind) {
       AppLlmFailureKind.unauthorized => const AiRequestException(
         title: 'AI 请求失败：鉴权失败',

@@ -15,10 +15,15 @@ class _PendingRequest {
 }
 
 class IoPiSidecarClient implements PiSidecarClient {
-  IoPiSidecarClient({this.executableOverride, this.argumentsOverride});
+  IoPiSidecarClient({
+    this.executableOverride,
+    this.argumentsOverride,
+    this.chatTimeout = const Duration(seconds: 90),
+  });
 
   final String? executableOverride;
   final List<String>? argumentsOverride;
+  final Duration chatTimeout;
 
   Process? _process;
   Future<Process>? _startingProcess;
@@ -207,14 +212,13 @@ class IoPiSidecarClient implements PiSidecarClient {
     }
   }
 
-  Future<Map<String, Object?>> _call(
+  ({String id, Future<Map<String, Object?>> result}) _sendRequest(
+    Process process,
     String method,
     Map<String, Object?> params, {
     void Function(String delta)? onDelta,
     void Function(String status)? onStatus,
-    Duration timeout = const Duration(seconds: 90),
-  }) async {
-    final process = await _ensureStarted();
+  }) {
     final id = 'pi-${++_nextId}';
     final completer = Completer<Map<String, Object?>>();
     _pending[id] = _PendingRequest(process, completer, onDelta, onStatus);
@@ -225,10 +229,53 @@ class IoPiSidecarClient implements PiSidecarClient {
         'params': params,
       }),
     );
-    return completer.future.timeout(
+    return (id: id, result: completer.future);
+  }
+
+  void _cancelTimedOutChat(
+    Process process,
+    String sessionKey,
+    String requestId,
+  ) {
+    final cancel = _sendRequest(process, 'cancel_chat', {
+      'sessionKey': sessionKey,
+      'requestId': requestId,
+    });
+    unawaited(
+      cancel.result.then<void>(
+        (_) {},
+        onError: (Object error) {
+          AppLog.w('取消超时对话失败：$error', tag: 'PiSidecar');
+        },
+      ),
+    );
+  }
+
+  Future<Map<String, Object?>> _call(
+    String method,
+    Map<String, Object?> params, {
+    void Function(String delta)? onDelta,
+    void Function(String status)? onStatus,
+    Duration timeout = const Duration(seconds: 90),
+  }) async {
+    final process = await _ensureStarted();
+    final request = _sendRequest(
+      process,
+      method,
+      params,
+      onDelta: onDelta,
+      onStatus: onStatus,
+    );
+    return request.result.timeout(
       timeout,
       onTimeout: () {
-        _pending.remove(id);
+        _pending.remove(request.id);
+        if (method == 'chat') {
+          final sessionKey = params['sessionKey'];
+          if (sessionKey is String) {
+            _cancelTimedOutChat(process, sessionKey, request.id);
+          }
+        }
         throw TimeoutException('Pi Sidecar 响应超时（${timeout.inSeconds}s）');
       },
     );
@@ -328,6 +375,7 @@ class IoPiSidecarClient implements PiSidecarClient {
       },
       onDelta: onDelta,
       onStatus: onStatus,
+      timeout: chatTimeout,
     );
     return res['text']?.toString().trim() ?? '';
   }

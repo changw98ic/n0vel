@@ -32,6 +32,12 @@ enum _SingleFileExportChapterScope { all, current, selected }
       '有 ${result.unmatchedAnnotationCount} 条批注未能找到对应章节或原句，未导入。',
     if (result.invalidAnnotationCount > 0)
       '有 ${result.invalidAnnotationCount} 条批注记录格式错误，未导入。',
+    if (result.invalidSubSceneCount > 0)
+      '有 ${result.invalidSubSceneCount} 个分场记录格式错误，未导入。',
+    if (result.invalidReviewEntryCount > 0)
+      '有 ${result.invalidReviewEntryCount} 条审阅记录格式错误，未导入。',
+    if (result.invalidDialogueOverrideCount > 0)
+      '有 ${result.invalidDialogueOverrideCount} 条对白分类格式错误，未导入。',
   ];
   final authorSkippedMessage = result.authorSkippedAnnotationCount > 0
       ? '已按你的选择跳过 ${result.authorSkippedAnnotationCount} 条批注。'
@@ -47,6 +53,9 @@ enum _SingleFileExportChapterScope { all, current, selected }
       '${result.dialogueOverrideCount} 条对白分类',
   ].join('、');
   final detailMessages = <String>[...issueMessages, ?authorSkippedMessage];
+  if (issueMessages.isNotEmpty) {
+    detailMessages.add('请保留原始备份。');
+  }
   final message =
       '已导入《${result.project.title}》（${result.chapterCount} 章正文、${result.characterCount} 个人物、${result.worldNodeCount} 条设定$annotationSuffix'
       '${workbenchSuffix.isEmpty ? '' : '、$workbenchSuffix'}）'

@@ -271,6 +271,79 @@ Directory _ambiguousAnnotationRoot() {
   return root;
 }
 
+Directory _legacyBackupRoot() {
+  final root = Directory.systemTemp.createTempSync('n0vel_ui_legacy_');
+  addTearDown(() => root.deleteSync(recursive: true));
+  _writeRelative(root, '正文/第一章 对白.md', _ambiguousBody);
+  _writeRelative(
+    root,
+    '作品结构.json',
+    jsonEncode({
+      'schemaVersion': 1,
+      'files': [
+        {
+          'path': '正文/第一章 对白.md',
+          'role': 'manuscript',
+          'entryLevel': 1,
+          'order': 1,
+        },
+      ],
+    }),
+  );
+  _writeRelative(
+    root,
+    '批注.json',
+    jsonEncode({
+      'schemaVersion': 1,
+      'scenes': [
+        {
+          'sceneTitle': '第一章 对白',
+          'chapterLabel': '第 1 章',
+          'volumeTitle': '',
+          'annotations': [
+            {
+              'category': 'custom',
+              'note': '第二条',
+              'status': 'open',
+              'quotedText': _quote,
+              'startOffset': 0,
+              'endOffset': _quote.length,
+              'createdAtMs': 1,
+              'updatedAtMs': 1,
+            },
+          ],
+        },
+      ],
+    }),
+  );
+  _writeRelative(
+    root,
+    '工作台记录.json',
+    jsonEncode({
+      'schemaVersion': 1,
+      'scenes': [
+        {
+          'sceneTitle': '第一章 对白',
+          'chapterLabel': '第 1 章',
+          'volumeTitle': '',
+          'subScenes': [],
+          'dialogueOverrides': [
+            {
+              'classification': 'spoken',
+              'speakerName': '白鸦',
+              'quotedText': _quote,
+              'startOffset': 0,
+              'endOffset': _quote.length,
+              'updatedAtMs': 1,
+            },
+          ],
+        },
+      ],
+    }),
+  );
+  return root;
+}
+
 Future<void> _startImport(WidgetTester tester, String path) async {
   await tester.enterText(
     find.byKey(const ValueKey<String>('external-import-path-field')),
@@ -293,6 +366,9 @@ ExternalImportResult _result({
   int authorSkippedAnnotationCount = 0,
   int unmatchedAnnotationCount = 0,
   int invalidAnnotationCount = 0,
+  int invalidSubSceneCount = 0,
+  int invalidReviewEntryCount = 0,
+  int invalidDialogueOverrideCount = 0,
 }) => ExternalImportResult(
   project: project,
   chapterCount: 2,
@@ -303,6 +379,9 @@ ExternalImportResult _result({
   authorSkippedAnnotationCount: authorSkippedAnnotationCount,
   unmatchedAnnotationCount: unmatchedAnnotationCount,
   invalidAnnotationCount: invalidAnnotationCount,
+  invalidSubSceneCount: invalidSubSceneCount,
+  invalidReviewEntryCount: invalidReviewEntryCount,
+  invalidDialogueOverrideCount: invalidDialogueOverrideCount,
 );
 
 String? _focusedOptionKey() {
@@ -631,6 +710,9 @@ void main() {
         unreadableFiles: ['坏文件.md'],
         sceneOutlineStates: [outlineState],
         invalidAnnotationCount: 5,
+        invalidSubSceneCount: 2,
+        invalidReviewEntryCount: 3,
+        invalidDialogueOverrideCount: 4,
         annotationPlacementSelections: {'0:0': null},
       );
 
@@ -664,8 +746,60 @@ void main() {
         '故乡',
       );
       expect(result.invalidAnnotationCount, 5);
+      expect(result.invalidSubSceneCount, 2);
+      expect(result.invalidReviewEntryCount, 3);
+      expect(result.invalidDialogueOverrideCount, 4);
       expect(result.unreadableFiles, ['坏文件.md']);
       expect(result.annotationPlacementSelections, {'0:0': null});
+    },
+  );
+
+  testWidgets('preview reports unrecoverable records and backup guidance', (
+    tester,
+  ) async {
+    const initialPlan = ExternalImportPlan(
+      bookTitle: '旧版备份',
+      items: [
+        ImportedDocumentItem(
+          sourceName: '第一章.md',
+          content: '正文内容。',
+          role: ImportedDocumentRole.manuscript,
+        ),
+      ],
+      unreadableFiles: ['/tmp/备份/作品结构.json'],
+      invalidAnnotationCount: 1,
+      invalidSubSceneCount: 2,
+      invalidReviewEntryCount: 3,
+      invalidDialogueOverrideCount: 1,
+    );
+
+    await _openPreviewDialog(tester, initialPlan);
+
+    expect(
+      find.byKey(const ValueKey<String>('external-import-loss-notice')),
+      findsOneWidget,
+    );
+    expect(find.text('无法恢复：1 条批注、2 个分场、3 条审阅记录、1 条对白分类。'), findsOneWidget);
+    expect(find.text('有 1 个文件未能读取，未导入。'), findsOneWidget);
+    expect(find.textContaining('其中的章节结构信息和细纲关联状态无法恢复。'), findsOneWidget);
+    expect(find.text('请保留原始备份。当前版本只读取当前备份格式，不会自动转换旧版备份。'), findsOneWidget);
+  });
+
+  testWidgets(
+    'legacy backup preview lists unrecoverable annotations and dialogue records before import',
+    (tester) async {
+      final root = _legacyBackupRoot();
+      await _pumpImportPage(tester);
+
+      await _startImport(tester, root.path);
+
+      expect(find.text('导入预览与分类确认'), findsOneWidget);
+      expect(find.textContaining('将导入：1 章正文'), findsOneWidget);
+      expect(find.text('无法恢复：1 条批注、1 条对白分类。'), findsOneWidget);
+      expect(find.text('有 1 个文件未能读取，未导入。'), findsOneWidget);
+      expect(find.textContaining('未能读取文件'), findsOneWidget);
+      expect(find.textContaining('其中的章节结构信息和细纲关联状态无法恢复。'), findsOneWidget);
+      expect(find.text('请保留原始备份。当前版本只读取当前备份格式，不会自动转换旧版备份。'), findsOneWidget);
     },
   );
 
@@ -740,6 +874,10 @@ void main() {
       expect(find.text('导入预览与分类确认'), findsOneWidget);
       expect(find.textContaining('· 1 条批注'), findsOneWidget);
       expect(find.text('其中 1 条批注需要下一步确认位置。'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey<String>('external-import-loss-notice')),
+        findsNothing,
+      );
       await tester.tap(
         find.byKey(const ValueKey<String>('external-import-confirm-button')),
       );
@@ -908,6 +1046,23 @@ void main() {
       expect(outcome.isError, isTrue);
       expect(outcome.message, contains('有 3 条批注记录格式错误，未导入。'));
       expect(outcome.message, isNot(contains('未能找到对应章节或原句')));
+    });
+
+    test('invalid workbench records are reported as an error', () {
+      final outcome = formatExternalImportOutcome(
+        result: _result(
+          project: project,
+          invalidSubSceneCount: 2,
+          invalidReviewEntryCount: 3,
+          invalidDialogueOverrideCount: 1,
+        ),
+        unreadableFileCount: 0,
+      );
+      expect(outcome.isError, isTrue);
+      expect(outcome.message, contains('有 2 个分场记录格式错误，未导入。'));
+      expect(outcome.message, contains('有 3 条审阅记录格式错误，未导入。'));
+      expect(outcome.message, contains('有 1 条对白分类格式错误，未导入。'));
+      expect(outcome.message, contains('请保留原始备份。'));
     });
 
     test('unreadable files are reported as an error', () {

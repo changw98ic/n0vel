@@ -1396,11 +1396,9 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
         selection.end > text.length) {
       return;
     }
-    final excerpt = text.substring(selection.start, selection.end).trim();
-    if (excerpt.isEmpty) return;
-    final quote = excerpt.length > 200
-        ? '${excerpt.substring(0, 200)}…'
-        : excerpt;
+    final excerpt = text.substring(selection.start, selection.end);
+    if (excerpt.trim().isEmpty) return;
+    final quote = excerpt;
     final existing = _aiPromptController.text.trimRight();
     final nextText = existing.isEmpty
         ? '$label：「$quote」\n'
@@ -1409,6 +1407,7 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
       text: nextText,
       selection: TextSelection.collapsed(offset: nextText.length),
     );
+    _updateView(() {});
     if (_orb.activeToolPanel != WorkbenchToolPanel.ai) {
       _orb.toggleToolPanel(WorkbenchToolPanel.ai);
     }
@@ -1935,22 +1934,44 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
       onAccepted: () {
         reviewSubmitted = true;
         _syncDraftFromStore();
-        final scene = ref.read(appWorkspaceStoreProvider).currentSceneOrNull;
-        if (scene != null &&
-            scene.writingStatus != SceneWritingStatus.completed) {
-          _changeWritingStatus(scene, SceneWritingStatus.completed);
-        }
         _updateView(() => _selectedAnnotationIds = {});
         _draftFocusNode.requestFocus();
       },
     );
     if (acceptedIndices.isNotEmpty && _isActiveScope(scope)) {
+      final orderedAccepted = [...acceptedIndices]
+        ..sort(
+          (left, right) => blocks[left].selection!.start.compareTo(
+            blocks[right].selection!.start,
+          ),
+        );
+      final finalSpans = <int, (int, int)>{};
+      var shift = 0;
+      for (final index in orderedAccepted) {
+        final selection = blocks[index].selection!;
+        final suggestion = blocks[index].suggestionText;
+        final start = selection.start + shift;
+        final end = start + suggestion.length;
+        finalSpans[index] = (start, end);
+        shift += suggestion.length - selection.length;
+      }
+      final revisedText = _draftStore.snapshot.text;
       await _persistQuickMark('正文已保存，标注状态更新失败', () async {
         for (final index in acceptedIndices) {
           if (!_isActiveScope(scope)) break;
+          final mark = sorted[index];
+          final suggestion = blocks[index].suggestionText;
+          final (start, end) = finalSpans[index]!;
+          final changed = suggestion != mark.anchor.quotedText;
           await _quickMarkStore.updateAnnotation(
-            id: sorted[index].id,
+            id: mark.id,
             status: QuickMarkStatus.resolved,
+            anchor: mark.anchor.withResolvedRange(
+              documentText: revisedText,
+              startOffset: start,
+              endOffset: end,
+              resolvedText: changed ? suggestion : null,
+            ),
           );
         }
       });
@@ -1979,18 +2000,31 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
     }
   });
 
-  List<StoryMemoryChunk> _canonMemories(AppWorkspaceStore workspace) {
+  List<StoryMemoryChunk> _canonMemories(
+    AppWorkspaceStore workspace,
+    SceneRecord scene,
+    String sceneText,
+  ) {
     final projectId = workspace.currentProjectId;
+    final worldNodeRecords = workspace.worldNodes;
+    final relevance = SceneContextRelevance(
+      scene: scene,
+      sceneText: sceneText,
+      worldNodes: worldNodeRecords,
+      pinnedOutlineNodeId: workspace.pinnedOutlineNodeIdForScene(scene.id),
+    );
     final sentenceEnds = RegExp(r'[……。！？!?;；\r\n]+|\.(?!\d)');
     return [
       for (final (id, kind, fields) in [
-        for (final character in workspace.characters)
+        for (final character in workspace.characters.where(
+          relevance.includesCharacter,
+        ))
           (
             character.id,
             MemorySourceKind.characterProfile,
             [character.summary, character.note, character.need],
           ),
-        for (final node in workspace.worldNodes)
+        for (final node in worldNodeRecords.where(relevance.includesWorldNode))
           (
             node.id,
             MemorySourceKind.worldFact,
@@ -2024,7 +2058,7 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
     _flushDraftReview();
     final inputs = (
       recentSceneTexts: recent,
-      canonMemories: _canonMemories(workspace),
+      canonMemories: _canonMemories(workspace, scene, _draftController.text),
     );
     _updateView(() {
       _localProofreadInputs = inputs;
@@ -2078,7 +2112,11 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
             sceneScopeId: _draftStore.activeProjectId,
             chapterKey: scene.chapterOnlyLabel,
             prose: _draftController.text,
-            canonMemories: _canonMemories(workspace),
+            canonMemories: _canonMemories(
+              workspace,
+              scene,
+              _draftController.text,
+            ),
             platformTrack: _selectedPlatformTrack,
           );
     }
@@ -2119,7 +2157,7 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
       chapterKey: scene.chapterOnlyLabel,
       prose: text,
       recentSceneTexts: recent,
-      canonMemories: _canonMemories(workspace),
+      canonMemories: _canonMemories(workspace, scene, text),
       platformTrack: _selectedPlatformTrack,
       force: true,
     );

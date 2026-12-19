@@ -32,6 +32,10 @@ final class ReviewAnchor {
     this.lastResolvedStart,
     this.lastResolvedEnd,
     String? resolvedQuotedText,
+    this.finalQuotedText,
+    this.finalPrefixContext = '',
+    this.finalSuffixContext = '',
+    this.historicalOnly = false,
     ({String digest, String excerpt})? sourceEvidence,
   }) : _resolvedQuotedText = resolvedQuotedText,
        _sourceEvidence = sourceEvidence;
@@ -109,8 +113,14 @@ final class ReviewAnchor {
   final int? lastResolvedStart;
   final int? lastResolvedEnd;
   final String? _resolvedQuotedText;
+  final String? finalQuotedText;
+  final String finalPrefixContext;
+  final String finalSuffixContext;
+  final bool historicalOnly;
   // Needed only to round-trip evidence supplied by another producer.
   final ({String digest, String excerpt})? _sourceEvidence;
+
+  String? get resolvedQuotedText => _resolvedQuotedText;
 
   static String hashDocument(String documentText) =>
       AppLlmCanonicalHash.domainHash('workbench.manuscript.v1', documentText);
@@ -170,6 +180,10 @@ final class ReviewAnchor {
     Object? lastResolvedStart = _unchanged,
     Object? lastResolvedEnd = _unchanged,
     Object? resolvedQuotedText = _unchanged,
+    Object? finalQuotedText = _unchanged,
+    String? finalPrefixContext,
+    String? finalSuffixContext,
+    bool? historicalOnly,
     ({String digest, String excerpt})? sourceEvidence,
   }) => ReviewAnchor(
     id: id ?? this.id,
@@ -190,6 +204,12 @@ final class ReviewAnchor {
     resolvedQuotedText: identical(resolvedQuotedText, _unchanged)
         ? _resolvedQuotedText
         : resolvedQuotedText as String?,
+    finalQuotedText: identical(finalQuotedText, _unchanged)
+        ? this.finalQuotedText
+        : finalQuotedText as String?,
+    finalPrefixContext: finalPrefixContext ?? this.finalPrefixContext,
+    finalSuffixContext: finalSuffixContext ?? this.finalSuffixContext,
+    historicalOnly: historicalOnly ?? this.historicalOnly,
     sourceEvidence:
         sourceEvidence ??
         ((quotedText == null || quotedText == this.quotedText) &&
@@ -198,6 +218,38 @@ final class ReviewAnchor {
             ? _sourceEvidence
             : null),
   );
+
+  ReviewAnchor withResolvedRange({
+    required String documentText,
+    required int startOffset,
+    required int endOffset,
+    String? resolvedText,
+  }) {
+    final selection = ReviewAnchor.fromSelection(
+      id: id,
+      sceneScopeId: sceneScopeId,
+      documentText: documentText,
+      startOffset: startOffset,
+      endOffset: endOffset,
+      sourceVersionHash: sourceVersionHash,
+    );
+    final distinctFinal =
+        resolvedText != null &&
+        resolvedText.isNotEmpty &&
+        resolvedText != quotedText;
+    final excerpt = documentText.substring(startOffset, endOffset);
+    return copyWith(
+      matchState: AnchorMatchState.reanchored,
+      lastResolvedStart: startOffset,
+      lastResolvedEnd: endOffset,
+      resolvedQuotedText: excerpt == quotedText
+          ? null
+          : resolvedText ?? excerpt,
+      finalQuotedText: distinctFinal ? resolvedText : null,
+      finalPrefixContext: selection.prefixContext,
+      finalSuffixContext: selection.suffixContext,
+    );
+  }
 
   Map<String, Object?> toJson() => {
     'id': id,
@@ -212,6 +264,10 @@ final class ReviewAnchor {
     if (lastResolvedStart != null) 'lastResolvedStart': lastResolvedStart,
     if (lastResolvedEnd != null) 'lastResolvedEnd': lastResolvedEnd,
     if (_resolvedQuotedText != null) 'resolvedQuotedText': _resolvedQuotedText,
+    if (finalQuotedText != null) 'finalQuotedText': finalQuotedText,
+    if (finalPrefixContext.isNotEmpty) 'finalPrefixContext': finalPrefixContext,
+    if (finalSuffixContext.isNotEmpty) 'finalSuffixContext': finalSuffixContext,
+    if (historicalOnly) 'historicalOnly': true,
     if (_sourceEvidence case final evidence?)
       'sourceEvidence': {
         'digest': evidence.digest,
@@ -234,6 +290,10 @@ final class ReviewAnchor {
       lastResolvedStart: json['lastResolvedStart'] as int?,
       lastResolvedEnd: json['lastResolvedEnd'] as int?,
       resolvedQuotedText: json['resolvedQuotedText'] as String?,
+      finalQuotedText: json['finalQuotedText'] as String?,
+      finalPrefixContext: json['finalPrefixContext'] as String? ?? '',
+      finalSuffixContext: json['finalSuffixContext'] as String? ?? '',
+      historicalOnly: json['historicalOnly'] as bool? ?? false,
       sourceEvidence: evidence == null
           ? null
           : (
@@ -258,6 +318,10 @@ final class ReviewAnchor {
       lastResolvedStart == other.lastResolvedStart &&
       lastResolvedEnd == other.lastResolvedEnd &&
       _resolvedQuotedText == other._resolvedQuotedText &&
+      finalQuotedText == other.finalQuotedText &&
+      finalPrefixContext == other.finalPrefixContext &&
+      finalSuffixContext == other.finalSuffixContext &&
+      historicalOnly == other.historicalOnly &&
       _sourceEvidence == other._sourceEvidence;
 
   @override
@@ -274,6 +338,10 @@ final class ReviewAnchor {
     lastResolvedStart,
     lastResolvedEnd,
     _resolvedQuotedText,
+    finalQuotedText,
+    finalPrefixContext,
+    finalSuffixContext,
+    historicalOnly,
     _sourceEvidence,
   );
 }

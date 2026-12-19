@@ -48,6 +48,7 @@ import '../domain/local_fast_proofreader.dart';
 import '../domain/quick_mark_models.dart';
 import '../domain/review_anchor.dart';
 import '../domain/review_anchor_relocator.dart';
+import '../domain/scene_context_relevance.dart';
 import '../domain/story_context_models.dart';
 import '../editor/workbench_editor_controller.dart';
 import '../editor/workbench_editor_models.dart';
@@ -158,7 +159,7 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
   final FocusNode _draftFocusNode = FocusNode();
   final FocusNode _findFocusNode = FocusNode();
   final ScrollController _editorScrollController = ScrollController();
-  var _editorKey = GlobalKey<WorkbenchEditorState>();
+  final _editorKey = GlobalKey<WorkbenchEditorState>();
   final _previousSceneTails = <String, Future<String>>{};
   late final WorkbenchTextEditingController _draftController;
   late final AppDraftStore _draftStore;
@@ -615,7 +616,6 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
         _previousSceneTails.remove(scopeId);
         final oldUndo = _undoController;
         _undoController = UndoHistoryController();
-        _editorKey = GlobalKey<WorkbenchEditorState>();
         WidgetsBinding.instance.addPostFrameCallback((_) => oldUndo.dispose());
         _pendingReturnAnchor = null;
         _orb.closeFindBar();

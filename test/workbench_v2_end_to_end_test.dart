@@ -24,7 +24,9 @@ import 'package:novel_writer/features/workbench/data/chapter_quality_report_stor
 import 'package:novel_writer/features/workbench/data/dialogue_speaker_store.dart';
 import 'package:novel_writer/features/workbench/data/quick_mark_store.dart';
 import 'package:novel_writer/features/workbench/domain/chapter_quality_report_models.dart';
+import 'package:novel_writer/features/workbench/domain/publishing_platform_rubric.dart';
 import 'package:novel_writer/features/workbench/domain/quick_mark_models.dart';
+import 'package:novel_writer/features/workbench/domain/review_anchor.dart';
 import 'package:novel_writer/features/workbench/editor/workbench_editor_controller.dart';
 import 'package:novel_writer/features/workbench/editor/workbench_editor_view.dart';
 import 'package:novel_writer/features/workbench/presentation/workbench_ai_review_dialog.dart';
@@ -262,6 +264,348 @@ void main() {
       expect(marks.openAnnotations.single.anchor.quotedText, '椅背');
     },
   );
+
+  testWidgets(
+    'partial batch revision acceptance keeps drafting status and skips rating',
+    (tester) async {
+      const original = '柳溪推开旧门。沈渡扶住椅背。';
+      final llm = FakeAppLlmClient(
+        responder: (_) => const AppLlmChatResult.success(text: '铁门'),
+      );
+      final registry = await _start(tester, original, llm: llm, aiReady: true);
+      final marks = registry.resolve<QuickMarkStore>();
+      final workspace = registry.resolve<AppWorkspaceStore>();
+      for (final excerpt in ['旧门', '椅背']) {
+        final start = original.indexOf(excerpt);
+        await marks.addAnnotation(
+          category: QuickMarkCategory.typo,
+          documentText: original,
+          startOffset: start,
+          endOffset: start + excerpt.length,
+        );
+      }
+      await _shortcut(tester, LogicalKeyboardKey.keyJ, shift: true);
+      await _tap(tester, find.text('全选待处理'));
+      await _tap(tester, find.text('AI 批量修订'));
+      final review = find.byType(WorkbenchAiReviewDialog);
+      await _tap(
+        tester,
+        find.descendant(of: review, matching: find.byType(Checkbox)).last,
+      );
+      await _tap(tester, find.text('接受变更'));
+      await tester.pumpAndSettle();
+      expect(_controller(tester).text, '柳溪推开铁门。沈渡扶住椅背。');
+      expect(marks.annotations.map((mark) => mark.status), [
+        QuickMarkStatus.resolved,
+        QuickMarkStatus.open,
+      ]);
+      expect(
+        workspace.currentSceneOrNull!.writingStatus,
+        SceneWritingStatus.drafting,
+      );
+      expect(llm.requests, hasLength(2));
+    },
+  );
+
+  testWidgets(
+    'accepted batch revision records final text and restored original relation',
+    (tester) async {
+      const original = '柳溪推开旧门。沈渡扶住椅背。';
+      const revised = '柳溪推开铁门。沈渡扶住椅背。';
+      final llm = FakeAppLlmClient(
+        responder: (_) => const AppLlmChatResult.success(text: '铁门'),
+      );
+      final registry = await _start(tester, original, llm: llm, aiReady: true);
+      final marks = registry.resolve<QuickMarkStore>();
+      for (final excerpt in ['旧门', '椅背']) {
+        final start = original.indexOf(excerpt);
+        await marks.addAnnotation(
+          category: QuickMarkCategory.typo,
+          documentText: original,
+          startOffset: start,
+          endOffset: start + excerpt.length,
+        );
+      }
+      await _shortcut(tester, LogicalKeyboardKey.keyJ, shift: true);
+      await _tap(tester, find.text('全选待处理'));
+      await _tap(tester, find.text('AI 批量修订'));
+      final review = find.byType(WorkbenchAiReviewDialog);
+      await _tap(
+        tester,
+        find.descendant(of: review, matching: find.byType(Checkbox)).last,
+      );
+      await _tap(tester, find.text('接受变更'));
+      await tester.pumpAndSettle();
+      expect(_controller(tester).text, revised);
+      final first = marks.annotations.first;
+      final second = marks.annotations.last;
+      expect(first.status, QuickMarkStatus.resolved);
+      expect(first.anchor.quotedText, '旧门');
+      expect(first.anchor.finalQuotedText, '铁门');
+      expect(first.anchor.matchState, AnchorMatchState.reanchored);
+      expect(
+        revised.substring(
+          first.anchor.effectiveStart!,
+          first.anchor.effectiveEnd!,
+        ),
+        '铁门',
+      );
+      expect(second.status, QuickMarkStatus.open);
+      expect(
+        revised.substring(
+          second.anchor.effectiveStart!,
+          second.anchor.effectiveEnd!,
+        ),
+        '椅背',
+      );
+      expect(find.text('锚点需修复'), findsNothing);
+      expect(find.text('旧门'), findsOneWidget);
+      expect(find.text('最终文字'), findsOneWidget);
+      expect(find.text('铁门'), findsOneWidget);
+
+      await _tap(tester, find.byKey(WorkbenchShellPage.openVersionsButtonKey));
+      expect(find.text('版本恢复点'), findsOneWidget);
+      await _restoreSnapshotLabeled(tester, 'AI 批量修订前恢复点');
+      expect(_controller(tester).text, original);
+      expect(marks.annotations.first.anchor.matchState, AnchorMatchState.exact);
+      expect(marks.annotations.first.anchor.quotedText, '旧门');
+      expect(marks.annotations.first.anchor.finalQuotedText, '铁门');
+      expect(
+        original.substring(
+          marks.annotations.first.anchor.effectiveStart!,
+          marks.annotations.first.anchor.effectiveEnd!,
+        ),
+        '旧门',
+      );
+      if (find.text('版本恢复点').evaluate().isNotEmpty) {
+        await _tap(tester, find.byTooltip('关闭版本恢复点'));
+      }
+      await _shortcut(tester, LogicalKeyboardKey.keyJ, shift: true);
+      expect(find.text('当前正文为原句'), findsOneWidget);
+      expect(find.text('最终文字'), findsOneWidget);
+      expect(find.text('锚点需修复'), findsNothing);
+
+      await _tap(tester, find.byKey(WorkbenchShellPage.openVersionsButtonKey));
+      await _restoreSnapshotLabeled(tester, 'AI 接受变更');
+      expect(_controller(tester).text, revised);
+      expect(
+        revised.substring(
+          marks.annotations.first.anchor.effectiveStart!,
+          marks.annotations.first.anchor.effectiveEnd!,
+        ),
+        '铁门',
+      );
+      expect(marks.annotations.first.anchor.finalQuotedText, '铁门');
+    },
+  );
+
+  testWidgets(
+    'accepted adjacent revisions keep duplicate final text located while drafting',
+    (tester) async {
+      const leftOld = '前一句旧话又长又拖沓。';
+      const centerOld = '中句旧话又长又拖沓。';
+      const rightOld = '后一句旧话又长又拖沓。';
+      const leftFinal = '他把门轻轻带上。';
+      const centerFinal = '她低头收好钥匙。';
+      const rightFinal = '窗外忽然下起雨。';
+      const original =
+          '甲说：“$leftOld”乙说：“$centerOld”丙说：“$rightOld”'
+          '远处有人说：“$centerFinal”';
+      const revised =
+          '甲说：“$leftFinal”乙说：“$centerFinal”丙说：“$rightFinal”'
+          '远处有人说：“$centerFinal”';
+      final suggestions = [leftFinal, centerFinal, rightFinal];
+      var requests = 0;
+      final llm = FakeAppLlmClient(
+        responder: (_) => AppLlmChatResult.success(
+          text: suggestions[requests++ % suggestions.length],
+        ),
+      );
+      final registry = await _start(tester, original, llm: llm, aiReady: true);
+      final marks = registry.resolve<QuickMarkStore>();
+      for (final (quote, note) in [
+        (leftOld, '左'),
+        (centerOld, '中'),
+        (rightOld, '右'),
+      ]) {
+        final start = original.indexOf(quote);
+        await marks.addAnnotation(
+          category: QuickMarkCategory.custom,
+          documentText: original,
+          startOffset: start,
+          endOffset: start + quote.length,
+          note: note,
+        );
+      }
+      await _shortcut(tester, LogicalKeyboardKey.keyJ, shift: true);
+      await _tap(tester, find.text('全选待处理'));
+      await _tap(tester, find.text('AI 批量修订'));
+      await _tap(tester, find.text('接受变更'));
+      await tester.pumpAndSettle();
+      expect(llm.requests, hasLength(3));
+      expect(_controller(tester).text, revised);
+      final center = marks.annotations.singleWhere((mark) => mark.note == '中');
+      expect(center.anchor.finalQuotedText, centerFinal);
+
+      const updated = '$revised\n尾声。';
+      await tester.enterText(_field, updated);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      final moved = marks.annotations.singleWhere((mark) => mark.note == '中');
+      expect(moved.status, QuickMarkStatus.resolved);
+      expect(moved.anchor.matchState, AnchorMatchState.reanchored);
+      final expectedStart = updated.indexOf(centerFinal);
+      expect(moved.anchor.effectiveStart, expectedStart);
+      expect(
+        updated.substring(
+          moved.anchor.effectiveStart!,
+          moved.anchor.effectiveEnd!,
+        ),
+        centerFinal,
+      );
+      expect(
+        moved.anchor.effectiveStart,
+        isNot(updated.lastIndexOf(centerFinal)),
+      );
+
+      await _tap(tester, find.byKey(WorkbenchShellPage.openVersionsButtonKey));
+      await _restoreSnapshotLabeled(tester, 'AI 批量修订前恢复点');
+      expect(_controller(tester).text, original);
+      if (find.text('版本恢复点').evaluate().isNotEmpty) {
+        await _tap(tester, find.byTooltip('关闭版本恢复点'));
+      }
+      const restoredText = '$original\n尾声。';
+      await tester.enterText(_field, restoredText);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      final restored = marks.annotations.singleWhere(
+        (mark) => mark.note == '中',
+      );
+      expect(restored.status, QuickMarkStatus.resolved);
+      expect(restored.anchor.finalQuotedText, centerFinal);
+      expect(restored.anchor.resolvedQuotedText, isNull);
+      final originalStart = restoredText.indexOf(centerOld);
+      expect(restored.anchor.effectiveStart, originalStart);
+      expect(
+        restoredText.substring(
+          restored.anchor.effectiveStart!,
+          restored.anchor.effectiveEnd!,
+        ),
+        centerOld,
+      );
+    },
+  );
+
+  testWidgets(
+    'full batch revision acceptance keeps drafting status and skips rating',
+    (tester) async {
+      const original = '柳溪推开旧门。沈渡扶住椅背。';
+      var calls = 0;
+      final llm = FakeAppLlmClient(
+        responder: (_) =>
+            AppLlmChatResult.success(text: calls++ == 0 ? '铁门' : '栏杆'),
+      );
+      final registry = await _start(tester, original, llm: llm, aiReady: true);
+      final marks = registry.resolve<QuickMarkStore>();
+      final workspace = registry.resolve<AppWorkspaceStore>();
+      for (final excerpt in ['旧门', '椅背']) {
+        final start = original.indexOf(excerpt);
+        await marks.addAnnotation(
+          category: QuickMarkCategory.typo,
+          documentText: original,
+          startOffset: start,
+          endOffset: start + excerpt.length,
+        );
+      }
+      await _shortcut(tester, LogicalKeyboardKey.keyJ, shift: true);
+      await _tap(tester, find.text('全选待处理'));
+      await _tap(tester, find.text('AI 批量修订'));
+      await _tap(tester, find.text('接受变更'));
+      await tester.pumpAndSettle();
+      expect(_controller(tester).text, '柳溪推开铁门。沈渡扶住栏杆。');
+      expect(marks.annotations.map((mark) => mark.status), [
+        QuickMarkStatus.resolved,
+        QuickMarkStatus.resolved,
+      ]);
+      expect(
+        workspace.currentSceneOrNull!.writingStatus,
+        SceneWritingStatus.drafting,
+      );
+      expect(llm.requests, hasLength(2));
+    },
+  );
+
+  testWidgets('rejecting batch revision changes no status or annotations', (
+    tester,
+  ) async {
+    const original = '柳溪推开旧门。沈渡扶住椅背。';
+    final llm = FakeAppLlmClient(
+      responder: (_) => const AppLlmChatResult.success(text: '铁门'),
+    );
+    final registry = await _start(tester, original, llm: llm, aiReady: true);
+    final marks = registry.resolve<QuickMarkStore>();
+    final workspace = registry.resolve<AppWorkspaceStore>();
+    final drafts = registry.resolve<AppDraftStore>();
+    for (final excerpt in ['旧门', '椅背']) {
+      final start = original.indexOf(excerpt);
+      await marks.addAnnotation(
+        category: QuickMarkCategory.typo,
+        documentText: original,
+        startOffset: start,
+        endOffset: start + excerpt.length,
+      );
+    }
+    await _shortcut(tester, LogicalKeyboardKey.keyJ, shift: true);
+    await _tap(tester, find.text('全选待处理'));
+    await _tap(tester, find.text('AI 批量修订'));
+    await _tap(tester, find.text('拒绝变更'));
+    await tester.pumpAndSettle();
+    expect(drafts.snapshot.text, original);
+    expect(marks.annotations.map((mark) => mark.status), [
+      QuickMarkStatus.open,
+      QuickMarkStatus.open,
+    ]);
+    expect(
+      workspace.currentSceneOrNull!.writingStatus,
+      SceneWritingStatus.drafting,
+    );
+    expect(llm.requests, hasLength(2));
+  });
+
+  testWidgets('batch revision acceptance leaves completed chapters completed', (
+    tester,
+  ) async {
+    const original = '柳溪推开旧门。沈渡扶住椅背。';
+    final llm = FakeAppLlmClient(
+      responder: (_) => const AppLlmChatResult.success(text: '铁门'),
+    );
+    final registry = await _start(tester, original, llm: llm, aiReady: true);
+    final marks = registry.resolve<QuickMarkStore>();
+    final workspace = registry.resolve<AppWorkspaceStore>();
+    workspace.updateSceneWritingStatus(
+      sceneId: workspace.currentSceneOrNull!.id,
+      status: SceneWritingStatus.completed,
+    );
+    final start = original.indexOf('旧门');
+    await marks.addAnnotation(
+      category: QuickMarkCategory.typo,
+      documentText: original,
+      startOffset: start,
+      endOffset: start + '旧门'.length,
+    );
+    await _shortcut(tester, LogicalKeyboardKey.keyJ, shift: true);
+    await _tap(tester, find.text('全选待处理'));
+    await _tap(tester, find.text('AI 批量修订'));
+    await _tap(tester, find.text('接受变更'));
+    await tester.pumpAndSettle();
+    expect(_controller(tester).text, '柳溪推开铁门。沈渡扶住椅背。');
+    expect(
+      workspace.currentSceneOrNull!.writingStatus,
+      SceneWritingStatus.completed,
+    );
+    expect(marks.annotations.single.status, QuickMarkStatus.resolved);
+    expect(llm.requests, hasLength(1));
+  });
 
   testWidgets(
     'macOS control-click opens a quick mark picker at the clicked clause',
@@ -868,6 +1212,420 @@ void main() {
     variant: const TargetPlatformVariant({TargetPlatform.macOS}),
   );
 
+  testWidgets(
+    'selection after the first 4000 characters stays complete in AI chat',
+    (tester) async {
+      final filler = List.filled(520, '风从站台尽头吹来。').join();
+      final passagePrefix = List.generate(
+        30,
+        (index) => '她第${index + 1}次看向站台时钟。',
+      ).join();
+      const tail = '最后她低声问：“你今晚能赶上末班车吗？”';
+      final prose = '$filler$passagePrefix$tail';
+      final selectionStart = prose.indexOf(passagePrefix);
+      expect(selectionStart, greaterThan(4000));
+      final llm = FakeAppLlmClient(
+        responder: (_) => const AppLlmChatResult.success(text: '可以赶上末班车。'),
+      );
+      await _start(tester, prose, llm: llm, aiReady: true);
+      final controller = _controller(tester);
+      controller.selection = TextSelection(
+        baseOffset: selectionStart,
+        extentOffset: prose.length,
+      );
+      final editor = tester.state<WorkbenchEditorState>(_editor);
+      unawaited(editor.scrollToOffset(selectionStart));
+      await tester.pumpAndSettle();
+      final bounds = editor.boundingBoxForRange(
+        TextRange(start: selectionStart, end: selectionStart + 2),
+      )!;
+      final mouse = await tester.startGesture(
+        bounds.center,
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await mouse.up();
+      await tester.pumpAndSettle();
+      await _tap(tester, find.text('带入 AI 对话讨论'));
+      final promptField = tester.widget<TextField>(
+        find.byKey(WorkbenchShellPage.aiPromptFieldKey),
+      );
+      final promptText = promptField.controller!.text;
+      expect(promptText.length, greaterThan(200));
+      expect(promptText, contains(passagePrefix));
+      expect(promptText, contains(tail));
+      final sendButton = find.byKey(WorkbenchShellPage.aiGenerateButtonKey);
+      await tester.ensureVisible(sendButton);
+      await tester.pumpAndSettle();
+      expect(tester.widget<FilledButton>(sendButton).onPressed, isNotNull);
+      await _tap(tester, sendButton);
+      expect(llm.requests, hasLength(1));
+      final sent = llm.requests.single.messages
+          .map((message) => message.content)
+          .join('\n');
+      expect(sent, contains(passagePrefix));
+      expect(sent, contains(tail));
+      expect(_controller(tester).text, prose);
+    },
+  );
+
+  testWidgets('chapter rating sends only facts relevant to the current scene', (
+    tester,
+  ) async {
+    const prose = '柳溪站在站台边，末班车还没来。她低声说：“今晚要赶末班车。”';
+    late String outlineId;
+    late String unrelatedCharacterId;
+    final unrelatedOutlineIds = <String>[];
+    final llm = FakeAppLlmClient(
+      responder: (_) {
+        final output = cleanLiteraryQualityModelOutput();
+        output['findings'] = [
+          {
+            'findingId': 'f-scene-fact',
+            'findingClass': 'styleChoice',
+            'severity': 'note',
+            'axis': 'prose',
+            'code': 'workbench-test-note',
+            'claim': '核对站台事实。',
+            'evidence': [
+              {'startOffset': 0, 'endOffset': 2, 'localExcerpt': '柳溪'},
+            ],
+            'contractRefs': ['worldFact:$outlineId:0'],
+            'suggestedAction': 'acceptWithNote',
+            'effectiveFunction': null,
+            'expectedReturnCondition': null,
+            'deviationAuthorizationRefs': <Object?>[],
+          },
+        ];
+        return AppLlmChatResult.success(text: jsonEncode(output));
+      },
+    );
+    final registry = await _start(
+      tester,
+      prose,
+      llm: llm,
+      aiReady: true,
+      prepare: (registry) {
+        final workspace = registry.resolve<AppWorkspaceStore>();
+        final scene = workspace.currentSceneOrNull!;
+        final linked = workspace.createCharacter(
+          name: '柳溪',
+          summary: '柳溪是站台值班员。',
+        );
+        workspace.setCharacterSceneLinked(
+          characterId: linked.id,
+          sceneId: scene.id,
+          linked: true,
+        );
+        final unrelatedCharacter = workspace.createCharacter(
+          name: '无关角色',
+          summary: '无关人物远期设定标记。',
+        );
+        unrelatedCharacterId = unrelatedCharacter.id;
+        final outline = workspace.createWorldNode(
+          title: '第 16 章 细纲',
+          type: '细纲',
+          summary: '柳溪在站台等末班车。',
+        );
+        outlineId = outline!.id;
+        workspace.setPinnedOutlineNodeId(sceneId: scene.id, nodeId: outlineId);
+        for (var index = 0; index < 120; index++) {
+          final created = workspace.createWorldNode(
+            title: '第 ${index + 17} 章 细纲',
+            type: '细纲',
+            summary: '远期细纲无关标记 ${index + 1}。',
+          );
+          unrelatedOutlineIds.add(created!.id);
+        }
+      },
+    );
+    await _shortcut(tester, LogicalKeyboardKey.keyJ, shift: true);
+    await _tap(tester, find.text('章节评分'));
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('platform-track-tomato')),
+    );
+    await tester.pumpAndSettle();
+    await _tap(tester, find.byKey(const ValueKey('platform-track-tomato')));
+    await tester.ensureVisible(find.text('立即评分'));
+    await tester.pumpAndSettle();
+    await _tap(tester, find.text('立即评分'));
+    final store = registry.resolve<ChapterQualityReportStore>();
+    for (var attempt = 0; attempt < 100; attempt++) {
+      final status = store
+          .latestReportForTrack(PublishingPlatformTrack.tomato)
+          ?.status;
+      if (status == QualityReportStatus.ready ||
+          status == QualityReportStatus.failed) {
+        break;
+      }
+      await tester.pump();
+    }
+    final report = store.latestReportForTrack(PublishingPlatformTrack.tomato);
+    expect(report?.status, QualityReportStatus.ready);
+    expect(report!.layeredResult!.findings.single.contractRefs, [
+      'worldFact:$outlineId:0',
+    ]);
+    expect(llm.requests, hasLength(1));
+    final prompt = llm.requests.single.messages
+        .map((message) => message.content)
+        .join('\n');
+    const marker = '严格按 system 指定的闭合 JSON 契约返回结果：\n';
+    final jsonStart = prompt.indexOf(marker);
+    expect(jsonStart, greaterThanOrEqualTo(0));
+    final inputJson =
+        jsonDecode(prompt.substring(jsonStart + marker.length)) as Map;
+    final allowlist = (inputJson['contractRefAllowlist'] as List)
+        .cast<String>();
+    final narrative = inputJson['narrativeContext'] as Map;
+    final requiredFactRefs = (narrative['requiredFactRefs'] as List)
+        .cast<String>();
+    expect(inputJson['prose'], prose);
+    expect(requiredFactRefs, contains('worldFact:$outlineId:0'));
+    expect(
+      requiredFactRefs,
+      isNot(contains('characterProfile:$unrelatedCharacterId:0')),
+    );
+    for (final id in unrelatedOutlineIds) {
+      expect(requiredFactRefs, isNot(contains('worldFact:$id:0')));
+      expect(allowlist, isNot(contains('worldFact:$id:0')));
+    }
+    expect(allowlist.length, lessThan(40));
+    expect(requiredFactRefs.length, lessThan(40));
+    expect(prompt, isNot(contains('无关人物远期设定标记')));
+    expect(prompt, isNot(contains('远期细纲无关标记')));
+  });
+
+  testWidgets(
+    'batch revision failure keeps prose and pending marks unchanged',
+    (tester) async {
+      const original = '柳溪推开旧门。沈渡扶住椅背。';
+      var requests = 0;
+      const detail =
+          'exceed_context_size_error: request (18000 tokens) exceeds the '
+          'available context size (16384 tokens)';
+      final llm = FakeAppLlmClient(
+        responder: (_) => requests++ == 0
+            ? const AppLlmChatResult.success(text: '铁门')
+            : const AppLlmChatResult.failure(
+                failureKind: AppLlmFailureKind.server,
+                statusCode: 400,
+                detail: detail,
+              ),
+      );
+      final registry = await _start(tester, original, llm: llm, aiReady: true);
+      final marks = registry.resolve<QuickMarkStore>();
+      final draft = registry.resolve<AppDraftStore>();
+      final versions = registry.resolve<AppVersionStore>();
+      await marks.addAnnotation(
+        category: QuickMarkCategory.typo,
+        documentText: original,
+        startOffset: 4,
+        endOffset: 6,
+        note: '误写',
+      );
+      await marks.addAnnotation(
+        category: QuickMarkCategory.unnaturalExpression,
+        documentText: original,
+        startOffset: original.indexOf('沈渡'),
+        endOffset: original.length,
+        note: '表达生硬',
+      );
+      await tester.pumpAndSettle();
+      await _shortcut(tester, LogicalKeyboardKey.keyJ, shift: true);
+      expect(find.text('待处理 2 · 已解决 0'), findsOneWidget);
+      await _tap(tester, find.text('全选待处理'));
+      await _tap(tester, find.text('AI 批量修订'));
+      expect(find.byType(WorkbenchAiReviewDialog), findsNothing);
+      expect(find.textContaining('批量修订失败'), findsOneWidget);
+      expect(llm.requests, hasLength(2));
+      expect(_controller(tester).text, original);
+      expect(draft.snapshot.text, original);
+      expect(marks.openAnnotations.map((mark) => mark.anchor.quotedText), [
+        '旧门',
+        '沈渡扶住椅背。',
+      ]);
+      expect(
+        marks.annotations.every((mark) => mark.status == QuickMarkStatus.open),
+        isTrue,
+      );
+      expect(
+        versions.entries.where(
+          (entry) => entry.kind == VersionSnapshotKind.preAiBatch,
+        ),
+        isEmpty,
+      );
+    },
+  );
+
+  testWidgets('marking a scene completed rates it without story materials', (
+    tester,
+  ) async {
+    const prose = '柳溪推开旧门，港口起了风。';
+    final llm = FakeAppLlmClient(
+      responder: (_) => AppLlmChatResult.success(
+        text: jsonEncode(cleanLiteraryQualityModelOutput()),
+      ),
+    );
+    final registry = await _start(tester, prose, llm: llm, aiReady: true);
+    await _runPaletteAction(tester, '标为已精校定稿');
+    final workspace = registry.resolve<AppWorkspaceStore>();
+    final store = registry.resolve<ChapterQualityReportStore>();
+    for (var attempt = 0; attempt < 100; attempt++) {
+      final status = store.latestReport?.status;
+      if (status == QualityReportStatus.ready ||
+          status == QualityReportStatus.failed) {
+        break;
+      }
+      await tester.pump();
+    }
+    final scene = workspace.currentSceneOrNull!;
+    expect(scene.writingStatus, SceneWritingStatus.completed);
+    final report = store.latestReport;
+    expect(report?.status, QualityReportStatus.ready);
+    expect(report?.chapterKey, scene.chapterOnlyLabel);
+    expect(report?.layeredResult?.findings, isEmpty);
+    expect(llm.requests, hasLength(1));
+    final inputJson = _ratingInputJson(llm.requests.single);
+    expect(inputJson['prose'], prose);
+    final narrative = inputJson['narrativeContext'] as Map;
+    final requiredFactRefs = (narrative['requiredFactRefs'] as List)
+        .cast<String>();
+    final allowlist = (inputJson['contractRefAllowlist'] as List)
+        .cast<String>();
+    expect(requiredFactRefs, isEmpty);
+    expect(
+      allowlist.where(
+        (ref) =>
+            ref.contains('worldFact:') || ref.contains('characterProfile:'),
+      ),
+      isEmpty,
+    );
+  });
+
+  testWidgets(
+    'marking a scene completed rates it with only relevant story materials',
+    (tester) async {
+      const prose = '柳溪站在站台边，末班车还没来。她低声说：“今晚要赶末班车。”';
+      late String outlineId;
+      late String unrelatedCharacterId;
+      final unrelatedOutlineIds = <String>[];
+      final llm = FakeAppLlmClient(
+        responder: (_) {
+          final output = cleanLiteraryQualityModelOutput();
+          output['findings'] = [
+            {
+              'findingId': 'f-auto-complete',
+              'findingClass': 'styleChoice',
+              'severity': 'note',
+              'axis': 'prose',
+              'code': 'workbench-test-note',
+              'claim': '核对站台事实。',
+              'evidence': [
+                {'startOffset': 0, 'endOffset': 2, 'localExcerpt': '柳溪'},
+              ],
+              'contractRefs': ['worldFact:$outlineId:0'],
+              'suggestedAction': 'acceptWithNote',
+              'effectiveFunction': null,
+              'expectedReturnCondition': null,
+              'deviationAuthorizationRefs': <Object?>[],
+            },
+          ];
+          return AppLlmChatResult.success(text: jsonEncode(output));
+        },
+      );
+      final registry = await _start(
+        tester,
+        prose,
+        llm: llm,
+        aiReady: true,
+        prepare: (registry) {
+          final workspace = registry.resolve<AppWorkspaceStore>();
+          final scene = workspace.currentSceneOrNull!;
+          final linked = workspace.createCharacter(
+            name: '柳溪',
+            summary: '柳溪是站台值班员。',
+          );
+          workspace.setCharacterSceneLinked(
+            characterId: linked.id,
+            sceneId: scene.id,
+            linked: true,
+          );
+          final unrelatedCharacter = workspace.createCharacter(
+            name: '无关角色',
+            summary: '无关人物远期设定标记。',
+          );
+          unrelatedCharacterId = unrelatedCharacter.id;
+          final outline = workspace.createWorldNode(
+            title: '第 16 章 细纲',
+            type: '细纲',
+            summary: '柳溪在站台等末班车。',
+          );
+          outlineId = outline!.id;
+          workspace.setPinnedOutlineNodeId(
+            sceneId: scene.id,
+            nodeId: outlineId,
+          );
+          for (var index = 0; index < 120; index++) {
+            final created = workspace.createWorldNode(
+              title: '第 ${index + 17} 章 细纲',
+              type: '细纲',
+              summary: '远期细纲无关标记 ${index + 1}。',
+            );
+            unrelatedOutlineIds.add(created!.id);
+          }
+        },
+      );
+      await _runPaletteAction(tester, '标为已精校定稿');
+      final workspace = registry.resolve<AppWorkspaceStore>();
+      final store = registry.resolve<ChapterQualityReportStore>();
+      for (var attempt = 0; attempt < 100; attempt++) {
+        final status = store.latestReport?.status;
+        if (status == QualityReportStatus.ready ||
+            status == QualityReportStatus.failed) {
+          break;
+        }
+        await tester.pump();
+      }
+      final scene = workspace.currentSceneOrNull!;
+      expect(scene.writingStatus, SceneWritingStatus.completed);
+      final report = store.latestReport;
+      expect(report?.status, QualityReportStatus.ready);
+      expect(report?.chapterKey, scene.chapterOnlyLabel);
+      final finding = report!.layeredResult!.findings.single;
+      expect(finding.contractRefs, ['worldFact:$outlineId:0']);
+      final evidence = finding.evidence.single;
+      expect(evidence.localExcerpt, '柳溪');
+      expect(
+        prose.substring(evidence.startOffset, evidence.endOffset),
+        evidence.localExcerpt,
+      );
+      expect(llm.requests, hasLength(1));
+      final inputJson = _ratingInputJson(llm.requests.single);
+      expect(inputJson['prose'], prose);
+      final allowlist = (inputJson['contractRefAllowlist'] as List)
+          .cast<String>();
+      final narrative = inputJson['narrativeContext'] as Map;
+      final requiredFactRefs = (narrative['requiredFactRefs'] as List)
+          .cast<String>();
+      expect(requiredFactRefs, contains('worldFact:$outlineId:0'));
+      expect(
+        requiredFactRefs,
+        isNot(contains('characterProfile:$unrelatedCharacterId:0')),
+      );
+      for (final id in unrelatedOutlineIds) {
+        expect(requiredFactRefs, isNot(contains('worldFact:$id:0')));
+        expect(allowlist, isNot(contains('worldFact:$id:0')));
+      }
+      expect(allowlist.length, lessThan(40));
+      expect(requiredFactRefs.length, lessThan(40));
+      final prompt = llm.requests.single.messages
+          .map((message) => message.content)
+          .join('\n');
+      expect(prompt, isNot(contains('无关人物远期设定标记')));
+      expect(prompt, isNot(contains('远期细纲无关标记')));
+    },
+  );
+
   testWidgets('opening a scene places the caret at the beginning', (
     tester,
   ) async {
@@ -1020,9 +1778,36 @@ List<TextSpan> _styledText(WidgetTester tester) {
   return span.children?.whereType<TextSpan>().toList() ?? [span];
 }
 
+Map<String, dynamic> _ratingInputJson(AppLlmChatRequest request) {
+  final prompt = request.messages.map((message) => message.content).join('\n');
+  const marker = '严格按 system 指定的闭合 JSON 契约返回结果：\n';
+  final start = prompt.indexOf(marker);
+  expect(start, greaterThanOrEqualTo(0));
+  return jsonDecode(prompt.substring(start + marker.length))
+      as Map<String, dynamic>;
+}
+
 Future<void> _tap(WidgetTester tester, Finder finder) async {
   await tester.tap(finder);
   await tester.pumpAndSettle();
+}
+
+Future<void> _restoreSnapshotLabeled(WidgetTester tester, String label) async {
+  final ancestors = find.ancestor(
+    of: find.text(label),
+    matching: find.byType(Column),
+  );
+  for (final element in ancestors.evaluate()) {
+    final button = find.descendant(
+      of: find.byElementPredicate((candidate) => candidate == element),
+      matching: find.text('恢复'),
+    );
+    if (button.evaluate().isNotEmpty) {
+      await _tap(tester, button.first);
+      return;
+    }
+  }
+  fail('Restore button not found for $label');
 }
 
 Finder _paletteSearch() => find.descendant(

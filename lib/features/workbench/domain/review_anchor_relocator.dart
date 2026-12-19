@@ -37,6 +37,8 @@ final class ReviewAnchorRelocator {
     required String currentText,
     String? currentHash,
   }) {
+    if (anchor.historicalOnly) return _unresolved(anchor);
+
     final quote = anchor.quotedText;
     final start = anchor.startOffset;
     final end = anchor.endOffset;
@@ -58,28 +60,101 @@ final class ReviewAnchorRelocator {
       );
     }
 
-    final fullContext = '${anchor.prefixContext}$quote${anchor.suffixContext}';
-    if (fullContext.isNotEmpty) {
-      final contextStart = currentText.indexOf(fullContext);
-      if (contextStart >= 0) {
-        if (currentText.indexOf(fullContext, contextStart + 1) >= 0) {
-          return _unresolved(anchor);
-        }
-        final quoteStart = contextStart + anchor.prefixContext.length;
-        return _resolved(
-          anchor,
-          quoteStart,
-          quoteStart + quote.length,
-          currentText,
-          1,
-          AnchorRelocationStrategy.exactContext,
-        );
-      }
+    final finalText = anchor.finalQuotedText;
+    final hasDistinctFinal =
+        finalText != null && finalText.isNotEmpty && finalText != quote;
+    final hasFinalContext =
+        anchor.finalPrefixContext.isNotEmpty ||
+        anchor.finalSuffixContext.isNotEmpty;
+    final hasFinalTarget = hasDistinctFinal || hasFinalContext;
+    final finalTarget = hasDistinctFinal ? finalText : quote;
+    final finalPrefix = hasFinalContext
+        ? anchor.finalPrefixContext
+        : anchor.prefixContext;
+    final finalSuffix = hasFinalContext
+        ? anchor.finalSuffixContext
+        : anchor.suffixContext;
+    final hasOriginalContext =
+        anchor.prefixContext.isNotEmpty || anchor.suffixContext.isNotEmpty;
+
+    final originalExact = !hasDistinctFinal || hasOriginalContext
+        ? _matchFullContext(
+            anchor,
+            target: quote,
+            prefix: anchor.prefixContext,
+            suffix: anchor.suffixContext,
+            currentText: currentText,
+          )
+        : null;
+    final finalExact = hasFinalTarget
+        ? _matchFullContext(
+            anchor,
+            target: finalTarget,
+            prefix: finalPrefix,
+            suffix: finalSuffix,
+            currentText: currentText,
+          )
+        : null;
+    if (originalExact != null && finalExact != null) {
+      return anchor.resolvedQuotedText != null ? finalExact : originalExact;
     }
+    if (finalExact != null) return finalExact;
+    if (originalExact != null) return originalExact;
+
     // A caret can move with its exact surroundings. There is no quote to align.
     if (quote.isEmpty) return _unresolved(anchor);
 
-    final context = _ContextMatcher(anchor, currentText);
+    if (hasDistinctFinal) {
+      final finalCandidate = _candidateForTarget(
+        finalText,
+        currentText,
+        prefix: finalPrefix,
+        suffix: finalSuffix,
+      );
+      final originalCandidate = hasOriginalContext
+          ? _candidateForTarget(
+              quote,
+              currentText,
+              prefix: anchor.prefixContext,
+              suffix: anchor.suffixContext,
+            )
+          : null;
+      if (finalCandidate == null && originalCandidate == null) {
+        return _unresolved(anchor);
+      }
+      final ({_Candidate candidate, AnchorRelocationStrategy strategy}) chosen;
+      if (finalCandidate == null) {
+        chosen = originalCandidate!;
+      } else if (originalCandidate == null) {
+        chosen = finalCandidate;
+      } else if ((finalCandidate.candidate.score -
+                  originalCandidate.candidate.score)
+              .abs() <
+          _minimumLead) {
+        chosen = anchor.resolvedQuotedText != null
+            ? finalCandidate
+            : originalCandidate;
+      } else {
+        chosen =
+            finalCandidate.candidate.score > originalCandidate.candidate.score
+            ? finalCandidate
+            : originalCandidate;
+      }
+      return _resolved(
+        anchor,
+        chosen.candidate.start,
+        chosen.candidate.end,
+        currentText,
+        chosen.candidate.score,
+        chosen.strategy,
+      );
+    }
+
+    final context = _ContextMatcher(
+      prefix: hasFinalContext ? finalPrefix : anchor.prefixContext,
+      suffix: hasFinalContext ? finalSuffix : anchor.suffixContext,
+      text: currentText,
+    );
     final exactQuotes = <_Candidate>[];
     for (
       var offset = currentText.indexOf(quote);
@@ -143,6 +218,91 @@ final class ReviewAnchorRelocator {
       currentText,
       fuzzy.score,
       AnchorRelocationStrategy.fuzzy,
+    );
+  }
+
+  static List<_Candidate> _exactMatches(
+    String target,
+    String currentText,
+    _ContextMatcher context,
+  ) {
+    final matches = <_Candidate>[];
+    for (
+      var offset = currentText.indexOf(target);
+      offset >= 0;
+      offset = currentText.indexOf(target, offset + 1)
+    ) {
+      final end = offset + target.length;
+      final contextScore = context.at(offset, end);
+      matches.add(_Candidate(offset, end, contextScore, contextScore));
+    }
+    return matches;
+  }
+
+  static _Candidate? _selectRequiredThreshold(
+    List<_Candidate> matches,
+    int targetLength,
+  ) {
+    if (matches.isEmpty) return null;
+    if (matches.length == 1) {
+      return matches.single.contextScore >= _minimumSimilarity
+          ? matches.single
+          : null;
+    }
+    return _bestCandidate(matches, targetLength);
+  }
+
+  static ({_Candidate candidate, AnchorRelocationStrategy strategy})?
+  _candidateForTarget(
+    String target,
+    String currentText, {
+    required String prefix,
+    required String suffix,
+  }) {
+    final context = _ContextMatcher(
+      prefix: prefix,
+      suffix: suffix,
+      text: currentText,
+    );
+    final exact = _selectRequiredThreshold(
+      _exactMatches(target, currentText, context),
+      target.length,
+    );
+    if (exact != null) {
+      return (
+        candidate: exact,
+        strategy: AnchorRelocationStrategy.scoredContext,
+      );
+    }
+    final fuzzy = _bestCandidate(
+      _fuzzyCandidates(target, currentText, context).toList(),
+      target.length,
+      fuzzy: true,
+    );
+    if (fuzzy == null) return null;
+    return (candidate: fuzzy, strategy: AnchorRelocationStrategy.fuzzy);
+  }
+
+  ReviewAnchorRelocationResult? _matchFullContext(
+    ReviewAnchor anchor, {
+    required String target,
+    required String prefix,
+    required String suffix,
+    required String currentText,
+  }) {
+    final fullContext = '$prefix$target$suffix';
+    if (fullContext.isEmpty) return null;
+    final contextStart = currentText.indexOf(fullContext);
+    if (contextStart < 0) return null;
+    if (currentText.indexOf(fullContext, contextStart + 1) >= 0) return null;
+    final targetStart = contextStart + prefix.length;
+    return _resolved(
+      anchor,
+      targetStart,
+      targetStart + target.length,
+      currentText,
+      1,
+      AnchorRelocationStrategy.exactContext,
     );
   }
 
@@ -369,9 +529,14 @@ final class _Candidate {
 }
 
 final class _ContextMatcher {
-  _ContextMatcher(this.anchor, this.text);
+  _ContextMatcher({
+    required this.prefix,
+    required this.suffix,
+    required this.text,
+  });
 
-  final ReviewAnchor anchor;
+  final String prefix;
+  final String suffix;
   final String text;
   final _prefixScores = <int, double>{};
 
@@ -379,8 +544,6 @@ final class _ContextMatcher {
       candidate != current && _prefix(candidate) > _prefix(current);
 
   double at(int start, int end) {
-    final prefix = anchor.prefixContext;
-    final suffix = anchor.suffixContext;
     if (suffix.isEmpty) return _prefix(start);
     final suffixScore = _similarity(
       suffix,
@@ -390,7 +553,6 @@ final class _ContextMatcher {
   }
 
   double _prefix(int start) {
-    final prefix = anchor.prefixContext;
     if (prefix.isEmpty) return 1;
     return _prefixScores.putIfAbsent(
       start,

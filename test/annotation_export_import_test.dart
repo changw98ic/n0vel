@@ -274,36 +274,487 @@ void main() {
   );
 
   test(
-    'annotation JSON without offsetReliable is rejected as incomplete',
+    'open annotation with stale resolved span still asks placement for repeated old quote',
     () {
-      expect(
-        () => ImportedAnnotationRecord.fromJson({
-          'category': 'custom',
-          'note': '缺少信任标记',
-          'status': 'open',
-          'quotedText': _quote,
-          'startOffset': 4,
-          'endOffset': 8,
-          'createdAtMs': 1,
-          'updatedAtMs': 1,
-        }),
-        throwsA(isA<FormatException>()),
+      const oldQuote = '“你今天还能回来吗？”';
+      const finalQuote = '“你今晚能赶上末班车吗？”';
+      const body = '甲问：$oldQuote\n乙也问：$oldQuote';
+      final oldStart = body.indexOf(oldQuote);
+      final plan = _annotationPlan(body, [
+        ImportedAnnotationRecord(
+          category: 'custom',
+          note: '当前正文已经改写。',
+          status: 'open',
+          quotedText: oldQuote,
+          startOffset: oldStart,
+          endOffset: oldStart + oldQuote.length,
+          offsetReliable: false,
+          resolvedQuotedText: finalQuote,
+          resolvedStartOffset: 500,
+          resolvedEndOffset: 500 + finalQuote.length,
+          createdAtMs: 1,
+          updatedAtMs: 2,
+        ),
+      ]);
+      expect(findAmbiguousAnnotationPlacements(plan), hasLength(1));
+    },
+  );
+
+  test(
+    'resolved annotation keeps its final span instead of attaching the old quote elsewhere',
+    () async {
+      const oldQuote = '“你今天还能回来吗？”';
+      const finalQuote = '“你今晚能赶上末班车吗？”';
+      const body = '他说：“你今晚能赶上末班车吗？”\n旁白：她曾问“你今天还能回来吗？”。';
+      final finalStart = body.indexOf(finalQuote);
+      final plan = _annotationPlan(body, [
+        ImportedAnnotationRecord(
+          category: 'custom',
+          note: '改问今晚能不能赶上末班车，保留引号。',
+          status: 'resolved',
+          quotedText: oldQuote,
+          startOffset: 11,
+          endOffset: 22,
+          offsetReliable: false,
+          resolvedQuotedText: finalQuote,
+          resolvedStartOffset: finalStart,
+          resolvedEndOffset: finalStart + finalQuote.length,
+          createdAtMs: 1,
+          updatedAtMs: 2,
+        ),
+      ]);
+      expect(findAmbiguousAnnotationPlacements(plan), isEmpty);
+      final registry = createTestRegistry();
+      addTearDown(registry.disposeAll);
+      final workspace = registry.resolve<AppWorkspaceStore>();
+      final draft = registry.resolve<AppDraftStore>();
+      final quickMarks = registry.resolve<QuickMarkStore>();
+      final result = await applyExternalImportPlan(
+        plan: plan,
+        workspaceStore: workspace,
+        draftStore: draft,
+        quickMarkStore: quickMarks,
       );
-      final canonical = ImportedAnnotationRecord.fromJson({
+      expect(result.annotationCount, 1);
+      expect(result.skippedAnnotationCount, 0);
+      final scene = workspace.scenes.single;
+      final annotation = quickMarks
+          .annotationsForScene('${result.project.id}::${scene.id}')
+          .single;
+      expect(annotation.status, QuickMarkStatus.resolved);
+      expect(annotation.anchor.quotedText, oldQuote);
+      expect(annotation.anchor.finalQuotedText, finalQuote);
+      expect(annotation.anchor.matchState, AnchorMatchState.reanchored);
+      expect(annotation.anchor.effectiveStart, finalStart);
+      expect(annotation.anchor.effectiveEnd, finalStart + finalQuote.length);
+      expect(
+        body.substring(
+          annotation.anchor.effectiveStart!,
+          annotation.anchor.effectiveEnd!,
+        ),
+        finalQuote,
+      );
+    },
+  );
+
+  test(
+    'imported resolved annotation keeps duplicate final text located after edits',
+    () async {
+      const oldQuote = '“你今天还能回来吗？”';
+      const finalQuote = '“知道了。”';
+      const body = '甲抬头说：$finalQuote\n\n乙低头答：$finalQuote';
+      final finalStart = body.indexOf(finalQuote);
+      final plan = _annotationPlan(body, [
+        ImportedAnnotationRecord(
+          category: 'custom',
+          note: '改为简短回答。',
+          status: 'resolved',
+          quotedText: oldQuote,
+          startOffset: 11,
+          endOffset: 22,
+          offsetReliable: false,
+          resolvedQuotedText: finalQuote,
+          resolvedStartOffset: finalStart,
+          resolvedEndOffset: finalStart + finalQuote.length,
+          createdAtMs: 1,
+          updatedAtMs: 2,
+        ),
+      ]);
+      final registry = createTestRegistry();
+      addTearDown(registry.disposeAll);
+      final workspace = registry.resolve<AppWorkspaceStore>();
+      final draft = registry.resolve<AppDraftStore>();
+      final quickMarks = registry.resolve<QuickMarkStore>();
+      final result = await applyExternalImportPlan(
+        plan: plan,
+        workspaceStore: workspace,
+        draftStore: draft,
+        quickMarkStore: quickMarks,
+      );
+      final scene = workspace.scenes.single;
+      final scopeId = '${result.project.id}::${scene.id}';
+      expect(quickMarks.activeProjectId, scopeId);
+      expect(
+        quickMarks.annotationsForScene(scopeId).single.anchor.effectiveStart,
+        finalStart,
+      );
+
+      const updated = '夜色渐深。\n\n$body';
+      quickMarks.relocateForText(updated);
+      final moved = quickMarks.annotations.single;
+      expect(moved.anchor.matchState, AnchorMatchState.reanchored);
+      final expectedStart = updated.indexOf(finalQuote);
+      expect(moved.anchor.effectiveStart, expectedStart);
+      expect(
+        updated.substring(
+          moved.anchor.effectiveStart!,
+          moved.anchor.effectiveEnd!,
+        ),
+        finalQuote,
+      );
+      expect(
+        moved.anchor.effectiveStart,
+        isNot(updated.lastIndexOf(finalQuote)),
+      );
+    },
+  );
+
+  test(
+    'exported resolved annotation restored to original sentence stays on old quote',
+    () async {
+      const oldQuote = '“你今天还能回来吗？”';
+      const finalQuote = '“你今晚能赶上末班车吗？”';
+      const body = '甲问：$oldQuote\n旁人答：$finalQuote\n乙答：“我尽量赶回来。”';
+      final oldStart = body.indexOf(oldQuote);
+      final exportDir = Directory.systemTemp.createTempSync(
+        'n0vel_anno_restore_export_',
+      );
+      addTearDown(() => exportDir.deleteSync(recursive: true));
+      final registry = createTestRegistry();
+      addTearDown(registry.disposeAll);
+      final workspace = registry.resolve<AppWorkspaceStore>();
+      final draft = registry.resolve<AppDraftStore>();
+      workspace.createProject(projectName: '恢复原句导出');
+      workspace.createScene('第一章 末班车', chapterLabel: '第 1 章');
+      final quickMarks = registry.resolve<QuickMarkStore>();
+      await draft.updateTextAndPersist(body);
+      final annotation = await quickMarks.addAnnotation(
+        category: QuickMarkCategory.custom,
+        documentText: body,
+        startOffset: oldStart,
+        endOffset: oldStart + oldQuote.length,
+        note: '改问今晚能不能赶上末班车。',
+      );
+      await quickMarks.updateAnnotation(
+        id: annotation.id,
+        status: QuickMarkStatus.resolved,
+        anchor: annotation.anchor.copyWith(
+          matchState: AnchorMatchState.reanchored,
+          lastResolvedStart: oldStart,
+          lastResolvedEnd: oldStart + oldQuote.length,
+          resolvedQuotedText: null,
+          finalQuotedText: finalQuote,
+        ),
+      );
+
+      final exported = await exportProjectAsMarkdownZip(
+        workspaceStore: workspace,
+        draftStore: draft,
+        outputDirectory: exportDir,
+        quickMarkStore: quickMarks,
+      );
+      final plan = await prepareExternalImportFromPaths([exported.zipPath]);
+      final record = plan.annotationScenes.single.annotations.single;
+      expect(record.status, 'resolved');
+      expect(record.quotedText, oldQuote);
+      expect(record.startOffset, oldStart);
+      expect(record.endOffset, oldStart + oldQuote.length);
+      expect(record.offsetReliable, isTrue);
+      expect(record.resolvedQuotedText, finalQuote);
+      expect(record.resolvedStartOffset, isNull);
+      expect(record.resolvedEndOffset, isNull);
+
+      final targetRegistry = createTestRegistry();
+      addTearDown(targetRegistry.disposeAll);
+      final targetWorkspace = targetRegistry.resolve<AppWorkspaceStore>();
+      final targetDraft = targetRegistry.resolve<AppDraftStore>();
+      final targetMarks = targetRegistry.resolve<QuickMarkStore>();
+      final imported = await applyExternalImportPlan(
+        plan: plan,
+        workspaceStore: targetWorkspace,
+        draftStore: targetDraft,
+        quickMarkStore: targetMarks,
+      );
+      final scene = targetWorkspace.scenes.single;
+      final importedAnnotation = targetMarks
+          .annotationsForScene('${imported.project.id}::${scene.id}')
+          .single;
+      expect(importedAnnotation.status, QuickMarkStatus.resolved);
+      expect(importedAnnotation.anchor.finalQuotedText, finalQuote);
+      expect(importedAnnotation.anchor.effectiveStart, oldStart);
+      expect(
+        body.substring(
+          importedAnnotation.anchor.effectiveStart!,
+          importedAnnotation.anchor.effectiveEnd!,
+        ),
+        oldQuote,
+      );
+    },
+  );
+
+  test(
+    'historical resolved annotation stays viewable when its old quote is gone',
+    () async {
+      const oldQuote = '“你今天还能回来吗？”';
+      const body = '她说：“你今晚能赶上末班车吗？”\n旁人问：“你今天还能回来吗？”';
+      final plan = _annotationPlan(body, [
+        const ImportedAnnotationRecord(
+          category: 'custom',
+          note: '改问今晚能不能赶上末班车，保留引号。',
+          status: 'resolved',
+          quotedText: oldQuote,
+          startOffset: 11,
+          endOffset: 22,
+          offsetReliable: false,
+          createdAtMs: 1,
+          updatedAtMs: 2,
+        ),
+      ]);
+      expect(findAmbiguousAnnotationPlacements(plan), isEmpty);
+      final registry = createTestRegistry();
+      addTearDown(registry.disposeAll);
+      final workspace = registry.resolve<AppWorkspaceStore>();
+      final draft = registry.resolve<AppDraftStore>();
+      final quickMarks = registry.resolve<QuickMarkStore>();
+      final result = await applyExternalImportPlan(
+        plan: plan,
+        workspaceStore: workspace,
+        draftStore: draft,
+        quickMarkStore: quickMarks,
+      );
+      expect(result.annotationCount, 1);
+      expect(result.skippedAnnotationCount, 0);
+      final scene = workspace.scenes.single;
+      final annotation = quickMarks
+          .annotationsForScene('${result.project.id}::${scene.id}')
+          .single;
+      expect(annotation.status, QuickMarkStatus.resolved);
+      expect(annotation.anchor.quotedText, oldQuote);
+      expect(annotation.anchor.historicalOnly, isTrue);
+      expect(annotation.anchor.matchState, AnchorMatchState.needsRelocation);
+      expect(annotation.anchor.effectiveStart, isNull);
+    },
+  );
+
+  test(
+    'exported resolved annotation keeps original sentence and final text through reimport',
+    () async {
+      const oldQuote = '“你今天还能回来吗？”';
+      const finalQuote = '“你今晚能赶上末班车吗？”';
+      const secondQuote = '“我尽量赶回来。”';
+      const original = '甲问：$oldQuote\n乙答：$secondQuote';
+      final exportDir = Directory.systemTemp.createTempSync(
+        'n0vel_anno_roundtrip_',
+      );
+      addTearDown(() => exportDir.deleteSync(recursive: true));
+      final registry = createTestRegistry();
+      addTearDown(registry.disposeAll);
+      final workspace = registry.resolve<AppWorkspaceStore>();
+      final draft = registry.resolve<AppDraftStore>();
+      workspace.createProject(projectName: '批注往返');
+      workspace.createScene('第一章 末班车', chapterLabel: '第 1 章');
+      final quickMarks = registry.resolve<QuickMarkStore>();
+      await draft.updateTextAndPersist(original);
+      final firstStart = original.indexOf(oldQuote);
+      final secondStart = original.indexOf(secondQuote);
+      await quickMarks.addAnnotation(
+        category: QuickMarkCategory.custom,
+        documentText: original,
+        startOffset: firstStart,
+        endOffset: firstStart + oldQuote.length,
+        note: '改问今晚能不能赶上末班车，保留引号。',
+      );
+      await quickMarks.addAnnotation(
+        category: QuickMarkCategory.custom,
+        documentText: original,
+        startOffset: secondStart,
+        endOffset: secondStart + secondQuote.length,
+        note: '改得更口语一些，保留引号。',
+      );
+      final first = quickMarks.annotations.first;
+      final revised = original.replaceFirst(oldQuote, finalQuote);
+      final finalStart = revised.indexOf(finalQuote);
+      await draft.updateTextAndPersist(revised);
+      quickMarks.relocateForText(revised);
+      await quickMarks.updateAnnotation(
+        id: first.id,
+        status: QuickMarkStatus.resolved,
+        anchor: first.anchor.copyWith(
+          matchState: AnchorMatchState.reanchored,
+          lastResolvedStart: finalStart,
+          lastResolvedEnd: finalStart + finalQuote.length,
+          resolvedQuotedText: finalQuote,
+          finalQuotedText: finalQuote,
+        ),
+      );
+
+      final exported = await exportProjectAsMarkdownZip(
+        workspaceStore: workspace,
+        draftStore: draft,
+        outputDirectory: exportDir,
+        quickMarkStore: quickMarks,
+      );
+      final plan = await prepareExternalImportFromPaths([exported.zipPath]);
+      final records = plan.annotationScenes.single.annotations;
+      expect(records, hasLength(2));
+      final exportedFirst = records[0];
+      expect(exportedFirst.status, 'resolved');
+      expect(exportedFirst.quotedText, oldQuote);
+      expect(exportedFirst.startOffset, firstStart);
+      expect(exportedFirst.endOffset, firstStart + oldQuote.length);
+      expect(exportedFirst.offsetReliable, isFalse);
+      expect(exportedFirst.resolvedQuotedText, finalQuote);
+      expect(exportedFirst.resolvedStartOffset, finalStart);
+      expect(exportedFirst.resolvedEndOffset, finalStart + finalQuote.length);
+      final exportedSecond = records[1];
+      expect(exportedSecond.status, 'open');
+      expect(exportedSecond.quotedText, secondQuote);
+      expect(exportedSecond.offsetReliable, isTrue);
+      expect(exportedSecond.startOffset, revised.indexOf(secondQuote));
+      expect(
+        exportedSecond.endOffset,
+        revised.indexOf(secondQuote) + secondQuote.length,
+      );
+      expect(findAmbiguousAnnotationPlacements(plan), isEmpty);
+
+      final targetRegistry = createTestRegistry();
+      addTearDown(targetRegistry.disposeAll);
+      final targetWorkspace = targetRegistry.resolve<AppWorkspaceStore>();
+      final targetDraft = targetRegistry.resolve<AppDraftStore>();
+      final targetMarks = targetRegistry.resolve<QuickMarkStore>();
+      final imported = await applyExternalImportPlan(
+        plan: plan,
+        workspaceStore: targetWorkspace,
+        draftStore: targetDraft,
+        quickMarkStore: targetMarks,
+      );
+      expect(imported.annotationCount, 2);
+      expect(imported.skippedAnnotationCount, 0);
+      final scene = targetWorkspace.scenes.single;
+      final annotations = targetMarks.annotationsForScene(
+        '${imported.project.id}::${scene.id}',
+      );
+      expect(annotations, hasLength(2));
+      final importedFirst = annotations.firstWhere(
+        (item) => item.status == QuickMarkStatus.resolved,
+      );
+      expect(importedFirst.anchor.quotedText, oldQuote);
+      expect(importedFirst.anchor.finalQuotedText, finalQuote);
+      expect(importedFirst.anchor.effectiveStart, finalStart);
+      expect(
+        revised.substring(
+          importedFirst.anchor.effectiveStart!,
+          importedFirst.anchor.effectiveEnd!,
+        ),
+        finalQuote,
+      );
+      final importedSecond = annotations.firstWhere(
+        (item) => item.status == QuickMarkStatus.open,
+      );
+      final expectedSecondStart = revised.indexOf(secondQuote);
+      expect(importedSecond.anchor.quotedText, secondQuote);
+      expect(importedSecond.anchor.effectiveStart, expectedSecondStart);
+      expect(
+        revised.substring(
+          importedSecond.anchor.effectiveStart!,
+          importedSecond.anchor.effectiveEnd!,
+        ),
+        secondQuote,
+      );
+    },
+  );
+
+  test('annotation JSON without offsetReliable is rejected as incomplete', () {
+    expect(
+      () => ImportedAnnotationRecord.fromJson({
         'category': 'custom',
-        'note': '当前格式批注',
+        'note': '缺少信任标记',
         'status': 'open',
         'quotedText': _quote,
         'startOffset': 4,
         'endOffset': 8,
-        'offsetReliable': false,
         'createdAtMs': 1,
         'updatedAtMs': 1,
-      });
-      expect(canonical.offsetReliable, isFalse);
-      expect(canonical.toJson()['offsetReliable'], isFalse);
-    },
-  );
+      }),
+      throwsA(isA<FormatException>()),
+    );
+    final canonical = ImportedAnnotationRecord.fromJson({
+      'category': 'custom',
+      'note': '当前格式批注',
+      'status': 'open',
+      'quotedText': _quote,
+      'startOffset': 4,
+      'endOffset': 8,
+      'offsetReliable': false,
+      'createdAtMs': 1,
+      'updatedAtMs': 1,
+    });
+    expect(canonical.offsetReliable, isFalse);
+    expect(canonical.toJson()['offsetReliable'], isFalse);
+    expect(
+      () => ImportedAnnotationRecord.fromJson({
+        'category': 'custom',
+        'note': '最终位置不完整',
+        'status': 'resolved',
+        'quotedText': _quote,
+        'startOffset': 4,
+        'endOffset': 8,
+        'offsetReliable': false,
+        'resolvedQuotedText': '新句',
+        'resolvedStartOffset': 10,
+        'createdAtMs': 1,
+        'updatedAtMs': 1,
+      }),
+      throwsA(isA<FormatException>()),
+    );
+    expect(
+      () => ImportedAnnotationRecord.fromJson({
+        'category': 'custom',
+        'note': '最终位置长度不符',
+        'status': 'resolved',
+        'quotedText': _quote,
+        'startOffset': 4,
+        'endOffset': 8,
+        'offsetReliable': false,
+        'resolvedQuotedText': '新句子',
+        'resolvedStartOffset': 10,
+        'resolvedEndOffset': 11,
+        'createdAtMs': 1,
+        'updatedAtMs': 1,
+      }),
+      throwsA(isA<FormatException>()),
+    );
+    final withFinal = ImportedAnnotationRecord.fromJson({
+      'category': 'custom',
+      'note': '带最终文字',
+      'status': 'resolved',
+      'quotedText': _quote,
+      'startOffset': 4,
+      'endOffset': 8,
+      'offsetReliable': false,
+      'resolvedQuotedText': '新句子',
+      'resolvedStartOffset': 10,
+      'resolvedEndOffset': 13,
+      'createdAtMs': 1,
+      'updatedAtMs': 1,
+    });
+    expect(withFinal.resolvedQuotedText, '新句子');
+    expect(withFinal.resolvedStartOffset, 10);
+    expect(withFinal.resolvedEndOffset, 13);
+    expect(withFinal.toJson()['resolvedQuotedText'], '新句子');
+    expect(withFinal.toJson()['resolvedStartOffset'], 10);
+    expect(withFinal.toJson()['resolvedEndOffset'], 13);
+  });
 
   testWidgets(
     'annotation placement dialog requires a choice for every ambiguous annotation',
@@ -418,6 +869,35 @@ void main() {
       await tester.pumpAndSettle();
       expect(result, {'0:0': 30, '0:1': null});
     },
+  );
+}
+
+ExternalImportPlan _annotationPlan(
+  String body,
+  List<ImportedAnnotationRecord> annotations,
+) {
+  return ExternalImportPlan(
+    bookTitle: '批注历史',
+    items: [
+      ImportedDocumentItem(
+        sourceName: '第一章.md',
+        content: '# 第一章 对白\n\n$body',
+        role: ImportedDocumentRole.manuscript,
+        exportedChapter: ParsedChapter(
+          title: '第一章 对白',
+          body: body,
+          sourcePath: '第一章.md',
+        ),
+      ),
+    ],
+    annotationScenes: [
+      ImportedSceneAnnotations(
+        sceneTitle: '第一章 对白',
+        chapterLabel: '第 1 章',
+        manuscriptPath: '第一章.md',
+        annotations: annotations,
+      ),
+    ],
   );
 }
 
