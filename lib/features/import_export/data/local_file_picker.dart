@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import '../../../domain/scene_location_parts.dart';
+
 typedef LocalFilePickerOverride =
     Future<List<String>> Function({required bool pickFolder});
 
@@ -287,48 +289,9 @@ bool _isSupportedTextFile(String path) {
 }
 
 final _numberChunkPattern = RegExp(r'(\d+|\D+)');
-final _chineseChapterNumberPattern = RegExp(r'第([零〇一二三四五六七八九十百千万两]+)([章回节卷])');
+final _chineseChapterNumberPattern = RegExp(r'第([零〇○一二三四五六七八九十百千万两]+)([章回节卷])');
 
-int? parseChineseNumeral(String raw) {
-  const digits = <String, int>{
-    '零': 0,
-    '〇': 0,
-    '一': 1,
-    '二': 2,
-    '两': 2,
-    '三': 3,
-    '四': 4,
-    '五': 5,
-    '六': 6,
-    '七': 7,
-    '八': 8,
-    '九': 9,
-  };
-  const units = <String, int>{'十': 10, '百': 100, '千': 1000, '万': 10000};
-  var total = 0;
-  var section = 0;
-  var current = 0;
-  for (final rune in raw.runes) {
-    final ch = String.fromCharCode(rune);
-    if (digits.containsKey(ch)) {
-      current = current * 10 + digits[ch]!;
-    } else if (units.containsKey(ch)) {
-      final unit = units[ch]!;
-      if (unit == 10000) {
-        section = (section + current) == 0 ? 1 : section + current;
-        total += section * unit;
-        section = 0;
-      } else {
-        final factor = current == 0 ? 1 : current;
-        section += factor * unit;
-      }
-      current = 0;
-    } else {
-      return null;
-    }
-  }
-  return total + section + current;
-}
+int? parseChineseNumeral(String raw) => parseSceneChapterNumber(raw);
 
 String _normalizeChapterNumbersForSort(String input) {
   return input.replaceAllMapped(_chineseChapterNumberPattern, (match) {

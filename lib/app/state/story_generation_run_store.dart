@@ -1312,7 +1312,7 @@ class StoryGenerationRunStore extends AppStoreListenable {
         errorDetail: errorDetail,
         metadata: {
           'operation': operation,
-          'chapterId': run.scene.chapterLabel,
+          'chapterId': run.scene.chapterOnlyLabel,
           'sceneScopeId': run.sceneScopeId,
           'exceptionType': error.runtimeType.toString(),
           'stackTrace': stackTrace.toString(),

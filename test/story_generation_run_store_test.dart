@@ -174,7 +174,7 @@ void main() {
         expect(entry.metadata['stageId'], 'director');
         expect(
           entry.metadata['chapterId'],
-          workspaceStore.currentScene.chapterLabel,
+          workspaceStore.currentScene.chapterOnlyLabel,
         );
         expect(
           entry.metadata['sceneScopeId'],
@@ -761,7 +761,7 @@ void main() {
       'records running and success without clearing existing scene states',
       () async {
         final currentScene = workspaceStore.currentScene;
-        final currentChapterId = currentScene.chapterLabel;
+        final currentChapterId = currentScene.chapterOnlyLabel;
         generationStore.replaceSnapshot(
           StoryGenerationSnapshot(
             projectId: workspaceStore.currentProjectId,
@@ -874,7 +874,7 @@ void main() {
       'records force-failure as blocked and preserves existing counters',
       () async {
         final currentScene = workspaceStore.currentScene;
-        final currentChapterId = currentScene.chapterLabel;
+        final currentChapterId = currentScene.chapterOnlyLabel;
         generationStore.replaceSnapshot(
           StoryGenerationSnapshot(
             projectId: workspaceStore.currentProjectId,
@@ -976,7 +976,7 @@ void main() {
       await generationStore.waitUntilReady();
 
       final currentScene = workspaceStore.currentScene;
-      final currentChapterId = currentScene.chapterLabel;
+      final currentChapterId = currentScene.chapterOnlyLabel;
       final storage = InMemoryStoryGenerationRunStorage();
       final orchestrator = _ControlledOrchestrator(
         settingsStore: settingsStore,

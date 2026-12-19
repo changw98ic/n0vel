@@ -648,7 +648,21 @@ class WorkbenchOrchestrator extends AppStoreListenable {
     );
   }
 
-  void createScene(String title) => workspaceStore.createScene(title);
+  void createScene(
+    String title, {
+    String? volumeTitle,
+    String? outlineNodeId,
+    bool matchOutline = true,
+    bool pinMatchedOutline = true,
+    bool reusePlaceholder = true,
+  }) => workspaceStore.createScene(
+    title,
+    volumeTitle: volumeTitle,
+    outlineNodeId: outlineNodeId,
+    matchOutline: matchOutline,
+    pinMatchedOutline: pinMatchedOutline,
+    reusePlaceholder: reusePlaceholder,
+  );
 
   void renameCurrentScene(String title) =>
       workspaceStore.renameCurrentScene(title);

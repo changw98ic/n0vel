@@ -43,6 +43,12 @@ class SceneManagementPage extends ConsumerStatefulWidget {
   static const chapterLabelFieldKey = ValueKey<String>(
     'scene-management-chapter-label-field',
   );
+  static const volumeFieldKey = ValueKey<String>(
+    'scene-management-volume-field',
+  );
+  static const customVolumeFieldKey = ValueKey<String>(
+    'scene-management-custom-volume-field',
+  );
   static const sceneSummaryFieldKey = ValueKey<String>(
     'scene-management-scene-summary-field',
   );
@@ -79,6 +85,11 @@ class _SceneManagementPageState extends ConsumerState<SceneManagementPage> {
     final scenes = _visibleScenes(store.scenes);
     final groupedScenes = _groupScenesByChapter(scenes);
     final currentScene = store.currentScene;
+    final chapterCount = store.scenes
+        .map((scene) => scene.chapterOnlyLabel)
+        .toSet()
+        .length;
+    final sceneCount = store.scenes.length;
     final batchAvailable = ref
         .watch(serviceRegistryProvider)
         .isRegistered<StoryGenerationRunStore>();
@@ -86,7 +97,7 @@ class _SceneManagementPageState extends ConsumerState<SceneManagementPage> {
     return DesktopShellFrame(
       header: DesktopHeaderBar(
         title: '大纲规划',
-        subtitle: '共 ${store.scenes.length} 章 · 按卷章排布主线与本场目标',
+        subtitle: '共 $chapterCount 章 · $sceneCount 个场景 · 按卷章排布主线与本场目标',
         showBackButton: true,
         actions: [
           if (batchAvailable)
@@ -103,13 +114,42 @@ class _SceneManagementPageState extends ConsumerState<SceneManagementPage> {
           const SizedBox(width: 8),
           FilledButton.icon(
             key: SceneManagementPage.newSceneButtonKey,
-            onPressed: () => showSceneDialog(
-              context,
-              title: '新建章节',
-              initialValue: '',
-              onConfirm: store.createScene,
-              fieldKey: SceneManagementPage.sceneTitleFieldKey,
-            ),
+            onPressed: () async {
+              final scene = store.currentScene;
+              final draftText = await ref
+                  .read(appDraftStoreProvider)
+                  .readTextForScope(store.currentSceneScopeId);
+              if (!context.mounted) return;
+              final reusePlaceholder = draftText.trim().isEmpty;
+              final result = await showNewSceneDialog(
+                context,
+                volumeOptions: store.availableVolumeTitles,
+                initialVolume: scene.volumeTitle,
+                matchOutlineCandidates: store.matchOutlineCandidatesForTitle,
+                validateNewScene:
+                    (title, volumeTitle, associateOutline, outlineNodeId) =>
+                        store.findNewSceneLocationConflict(
+                          title: title,
+                          volumeTitle: volumeTitle,
+                          associateOutline: associateOutline,
+                          outlineNodeId: outlineNodeId,
+                          reusePlaceholder: reusePlaceholder,
+                        ),
+                autofocus: true,
+                fieldKey: SceneManagementPage.sceneTitleFieldKey,
+              );
+              if (result == null) return;
+              store.createScene(
+                result.title,
+                volumeTitle: result.volumeTitle,
+                matchOutline: result.associateOutline,
+                pinMatchedOutline: result.pinOutline,
+                reusePlaceholder: reusePlaceholder,
+                outlineNodeId: result.outlineNodeId,
+              );
+              if (!context.mounted) return;
+              await AppNavigator.push(context, AppRoutes.workbench);
+            },
             icon: const Icon(Icons.add, size: 16),
             label: const Text('新建章节'),
           ),
@@ -161,7 +201,7 @@ class _SceneManagementPageState extends ConsumerState<SceneManagementPage> {
                                     ),
                                     const SizedBox(height: 8),
                                     Text(
-                                      '共 ${group.scenes.length} 个章节',
+                                      '共 ${group.scenes.length} 个场景',
                                       style: theme.textTheme.bodySmall,
                                     ),
                                     const SizedBox(height: 8),
@@ -352,10 +392,25 @@ class _SceneManagementPageState extends ConsumerState<SceneManagementPage> {
                           initialValue: chapterLabelOnly(
                             currentScene.chapterLabel,
                           ),
-                          onConfirm: store.updateCurrentSceneChapterLabel,
+                          initialVolume: currentScene.volumeTitle,
+                          volumeOptions: store.availableVolumeTitles,
+                          validateLocation: (chapterLabel, volumeTitle) =>
+                              store.findSceneLocationConflict(
+                                sceneId: currentScene.id,
+                                chapterLabel: chapterLabel,
+                                volumeTitle: volumeTitle,
+                              ),
+                          onConfirm: (result) =>
+                              store.updateCurrentSceneLocation(
+                                chapterLabel: result.chapterLabel,
+                                volumeTitle: result.volumeTitle,
+                              ),
                           fieldKey: SceneManagementPage.chapterLabelFieldKey,
+                          volumeFieldKey: SceneManagementPage.volumeFieldKey,
+                          customVolumeFieldKey:
+                              SceneManagementPage.customVolumeFieldKey,
                         ),
-                        child: const Text('编辑章节标签'),
+                        child: const Text('编辑分卷与章节标签'),
                       ),
                       const SizedBox(height: 8),
                       OutlinedButton(
@@ -413,7 +468,7 @@ class _SceneManagementPageState extends ConsumerState<SceneManagementPage> {
         ],
       ),
       statusBar: DesktopStatusStrip(
-        leftText: '当前项目共 ${store.scenes.length} 个章节',
+        leftText: '当前项目共 $chapterCount 章 · $sceneCount 个场景',
         rightText: currentScene.chapterOnlyLabel,
       ),
     );

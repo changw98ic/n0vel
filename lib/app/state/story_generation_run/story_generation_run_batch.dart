@@ -368,7 +368,7 @@ extension StoryGenerationRunBatch on StoryGenerationRunStore {
   SceneBrief _batchSceneBrief(String projectId, SceneRecord scene) =>
       SceneBrief(
         projectId: projectId,
-        chapterId: scene.chapterLabel,
+        chapterId: scene.chapterOnlyLabel,
         chapterTitle: scene.chapterOnlyLabel,
         sceneId: scene.id,
         sceneTitle: scene.title,

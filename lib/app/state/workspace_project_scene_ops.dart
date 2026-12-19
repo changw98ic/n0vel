@@ -324,6 +324,7 @@ mixin _ProjectSceneOps on _WorkspaceFields {
     String? chapterLabel,
     String summary = '',
     String volumeTitle = '',
+    bool reusePlaceholder = true,
   }) {
     final project = projectById(projectId);
     if (project == null) {
@@ -335,37 +336,53 @@ mixin _ProjectSceneOps on _WorkspaceFields {
     }
     final trimmedChapter = chapterLabel?.trim() ?? '';
     final trimmedSummary = summary.trim();
-    final trimmedVolume = volumeTitle.trim();
+    final currentScenes = _scenesForProject(projectId);
+    final worldNodes = _worldNodesForProject(projectId);
+    final trimmedVolume = _canonicalSceneVolumeTitle(
+      volumeTitle.trim(),
+      scenes: currentScenes,
+      worldNodes: worldNodes,
+    );
     final outlineMatch = matchDetailedOutlineTitle(
       title: trimmedTitle,
-      worldNodes: _worldNodesForProject(projectId),
+      worldNodes: worldNodes,
     );
     final matchedSummary = outlineMatch?.body ?? '';
-    final currentScenes = _scenesForProject(projectId);
+    final placeholderScene = _reusablePlaceholderScene(
+      scenes: currentScenes,
+      projectSceneId: project.sceneId,
+      reusePlaceholder: reusePlaceholder,
+    );
     final SceneRecord created;
-    if (currentScenes.length == 1 &&
-        (currentScenes.single.id != project.sceneId ||
-            currentScenes.single.title.trim() == '等待命名')) {
-      final currentScene = currentScenes.single;
-      created = currentScene.copyWith(
-        chapterLabel: trimmedChapter.isEmpty
-            ? currentScene.chapterLabel
-            : trimmedChapter,
+    if (placeholderScene != null) {
+      created = placeholderScene.copyWith(
+        chapterLabel: _resolveNewSceneChapterLabel(
+          title: trimmedTitle,
+          outlineMatch: outlineMatch,
+          chapterLabel: trimmedChapter,
+          scenes: currentScenes,
+          volumeTitle: trimmedVolume,
+          placeholderScene: placeholderScene,
+        ),
         title: trimmedTitle,
         summary: trimmedSummary.isNotEmpty
             ? trimmedSummary
             : (matchedSummary.isNotEmpty
                   ? matchedSummary
-                  : currentScene.summary),
+                  : placeholderScene.summary),
         volumeTitle: trimmedVolume,
       );
       _scenesByProjectId[projectId] = [created];
     } else {
       created = SceneRecord(
         id: generateSceneId(),
-        chapterLabel: trimmedChapter.isEmpty
-            ? nextSceneChapterLabel(currentScenes)
-            : trimmedChapter,
+        chapterLabel: _resolveNewSceneChapterLabel(
+          title: trimmedTitle,
+          outlineMatch: outlineMatch,
+          chapterLabel: trimmedChapter,
+          scenes: currentScenes,
+          volumeTitle: trimmedVolume,
+        ),
         title: trimmedTitle,
         summary: trimmedSummary.isNotEmpty ? trimmedSummary : matchedSummary,
         volumeTitle: trimmedVolume,
@@ -421,12 +438,105 @@ mixin _ProjectSceneOps on _WorkspaceFields {
     }
   }
 
+  List<ChapterOutlineMatch> matchOutlineCandidatesForTitle(String title) {
+    if (_currentProjectId.isEmpty) return const [];
+    final trimmed = title.trim();
+    if (trimmed.isEmpty) return const [];
+    return matchDetailedOutlineCandidates(
+      title: trimmed,
+      worldNodes: _worldNodesForCurrentProject(),
+    );
+  }
+
+  String? findSceneLocationConflict({
+    required String sceneId,
+    required String chapterLabel,
+    required String volumeTitle,
+  }) {
+    if (_currentProjectId.isEmpty) return null;
+    final trimmedLabel = chapterLabel.trim();
+    if (trimmedLabel.isEmpty) return null;
+    final scenes = _scenesForCurrentProject();
+    final existingScene = scenes
+        .where((scene) => scene.id == sceneId)
+        .firstOrNull;
+    final resolved = _resolveSceneLocationUpdate(
+      chapterLabel: trimmedLabel,
+      volumeTitle: volumeTitle,
+      existingSceneSuffix: existingScene?.locationParts.sceneLabel ?? '',
+      scenes: scenes,
+      worldNodes: _worldNodesForCurrentProject(),
+    );
+    return _sceneLocationConflictMessage(
+      excludeSceneId: sceneId,
+      chapterLabel: resolved.chapterLabel,
+      volumeTitle: resolved.volumeTitle,
+      scenes: scenes,
+    );
+  }
+
+  String? findNewSceneLocationConflict({
+    required String title,
+    required String volumeTitle,
+    bool associateOutline = true,
+    String? outlineNodeId,
+    bool reusePlaceholder = true,
+  }) {
+    if (_currentProjectId.isEmpty) return null;
+    final trimmedTitle = title.trim();
+    if (trimmedTitle.isEmpty) return null;
+    final scenes = _scenesForCurrentProject();
+    final plan = _resolveNewScenePlan(
+      title: trimmedTitle,
+      chapterLabel: null,
+      volumeTitle: volumeTitle,
+      matchOutline: associateOutline,
+      outlineNodeId: outlineNodeId,
+      reusePlaceholder: reusePlaceholder,
+      scenes: scenes,
+      worldNodes: _worldNodesForCurrentProject(),
+      projectSceneId: currentProject.sceneId,
+    );
+    return _sceneLocationConflictMessage(
+      excludeSceneId: plan.placeholderScene?.id,
+      chapterLabel: plan.chapterLabel,
+      volumeTitle: plan.volumeTitle,
+      scenes: scenes,
+    );
+  }
+
+  List<String> get availableVolumeTitles {
+    if (_currentProjectId.isEmpty) return const [];
+    final volumes = <String>[];
+    final seenKeys = <String>{};
+    void addVolume(String raw) {
+      final trimmed = raw.trim();
+      if (trimmed.isNotEmpty && seenKeys.add(sceneVolumeKey(trimmed))) {
+        volumes.add(trimmed);
+      }
+    }
+
+    for (final scene in _scenesForCurrentProject()) {
+      addVolume(scene.volumeTitle);
+    }
+    for (final volume in detailedOutlineVolumeTitles(
+      _worldNodesForCurrentProject(),
+    )) {
+      addVolume(volume);
+    }
+    return volumes;
+  }
+
   void createScene(
     String title, {
     String? chapterLabel,
     String summary = '',
-    String volumeTitle = '',
+    String? volumeTitle,
+    String? outlineNodeId,
+    bool matchOutline = true,
+    bool pinMatchedOutline = true,
     bool selectNewScene = true,
+    bool reusePlaceholder = true,
   }) {
     if (_currentProjectId.isEmpty) {
       return;
@@ -435,36 +545,40 @@ mixin _ProjectSceneOps on _WorkspaceFields {
     if (trimmedTitle.isEmpty) {
       return;
     }
-    final trimmedChapter = chapterLabel?.trim() ?? '';
     final trimmedSummary = summary.trim();
-    final trimmedVolume = volumeTitle.trim();
-    final outlineMatch = matchDetailedOutlineTitle(
-      title: trimmedTitle,
-      worldNodes: _worldNodesForCurrentProject(),
-    );
-    final matchedSummary = outlineMatch?.body ?? '';
     final currentScenes = _scenesForCurrentProject();
-    if (currentScenes.length == 1 &&
-        (currentScenes.single.id != currentProject.sceneId ||
-            currentScenes.single.title.trim() == '等待命名')) {
-      final currentScene = currentScenes.single;
-      final renamedScene = currentScene.copyWith(
-        chapterLabel: trimmedChapter.isEmpty
-            ? currentScene.chapterLabel
-            : trimmedChapter,
+    final plan = _resolveNewScenePlan(
+      title: trimmedTitle,
+      chapterLabel: chapterLabel,
+      volumeTitle: volumeTitle,
+      matchOutline: matchOutline,
+      outlineNodeId: outlineNodeId,
+      reusePlaceholder: reusePlaceholder,
+      scenes: currentScenes,
+      worldNodes: _worldNodesForCurrentProject(),
+      projectSceneId: currentProject.sceneId,
+    );
+    final outlineMatch = plan.outlineMatch;
+    final resolvedVolume = plan.volumeTitle;
+    final matchedSummary = outlineMatch?.body ?? '';
+    final placeholderScene = plan.placeholderScene;
+    if (placeholderScene != null) {
+      final renamedScene = placeholderScene.copyWith(
+        chapterLabel: plan.chapterLabel,
         title: trimmedTitle,
         summary: trimmedSummary.isNotEmpty
             ? trimmedSummary
             : (matchedSummary.isNotEmpty
                   ? matchedSummary
-                  : currentScene.summary),
-        volumeTitle: trimmedVolume,
+                  : placeholderScene.summary),
+        volumeTitle: resolvedVolume,
       );
       _scenesByProjectId[_currentProjectId] = [renamedScene];
       _applyOutlineMatch(
         projectId: _currentProjectId,
         sceneId: renamedScene.id,
         match: outlineMatch,
+        pinOutline: pinMatchedOutline,
       );
       if (selectNewScene) {
         updateCurrentScene(
@@ -480,18 +594,17 @@ mixin _ProjectSceneOps on _WorkspaceFields {
     final sceneId = generateSceneId();
     final scene = SceneRecord(
       id: sceneId,
-      chapterLabel: trimmedChapter.isEmpty
-          ? nextSceneChapterLabel(currentScenes)
-          : trimmedChapter,
+      chapterLabel: plan.chapterLabel,
       title: trimmedTitle,
       summary: trimmedSummary.isNotEmpty ? trimmedSummary : matchedSummary,
-      volumeTitle: trimmedVolume,
+      volumeTitle: resolvedVolume,
     );
     _scenesByProjectId[_currentProjectId] = [...currentScenes, scene];
     _applyOutlineMatch(
       projectId: _currentProjectId,
       sceneId: scene.id,
       match: outlineMatch,
+      pinOutline: pinMatchedOutline,
     );
     if (selectNewScene) {
       updateCurrentScene(
@@ -508,33 +621,53 @@ mixin _ProjectSceneOps on _WorkspaceFields {
     required String projectId,
     required String sceneId,
     required ChapterOutlineMatch? match,
+    bool pinOutline = true,
   }) {
-    final nodeId = match?.nodeId;
-    if (nodeId == null || nodeId.isEmpty) return;
+    final nodeId = match?.nodeId?.trim() ?? '';
     final nodes = _worldNodesForProject(projectId);
-    var linkedChanged = false;
-    final updatedNodes = [
-      for (final node in nodes)
-        if (node.id == nodeId && !node.linkedSceneIds.contains(sceneId))
-          (() {
-            linkedChanged = true;
-            return node.copyWith(
-              linkedSceneIds: [...node.linkedSceneIds, sceneId],
-            );
-          })()
-        else
-          node,
-    ];
-    if (linkedChanged) {
+    final updatedNodes = <WorldNodeRecord>[];
+    var nodesChanged = false;
+    for (final node in nodes) {
+      if (node.type.trim() != '细纲') {
+        updatedNodes.add(node);
+        continue;
+      }
+      final shouldLink = nodeId.isNotEmpty && node.id.trim() == nodeId;
+      final wasLinked = node.linkedSceneIds.contains(sceneId);
+      if (shouldLink == wasLinked) {
+        updatedNodes.add(node);
+        continue;
+      }
+      nodesChanged = true;
+      updatedNodes.add(
+        node.copyWith(
+          linkedSceneIds: [
+            for (final id in node.linkedSceneIds)
+              if (id != sceneId) id,
+            if (shouldLink) sceneId,
+          ],
+        ),
+      );
+    }
+    if (nodesChanged) {
       _worldNodesByProjectId[projectId] = updatedNodes;
     }
     final currentUi =
         _workbenchUiByProject[projectId] ?? const ProjectWorkbenchUiState();
-    final pinned = Map<String, String>.from(currentUi.pinnedOutlineNodeIds)
-      ..[sceneId] = nodeId;
-    _workbenchUiByProject[projectId] = currentUi.copyWith(
-      pinnedOutlineNodeIds: pinned,
-    );
+    final pinned = Map<String, String>.from(currentUi.pinnedOutlineNodeIds);
+    if (pinOutline && nodeId.isNotEmpty) {
+      if (pinned[sceneId] != nodeId) {
+        pinned[sceneId] = nodeId;
+        _workbenchUiByProject[projectId] = currentUi.copyWith(
+          pinnedOutlineNodeIds: pinned,
+        );
+      }
+    } else if (pinned.containsKey(sceneId)) {
+      pinned.remove(sceneId);
+      _workbenchUiByProject[projectId] = currentUi.copyWith(
+        pinnedOutlineNodeIds: pinned,
+      );
+    }
   }
 
   void renameCurrentScene(String title) {
@@ -563,34 +696,46 @@ mixin _ProjectSceneOps on _WorkspaceFields {
     if (_currentProjectId.isEmpty) {
       return;
     }
+    updateCurrentSceneLocation(
+      chapterLabel: chapterLabel,
+      volumeTitle: currentScene.volumeTitle,
+    );
+  }
+
+  void updateCurrentSceneLocation({
+    required String chapterLabel,
+    required String volumeTitle,
+  }) {
+    if (_currentProjectId.isEmpty) {
+      return;
+    }
     final trimmedLabel = chapterLabel.trim();
     if (trimmedLabel.isEmpty) {
       return;
     }
-    final sceneSuffix = currentScene.locationParts.sceneLabel;
-    final submittedParts = SceneLocationParts.fromLabel(trimmedLabel);
-    final keepSceneSuffix =
-        submittedParts.sceneLabel.isEmpty &&
-        sceneSuffix.isNotEmpty &&
-        currentScene.title.trim() != '等待命名' &&
-        !_titleLooksLikeChapterHeading(currentScene.title);
-    final nextLabel =
-        submittedParts.sceneLabel.isNotEmpty ||
-            sceneSuffix.isEmpty ||
-            !keepSceneSuffix
-        ? submittedParts.fullLabel
-        : '${submittedParts.chapterLabel} / $sceneSuffix';
     final currentSceneId = currentProject.sceneId;
+    final scenes = _scenesForCurrentProject();
+    final resolved = _resolveSceneLocationUpdate(
+      chapterLabel: trimmedLabel,
+      volumeTitle: volumeTitle,
+      existingSceneSuffix: currentScene.locationParts.sceneLabel,
+      scenes: scenes,
+      worldNodes: _worldNodesForCurrentProject(),
+    );
+    final effectiveVolume = resolved.volumeTitle;
+    final nextLabel = resolved.chapterLabel;
     _scenesByProjectId[_currentProjectId] = [
-      for (final scene in _scenesForCurrentProject())
+      for (final scene in scenes)
         if (scene.id == currentSceneId)
-          scene.copyWith(chapterLabel: nextLabel)
+          scene.copyWith(chapterLabel: nextLabel, volumeTitle: effectiveVolume)
         else
           scene,
     ];
     updateCurrentScene(
       sceneId: currentSceneId,
-      recentLocation: '$nextLabel · ${currentScene.title}',
+      recentLocation:
+          '${effectiveVolume.isEmpty ? '' : '$effectiveVolume · '}'
+          '$nextLabel · ${currentScene.title}',
     );
   }
 
@@ -734,7 +879,173 @@ mixin _ProjectSceneOps on _WorkspaceFields {
     return maxIndex + 1;
   }
 
-  bool _titleLooksLikeChapterHeading(String title) {
-    return RegExp(r'^第[一二三四五六七八九十百千万零〇两0-9]+章').hasMatch(title.trim());
+  ({
+    ChapterOutlineMatch? outlineMatch,
+    String chapterLabel,
+    String volumeTitle,
+    SceneRecord? placeholderScene,
+  })
+  _resolveNewScenePlan({
+    required String title,
+    required String? chapterLabel,
+    required String? volumeTitle,
+    required bool matchOutline,
+    required String? outlineNodeId,
+    required bool reusePlaceholder,
+    required List<SceneRecord> scenes,
+    required List<WorldNodeRecord> worldNodes,
+    required String projectSceneId,
+  }) {
+    final trimmedTitle = title.trim();
+    final trimmedOutlineNodeId = outlineNodeId?.trim() ?? '';
+    final outlineMatch = !matchOutline
+        ? null
+        : (trimmedOutlineNodeId.isNotEmpty
+              ? detailedOutlineMatchForNodeId(
+                  nodeId: trimmedOutlineNodeId,
+                  worldNodes: worldNodes,
+                )
+              : matchDetailedOutlineTitle(
+                  title: trimmedTitle,
+                  worldNodes: worldNodes,
+                ));
+    final rawVolume = volumeTitle == null
+        ? (outlineMatch?.volumeTitle.trim() ?? '')
+        : volumeTitle.trim();
+    final resolvedVolume = _canonicalSceneVolumeTitle(
+      rawVolume,
+      scenes: scenes,
+      worldNodes: worldNodes,
+    );
+    final placeholderScene = _reusablePlaceholderScene(
+      scenes: scenes,
+      projectSceneId: projectSceneId,
+      reusePlaceholder: reusePlaceholder,
+    );
+    final resolvedChapterLabel = _resolveNewSceneChapterLabel(
+      title: trimmedTitle,
+      outlineMatch: outlineMatch,
+      chapterLabel: chapterLabel?.trim() ?? '',
+      scenes: scenes,
+      volumeTitle: resolvedVolume,
+      placeholderScene: placeholderScene,
+    );
+    return (
+      outlineMatch: outlineMatch,
+      chapterLabel: resolvedChapterLabel,
+      volumeTitle: resolvedVolume,
+      placeholderScene: placeholderScene,
+    );
+  }
+
+  SceneRecord? _reusablePlaceholderScene({
+    required List<SceneRecord> scenes,
+    required String projectSceneId,
+    required bool reusePlaceholder,
+  }) {
+    if (!reusePlaceholder || scenes.length != 1) return null;
+    final scene = scenes.single;
+    if (scene.id != projectSceneId || scene.title.trim() == '等待命名') {
+      return scene;
+    }
+    return null;
+  }
+
+  String _canonicalSceneVolumeTitle(
+    String raw, {
+    required List<SceneRecord> scenes,
+    required List<WorldNodeRecord> worldNodes,
+  }) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return '';
+    final key = sceneVolumeKey(trimmed);
+    for (final scene in scenes) {
+      final existing = scene.volumeTitle.trim();
+      if (existing.isNotEmpty && sceneVolumeKey(existing) == key) {
+        return existing;
+      }
+    }
+    for (final volume in detailedOutlineVolumeTitles(worldNodes)) {
+      final existing = volume.trim();
+      if (existing.isNotEmpty && sceneVolumeKey(existing) == key) {
+        return existing;
+      }
+    }
+    return trimmed;
+  }
+
+  ({String chapterLabel, String volumeTitle}) _resolveSceneLocationUpdate({
+    required String chapterLabel,
+    required String volumeTitle,
+    required String existingSceneSuffix,
+    required List<SceneRecord> scenes,
+    required List<WorldNodeRecord> worldNodes,
+  }) {
+    final trimmedLabel = chapterLabel.trim();
+    final split = splitSceneVolumeFromChapterLabel(trimmedLabel);
+    final hasEmbeddedVolume = split.volumeTitle.isNotEmpty;
+    final rawVolume = hasEmbeddedVolume
+        ? split.volumeTitle
+        : volumeTitle.trim();
+    final effectiveVolume = _canonicalSceneVolumeTitle(
+      rawVolume,
+      scenes: scenes,
+      worldNodes: worldNodes,
+    );
+    final submittedLabel = hasEmbeddedVolume
+        ? split.chapterLabel
+        : trimmedLabel;
+    final submittedParts = SceneLocationParts.fromLabel(submittedLabel);
+    final keepSceneSuffix =
+        submittedParts.sceneLabel.isEmpty && existingSceneSuffix.isNotEmpty;
+    final nextLabel = keepSceneSuffix
+        ? '${submittedParts.chapterLabel} / $existingSceneSuffix'
+        : submittedParts.fullLabel;
+    return (chapterLabel: nextLabel, volumeTitle: effectiveVolume);
+  }
+
+  String? _sceneLocationConflictMessage({
+    required String? excludeSceneId,
+    required String chapterLabel,
+    required String volumeTitle,
+    required List<SceneRecord> scenes,
+  }) {
+    final targetVolumeKey = sceneVolumeKey(volumeTitle);
+    final targetLabelKey = sceneChapterLabelKey(chapterLabel);
+    for (final scene in scenes) {
+      if (scene.id == excludeSceneId) continue;
+      if (sceneVolumeKey(scene.volumeTitle) != targetVolumeKey) continue;
+      if (sceneChapterLabelKey(scene.chapterLabel) != targetLabelKey) continue;
+      final volumeDisplay = volumeTitle.isEmpty ? '未分卷' : volumeTitle;
+      final title = scene.title.trim();
+      final titleSuffix = title.isEmpty ? '' : '（$title）';
+      return '章节位置冲突：$volumeDisplay中已存在章节标签「${scene.locationParts.fullLabel}」'
+          '$titleSuffix，继续保存会合并章节，请调整章节标签或分卷。';
+    }
+    return null;
+  }
+
+  String _resolveNewSceneChapterLabel({
+    required String title,
+    required ChapterOutlineMatch? outlineMatch,
+    required String chapterLabel,
+    required List<SceneRecord> scenes,
+    required String volumeTitle,
+    SceneRecord? placeholderScene,
+  }) {
+    if (chapterLabel.isNotEmpty) return chapterLabel;
+    final explicitNumber =
+        sceneChapterNumberFromTitle(title) ??
+        sceneChapterNumberFromTitle(outlineMatch?.title ?? '');
+    if (explicitNumber != null) {
+      return formatSceneChapterLabel(
+        explicitNumber,
+        sceneLabel: placeholderScene?.locationParts.sceneLabel,
+      );
+    }
+    if (placeholderScene != null) {
+      return placeholderScene.chapterLabel;
+    }
+    return nextSceneChapterLabel(scenes, volumeTitle: volumeTitle);
   }
 }

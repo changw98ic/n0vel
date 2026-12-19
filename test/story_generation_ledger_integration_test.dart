@@ -686,7 +686,7 @@ void main() {
     expect(entry['sceneId'], workspace.currentScene.id);
     expect(entry['errorCode'], 'sqlite_1811');
     expect(entry['errorDetail'], contains('injected proof failure'));
-    expect(metadata['chapterId'], workspace.currentScene.chapterLabel);
+    expect(metadata['chapterId'], workspace.currentScene.chapterOnlyLabel);
     expect(metadata['operation'], 'persist_candidate');
     expect(metadata['runStatus'], 'failed');
     expect(
@@ -913,7 +913,7 @@ void main() {
 
       final roleplay = await RoleplaySessionStoreIO(db: db).loadSession(
         projectId: workspace.currentProjectId,
-        chapterId: workspace.currentScene.chapterLabel,
+        chapterId: workspace.currentScene.chapterOnlyLabel,
         sceneId: workspace.currentScene.id,
       );
       final memories = await CharacterMemoryStoreIO(db: db)

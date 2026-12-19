@@ -81,11 +81,10 @@ extension _StoryGenerationRunSceneState on StoryGenerationRunStore {
         chapters[chapterIndex] = nextChapter;
       }
 
-      final chapterLabel = chapterLabelOnly(brief.chapterId);
+      final chapterId = brief.chapterId;
       final matching = [
         for (var index = 0; index < chapters.length; index++)
-          if (chapterLabelOnly(chapters[index].chapterId) == chapterLabel)
-            index,
+          if (chapters[index].chapterId == chapterId) index,
       ];
       final statuses = {
         for (final index in matching)
@@ -98,7 +97,7 @@ extension _StoryGenerationRunSceneState on StoryGenerationRunStore {
               ? _workspaceStore.scenes
               : const <SceneRecord>[]);
       for (final scene in workspaceScenes) {
-        if (scene.chapterOnlyLabel != chapterLabel) continue;
+        if (scene.chapterOnlyLabel != chapterId) continue;
         statuses.putIfAbsent(
           scene.id,
           () => scene.writingStatus == SceneWritingStatus.completed
@@ -119,8 +118,8 @@ extension _StoryGenerationRunSceneState on StoryGenerationRunStore {
       projectId: projectId,
       brief: SceneBrief(
         projectId: projectId,
-        chapterId: scene.chapterLabel,
-        chapterTitle: scene.chapterLabel,
+        chapterId: scene.chapterOnlyLabel,
+        chapterTitle: scene.chapterOnlyLabel,
         sceneId: scene.id,
         sceneTitle: scene.title,
         sceneSummary: scene.summary,

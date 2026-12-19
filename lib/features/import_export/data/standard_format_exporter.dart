@@ -142,7 +142,7 @@ class StandardFormatExporter {
     buf.writeln('## 章节');
     buf.writeln();
     for (final scene in input.scenes) {
-      buf.writeln('### ${scene.displayLocation}');
+      buf.writeln('### ${standardSceneHeading(scene)}');
       if (scene.summary.isNotEmpty) {
         buf.writeln();
         buf.writeln(scene.summary);
@@ -540,7 +540,7 @@ class StandardFormatExporter {
 
     buf.writeln('<section><h2>章节</h2><ul>');
     for (final scene in input.scenes) {
-      buf.writeln('<li>${_esc(scene.displayLocation)}</li>');
+      buf.writeln('<li>${_esc(standardSceneHeading(scene))}</li>');
     }
     buf.writeln('</ul></section>');
   }

@@ -122,22 +122,199 @@ class SceneDialogField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(12),
-      decoration: appPanelDecoration(
-        context,
-        color: desktopPalette(context).elevated,
-      ),
+    final theme = Theme.of(context);
+    return Semantics(
+      container: true,
+      label: label,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label, style: Theme.of(context).textTheme.bodySmall),
+          ExcludeSemantics(
+            child: Text(
+              label,
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
           const SizedBox(height: 6),
           child,
         ],
       ),
+    );
+  }
+}
+
+const sceneVolumeCustomOption = '__scene_custom_volume__';
+
+String? sceneVolumeOptionFor(String value, Iterable<String> options) {
+  final key = sceneVolumeKey(value);
+  if (key.isEmpty) return null;
+  for (final option in options) {
+    final trimmed = option.trim();
+    if (trimmed.isNotEmpty && sceneVolumeKey(trimmed) == key) {
+      return trimmed;
+    }
+  }
+  return null;
+}
+
+class SceneVolumePicker extends StatefulWidget {
+  const SceneVolumePicker({
+    super.key,
+    required this.value,
+    required this.options,
+    required this.customMode,
+    required this.customController,
+    required this.onChanged,
+    required this.onCustomModeChanged,
+    this.dropdownKey,
+    this.customFieldKey,
+    this.customErrorText,
+    this.onSubmit,
+  });
+
+  final String value;
+  final List<String> options;
+  final bool customMode;
+  final TextEditingController customController;
+  final ValueChanged<String> onChanged;
+  final ValueChanged<bool> onCustomModeChanged;
+  final Key? dropdownKey;
+  final Key? customFieldKey;
+  final String? customErrorText;
+  final VoidCallback? onSubmit;
+
+  @override
+  State<SceneVolumePicker> createState() => _SceneVolumePickerState();
+}
+
+class _SceneVolumePickerState extends State<SceneVolumePicker> {
+  final FocusNode _customFocusNode = FocusNode();
+
+  @override
+  void didUpdateWidget(covariant SceneVolumePicker oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.customMode && !oldWidget.customMode) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && widget.customMode) {
+          _customFocusNode.requestFocus();
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _customFocusNode.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final palette = desktopPalette(context);
+    final selected = widget.value.trim();
+    final normalizedOptions = <String>[];
+    final optionKeys = <String>{};
+    for (final option in widget.options) {
+      final trimmed = option.trim();
+      if (trimmed.isNotEmpty && optionKeys.add(sceneVolumeKey(trimmed))) {
+        normalizedOptions.add(trimmed);
+      }
+    }
+    String? matchedOption;
+    if (!widget.customMode && selected.isNotEmpty) {
+      matchedOption = sceneVolumeOptionFor(selected, normalizedOptions);
+      if (matchedOption == null) {
+        normalizedOptions.add(selected);
+        matchedOption = selected;
+      }
+    }
+    final dropdownValue = widget.customMode
+        ? sceneVolumeCustomOption
+        : (matchedOption ?? '');
+    final itemStyle = theme.textTheme.bodyMedium;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        InputDecorator(
+          decoration: const InputDecoration(),
+          isEmpty: false,
+          isFocused: false,
+          child: DropdownButtonHideUnderline(
+            child: DropdownButton<String>(
+              key: widget.dropdownKey,
+              value: dropdownValue,
+              isExpanded: true,
+              isDense: true,
+              style: itemStyle,
+              iconEnabledColor: palette.tertiaryText,
+              dropdownColor: palette.elevated,
+              borderRadius: BorderRadius.circular(8),
+              items: [
+                DropdownMenuItem(
+                  value: '',
+                  child: Text(
+                    '未分卷',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: itemStyle,
+                  ),
+                ),
+                for (final title in normalizedOptions)
+                  DropdownMenuItem(
+                    value: title,
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: itemStyle,
+                    ),
+                  ),
+                DropdownMenuItem(
+                  value: sceneVolumeCustomOption,
+                  child: Text(
+                    '新建分卷…',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: itemStyle,
+                  ),
+                ),
+              ],
+              onChanged: (next) {
+                if (next == null) return;
+                if (next == sceneVolumeCustomOption) {
+                  widget.customController.clear();
+                  widget.onCustomModeChanged(true);
+                  widget.onChanged('');
+                } else {
+                  widget.onCustomModeChanged(false);
+                  widget.onChanged(next);
+                }
+              },
+            ),
+          ),
+        ),
+        if (widget.customMode) ...[
+          const SizedBox(height: 8),
+          TextField(
+            key: widget.customFieldKey,
+            controller: widget.customController,
+            focusNode: _customFocusNode,
+            textInputAction: TextInputAction.done,
+            onSubmitted: (_) => widget.onSubmit?.call(),
+            decoration: InputDecoration(
+              hintText: '输入分卷名称，例如：第二卷 故乡',
+              errorText: widget.customErrorText,
+              errorMaxLines: 2,
+            ),
+            onChanged: (next) => widget.onChanged(next.trim()),
+          ),
+        ],
+      ],
     );
   }
 }

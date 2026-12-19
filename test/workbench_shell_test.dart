@@ -965,7 +965,8 @@ void main() {
       find.byKey(WorkbenchShellPage.sceneTitleFieldKey),
       '第三章 归航',
     );
-    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await tester.pump();
+    await tester.tap(find.widgetWithText(FilledButton, '创建并写作'));
     await tester.pumpAndSettle();
 
     final scene = workspace.currentScene;

@@ -14,12 +14,45 @@ import '../data/import_export_progress.dart';
 import '../data/local_file_picker.dart';
 import '../data/markdown_zip_exporter.dart';
 import '../data/standard_format_exporter.dart';
+import 'annotation_placement_dialog.dart';
 import 'external_import_preview_dialog.dart';
 import 'import_export_components.dart';
 
 enum _ZipExportChapterScope { all, selected }
 
 enum _SingleFileExportChapterScope { all, current, selected }
+
+({String message, bool isError}) formatExternalImportOutcome({
+  required ExternalImportResult result,
+  required int unreadableFileCount,
+}) {
+  final issueMessages = <String>[
+    if (unreadableFileCount > 0) '有 $unreadableFileCount 个文件未能读取，未导入。',
+    if (result.unmatchedAnnotationCount > 0)
+      '有 ${result.unmatchedAnnotationCount} 条批注未能找到对应章节或原句，未导入。',
+    if (result.invalidAnnotationCount > 0)
+      '有 ${result.invalidAnnotationCount} 条批注记录格式错误，未导入。',
+  ];
+  final authorSkippedMessage = result.authorSkippedAnnotationCount > 0
+      ? '已按你的选择跳过 ${result.authorSkippedAnnotationCount} 条批注。'
+      : null;
+  final incomplete = issueMessages.isNotEmpty;
+  final annotationSuffix = result.annotationCount > 0
+      ? '、${result.annotationCount} 条批注'
+      : '';
+  final workbenchSuffix = [
+    if (result.subSceneCount > 0) '${result.subSceneCount} 个分场',
+    if (result.reviewEntryCount > 0) '${result.reviewEntryCount} 条审阅记录',
+    if (result.dialogueOverrideCount > 0)
+      '${result.dialogueOverrideCount} 条对白分类',
+  ].join('、');
+  final detailMessages = <String>[...issueMessages, ?authorSkippedMessage];
+  final message =
+      '已导入《${result.project.title}》（${result.chapterCount} 章正文、${result.characterCount} 个人物、${result.worldNodeCount} 条设定$annotationSuffix'
+      '${workbenchSuffix.isEmpty ? '' : '、$workbenchSuffix'}）'
+      '${detailMessages.isEmpty ? '' : '。${detailMessages.join(' ')}'}';
+  return (message: message, isError: incomplete);
+}
 
 class ProjectImportExportPage extends ConsumerStatefulWidget {
   const ProjectImportExportPage({super.key});
@@ -98,6 +131,20 @@ class _ProjectImportExportPageState
       _lastStatusMessage = message;
       _lastStatusIsError = true;
     });
+  }
+
+  void _setCancelledStatus() {
+    if (!mounted) return;
+    const message = '已取消导入，未导入任何内容。';
+    setState(() {
+      _progressActive = false;
+      _progressFraction = null;
+      _lastStatusMessage = message;
+      _lastStatusIsError = false;
+    });
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text(message)));
   }
 
   Future<void> _reportProgress(ImportExportProgress progress) async {
@@ -279,10 +326,24 @@ class _ProjectImportExportPageState
       _lastStatusIsError = false;
     });
     try {
-      final initialPlan = await prepareExternalImportFromPaths(
-        paths,
-        onProgress: _reportProgress,
-      );
+      final ExternalImportPlan initialPlan;
+      try {
+        initialPlan = await prepareExternalImportFromPaths(
+          paths,
+          onProgress: _reportProgress,
+        );
+      } on ProcessException catch (error) {
+        _setErrorStatus(
+          '读取导入文件失败：无法调用系统工具（${error.executable}）：${error.message}',
+        );
+        return;
+      } on FileSystemException catch (error) {
+        _setErrorStatus('读取导入文件失败：${error.message}');
+        return;
+      } catch (error) {
+        _setErrorStatus('读取导入文件失败：$error');
+        return;
+      }
       if (!mounted) return;
       if (initialPlan.items.isEmpty && initialPlan.unreadableFiles.isEmpty) {
         const message = '未找到可导入的 .md 或 .txt 文稿内容';
@@ -304,51 +365,70 @@ class _ProjectImportExportPageState
         context,
         initialPlan: initialPlan,
       );
-      if (confirmed == null || !mounted) return;
-      final workspaceStore = ref.read(appWorkspaceStoreProvider);
-      final result = await applyExternalImportPlan(
-        plan: confirmed,
-        workspaceStore: workspaceStore,
-        draftStore: ref.read(appDraftStoreProvider),
-        quickMarkStore: ref.read(quickMarkStoreProvider),
-        subSceneStore: ref.read(subSceneStoreProvider),
-        dialogueSpeakerStore: ref.read(dialogueSpeakerStoreProvider),
-        onProgress: _reportProgress,
-      );
       if (!mounted) return;
-      final unreadableCount = confirmed.unreadableFiles.length;
-      final incomplete = unreadableCount > 0;
-      final annotationSuffix = result.annotationCount > 0
-          ? '、${result.annotationCount} 条批注'
-          : '';
-      final workbenchSuffix = [
-        if (result.subSceneCount > 0) '${result.subSceneCount} 个分场',
-        if (result.reviewEntryCount > 0) '${result.reviewEntryCount} 条审阅记录',
-        if (result.dialogueOverrideCount > 0)
-          '${result.dialogueOverrideCount} 条对白分类',
-      ].join('、');
-      final message =
-          '已导入《${result.project.title}》（${result.chapterCount} 章正文、${result.characterCount} 个人物、${result.worldNodeCount} 条设定$annotationSuffix'
-          '${workbenchSuffix.isEmpty ? '' : '、$workbenchSuffix'}）'
-          '${incomplete ? '。有 $unreadableCount 个文件未能读取，未导入。' : ''}';
+      if (confirmed == null) {
+        _setCancelledStatus();
+        return;
+      }
+      var planToApply = confirmed;
+      final ambiguousPlacements = findAmbiguousAnnotationPlacements(
+        planToApply,
+      );
+      if (ambiguousPlacements.isNotEmpty) {
+        final selections = await showImportedAnnotationPlacementDialog(
+          context,
+          prompts: ambiguousPlacements,
+        );
+        if (!mounted) return;
+        if (selections == null) {
+          _setCancelledStatus();
+          return;
+        }
+        planToApply = planToApply.copyWith(
+          annotationPlacementSelections: selections,
+        );
+      }
+      final workspaceStore = ref.read(appWorkspaceStoreProvider);
+      final ExternalImportResult result;
+      try {
+        result = await applyExternalImportPlan(
+          plan: planToApply,
+          workspaceStore: workspaceStore,
+          draftStore: ref.read(appDraftStoreProvider),
+          quickMarkStore: ref.read(quickMarkStoreProvider),
+          subSceneStore: ref.read(subSceneStoreProvider),
+          dialogueSpeakerStore: ref.read(dialogueSpeakerStoreProvider),
+          onProgress: _reportProgress,
+        );
+      } on ProcessException catch (error) {
+        _setErrorStatus(
+          '保存导入内容失败：无法调用系统工具（${error.executable}）：${error.message}',
+        );
+        return;
+      } on FileSystemException catch (error) {
+        _setErrorStatus('保存导入内容失败：${error.message}');
+        return;
+      } catch (error) {
+        _setErrorStatus('保存导入内容失败，部分内容可能已写入：$error');
+        return;
+      }
+      if (!mounted) return;
+      final outcome = formatExternalImportOutcome(
+        result: result,
+        unreadableFileCount: planToApply.unreadableFiles.length,
+      );
       setState(() {
         _progressActive = false;
         _progressFraction = null;
-        _lastStatusMessage = message;
-        _lastStatusIsError = incomplete;
+        _lastStatusMessage = outcome.message;
+        _lastStatusIsError = outcome.isError;
       });
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(SnackBar(content: Text(message)));
+      ).showSnackBar(SnackBar(content: Text(outcome.message)));
       if (workspaceStore.currentProjectId == result.project.id) {
         await AppNavigator.push(context, AppRoutes.workbench);
       }
-    } on ProcessException catch (error) {
-      _setErrorStatus(
-        '读取导入文件失败：无法调用系统工具（${error.executable}）：${error.message}',
-      );
-    } on FileSystemException catch (error) {
-      _setErrorStatus('读取导入文件失败：${error.message}');
     } finally {
       if (mounted) {
         setState(() {

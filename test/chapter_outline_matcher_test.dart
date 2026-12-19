@@ -121,7 +121,7 @@ void main() {
       );
     });
 
-    test('scene lookup prefers pinned node then linked node then title', () {
+    test('scene lookup prefers pinned node then linked node', () {
       const scene = SceneRecord(
         id: 'scene-1',
         chapterLabel: '第 1 章 / 场景 01',
@@ -158,7 +158,11 @@ void main() {
         'pinned',
       );
       expect(
-        detailedOutlineNodeForScene(scene: scene, worldNodes: nodes)?.id,
+        detailedOutlineNodeForScene(
+          scene: scene,
+          worldNodes: nodes,
+          pinnedNodeId: null,
+        )?.id,
         'linked',
       );
       expect(
@@ -172,11 +176,16 @@ void main() {
               summary: '匹配内容',
             ),
           ],
-        )?.id,
-        'matched',
+          pinnedNodeId: null,
+        ),
+        isNull,
       );
       expect(
-        detailedOutlineNodeForScene(scene: scene, worldNodes: const []),
+        detailedOutlineNodeForScene(
+          scene: scene,
+          worldNodes: const [],
+          pinnedNodeId: null,
+        ),
         isNull,
       );
     });

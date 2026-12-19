@@ -226,37 +226,36 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
   }
 
   Future<void> _createScene() async {
-    var title = '';
-    final result = await showDialog<String>(
-      context: context,
-      barrierLabel: '关闭',
-      builder: (dialogContext) => DesktopModalDialog(
-        title: '新建章节',
-        width: 520,
-        body: AppDialogField(
-          label: '章节标题',
-          child: TextField(
-            key: WorkbenchShellPage.sceneTitleFieldKey,
-            autofocus: true,
-            onChanged: (value) => title = value.trim(),
-            decoration: const InputDecoration(hintText: '输入章节标题'),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(title),
-            child: const Text('保存'),
-          ),
-        ],
-      ),
-    );
-    if (result == null || result.isEmpty || !mounted) return;
-    await _navigateAfterSaving(() {
-      _orb.createScene(result);
+    await _navigateAfterSaving(() async {
+      if (!mounted) return;
+      final workspace = _orb.workspaceStore;
+      final reusePlaceholder = _draftController.text.trim().isEmpty;
+      final result = await showNewSceneDialog(
+        context,
+        volumeOptions: workspace.availableVolumeTitles,
+        initialVolume: workspace.currentSceneOrNull?.volumeTitle ?? '',
+        matchOutlineCandidates: workspace.matchOutlineCandidatesForTitle,
+        validateNewScene:
+            (title, volumeTitle, associateOutline, outlineNodeId) =>
+                workspace.findNewSceneLocationConflict(
+                  title: title,
+                  volumeTitle: volumeTitle,
+                  associateOutline: associateOutline,
+                  outlineNodeId: outlineNodeId,
+                  reusePlaceholder: reusePlaceholder,
+                ),
+        autofocus: true,
+        fieldKey: WorkbenchShellPage.sceneTitleFieldKey,
+      );
+      if (result == null || !mounted) return;
+      _orb.createScene(
+        result.title,
+        volumeTitle: result.volumeTitle,
+        matchOutline: result.associateOutline,
+        pinMatchedOutline: result.pinOutline,
+        reusePlaceholder: reusePlaceholder,
+        outlineNodeId: result.outlineNodeId,
+      );
       if (_orb.isChapterDrawerOpen) _toggleChapterDrawer();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _draftFocusNode.requestFocus();

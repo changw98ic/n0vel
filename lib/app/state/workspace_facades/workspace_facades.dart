@@ -25,9 +25,34 @@ abstract interface class WorkspaceProjectSceneFacade {
     required String sceneId,
     required String recentLocation,
   });
-  void createScene(String title);
+  List<ChapterOutlineMatch> matchOutlineCandidatesForTitle(String title);
+  String? findSceneLocationConflict({
+    required String sceneId,
+    required String chapterLabel,
+    required String volumeTitle,
+  });
+  String? findNewSceneLocationConflict({
+    required String title,
+    required String volumeTitle,
+    bool associateOutline = true,
+    String? outlineNodeId,
+    bool reusePlaceholder = true,
+  });
+  List<String> get availableVolumeTitles;
+  void createScene(
+    String title, {
+    String? volumeTitle,
+    String? outlineNodeId,
+    bool matchOutline = true,
+    bool pinMatchedOutline = true,
+    bool reusePlaceholder = true,
+  });
   void renameCurrentScene(String title);
   void updateCurrentSceneChapterLabel(String chapterLabel);
+  void updateCurrentSceneLocation({
+    required String chapterLabel,
+    required String volumeTitle,
+  });
   void updateCurrentSceneSummary(String summary);
   void updateSceneWritingStatus({
     required String sceneId,

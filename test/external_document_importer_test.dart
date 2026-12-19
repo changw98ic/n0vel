@@ -1138,6 +1138,7 @@ $synopsis
       const workbenchScene = ImportedSceneWorkbenchData(
         sceneTitle: '第一章',
         chapterLabel: '第 1 章',
+        manuscriptPath: '正文/第一章.md',
         subScenes: [],
         dialogueOverrides: [],
       );

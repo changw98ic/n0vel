@@ -34,6 +34,12 @@ class StandardExportInput {
   final StandardExportMode mode;
 }
 
+String standardSceneHeading(SceneRecord scene) {
+  final volume = scene.volumeTitle.trim();
+  final location = scene.displayLocation;
+  return volume.isEmpty ? location : '$volume · $location';
+}
+
 String? markdownHeadingTitle(String line) {
   final trimmedLeft = line.trimLeft();
   var marks = 0;

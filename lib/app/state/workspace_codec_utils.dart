@@ -320,9 +320,17 @@ List<ProjectRecord> _sortAndDedupeProjects(List<ProjectRecord> projects) {
 }
 
 String chapterLabelFromRecentLocation(String recentLocation) {
-  final parts = recentLocation.split('·');
-  final label = parts.first.trim();
-  return label.isEmpty ? '第 1 章 / 场景 01' : label;
+  final parts = [for (final part in recentLocation.split('·')) part.trim()];
+  if (parts.isEmpty || parts.first.isEmpty) {
+    return '第 1 章 / 场景 01';
+  }
+  if (parts.length >= 2 &&
+      !parts.first.contains('/') &&
+      looksLikeSceneVolumeTitle(parts.first) &&
+      looksLikeSceneChapterLabel(parts[1])) {
+    return parts[1];
+  }
+  return parts.first;
 }
 
 String sceneTitleFromRecentLocation(String recentLocation) {
@@ -333,15 +341,23 @@ String sceneTitleFromRecentLocation(String recentLocation) {
   return parts.last.trim();
 }
 
-String nextSceneChapterLabel(List<SceneRecord> scenes) {
-  if (scenes.isEmpty) {
+String nextSceneChapterLabel(List<SceneRecord> scenes, {String? volumeTitle}) {
+  final scopedScenes = volumeTitle == null
+      ? scenes
+      : [
+          for (final scene in scenes)
+            if (sceneVolumeKey(scene.volumeTitle) ==
+                sceneVolumeKey(volumeTitle))
+              scene,
+        ];
+  if (scopedScenes.isEmpty) {
     return '第 1 章 / 场景 01';
   }
-  final chapterNumbers = scenes
+  final chapterNumbers = scopedScenes
       .map((scene) => scene.locationParts.chapterNumber)
       .whereType<int>();
   final nextNumber = chapterNumbers.isEmpty
-      ? scenes.length + 1
+      ? scopedScenes.length + 1
       : chapterNumbers.reduce((a, b) => a > b ? a : b) + 1;
   return '第 $nextNumber 章 / 场景 01';
 }

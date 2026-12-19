@@ -167,7 +167,7 @@ class DesignActionButton extends StatelessWidget {
   }
 }
 
-class DesktopModalDialog extends StatelessWidget {
+class DesktopModalDialog extends StatefulWidget {
   const DesktopModalDialog({
     super.key,
     required this.title,
@@ -175,6 +175,7 @@ class DesktopModalDialog extends StatelessWidget {
     this.body,
     required this.actions,
     this.width = 720,
+    this.scrollableBody = true,
   });
 
   final String title;
@@ -182,10 +183,26 @@ class DesktopModalDialog extends StatelessWidget {
   final Widget? body;
   final List<Widget> actions;
   final double width;
+  final bool scrollableBody;
+
+  @override
+  State<DesktopModalDialog> createState() => _DesktopModalDialogState();
+}
+
+class _DesktopModalDialogState extends State<DesktopModalDialog> {
+  final ScrollController _bodyScrollController = ScrollController();
+
+  @override
+  void dispose() {
+    _bodyScrollController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final palette = desktopPalette(context);
+    final body = widget.body;
     return Dialog(
       backgroundColor: Colors.transparent,
       elevation: 0,
@@ -194,30 +211,58 @@ class DesktopModalDialog extends StatelessWidget {
         vertical: AppDesignTokens.space24,
       ),
       child: Container(
-        width: width,
+        width: widget.width,
         padding: const EdgeInsets.all(AppDesignTokens.space20),
-        decoration: appModalDecoration(context),
+        decoration: appModalDecoration(context, color: palette.elevated),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              title,
-              style: theme.textTheme.titleMedium?.copyWith(fontSize: 18),
+              widget.title,
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontSize: 18,
+                fontWeight: FontWeight.w600,
+              ),
             ),
-            if (description != null) ...[
-              const SizedBox(height: AppDesignTokens.space12),
-              Text(description!, style: theme.textTheme.bodyMedium),
+            if (widget.description case final description?) ...[
+              const SizedBox(height: AppDesignTokens.space8),
+              Text(
+                description,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
             ],
-            if (body case final content?) ...[
+            if (body != null) ...[
               const SizedBox(height: AppDesignTokens.space16),
-              Flexible(child: content),
+              Flexible(
+                child: widget.scrollableBody
+                    ? Scrollbar(
+                        controller: _bodyScrollController,
+                        thumbVisibility: true,
+                        child: SingleChildScrollView(
+                          controller: _bodyScrollController,
+                          padding: const EdgeInsets.only(
+                            right: AppDesignTokens.space8,
+                          ),
+                          child: body,
+                        ),
+                      )
+                    : body,
+              ),
               const SizedBox(height: AppDesignTokens.space16),
             ] else
               const SizedBox(height: AppDesignTokens.space12),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [Wrap(spacing: 10, runSpacing: 10, children: actions)],
+            SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                alignment: WrapAlignment.end,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 10,
+                runSpacing: 10,
+                children: widget.actions,
+              ),
             ),
           ],
         ),

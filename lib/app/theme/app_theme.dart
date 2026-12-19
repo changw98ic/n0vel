@@ -248,6 +248,7 @@ class AppTheme {
       onError: c.surface,
       surface: c.surface,
       onSurface: c.onSurface,
+      onSurfaceVariant: c.secondaryText,
     );
 
     final base = ThemeData(
@@ -306,6 +307,7 @@ class AppTheme {
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: c.elevated,
+        hintStyle: base.textTheme.bodyMedium?.copyWith(color: c.secondaryText),
         contentPadding: const EdgeInsets.symmetric(
           horizontal: AppDesignTokens.space12,
           vertical: 10,
@@ -327,6 +329,8 @@ class AppTheme {
         style: FilledButton.styleFrom(
           backgroundColor: c.buttonPrimaryFill,
           foregroundColor: c.foregroundInverse,
+          disabledBackgroundColor: c.subtle,
+          disabledForegroundColor: c.secondaryText,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(AppDesignTokens.radiusMedium),
           ),
@@ -342,6 +346,8 @@ class AppTheme {
         style: OutlinedButton.styleFrom(
           foregroundColor: c.onSurface,
           backgroundColor: c.buttonSecondaryFill,
+          disabledBackgroundColor: c.subtle,
+          disabledForegroundColor: c.tertiaryText,
           side: BorderSide(color: c.buttonSecondaryBorder),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(AppDesignTokens.radiusMedium),
@@ -356,6 +362,7 @@ class AppTheme {
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
           foregroundColor: c.onSurface,
+          disabledForegroundColor: c.tertiaryText,
           textStyle: base.textTheme.bodySmall?.copyWith(
             fontWeight: FontWeight.w600,
           ),

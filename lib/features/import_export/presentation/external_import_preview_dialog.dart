@@ -49,12 +49,9 @@ class _ExternalImportPreviewDialogState
 
   ExternalImportPlan get _currentPlan {
     final duplicateGroups = findDuplicateCharacterGroups(_items);
-    return ExternalImportPlan(
+    return widget.initialPlan.copyWith(
       bookTitle: _titleController.text.trim(),
       items: _items,
-      unreadableFiles: widget.initialPlan.unreadableFiles,
-      annotationScenes: widget.initialPlan.annotationScenes,
-      workbenchScenes: widget.initialPlan.workbenchScenes,
       mergeDuplicateCharacters: {
         for (final group in duplicateGroups)
           if (_mergeDuplicateCharacters[group.name] ?? false) group.name,
@@ -212,6 +209,13 @@ class _ExternalImportPreviewDialogState
     final hasAnyImportable = _items.any(
       (item) => item.role != ImportedDocumentRole.ignore,
     );
+    final annotationCount = plan.annotationScenes.fold<int>(
+      0,
+      (total, scene) => total + scene.annotations.length,
+    );
+    final ambiguousAnnotationCount = findAmbiguousAnnotationPlacements(
+      plan,
+    ).length;
 
     return DesktopModalDialog(
       title: '导入预览与分类确认',
@@ -521,12 +525,25 @@ class _ExternalImportPreviewDialogState
             ],
             Text(
               '将导入：${plan.chapterCount} 章正文 · ${plan.outlineCount} 份大纲/细纲 · '
-              '${plan.characterCount} 份人物设定 · ${plan.worldSettingCount} 份设定资料',
+              '${plan.characterCount} 份人物设定 · ${plan.worldSettingCount} 份设定资料'
+              '${annotationCount > 0 ? ' · $annotationCount 条批注' : ''}',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: palette.secondaryText,
                 fontWeight: AppDesignTokens.weightMedium,
               ),
             ),
+            if (ambiguousAnnotationCount > 0) ...[
+              const SizedBox(height: 4),
+              Text(
+                '其中 $ambiguousAnnotationCount 条批注需要下一步确认位置。',
+                key: const ValueKey<String>(
+                  'external-import-ambiguous-annotation-count',
+                ),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: palette.secondaryText,
+                ),
+              ),
+            ],
             const SizedBox(height: 4),
             Text(
               mergedAwayCount > 0
@@ -544,7 +561,7 @@ class _ExternalImportPreviewDialogState
         ),
       ),
       actions: [
-        OutlinedButton(
+        TextButton(
           onPressed: () => Navigator.of(context).pop(),
           child: const Text('取消'),
         ),

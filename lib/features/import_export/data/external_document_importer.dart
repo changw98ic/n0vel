@@ -31,11 +31,15 @@ class ParsedChapter {
     required this.title,
     required this.body,
     this.volumeTitle = '',
+    this.chapterLabel = '',
+    this.sourcePath = '',
   });
 
   final String title;
   final String body;
   final String volumeTitle;
+  final String chapterLabel;
+  final String sourcePath;
 }
 
 /// 正文开头疑似目录条目的检查结果，供导入预览确认。
@@ -61,18 +65,20 @@ class ImportedDocumentStructure {
   const ImportedDocumentStructure({
     required this.role,
     required this.entryLevel,
+    this.path = '',
     this.chapterOrder,
-    this.volumeTitle,
+    this.volumeTitle = '',
+    this.chapterLabel = '',
+    this.title = '',
   });
 
   final ImportedDocumentRole role;
   final int entryLevel;
-
-  /// 导出时记录的章节顺序，仅正文文件有值。
+  final String path;
   final int? chapterOrder;
-
-  /// 导出时记录的所属卷名，仅正文文件有值。
-  final String? volumeTitle;
+  final String volumeTitle;
+  final String chapterLabel;
+  final String title;
 }
 
 class ImportedDocumentItem {
@@ -147,6 +153,8 @@ class ImportedDocumentItem {
                 title: chapter.title,
                 body: chapter.body,
                 volumeTitle: itemVolume,
+                chapterLabel: chapter.chapterLabel,
+                sourcePath: chapter.sourcePath,
               ),
       ];
     }
@@ -159,6 +167,8 @@ class ImportedDocumentItem {
                 title: chapter.title,
                 body: chapter.body,
                 volumeTitle: itemVolume,
+                chapterLabel: chapter.chapterLabel,
+                sourcePath: chapter.sourcePath,
               )
             : chapter,
     ];
@@ -199,6 +209,7 @@ class ImportedAnnotationRecord {
     required this.endOffset,
     required this.createdAtMs,
     required this.updatedAtMs,
+    required this.offsetReliable,
   });
 
   final String category;
@@ -209,6 +220,7 @@ class ImportedAnnotationRecord {
   final int endOffset;
   final int createdAtMs;
   final int updatedAtMs;
+  final bool offsetReliable;
 
   Map<String, Object?> toJson() => {
     'category': category,
@@ -217,6 +229,7 @@ class ImportedAnnotationRecord {
     'quotedText': quotedText,
     'startOffset': startOffset,
     'endOffset': endOffset,
+    'offsetReliable': offsetReliable,
     'createdAtMs': createdAtMs,
     'updatedAtMs': updatedAtMs,
   };
@@ -231,6 +244,7 @@ class ImportedAnnotationRecord {
     final endOffset = raw['endOffset'];
     final createdAtMs = raw['createdAtMs'];
     final updatedAtMs = raw['updatedAtMs'];
+    final rawOffsetReliable = raw['offsetReliable'];
     if (category is! String ||
         note is! String ||
         status is! String ||
@@ -238,7 +252,8 @@ class ImportedAnnotationRecord {
         startOffset is! int ||
         endOffset is! int ||
         createdAtMs is! int ||
-        updatedAtMs is! int) {
+        updatedAtMs is! int ||
+        rawOffsetReliable is! bool) {
       throw const FormatException('批注条目字段缺失');
     }
     if (!QuickMarkCategory.values.any((item) => item.name == category) ||
@@ -256,6 +271,7 @@ class ImportedAnnotationRecord {
       endOffset: endOffset,
       createdAtMs: createdAtMs,
       updatedAtMs: updatedAtMs,
+      offsetReliable: rawOffsetReliable,
     );
   }
 }
@@ -265,6 +281,7 @@ class ImportedSceneAnnotations {
     required this.sceneTitle,
     required this.chapterLabel,
     required this.annotations,
+    required this.manuscriptPath,
     this.volumeTitle = '',
   });
 
@@ -272,34 +289,82 @@ class ImportedSceneAnnotations {
   final String chapterLabel;
   final List<ImportedAnnotationRecord> annotations;
   final String volumeTitle;
+  final String manuscriptPath;
 
   Map<String, Object?> toJson() => {
     'sceneTitle': sceneTitle,
     'chapterLabel': chapterLabel,
-    if (volumeTitle.trim().isNotEmpty) 'volumeTitle': volumeTitle,
+    'volumeTitle': volumeTitle,
+    'manuscriptPath': manuscriptPath,
     'annotations': [for (final annotation in annotations) annotation.toJson()],
   };
 
   static ImportedSceneAnnotations fromJson(Object? raw) {
+    final header = _parseSceneHeader(raw);
+    return ImportedSceneAnnotations(
+      sceneTitle: header.sceneTitle,
+      chapterLabel: header.chapterLabel,
+      volumeTitle: header.volumeTitle,
+      manuscriptPath: header.manuscriptPath,
+      annotations: [
+        for (final annotation in header.annotations)
+          ImportedAnnotationRecord.fromJson(annotation),
+      ],
+    );
+  }
+
+  static ({ImportedSceneAnnotations scene, int invalidAnnotationCount})
+  parseLenient(Object? raw) {
+    final header = _parseSceneHeader(raw);
+    final records = <ImportedAnnotationRecord>[];
+    var invalidAnnotationCount = 0;
+    for (final annotation in header.annotations) {
+      try {
+        records.add(ImportedAnnotationRecord.fromJson(annotation));
+      } on FormatException {
+        invalidAnnotationCount++;
+      }
+    }
+    return (
+      scene: ImportedSceneAnnotations(
+        sceneTitle: header.sceneTitle,
+        chapterLabel: header.chapterLabel,
+        volumeTitle: header.volumeTitle,
+        manuscriptPath: header.manuscriptPath,
+        annotations: records,
+      ),
+      invalidAnnotationCount: invalidAnnotationCount,
+    );
+  }
+
+  static ({
+    String sceneTitle,
+    String chapterLabel,
+    String volumeTitle,
+    String manuscriptPath,
+    List<Object?> annotations,
+  })
+  _parseSceneHeader(Object? raw) {
     if (raw is! Map) throw const FormatException('场景批注格式错误');
     final sceneTitle = raw['sceneTitle'];
     final chapterLabel = raw['chapterLabel'];
     final volumeTitle = raw['volumeTitle'];
+    final manuscriptPath = raw['manuscriptPath'];
     final annotations = raw['annotations'];
     if (sceneTitle is! String ||
         chapterLabel is! String ||
-        (volumeTitle != null && volumeTitle is! String) ||
+        volumeTitle is! String ||
+        manuscriptPath is! String ||
+        manuscriptPath.trim().isEmpty ||
         annotations is! List) {
       throw const FormatException('场景批注字段缺失');
     }
-    return ImportedSceneAnnotations(
+    return (
       sceneTitle: sceneTitle,
       chapterLabel: chapterLabel,
-      volumeTitle: volumeTitle is String ? volumeTitle : '',
-      annotations: [
-        for (final annotation in annotations)
-          ImportedAnnotationRecord.fromJson(annotation),
-      ],
+      volumeTitle: volumeTitle,
+      manuscriptPath: manuscriptPath.trim(),
+      annotations: List<Object?>.from(annotations),
     );
   }
 }
@@ -484,12 +549,62 @@ class ImportedDialogueOverrideRecord {
   }
 }
 
+class ImportedTextRangeCandidate {
+  const ImportedTextRangeCandidate({
+    required this.startOffset,
+    required this.endOffset,
+    required this.snippet,
+  });
+
+  final int startOffset;
+  final int endOffset;
+  final String snippet;
+}
+
+class ImportedTextRangeInspection {
+  const ImportedTextRangeInspection({
+    this.exactStart,
+    this.exactEnd,
+    this.candidates = const [],
+  });
+
+  final int? exactStart;
+  final int? exactEnd;
+  final List<ImportedTextRangeCandidate> candidates;
+
+  bool get isExact => exactStart != null && exactEnd != null;
+}
+
+class ImportedAnnotationPlacementPrompt {
+  const ImportedAnnotationPlacementPrompt({
+    required this.key,
+    required this.sceneTitle,
+    required this.chapterLabel,
+    required this.volumeTitle,
+    required this.note,
+    required this.quotedText,
+    required this.candidates,
+  });
+
+  final String key;
+  final String sceneTitle;
+  final String chapterLabel;
+  final String volumeTitle;
+  final String note;
+  final String quotedText;
+  final List<ImportedTextRangeCandidate> candidates;
+}
+
+String importedAnnotationPlacementKey(int bundleIndex, int annotationIndex) =>
+    '$bundleIndex:$annotationIndex';
+
 class ImportedSceneWorkbenchData {
   const ImportedSceneWorkbenchData({
     required this.sceneTitle,
     required this.chapterLabel,
     required this.subScenes,
     required this.dialogueOverrides,
+    required this.manuscriptPath,
     this.volumeTitle = '',
   });
 
@@ -498,11 +613,13 @@ class ImportedSceneWorkbenchData {
   final List<ImportedSubSceneRecord> subScenes;
   final List<ImportedDialogueOverrideRecord> dialogueOverrides;
   final String volumeTitle;
+  final String manuscriptPath;
 
   Map<String, Object?> toJson() => {
     'sceneTitle': sceneTitle,
     'chapterLabel': chapterLabel,
-    if (volumeTitle.trim().isNotEmpty) 'volumeTitle': volumeTitle,
+    'volumeTitle': volumeTitle,
+    'manuscriptPath': manuscriptPath,
     'subScenes': [for (final subScene in subScenes) subScene.toJson()],
     'dialogueOverrides': [
       for (final override in dialogueOverrides) override.toJson(),
@@ -514,11 +631,14 @@ class ImportedSceneWorkbenchData {
     final sceneTitle = raw['sceneTitle'];
     final chapterLabel = raw['chapterLabel'];
     final volumeTitle = raw['volumeTitle'];
+    final manuscriptPath = raw['manuscriptPath'];
     final subScenes = raw['subScenes'];
     final dialogueOverrides = raw['dialogueOverrides'];
     if (sceneTitle is! String ||
         chapterLabel is! String ||
-        (volumeTitle != null && volumeTitle is! String) ||
+        volumeTitle is! String ||
+        manuscriptPath is! String ||
+        manuscriptPath.trim().isEmpty ||
         subScenes is! List ||
         dialogueOverrides is! List) {
       throw const FormatException('工作台记录场景字段缺失');
@@ -526,7 +646,8 @@ class ImportedSceneWorkbenchData {
     return ImportedSceneWorkbenchData(
       sceneTitle: sceneTitle,
       chapterLabel: chapterLabel,
-      volumeTitle: volumeTitle is String ? volumeTitle : '',
+      volumeTitle: volumeTitle,
+      manuscriptPath: manuscriptPath.trim(),
       subScenes: [
         for (final subScene in subScenes)
           ImportedSubSceneRecord.fromJson(subScene),
@@ -534,6 +655,103 @@ class ImportedSceneWorkbenchData {
       dialogueOverrides: [
         for (final override in dialogueOverrides)
           ImportedDialogueOverrideRecord.fromJson(override),
+      ],
+    );
+  }
+}
+
+class ImportedWorldNodeRef {
+  const ImportedWorldNodeRef({
+    required this.title,
+    required this.type,
+    this.occurrence = 0,
+  });
+
+  final String title;
+  final String type;
+  final int occurrence;
+
+  Map<String, Object?> toJson() => {
+    'title': title,
+    'type': type,
+    'occurrence': occurrence,
+  };
+
+  static ImportedWorldNodeRef fromJson(Object? raw) {
+    if (raw is! Map) throw const FormatException('世界节点引用格式错误');
+    final title = raw['title'];
+    final type = raw['type'];
+    final occurrence = raw['occurrence'];
+    if (title is! String ||
+        type is! String ||
+        occurrence is! int ||
+        occurrence < 0) {
+      throw const FormatException('世界节点引用字段缺失');
+    }
+    final trimmedTitle = title.trim();
+    if (trimmedTitle.isEmpty) {
+      throw const FormatException('世界节点引用取值无效');
+    }
+    return ImportedWorldNodeRef(
+      title: trimmedTitle,
+      type: type.trim(),
+      occurrence: occurrence,
+    );
+  }
+}
+
+class ImportedSceneOutlineState {
+  const ImportedSceneOutlineState({
+    required this.sceneTitle,
+    required this.chapterLabel,
+    required this.manuscriptPath,
+    this.volumeTitle = '',
+    this.pinnedOutlineNode,
+    this.linkedWorldNodes = const [],
+  });
+
+  final String sceneTitle;
+  final String chapterLabel;
+  final String volumeTitle;
+  final String manuscriptPath;
+  final ImportedWorldNodeRef? pinnedOutlineNode;
+  final List<ImportedWorldNodeRef> linkedWorldNodes;
+
+  Map<String, Object?> toJson() => {
+    'sceneTitle': sceneTitle,
+    'chapterLabel': chapterLabel,
+    'volumeTitle': volumeTitle,
+    'manuscriptPath': manuscriptPath,
+    'pinnedOutlineNode': pinnedOutlineNode?.toJson(),
+    'linkedWorldNodes': [for (final node in linkedWorldNodes) node.toJson()],
+  };
+
+  static ImportedSceneOutlineState fromJson(Object? raw) {
+    if (raw is! Map) throw const FormatException('场景关联状态格式错误');
+    final sceneTitle = raw['sceneTitle'];
+    final chapterLabel = raw['chapterLabel'];
+    final volumeTitle = raw['volumeTitle'];
+    final manuscriptPath = raw['manuscriptPath'];
+    final rawPinned = raw['pinnedOutlineNode'];
+    final rawLinked = raw['linkedWorldNodes'];
+    if (sceneTitle is! String ||
+        chapterLabel is! String ||
+        volumeTitle is! String ||
+        manuscriptPath is! String ||
+        manuscriptPath.trim().isEmpty ||
+        rawLinked is! List) {
+      throw const FormatException('场景关联状态字段缺失');
+    }
+    return ImportedSceneOutlineState(
+      sceneTitle: sceneTitle,
+      chapterLabel: chapterLabel,
+      volumeTitle: volumeTitle,
+      manuscriptPath: manuscriptPath.trim(),
+      pinnedOutlineNode: rawPinned == null
+          ? null
+          : ImportedWorldNodeRef.fromJson(rawPinned),
+      linkedWorldNodes: [
+        for (final node in rawLinked) ImportedWorldNodeRef.fromJson(node),
       ],
     );
   }
@@ -578,7 +796,10 @@ class ExternalImportPlan {
     this.unreadableFiles = const [],
     this.annotationScenes = const [],
     this.workbenchScenes = const [],
+    this.sceneOutlineStates = const [],
+    this.invalidAnnotationCount = 0,
     this.mergeDuplicateCharacters = const {},
+    this.annotationPlacementSelections = const {},
   });
 
   final String bookTitle;
@@ -586,7 +807,36 @@ class ExternalImportPlan {
   final List<String> unreadableFiles;
   final List<ImportedSceneAnnotations> annotationScenes;
   final List<ImportedSceneWorkbenchData> workbenchScenes;
+  final List<ImportedSceneOutlineState> sceneOutlineStates;
+  final int invalidAnnotationCount;
   final Set<String> mergeDuplicateCharacters;
+
+  final Map<String, int?> annotationPlacementSelections;
+
+  ExternalImportPlan copyWith({
+    String? bookTitle,
+    List<ImportedDocumentItem>? items,
+    List<String>? unreadableFiles,
+    List<ImportedSceneAnnotations>? annotationScenes,
+    List<ImportedSceneWorkbenchData>? workbenchScenes,
+    List<ImportedSceneOutlineState>? sceneOutlineStates,
+    int? invalidAnnotationCount,
+    Set<String>? mergeDuplicateCharacters,
+    Map<String, int?>? annotationPlacementSelections,
+  }) => ExternalImportPlan(
+    bookTitle: bookTitle ?? this.bookTitle,
+    items: items ?? this.items,
+    unreadableFiles: unreadableFiles ?? this.unreadableFiles,
+    annotationScenes: annotationScenes ?? this.annotationScenes,
+    workbenchScenes: workbenchScenes ?? this.workbenchScenes,
+    sceneOutlineStates: sceneOutlineStates ?? this.sceneOutlineStates,
+    invalidAnnotationCount:
+        invalidAnnotationCount ?? this.invalidAnnotationCount,
+    mergeDuplicateCharacters:
+        mergeDuplicateCharacters ?? this.mergeDuplicateCharacters,
+    annotationPlacementSelections:
+        annotationPlacementSelections ?? this.annotationPlacementSelections,
+  );
 
   List<DuplicateCharacterGroup> get duplicateCharacterGroups =>
       findDuplicateCharacterGroups(items);
@@ -619,6 +869,10 @@ class ExternalImportResult {
     required this.characterCount,
     required this.worldNodeCount,
     this.annotationCount = 0,
+    this.skippedAnnotationCount = 0,
+    this.authorSkippedAnnotationCount = 0,
+    this.unmatchedAnnotationCount = 0,
+    this.invalidAnnotationCount = 0,
     this.subSceneCount = 0,
     this.reviewEntryCount = 0,
     this.dialogueOverrideCount = 0,
@@ -629,6 +883,10 @@ class ExternalImportResult {
   final int characterCount;
   final int worldNodeCount;
   final int annotationCount;
+  final int skippedAnnotationCount;
+  final int authorSkippedAnnotationCount;
+  final int unmatchedAnnotationCount;
+  final int invalidAnnotationCount;
   final int subSceneCount;
   final int reviewEntryCount;
   final int dialogueOverrideCount;
@@ -1017,33 +1275,6 @@ bool _isCharacterDirectoryGuideName(String raw) {
   ).hasMatch(name);
 }
 
-bool _isExportedChapter(File file, String name) {
-  final directory = file.parent.absolute;
-  final segments = directory.uri.pathSegments
-      .where((part) => part.isNotEmpty)
-      .toList();
-  final manuscriptIndex = segments.lastIndexWhere((part) => part == '正文');
-  if (manuscriptIndex < 0 || segments.length - 1 - manuscriptIndex > 1) {
-    return false;
-  }
-  var hasOutline = false;
-  var cursor = directory;
-  for (var depth = 0; depth <= 3; depth++) {
-    if (File('${cursor.path}${Platform.pathSeparator}大纲.md').existsSync()) {
-      hasOutline = true;
-      break;
-    }
-    final parent = cursor.parent;
-    if (parent.path == cursor.path) break;
-    cursor = parent;
-  }
-  if (!hasOutline) return false;
-  final stem = _stripExtension(name);
-  return _chapterUnderscorePattern.hasMatch(name) ||
-      _numericPrefixPattern.hasMatch(name) ||
-      _chapterFileStemPattern.hasMatch(stem);
-}
-
 final _outlineContentHint = RegExp(r'(全书总纲|故事总纲|作品总纲|总纲|分卷大纲|作品大纲|全书大纲|故事大纲)');
 final _detailedOutlineContentHint = RegExp(r'(分场细纲|章节细纲|细纲)');
 final _characterContentHint = RegExp(r'(人物志|人物档案|人物设定|角色设定|人物表)');
@@ -1197,6 +1428,8 @@ Future<ExternalImportPlan> prepareExternalImportFromPaths(
       unreadableFiles: [...collected.unreadableFiles, ...payload.errors],
       annotationScenes: payload.annotationScenes,
       workbenchScenes: payload.workbenchScenes,
+      sceneOutlineStates: payload.sceneOutlineStates,
+      invalidAnnotationCount: payload.invalidAnnotationCount,
       fileStructures: payload.fileStructures,
       relativeRootPath: relativeRootPath,
       onProgress: onProgress,
@@ -1256,6 +1489,8 @@ String? _inferSuggestedTitle(List<String> rawPaths) {
 typedef _ImportPayload = ({
   List<ImportedSceneAnnotations> annotationScenes,
   List<ImportedSceneWorkbenchData> workbenchScenes,
+  List<ImportedSceneOutlineState> sceneOutlineStates,
+  int invalidAnnotationCount,
   Map<String, ImportedDocumentStructure> fileStructures,
   List<String> errors,
 });
@@ -1291,6 +1526,8 @@ _ImportPayload _loadImportedPayload({
   }
   final annotationScenes = <ImportedSceneAnnotations>[];
   final workbenchScenes = <ImportedSceneWorkbenchData>[];
+  final sceneOutlineStates = <ImportedSceneOutlineState>[];
+  var invalidAnnotationCount = 0;
   final fileStructures = <String, ImportedDocumentStructure>{};
   final errors = <String>[];
   for (final payload in payloadFiles) {
@@ -1310,7 +1547,13 @@ _ImportPayload _loadImportedPayload({
         }
       } else {
         for (final rawScene in rawScenes) {
-          annotationScenes.add(ImportedSceneAnnotations.fromJson(rawScene));
+          try {
+            final parsed = ImportedSceneAnnotations.parseLenient(rawScene);
+            annotationScenes.add(parsed.scene);
+            invalidAnnotationCount += parsed.invalidAnnotationCount;
+          } on FormatException {
+            invalidAnnotationCount += _lostAnnotationCount(rawScene);
+          }
         }
       }
     } on FormatException {
@@ -1321,7 +1564,7 @@ _ImportPayload _loadImportedPayload({
   }
   for (final file in structureFiles) {
     try {
-      _readImportedFileStructures(file, fileStructures);
+      _readImportedFileStructures(file, fileStructures, sceneOutlineStates);
     } on FormatException {
       errors.add(file.path);
     } on FileSystemException {
@@ -1331,14 +1574,25 @@ _ImportPayload _loadImportedPayload({
   return (
     annotationScenes: annotationScenes,
     workbenchScenes: workbenchScenes,
+    sceneOutlineStates: sceneOutlineStates,
+    invalidAnnotationCount: invalidAnnotationCount,
     fileStructures: fileStructures,
     errors: errors,
   );
 }
 
+int _lostAnnotationCount(Object? rawScene) {
+  if (rawScene is Map) {
+    final annotations = rawScene['annotations'];
+    if (annotations is List) return annotations.length;
+  }
+  return 1;
+}
+
 void _readImportedFileStructures(
   File manifestFile,
   Map<String, ImportedDocumentStructure> target,
+  List<ImportedSceneOutlineState> targetSceneStates,
 ) {
   final decoded = jsonDecode(manifestFile.readAsStringSync());
   if (decoded is! Map || decoded['schemaVersion'] != 1) {
@@ -1363,13 +1617,17 @@ void _readImportedFileStructures(
     final entryLevel = rawFile['entryLevel'];
     final rawOrder = rawFile['order'];
     final rawVolume = rawFile['volume'];
+    final rawChapterLabel = rawFile['chapterLabel'];
+    final rawTitle = rawFile['title'];
     if (path is! String ||
         path.trim().isEmpty ||
         roleName is! String ||
         entryLevel is! int ||
         entryLevel < 1 ||
         entryLevel > 6 ||
-        (rawVolume != null && rawVolume is! String)) {
+        (rawVolume != null && rawVolume is! String) ||
+        (rawChapterLabel != null && rawChapterLabel is! String) ||
+        (rawTitle != null && rawTitle is! String)) {
       throw const FormatException('作品结构文件条目字段缺失');
     }
     final role = switch (roleName) {
@@ -1383,22 +1641,42 @@ void _readImportedFileStructures(
       throw const FormatException('作品结构文件条目顺序无效');
     }
     final chapterOrder = rawOrder as int?;
-    if (role == ImportedDocumentRole.manuscript && chapterOrder == null) {
-      throw const FormatException('作品结构文件条目缺少章节顺序');
+    if (role == ImportedDocumentRole.manuscript) {
+      if (chapterOrder == null) {
+        throw const FormatException('作品结构文件条目缺少章节顺序');
+      }
+      if (rawVolume is! String ||
+          rawChapterLabel is! String ||
+          rawTitle is! String) {
+        throw const FormatException('作品结构文件条目缺少章节信息');
+      }
     }
     final resolved = File.fromUri(manifestDirectory.uri.resolve(path)).absolute;
     if (!resolved.path.startsWith(directoryPrefix)) {
       throw const FormatException('作品结构文件条目路径无效');
     }
-    final volumeTitle = rawVolume is String ? rawVolume.trim() : '';
     parsedEntries[resolved.path] = ImportedDocumentStructure(
       role: role,
       entryLevel: entryLevel,
+      path: path.trim(),
       chapterOrder: chapterOrder,
-      volumeTitle: volumeTitle.isEmpty ? null : volumeTitle,
+      volumeTitle: rawVolume is String ? rawVolume.trim() : '',
+      chapterLabel: rawChapterLabel is String
+          ? rawChapterLabel.trim()
+          : '',
+      title: rawTitle is String ? rawTitle.trim() : '',
     );
   }
+  final rawSceneStates = decoded['sceneStates'];
+  if (rawSceneStates is! List) {
+    throw const FormatException('作品结构文件缺少场景关联状态');
+  }
+  final parsedSceneStates = <ImportedSceneOutlineState>[
+    for (final rawState in rawSceneStates)
+      ImportedSceneOutlineState.fromJson(rawState),
+  ];
   target.addAll(parsedEntries);
+  targetSceneStates.addAll(parsedSceneStates);
 }
 
 Future<ExternalImportPlan> prepareExternalImportFromFiles(
@@ -1407,6 +1685,8 @@ Future<ExternalImportPlan> prepareExternalImportFromFiles(
   List<String> unreadableFiles = const [],
   List<ImportedSceneAnnotations> annotationScenes = const [],
   List<ImportedSceneWorkbenchData> workbenchScenes = const [],
+  List<ImportedSceneOutlineState> sceneOutlineStates = const [],
+  int invalidAnnotationCount = 0,
   Map<String, ImportedDocumentStructure> fileStructures = const {},
   String? relativeRootPath,
   ImportExportProgressCallback? onProgress,
@@ -1432,23 +1712,32 @@ Future<ExternalImportPlan> prepareExternalImportFromFiles(
         ? file.path
         : file.uri.pathSegments.last;
     final declaredStructure = fileStructures[file.absolute.path];
-    final exportedHeading = _isExportedChapter(file, name)
+    final isDeclaredManuscript =
+        declaredStructure != null &&
+        declaredStructure.role == ImportedDocumentRole.manuscript;
+    final exportedHeading = isDeclaredManuscript
         ? _exportedChapterHeading.firstMatch(rawContent)
         : null;
-    if (exportedHeading case final heading?) {
-      final chapterVolume =
-          declaredStructure?.volumeTitle ?? relativeVolume ?? '';
+    final declaredSourcePath = declaredStructure != null
+        ? declaredStructure.path
+        : relativePath;
+    if (isDeclaredManuscript) {
+      final chapterVolume = declaredStructure.volumeTitle;
       items.add(
         ImportedDocumentItem(
           sourceName: name,
           content: rawContent,
           role: ImportedDocumentRole.manuscript,
           exportedChapter: ParsedChapter(
-            title: heading.group(1)!.trim(),
-            body: rawContent.substring(heading.end),
+            title: declaredStructure.title,
+            body: exportedHeading == null
+                ? rawContent
+                : rawContent.substring(exportedHeading.end),
             volumeTitle: chapterVolume,
+            chapterLabel: declaredStructure.chapterLabel,
+            sourcePath: declaredSourcePath,
           ),
-          declaredChapterOrder: declaredStructure?.chapterOrder,
+          declaredChapterOrder: declaredStructure.chapterOrder,
           volumeTitle: chapterVolume,
         ),
       );
@@ -1473,9 +1762,6 @@ Future<ExternalImportPlan> prepareExternalImportFromFiles(
                 frontmatter: frontmatter,
                 fullPath: relativePath,
               ),
-              volumeTitle: role == ImportedDocumentRole.manuscript
-                  ? (declaredStructure.volumeTitle ?? relativeVolume ?? '')
-                  : '',
             ),
           );
         } else {
@@ -1560,6 +1846,8 @@ Future<ExternalImportPlan> prepareExternalImportFromFiles(
     unreadableFiles: unreadableFiles,
     annotationScenes: annotationScenes,
     workbenchScenes: workbenchScenes,
+    sceneOutlineStates: sceneOutlineStates,
+    invalidAnnotationCount: invalidAnnotationCount,
   );
 }
 
@@ -4103,6 +4391,7 @@ Future<ExternalImportResult> applyExternalImportPlan({
 
   final createdScenes = <SceneRecord>[];
   final createdBodies = <String>[];
+  final createdSourcePaths = <String>[];
   final volumeChapterCounts = <String, int>{};
   await reportStage(
     allChapters.isEmpty ? '正在整理作品资料…' : '正在导入正文（共 ${allChapters.length} 章）…',
@@ -4115,20 +4404,23 @@ Future<ExternalImportResult> applyExternalImportPlan({
     if (volume.isEmpty) {
       labelIndex = i;
     } else {
-      final nextIndex = volumeChapterCounts[volume] ?? 0;
-      volumeChapterCounts[volume] = nextIndex + 1;
+      final volumeKey = sceneVolumeKey(volume);
+      final nextIndex = volumeChapterCounts[volumeKey] ?? 0;
+      volumeChapterCounts[volumeKey] = nextIndex + 1;
       labelIndex = nextIndex;
     }
     final scene = workspaceStore.createSceneInProject(
       project.id,
       chapter.title,
-      chapterLabel: _chapterLabelFor(chapter, labelIndex),
+      chapterLabel: _resolvedChapterLabel(chapter, labelIndex),
       summary: chapterSummaries[i],
       volumeTitle: volume,
+      reusePlaceholder: createdScenes.isEmpty,
     );
     if (scene != null) {
       createdScenes.add(scene);
       createdBodies.add(chapter.body);
+      createdSourcePaths.add(chapter.sourcePath.trim());
       await draftStore.importTextForScope(
         sceneScopeId: '${project.id}::${scene.id}',
         text: chapter.body,
@@ -4191,56 +4483,90 @@ Future<ExternalImportResult> applyExternalImportPlan({
     await reportStage('正在导入细纲与设定资料（${i + 1}/${worldEntries.length} 条）…');
   }
 
+  _restoreSceneOutlineStates(
+    workspaceStore: workspaceStore,
+    states: plan.sceneOutlineStates,
+    createdScenes: createdScenes,
+    createdSourcePaths: createdSourcePaths,
+  );
+
   var annotationCount = 0;
+  var authorSkippedAnnotationCount = 0;
+  var unmatchedAnnotationCount = 0;
+  var invalidAnnotationCount = 0;
   var processedAnnotations = 0;
-  if (quickMarkStore != null && plan.annotationScenes.isNotEmpty) {
-    await reportStage('正在恢复批改标注（共 $annotationTotal 条）…', force: true);
-    for (final bundle in plan.annotationScenes) {
-      final sceneIndex = _findTargetScene(
-        createdScenes,
-        sceneTitle: bundle.sceneTitle,
-        chapterLabel: bundle.chapterLabel,
-        volumeTitle: bundle.volumeTitle,
-      );
-      if (sceneIndex == null || sceneIndex >= createdBodies.length) {
-        processedAnnotations += bundle.annotations.length;
-        completedSteps += bundle.annotations.length;
-        await reportStage(
-          '正在恢复批改标注（$processedAnnotations/$annotationTotal 条）…',
+  if (quickMarkStore != null) {
+    invalidAnnotationCount = plan.invalidAnnotationCount;
+    if (plan.annotationScenes.isNotEmpty) {
+      await reportStage('正在恢复批改标注（共 $annotationTotal 条）…', force: true);
+      for (
+        var bundleIndex = 0;
+        bundleIndex < plan.annotationScenes.length;
+        bundleIndex++
+      ) {
+        final bundle = plan.annotationScenes[bundleIndex];
+        final sceneIndex = _findTargetScene(
+          createdScenes,
+          manuscriptPath: bundle.manuscriptPath,
+          sourcePaths: createdSourcePaths,
         );
-        continue;
-      }
-      final scene = createdScenes[sceneIndex];
-      final documentText = createdBodies[sceneIndex];
-      final sceneScopeId = '${project.id}::${scene.id}';
-      for (final record in bundle.annotations) {
-        final range = _resolveTextRange(
-          documentText,
-          quotedText: record.quotedText,
-          startOffset: record.startOffset,
-          endOffset: record.endOffset,
-        );
-        if (range != null) {
-          final category = QuickMarkCategory.values.byName(record.category);
-          final status = QuickMarkStatus.values.byName(record.status);
-          await quickMarkStore.importAnnotation(
-            sceneScopeId: sceneScopeId,
-            category: category,
-            note: record.note,
-            status: status,
-            documentText: documentText,
-            startOffset: range.$1,
-            endOffset: range.$2,
-            createdAtMs: record.createdAtMs,
-            updatedAtMs: record.updatedAtMs,
+        if (sceneIndex == null || sceneIndex >= createdBodies.length) {
+          unmatchedAnnotationCount += bundle.annotations.length;
+          processedAnnotations += bundle.annotations.length;
+          completedSteps += bundle.annotations.length;
+          await reportStage(
+            '正在恢复批改标注（$processedAnnotations/$annotationTotal 条）…',
           );
-          annotationCount++;
+          continue;
         }
-        processedAnnotations++;
-        completedSteps++;
-        await reportStage(
-          '正在恢复批改标注（$processedAnnotations/$annotationTotal 条）…',
-        );
+        final scene = createdScenes[sceneIndex];
+        final documentText = createdBodies[sceneIndex];
+        final sceneScopeId = '${project.id}::${scene.id}';
+        for (
+          var annotationIndex = 0;
+          annotationIndex < bundle.annotations.length;
+          annotationIndex++
+        ) {
+          final record = bundle.annotations[annotationIndex];
+          final selectionKey = importedAnnotationPlacementKey(
+            bundleIndex,
+            annotationIndex,
+          );
+          final range = _resolveImportedAnnotationRange(
+            documentText,
+            record: record,
+            selectionKey: selectionKey,
+            selections: plan.annotationPlacementSelections,
+          );
+          if (range != null) {
+            final category = QuickMarkCategory.values.byName(record.category);
+            final status = QuickMarkStatus.values.byName(record.status);
+            await quickMarkStore.importAnnotation(
+              sceneScopeId: sceneScopeId,
+              category: category,
+              note: record.note,
+              status: status,
+              documentText: documentText,
+              startOffset: range.$1,
+              endOffset: range.$2,
+              createdAtMs: record.createdAtMs,
+              updatedAtMs: record.updatedAtMs,
+            );
+            annotationCount++;
+          } else if (plan.annotationPlacementSelections.containsKey(
+                selectionKey,
+              ) &&
+              plan.annotationPlacementSelections[selectionKey] == null) {
+            authorSkippedAnnotationCount++;
+          } else {
+            unmatchedAnnotationCount++;
+          }
+          processedAnnotations++;
+          completedSteps++;
+          await reportStage(
+            '正在恢复批改标注（$processedAnnotations/$annotationTotal 条）…',
+          );
+        }
       }
     }
   }
@@ -4255,9 +4581,8 @@ Future<ExternalImportResult> applyExternalImportPlan({
     for (final bundle in plan.workbenchScenes) {
       final sceneIndex = _findTargetScene(
         createdScenes,
-        sceneTitle: bundle.sceneTitle,
-        chapterLabel: bundle.chapterLabel,
-        volumeTitle: bundle.volumeTitle,
+        manuscriptPath: bundle.manuscriptPath,
+        sourcePaths: createdSourcePaths,
       );
       if (sceneIndex == null || sceneIndex >= createdBodies.length) {
         final skippedSteps = _workbenchBundleStepCount(
@@ -4369,6 +4694,13 @@ Future<ExternalImportResult> applyExternalImportPlan({
     characterCount: characterCount,
     worldNodeCount: worldNodeCount,
     annotationCount: annotationCount,
+    skippedAnnotationCount:
+        authorSkippedAnnotationCount +
+        unmatchedAnnotationCount +
+        invalidAnnotationCount,
+    authorSkippedAnnotationCount: authorSkippedAnnotationCount,
+    unmatchedAnnotationCount: unmatchedAnnotationCount,
+    invalidAnnotationCount: invalidAnnotationCount,
     subSceneCount: subSceneCount,
     reviewEntryCount: reviewEntryCount,
     dialogueOverrideCount: dialogueOverrideCount,
@@ -4430,30 +4762,305 @@ DialogueClassification? _tryParseDialogueClassification(String value) {
 
 int? _findTargetScene(
   List<SceneRecord> scenes, {
-  required String sceneTitle,
-  required String chapterLabel,
-  String volumeTitle = '',
+  required String manuscriptPath,
+  List<String> sourcePaths = const [],
+  Set<int> excluded = const {},
 }) {
-  final title = sceneTitle.trim();
-  final label = chapterLabel.trim();
-  final volume = volumeTitle.trim();
-  bool volumeMatches(SceneRecord scene) =>
-      volume.isEmpty || scene.volumeTitle.trim() == volume;
-  if (title.isNotEmpty) {
-    for (var i = 0; i < scenes.length; i++) {
-      if (volumeMatches(scenes[i]) &&
-          scenes[i].title.trim() == title &&
-          (label.isEmpty || scenes[i].chapterLabel.trim() == label)) {
-        return i;
+  return _findUniqueImportTarget(
+    length: scenes.length,
+    manuscriptPath: manuscriptPath,
+    excluded: excluded,
+    sourcePathAt: (index) =>
+        index < sourcePaths.length ? sourcePaths[index] : '',
+  );
+}
+
+int? _findUniqueImportTarget({
+  required int length,
+  required String manuscriptPath,
+  required String Function(int index) sourcePathAt,
+  Set<int> excluded = const {},
+}) {
+  final path = manuscriptPath.trim();
+  if (path.isEmpty) return null;
+  int? matched;
+  for (var i = 0; i < length; i++) {
+    if (excluded.contains(i)) continue;
+    if (sourcePathAt(i).trim() != path) continue;
+    if (matched != null) return null;
+    matched = i;
+  }
+  return matched;
+}
+
+String _worldNodeRefKey(ImportedWorldNodeRef ref) =>
+    '${ref.title.trim()}\u0000${ref.type.trim()}\u0000${ref.occurrence}';
+
+void _restoreSceneOutlineStates({
+  required AppWorkspaceStore workspaceStore,
+  required List<ImportedSceneOutlineState> states,
+  required List<SceneRecord> createdScenes,
+  required List<String> createdSourcePaths,
+}) {
+  if (states.isEmpty || createdScenes.isEmpty) return;
+  final worldNodes = workspaceStore.worldNodes;
+  final nodesByRef = <String, WorldNodeRecord>{};
+  final occurrences = <String, int>{};
+  for (final node in worldNodes) {
+    final baseKey = '${node.title.trim()}\u0000${node.type.trim()}';
+    final occurrence = occurrences[baseKey] ?? 0;
+    occurrences[baseKey] = occurrence + 1;
+    nodesByRef['$baseKey\u0000$occurrence'] = node;
+  }
+  final usedSceneIndexes = <int>{};
+  final currentLinkedSceneIds = <String, Set<String>>{
+    for (final node in worldNodes) node.id: node.linkedSceneIds.toSet(),
+  };
+  for (final state in states) {
+    final sceneIndex = _findTargetScene(
+      createdScenes,
+      manuscriptPath: state.manuscriptPath,
+      sourcePaths: createdSourcePaths,
+      excluded: usedSceneIndexes,
+    );
+    if (sceneIndex == null) continue;
+    usedSceneIndexes.add(sceneIndex);
+    final scene = createdScenes[sceneIndex];
+    final desiredLinkedNodeIds = <String>{};
+    for (final ref in state.linkedWorldNodes) {
+      final node = nodesByRef[_worldNodeRefKey(ref)];
+      if (node != null) desiredLinkedNodeIds.add(node.id);
+    }
+    for (final node in worldNodes) {
+      final linkedSet = currentLinkedSceneIds[node.id]!;
+      final shouldLink = desiredLinkedNodeIds.contains(node.id);
+      final isLinked = linkedSet.contains(scene.id);
+      if (shouldLink == isLinked) continue;
+      workspaceStore.setWorldNodeSceneLinked(
+        nodeId: node.id,
+        sceneId: scene.id,
+        linked: shouldLink,
+      );
+      if (shouldLink) {
+        linkedSet.add(scene.id);
+      } else {
+        linkedSet.remove(scene.id);
       }
     }
-    for (var i = 0; i < scenes.length; i++) {
-      if (volumeMatches(scenes[i]) && scenes[i].title.trim() == title) {
-        return i;
-      }
+    final pinnedRef = state.pinnedOutlineNode;
+    final pinnedNode = pinnedRef == null
+        ? null
+        : nodesByRef[_worldNodeRefKey(pinnedRef)];
+    final desiredPinnedId = pinnedNode?.id;
+    final currentPinnedId = workspaceStore.pinnedOutlineNodeIdForScene(
+      scene.id,
+    );
+    if (desiredPinnedId != currentPinnedId) {
+      workspaceStore.setPinnedOutlineNodeId(
+        sceneId: scene.id,
+        nodeId: desiredPinnedId,
+      );
+    }
+  }
+}
+
+ImportedTextRangeInspection inspectImportedTextRange(
+  String documentText, {
+  required String quotedText,
+  required int startOffset,
+  required int endOffset,
+  bool trustOffsets = true,
+}) {
+  if (quotedText.isEmpty) return const ImportedTextRangeInspection();
+  if (trustOffsets &&
+      startOffset >= 0 &&
+      endOffset <= documentText.length &&
+      startOffset < endOffset &&
+      documentText.substring(startOffset, endOffset) == quotedText) {
+    return ImportedTextRangeInspection(
+      exactStart: startOffset,
+      exactEnd: endOffset,
+    );
+  }
+  final candidates = <ImportedTextRangeCandidate>[];
+  for (
+    var found = documentText.indexOf(quotedText);
+    found >= 0;
+    found = documentText.indexOf(quotedText, found + 1)
+  ) {
+    final end = found + quotedText.length;
+    candidates.add(
+      ImportedTextRangeCandidate(
+        startOffset: found,
+        endOffset: end,
+        snippet: _textRangeCandidateSnippet(documentText, found, end),
+      ),
+    );
+  }
+  return ImportedTextRangeInspection(candidates: List.unmodifiable(candidates));
+}
+
+String _textRangeCandidateSnippet(String text, int start, int end) {
+  const radius = 28;
+  final beforeStart = start > radius ? start - radius : 0;
+  final afterEnd = end + radius < text.length ? end + radius : text.length;
+  String collapse(String raw) => raw.replaceAll(RegExp(r'\s+'), ' ');
+  final before = collapse(text.substring(beforeStart, start));
+  final match = collapse(text.substring(start, end));
+  final after = collapse(text.substring(end, afterEnd));
+  final prefix = beforeStart > 0 ? '…' : '';
+  final suffix = afterEnd < text.length ? '…' : '';
+  return '$prefix$before【$match】$after$suffix';
+}
+
+(int, int)? _resolveImportedAnnotationRange(
+  String documentText, {
+  required ImportedAnnotationRecord record,
+  required String selectionKey,
+  required Map<String, int?> selections,
+}) {
+  if (selections.containsKey(selectionKey) &&
+      selections[selectionKey] == null) {
+    return null;
+  }
+  final inspection = inspectImportedTextRange(
+    documentText,
+    quotedText: record.quotedText,
+    startOffset: record.startOffset,
+    endOffset: record.endOffset,
+    trustOffsets: record.offsetReliable,
+  );
+  if (inspection.exactStart != null && inspection.exactEnd != null) {
+    return (inspection.exactStart!, inspection.exactEnd!);
+  }
+  if (inspection.candidates.length == 1) {
+    final candidate = inspection.candidates.single;
+    return (candidate.startOffset, candidate.endOffset);
+  }
+  if (inspection.candidates.length > 1 &&
+      selections.containsKey(selectionKey)) {
+    final selectedStart = selections[selectionKey];
+    if (selectedStart == null) return null;
+    final selectedEnd = selectedStart + record.quotedText.length;
+    if (selectedStart >= 0 &&
+        selectedEnd <= documentText.length &&
+        selectedStart < selectedEnd &&
+        documentText.substring(selectedStart, selectedEnd) ==
+            record.quotedText) {
+      return (selectedStart, selectedEnd);
     }
   }
   return null;
+}
+
+List<ImportedAnnotationPlacementPrompt> findAmbiguousAnnotationPlacements(
+  ExternalImportPlan plan,
+) {
+  if (plan.annotationScenes.isEmpty) return const [];
+  final chapters = _plannedImportChapters(plan);
+  final prompts = <ImportedAnnotationPlacementPrompt>[];
+  for (
+    var bundleIndex = 0;
+    bundleIndex < plan.annotationScenes.length;
+    bundleIndex++
+  ) {
+    final bundle = plan.annotationScenes[bundleIndex];
+    final chapterIndex = _findPlannedChapterIndex(
+      chapters,
+      manuscriptPath: bundle.manuscriptPath,
+    );
+    if (chapterIndex == null) continue;
+    final body = chapters[chapterIndex].body;
+    for (
+      var annotationIndex = 0;
+      annotationIndex < bundle.annotations.length;
+      annotationIndex++
+    ) {
+      final record = bundle.annotations[annotationIndex];
+      final inspection = inspectImportedTextRange(
+        body,
+        quotedText: record.quotedText,
+        startOffset: record.startOffset,
+        endOffset: record.endOffset,
+        trustOffsets: record.offsetReliable,
+      );
+      if (!inspection.isExact && inspection.candidates.length > 1) {
+        prompts.add(
+          ImportedAnnotationPlacementPrompt(
+            key: importedAnnotationPlacementKey(bundleIndex, annotationIndex),
+            sceneTitle: bundle.sceneTitle,
+            chapterLabel: bundle.chapterLabel,
+            volumeTitle: bundle.volumeTitle,
+            note: record.note,
+            quotedText: record.quotedText,
+            candidates: inspection.candidates,
+          ),
+        );
+      }
+    }
+  }
+  return prompts;
+}
+
+class _PlannedImportChapter {
+  const _PlannedImportChapter({
+    required this.title,
+    required this.chapterLabel,
+    required this.volumeTitle,
+    required this.body,
+    required this.sourcePath,
+  });
+
+  final String title;
+  final String chapterLabel;
+  final String volumeTitle;
+  final String body;
+  final String sourcePath;
+}
+
+List<_PlannedImportChapter> _plannedImportChapters(ExternalImportPlan plan) {
+  final chapters = <ParsedChapter>[];
+  for (final item in plan.items) {
+    if (item.role == ImportedDocumentRole.manuscript) {
+      chapters.addAll(item.chapters);
+    }
+  }
+  final volumeCounts = <String, int>{};
+  final result = <_PlannedImportChapter>[];
+  for (var i = 0; i < chapters.length; i++) {
+    final chapter = chapters[i];
+    final volume = chapter.volumeTitle.trim();
+    final int labelIndex;
+    if (volume.isEmpty) {
+      labelIndex = i;
+    } else {
+      final volumeKey = sceneVolumeKey(volume);
+      final nextIndex = volumeCounts[volumeKey] ?? 0;
+      volumeCounts[volumeKey] = nextIndex + 1;
+      labelIndex = nextIndex;
+    }
+    result.add(
+      _PlannedImportChapter(
+        title: chapter.title.trim(),
+        chapterLabel: _resolvedChapterLabel(chapter, labelIndex),
+        volumeTitle: volume,
+        body: chapter.body,
+        sourcePath: chapter.sourcePath.trim(),
+      ),
+    );
+  }
+  return result;
+}
+
+int? _findPlannedChapterIndex(
+  List<_PlannedImportChapter> chapters, {
+  required String manuscriptPath,
+}) {
+  return _findUniqueImportTarget(
+    length: chapters.length,
+    manuscriptPath: manuscriptPath,
+    sourcePathAt: (index) => chapters[index].sourcePath,
+  );
 }
 
 (int, int)? _resolveTextRange(
@@ -4525,6 +5132,58 @@ ParsedCharacterEntry _mergeCharacterEntries(
     note: joinField((entry) => entry.note),
     referenceSummary: joinField((entry) => entry.referenceSummary),
   );
+}
+
+String normalizeChapterLabel(String raw) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return '';
+  final split = splitSceneVolumeFromChapterLabel(trimmed);
+  final chapterOnly = SceneLocationParts.fromLabel(
+    split.chapterLabel,
+  ).chapterLabel.trim();
+  if (chapterOnly.isEmpty) return '';
+  final chineseMatch = RegExp(
+    r'^第[ \t　]*([零〇○一二两三四五六七八九十百千万0-9]+)[ \t　]*([章回节卷])',
+  ).firstMatch(chapterOnly);
+  if (chineseMatch != null) {
+    final rawNumber = chineseMatch.group(1)!.replaceAll('○', '〇');
+    final number = RegExp(r'^\d+$').hasMatch(rawNumber)
+        ? int.tryParse(rawNumber)?.toString().padLeft(2, '0') ?? rawNumber
+        : rawNumber;
+    final unit = chineseMatch.group(2)!;
+    final rest = chapterOnly.substring(chineseMatch.end).trim();
+    return rest.isEmpty ? '第$number$unit' : '第$number$unit $rest';
+  }
+  final englishMatch = RegExp(
+    r'^Chapter[ \t]+(\d+|[IVXLCDM]+)(?=$|[ \t:.\-\]])',
+    caseSensitive: false,
+  ).firstMatch(chapterOnly);
+  if (englishMatch != null) {
+    final rawNumber = englishMatch.group(1)!;
+    final number = RegExp(r'^\d+$').hasMatch(rawNumber)
+        ? int.tryParse(rawNumber)?.toString().padLeft(2, '0') ?? rawNumber
+        : rawNumber;
+    final rest = chapterOnly
+        .substring(englishMatch.end)
+        .replaceFirst(RegExp(r'^[ \t:.\-]+'), '')
+        .trim();
+    return rest.isEmpty ? 'Chapter $number' : 'Chapter $number $rest';
+  }
+  return chapterOnly.replaceAll(RegExp(r'[ \t　]+'), ' ');
+}
+
+({int number, String unit})? parseChapterHeadingLabel(String rawTitle) {
+  final parsed = _parseChapterHeading(rawTitle);
+  if (parsed == null) return null;
+  return (number: parsed.$1, unit: parsed.$2);
+}
+
+String chapterHeadingBody(String rawTitle) => _chapterTitleBody(rawTitle);
+
+String _resolvedChapterLabel(ParsedChapter chapter, int index) {
+  final explicit = chapter.chapterLabel.trim();
+  if (explicit.isNotEmpty) return explicit;
+  return _chapterLabelFor(chapter, index);
 }
 
 String _chapterLabelFor(ParsedChapter chapter, int index) {
@@ -4648,7 +5307,7 @@ List<String> _resolveOutlineChapterSummaries({
   required List<ParsedChapter> chapters,
 }) {
   if (chapters.isEmpty) return const [];
-  final catalogEntries = <String>[];
+  final catalogEntries = <({String text, String volume})>[];
   for (final outline in outlineTexts) {
     catalogEntries.addAll(_parseOutlineCatalogEntries(outline));
   }
@@ -4658,11 +5317,11 @@ List<String> _resolveOutlineChapterSummaries({
     for (final detail in detailedOutlineTexts)
       ..._parseStructuredOutlineEntries(detail),
   ];
-  final catalogKeys = {for (final entry in catalogEntries) entry.trim()};
-  final entries = <String>[
+  final catalogKeys = {for (final entry in catalogEntries) entry.text.trim()};
+  final entries = <({String text, String volume})>[
     ...catalogEntries,
     for (final entry in structuredEntries)
-      if (!catalogKeys.contains(entry.trim())) entry,
+      if (!catalogKeys.contains(entry.trim())) (text: entry, volume: ''),
   ];
   if (entries.isEmpty) {
     return List<String>.filled(chapters.length, '');
@@ -4672,16 +5331,17 @@ List<String> _resolveOutlineChapterSummaries({
   final matchedChapter = List<bool>.filled(chapters.length, false);
   for (var i = 0; i < chapters.length; i++) {
     final chapter = chapters[i];
-    final candidates = _outlineChapterHeadingCandidates(
-      chapterNumber: _chapterNumberFromTitle(chapter.title) ?? i + 1,
-      rawTitle: chapter.title,
-    );
+    final candidates = _outlineCandidatesForChapter(chapter, i);
+    final chapterVolume = chapter.volumeTitle.trim();
     for (var j = 0; j < remaining.length; j++) {
       final entryIndex = remaining[j];
-      final parsed = _matchOutlineEntryByHeading(
-        entries[entryIndex],
-        candidates,
-      );
+      final entry = entries[entryIndex];
+      if (chapterVolume.isNotEmpty &&
+          entry.volume.isNotEmpty &&
+          entry.volume != chapterVolume) {
+        continue;
+      }
+      final parsed = _matchOutlineEntryByHeading(entry.text, candidates);
       if (parsed != null && parsed.trim().isNotEmpty) {
         resolved[i] = parsed.trim();
         matchedChapter[i] = true;
@@ -4694,33 +5354,92 @@ List<String> _resolveOutlineChapterSummaries({
     for (var i = 0; i < chapters.length; i++) {
       if (matchedChapter[i]) continue;
       final entry = catalogEntries[i];
-      final sep = _firstColonIndex(entry);
+      final chapterVolume = chapters[i].volumeTitle.trim();
+      if (chapterVolume.isNotEmpty &&
+          entry.volume.isNotEmpty &&
+          entry.volume != chapterVolume) {
+        continue;
+      }
+      final sep = _firstColonIndex(entry.text);
       if (sep != -1) {
-        resolved[i] = entry.substring(sep + 1).trim();
+        resolved[i] = entry.text.substring(sep + 1).trim();
       }
     }
   }
   return resolved;
 }
 
-List<String> _parseOutlineCatalogEntries(String outlineText) {
+List<String> _outlineCandidatesForChapter(ParsedChapter chapter, int index) {
+  final title = chapter.title.trim();
+  final label = chapter.chapterLabel.trim();
+  final titleNumber = _chapterNumberFromTitle(title);
+  final labelParsed = _parseChapterHeading(label);
+  final number = titleNumber ?? labelParsed?.$1 ?? index + 1;
+  final candidates = <String>{
+    ..._outlineChapterHeadingCandidates(chapterNumber: number, rawTitle: title),
+  };
+  if (label.isNotEmpty) {
+    final titleBody = _chapterTitleBody(title);
+    candidates.add(label);
+    final normalizedLabel = normalizeChapterLabel(label);
+    if (normalizedLabel.isNotEmpty) candidates.add(normalizedLabel);
+    if (labelParsed != null) {
+      candidates.addAll(
+        _outlineChapterHeadingCandidates(
+          chapterNumber: labelParsed.$1,
+          rawTitle: titleBody,
+        ),
+      );
+    }
+    for (final labelText in {label, normalizedLabel}) {
+      if (labelText.isEmpty) continue;
+      if (titleBody.isNotEmpty) {
+        candidates.add('$labelText $titleBody');
+        candidates.add('$labelText$titleBody');
+      }
+      if (title.isNotEmpty) {
+        candidates.add('$labelText $title');
+        candidates.add('$labelText$title');
+      }
+    }
+  }
+  return candidates.toList();
+}
+
+List<({String text, String volume})> _parseOutlineCatalogEntries(
+  String outlineText,
+) {
   final lines = outlineText.replaceAll('\r\n', '\n').split('\n');
-  final entries = <String>[];
+  final entries = <({String text, String volume})>[];
   var inCatalog = false;
+  var currentVolume = '';
   for (final rawLine in lines) {
     final trimmed = rawLine.trim();
-    if (RegExp(r'^#{1,6}\s+').hasMatch(trimmed)) {
-      if (inCatalog) break;
-      final heading = trimmed.replaceFirst(RegExp(r'^#{1,6}\s+'), '').trim();
+    final headingMatch = RegExp(r'^(#{1,6})\s+(.+?)\s*$').firstMatch(trimmed);
+    if (headingMatch != null) {
+      final level = headingMatch.group(1)!.length;
+      final heading = _cleanInlineMarkdown(headingMatch.group(2)!);
+      if (inCatalog) {
+        if (level >= 3) {
+          currentVolume = heading;
+          continue;
+        }
+        break;
+      }
       inCatalog = heading == '章节目录';
+      if (inCatalog) currentVolume = '';
       continue;
     }
     if (!inCatalog) continue;
     final bulletMatch = RegExp(r'^[-*]\s+(.*)$').firstMatch(trimmed);
     if (bulletMatch != null) {
-      entries.add(bulletMatch.group(1)!.trim());
+      entries.add((text: bulletMatch.group(1)!.trim(), volume: currentVolume));
     } else if (trimmed.isNotEmpty && entries.isNotEmpty) {
-      entries[entries.length - 1] = '${entries.last}\n$trimmed';
+      final last = entries.last;
+      entries[entries.length - 1] = (
+        text: '${last.text}\n$trimmed',
+        volume: last.volume,
+      );
     }
   }
   return entries;

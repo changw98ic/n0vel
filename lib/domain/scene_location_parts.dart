@@ -11,10 +11,12 @@ class SceneLocationParts {
   final String sceneLabel;
   final String title;
 
-  static final RegExp _chapterNumberPattern = RegExp(r'第\s*(\d+)\s*章');
+  static final RegExp _chapterNumberPattern = RegExp(
+    r'第\s*([零〇○一二两三四五六七八九十百千万0-9]+)\s*[章回]',
+  );
   static final RegExp _sceneNumberPattern = RegExp(r'场景\s*0*(\d+)');
 
-  int? get chapterNumber => int.tryParse(
+  int? get chapterNumber => parseSceneChapterNumber(
     _chapterNumberPattern.firstMatch(chapterLabel)?.group(1) ?? '',
   );
 
@@ -82,6 +84,208 @@ class SceneLocationParts {
 
   static int? firstSceneNumberIn(String text) =>
       int.tryParse(_sceneNumberPattern.firstMatch(text)?.group(1) ?? '');
+}
+
+const Map<String, int> _sceneNumberDigits = <String, int>{
+  '零': 0,
+  '〇': 0,
+  '○': 0,
+  '一': 1,
+  '二': 2,
+  '两': 2,
+  '三': 3,
+  '四': 4,
+  '五': 5,
+  '六': 6,
+  '七': 7,
+  '八': 8,
+  '九': 9,
+};
+
+const Map<String, int> _sceneNumberUnits = <String, int>{
+  '十': 10,
+  '百': 100,
+  '千': 1000,
+};
+
+int? parseSceneChapterNumber(String raw) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return null;
+  final direct = int.tryParse(trimmed);
+  if (direct != null) return direct;
+  var total = 0;
+  var section = 0;
+  var current = 0;
+  for (final rune in trimmed.runes) {
+    final char = String.fromCharCode(rune);
+    final digit = _sceneNumberDigits[char];
+    if (digit != null) {
+      current = current * 10 + digit;
+      continue;
+    }
+    final unit = _sceneNumberUnits[char];
+    if (unit != null) {
+      final factor = current == 0 ? 1 : current;
+      section += factor * unit;
+      current = 0;
+      continue;
+    }
+    if (char == '万') {
+      final sectionValue = section + current;
+      total += (sectionValue == 0 ? 1 : sectionValue) * 10000;
+      section = 0;
+      current = 0;
+      continue;
+    }
+    return null;
+  }
+  return total + section + current;
+}
+
+String formatSceneChapterLabel(int chapterNumber, {String? sceneLabel}) {
+  final trimmedScene = sceneLabel?.trim() ?? '';
+  final resolvedScene = trimmedScene.isEmpty ? '场景 01' : trimmedScene;
+  return '第 $chapterNumber 章 / $resolvedScene';
+}
+
+final RegExp _titleChapterPattern = RegExp(
+  r'^第\s*([零〇○一二两三四五六七八九十百千万0-9]+)\s*[章回]',
+);
+final RegExp _titleEnglishChapterPattern = RegExp(
+  r'^chapter\s*([0-9]+)',
+  caseSensitive: false,
+);
+
+int? sceneChapterNumberFromTitle(String title) {
+  final trimmed = title.trim();
+  if (trimmed.isEmpty) return null;
+  final chapterMatch = _titleChapterPattern.firstMatch(trimmed);
+  if (chapterMatch != null) {
+    return parseSceneChapterNumber(chapterMatch.group(1) ?? '');
+  }
+  final englishMatch = _titleEnglishChapterPattern.firstMatch(trimmed);
+  if (englishMatch != null) {
+    return int.tryParse(englishMatch.group(1) ?? '');
+  }
+  return null;
+}
+
+final RegExp _sceneVolumeTitlePattern = RegExp(
+  r'^(?:第[ \t　]*[零〇○一二两三四五六七八九十百千万0-9]+[ \t　]*卷|'
+  r'卷(?:[ \t　]*[零〇○一二两三四五六七八九十百千万0-9]+)?'
+  r'(?=$|[ \t　·:：\-_.（(])|'
+  r'(?:volume|vol\.?)[ \t　]*(?:[0-9]+|[ivxlcdm]+)'
+  r'(?=$|[ \t　·:：\-_.（(]))',
+  caseSensitive: false,
+);
+
+bool looksLikeSceneVolumeTitle(String value) =>
+    _sceneVolumeTitlePattern.hasMatch(value.trim());
+
+final RegExp _sceneChapterLabelPattern = RegExp(
+  r'^(?:第\s*[零〇○一二两三四五六七八九十百千万0-9]+\s*[章回节卷]|'
+  r'chapter\s*[0-9]+)',
+  caseSensitive: false,
+);
+
+bool looksLikeSceneChapterLabel(String value) =>
+    _sceneChapterLabelPattern.hasMatch(value.trim());
+
+({String volumeTitle, String chapterLabel}) splitSceneVolumeFromChapterLabel(
+  String raw,
+) {
+  final trimmed = raw.trim();
+  final separator = RegExp(r'[·•]').firstMatch(trimmed);
+  if (separator != null && separator.start > 0) {
+    final volume = trimmed.substring(0, separator.start).trim();
+    final chapter = trimmed.substring(separator.end).trim();
+    if (volume.isNotEmpty &&
+        chapter.isNotEmpty &&
+        looksLikeSceneVolumeTitle(volume) &&
+        looksLikeSceneChapterLabel(chapter)) {
+      return (volumeTitle: volume, chapterLabel: chapter);
+    }
+  }
+  return (volumeTitle: '', chapterLabel: trimmed);
+}
+
+String _normalizeVolumeNamePart(String value) =>
+    value.replaceAll(RegExp(r'[\s　]+'), '').toLowerCase();
+
+String sceneVolumeKey(String raw) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return '';
+  final chapterVolume = RegExp(
+    r'^第\s*([零〇○一二两三四五六七八九十百千万0-9]+)\s*卷\s*(.*)$',
+  ).firstMatch(trimmed);
+  if (chapterVolume != null) {
+    final number = parseSceneChapterNumber(chapterVolume.group(1) ?? '');
+    if (number != null) {
+      return '第$number卷:${_normalizeVolumeNamePart(chapterVolume.group(2) ?? '')}';
+    }
+  }
+  final juanVolume = RegExp(
+    r'^卷\s*([零〇○一二两三四五六七八九十百千万0-9]+)\s*(.*)$',
+  ).firstMatch(trimmed);
+  if (juanVolume != null) {
+    final number = parseSceneChapterNumber(juanVolume.group(1) ?? '');
+    if (number != null) {
+      return '第$number卷:${_normalizeVolumeNamePart(juanVolume.group(2) ?? '')}';
+    }
+  }
+  final englishVolume = RegExp(
+    r'^(?:volume|vol\.?)\s*([0-9]+)\s*(.*)$',
+    caseSensitive: false,
+  ).firstMatch(trimmed);
+  if (englishVolume != null) {
+    final number = int.tryParse(englishVolume.group(1) ?? '');
+    if (number != null) {
+      return '第$number卷:${_normalizeVolumeNamePart(englishVolume.group(2) ?? '')}';
+    }
+  }
+  return _normalizeVolumeNamePart(trimmed);
+}
+
+String _compactSceneLabelPart(String value) =>
+    value.replaceAll(RegExp(r'[\s　]+'), '').toLowerCase();
+
+String _sceneChapterPartKey(String chapter) {
+  final compact = _compactSceneLabelPart(chapter);
+  final chinese = RegExp(
+    r'^第([零〇○一二两三四五六七八九十百千万0-9]+)[章回节卷](.*)$',
+  ).firstMatch(compact);
+  if (chinese != null) {
+    final number = parseSceneChapterNumber(chinese.group(1) ?? '');
+    if (number != null) {
+      return '第$number章:${chinese.group(2) ?? ''}';
+    }
+  }
+  final english = RegExp(r'^chapter(\d+)(.*)$').firstMatch(compact);
+  if (english != null) {
+    final number = int.tryParse(english.group(1) ?? '');
+    if (number != null) {
+      return '第$number章:${english.group(2) ?? ''}';
+    }
+  }
+  return compact;
+}
+
+String sceneChapterLabelKey(String label) {
+  final trimmed = label.trim();
+  if (trimmed.isEmpty) return '';
+  final split = splitSceneVolumeFromChapterLabel(trimmed);
+  final effectiveLabel = split.volumeTitle.isNotEmpty
+      ? split.chapterLabel
+      : trimmed;
+  final parts = SceneLocationParts.fromLabel(effectiveLabel);
+  final chapterKey = _sceneChapterPartKey(parts.chapterLabel);
+  final sceneNumber = parts.sceneNumber;
+  final sceneKey = parts.sceneLabel.isEmpty
+      ? ''
+      : (sceneNumber != null
+            ? '场景$sceneNumber'
+            : _compactSceneLabelPart(parts.sceneLabel));
+  return '$chapterKey|$sceneKey';
 }
 
 String chapterLocationLabel(String location) {

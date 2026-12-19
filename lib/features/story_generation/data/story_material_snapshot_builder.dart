@@ -102,9 +102,7 @@ class StoryMaterialSnapshotBuilder {
 
     return SceneBrief(
       projectId: workspaceStore.currentProjectId,
-      // StoryGenerationStore currently keys chapter state by this label.
-      // Preserve that compatibility while retaining an outline-plan id above.
-      chapterId: scene.chapterLabel,
+      chapterId: scene.chapterOnlyLabel,
       chapterTitle:
           chapterPlan?.title ??
           legacyMatch?.chapter.title ??

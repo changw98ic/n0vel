@@ -10,14 +10,11 @@ import '../../workbench/data/quick_mark_store.dart';
 import '../../workbench/data/sub_scene_store.dart';
 import '../../workbench/domain/chapter_sub_scene_models.dart';
 import '../../workbench/domain/dialogue_parser.dart';
+import '../../workbench/domain/review_anchor.dart';
+import '../../workbench/domain/review_anchor_relocator.dart';
 import 'external_document_importer.dart';
 import 'import_export_progress.dart';
 import 'standard_format_exporter.dart';
-
-final _existingChapterPrefixPattern = RegExp(
-  r'^(?:第[ \t]*[一二三四五六七八九十百千万零〇○两0-9]+[ \t]*[章回节卷]|Chapter[ \t]+(?:\d+|[IVXLCDM]+)(?=$|[ \t_.\-:\]]))',
-  caseSensitive: false,
-);
 
 class MarkdownZipExportResult {
   const MarkdownZipExportResult({
@@ -58,33 +55,46 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
           selectedSceneIds.contains(allScenes[i].id))
         (i + 1, allScenes[i]),
   ];
-  final sceneVolumeNumbers = <int>[];
-  final volumeCounters = <String, int>{};
-  for (final (chapterNumber, scene) in indexedScenes) {
-    final volume = scene.volumeTitle.trim();
-    if (volume.isEmpty) {
-      sceneVolumeNumbers.add(chapterNumber);
-    } else {
-      final next = (volumeCounters[volume] ?? 0) + 1;
-      volumeCounters[volume] = next;
-      sceneVolumeNumbers.add(next);
-    }
-  }
   if (selectedSceneIds != null && indexedScenes.isEmpty) {
     throw StateError('请至少选择一个要导出的章节');
   }
+  final volumeDisplayNames = <String, String>{};
+  for (final scene in allScenes) {
+    final volume = scene.volumeTitle.trim();
+    if (volume.isEmpty) continue;
+    volumeDisplayNames.putIfAbsent(sceneVolumeKey(volume), () => volume);
+  }
+  String displayVolumeFor(SceneRecord scene) {
+    final volume = scene.volumeTitle.trim();
+    if (volume.isEmpty) return '';
+    return volumeDisplayNames[sceneVolumeKey(volume)] ?? volume;
+  }
+
   if (!outputDirectory.existsSync()) {
     outputDirectory.createSync(recursive: true);
   }
 
   final characters = workspaceStore.characters;
-  final detailedNodes = workspaceStore.worldNodes
-      .where((n) => n.type.trim() == '细纲')
-      .toList();
-  final detailedGroupNodes = workspaceStore.worldNodes
+  final worldNodes = workspaceStore.worldNodes;
+  final worldNodeRefsById = <String, ImportedWorldNodeRef>{};
+  final worldNodeOccurrences = <String, int>{};
+  for (final node in worldNodes) {
+    final title = node.title.trim();
+    final type = node.type.trim();
+    final baseKey = '$title\u0000$type';
+    final occurrence = worldNodeOccurrences[baseKey] ?? 0;
+    worldNodeOccurrences[baseKey] = occurrence + 1;
+    worldNodeRefsById[node.id] = ImportedWorldNodeRef(
+      title: title,
+      type: type,
+      occurrence: occurrence,
+    );
+  }
+  final detailedNodes = worldNodes.where((n) => n.type.trim() == '细纲').toList();
+  final detailedGroupNodes = worldNodes
       .where((n) => n.type.trim() == '细纲分组')
       .toList();
-  final settingNodes = workspaceStore.worldNodes
+  final settingNodes = worldNodes
       .where((n) => n.type.trim() != '细纲' && n.type.trim() != '细纲分组')
       .toList();
   final totalSteps =
@@ -126,6 +136,9 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
     final sourceDirectory = Directory('${stagingDir.path}/files');
     final relativePaths = <String>[];
     final structuredFiles = <Map<String, Object?>>[];
+    final sceneOutlineStates = <ImportedSceneOutlineState>[];
+    final rawBodiesBySceneId = <String, String>{};
+    final manuscriptPathsBySceneId = <String, String>{};
     void writeEntry(String name, String content) {
       final path = './$safeTitle/$name';
       final file = File('${sourceDirectory.path}/$path');
@@ -162,16 +175,51 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
         ..writeln()
         ..writeln('## 章节目录')
         ..writeln();
-      for (var i = 0; i < indexedScenes.length; i++) {
-        final (_, scene) = indexedScenes[i];
-        final displayTitle = _formatChapterHeading(
-          sceneVolumeNumbers[i],
-          scene.title,
-        );
+      String formatOutlineEntry((int, SceneRecord) entry) {
+        final (chapterNumber, scene) = entry;
+        final displayTitle = _composeSceneHeading(scene, chapterNumber).heading;
         final summary = scene.summary.trim();
-        outlineBuf.writeln(
-          summary.isEmpty ? '- $displayTitle' : '- $displayTitle：$summary',
-        );
+        return summary.isEmpty ? '- $displayTitle' : '- $displayTitle：$summary';
+      }
+
+      final hasVolumes = indexedScenes.any(
+        (entry) => displayVolumeFor(entry.$2).isNotEmpty,
+      );
+      if (!hasVolumes) {
+        for (final entry in indexedScenes) {
+          outlineBuf.writeln(formatOutlineEntry(entry));
+        }
+      } else {
+        final unscoped = <(int, SceneRecord)>[];
+        final volumeOrder = <String>[];
+        final byVolume = <String, List<(int, SceneRecord)>>{};
+        for (final entry in indexedScenes) {
+          final volume = displayVolumeFor(entry.$2);
+          if (volume.isEmpty) {
+            unscoped.add(entry);
+          } else {
+            byVolume
+                .putIfAbsent(volume, () {
+                  volumeOrder.add(volume);
+                  return <(int, SceneRecord)>[];
+                })
+                .add(entry);
+          }
+        }
+        for (final entry in unscoped) {
+          outlineBuf.writeln(formatOutlineEntry(entry));
+        }
+        if (unscoped.isNotEmpty) outlineBuf.writeln();
+        for (var i = 0; i < volumeOrder.length; i++) {
+          final volume = volumeOrder[i];
+          outlineBuf
+            ..writeln('### $volume')
+            ..writeln();
+          for (final entry in byVolume[volume]!) {
+            outlineBuf.writeln(formatOutlineEntry(entry));
+          }
+          if (i < volumeOrder.length - 1) outlineBuf.writeln();
+        }
       }
     }
     writeEntry('大纲.md', '${outlineBuf.toString().trim()}\n');
@@ -275,30 +323,55 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
 
       for (var i = 0; i < indexedScenes.length; i++) {
         final (chapterNumber, scene) = indexedScenes[i];
-        final volume = scene.volumeTitle.trim();
+        final volume = displayVolumeFor(scene);
         final rawBody = await draftStore.readTextForScope(
           '${project.id}::${scene.id}',
         );
+        rawBodiesBySceneId[scene.id] = rawBody;
         final usedFileNames = usedFileNamesByVolume.putIfAbsent(
           volume,
           () => <String>{},
         );
+        final composed = _composeSceneHeading(scene, chapterNumber);
         final chapterFileName = _buildChapterFileName(
-          sceneVolumeNumbers[i],
-          scene.title,
+          composed.fileStem,
           usedFileNames,
         );
         final relativePath = volume.isEmpty
             ? '正文/$chapterFileName'
             : '正文/${volumeFolderFor(volume)}/$chapterFileName';
-        writeEntry(relativePath, '# ${scene.title}\n\n$rawBody');
+        manuscriptPathsBySceneId[scene.id] = relativePath;
+        writeEntry(relativePath, '# ${composed.heading}\n\n$rawBody');
+        final sceneTitle = scene.title.trim();
+        final chapterLabel = scene.chapterLabel.trim();
         structuredFiles.add({
           'path': relativePath,
           'role': 'manuscript',
           'entryLevel': 1,
           'order': chapterNumber,
-          if (volume.isNotEmpty) 'volume': volume,
+          'volume': volume,
+          'chapterLabel': chapterLabel,
+          'title': sceneTitle,
         });
+        final pinnedNodeId = workspaceStore.pinnedOutlineNodeIdForScene(
+          scene.id,
+        );
+        sceneOutlineStates.add(
+          ImportedSceneOutlineState(
+            sceneTitle: sceneTitle,
+            chapterLabel: chapterLabel,
+            volumeTitle: volume,
+            manuscriptPath: relativePath,
+            pinnedOutlineNode: pinnedNodeId == null
+                ? null
+                : worldNodeRefsById[pinnedNodeId],
+            linkedWorldNodes: [
+              for (final node in worldNodes)
+                if (node.linkedSceneIds.contains(scene.id))
+                  worldNodeRefsById[node.id]!,
+            ],
+          ),
+        );
         completedSteps++;
         await reportProgress('正在读取并写入正文（${i + 1}/${indexedScenes.length} 章）…');
       }
@@ -316,23 +389,32 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
           '${project.id}::${scene.id}',
         );
         if (annotations.isNotEmpty) {
+          final rawBody = rawBodiesBySceneId[scene.id] ?? '';
           annotationScenes.add(
             ImportedSceneAnnotations(
               sceneTitle: scene.title,
               chapterLabel: scene.chapterLabel,
-              volumeTitle: scene.volumeTitle,
+              volumeTitle: displayVolumeFor(scene),
+              manuscriptPath: manuscriptPathsBySceneId[scene.id]!,
               annotations: [
                 for (final annotation in annotations)
-                  ImportedAnnotationRecord(
-                    category: annotation.category.name,
-                    note: annotation.note,
-                    status: annotation.status.name,
-                    quotedText: annotation.anchor.quotedText,
-                    startOffset: annotation.anchor.startOffset,
-                    endOffset: annotation.anchor.endOffset,
-                    createdAtMs: annotation.createdAtMs,
-                    updatedAtMs: annotation.updatedAtMs,
-                  ),
+                  () {
+                    final resolved = _resolveExportAnnotationSpan(
+                      annotation.anchor,
+                      rawBody,
+                    );
+                    return ImportedAnnotationRecord(
+                      category: annotation.category.name,
+                      note: annotation.note,
+                      status: annotation.status.name,
+                      quotedText: resolved.quotedText,
+                      startOffset: resolved.start,
+                      endOffset: resolved.end,
+                      offsetReliable: resolved.offsetReliable,
+                      createdAtMs: annotation.createdAtMs,
+                      updatedAtMs: annotation.updatedAtMs,
+                    );
+                  }(),
               ],
             ),
           );
@@ -387,7 +469,8 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
           ImportedSceneWorkbenchData(
             sceneTitle: scene.title,
             chapterLabel: scene.chapterLabel,
-            volumeTitle: scene.volumeTitle,
+            volumeTitle: displayVolumeFor(scene),
+            manuscriptPath: manuscriptPathsBySceneId[scene.id]!,
             subScenes: [
               for (final subScene in subScenes)
                 ImportedSubSceneRecord(
@@ -450,7 +533,13 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
     if (structuredFiles.isNotEmpty) {
       writeEntry(
         '作品结构.json',
-        '${const JsonEncoder.withIndent('  ').convert({'schemaVersion': 1, 'files': structuredFiles})}\n',
+        '${const JsonEncoder.withIndent('  ').convert({
+          'schemaVersion': 1,
+          'files': structuredFiles,
+          'sceneStates': [
+            for (final state in sceneOutlineStates) state.toJson(),
+          ],
+        })}\n',
       );
     }
 
@@ -544,7 +633,7 @@ Future<File> exportProjectAsSingleFile({
     );
     final trimmed = text.trim();
     if (trimmed.isNotEmpty) {
-      sceneTexts.add('${scene.title}\n\n$trimmed');
+      sceneTexts.add('${standardSceneHeading(scene)}\n\n$trimmed');
     }
     completedSteps++;
     await reportProgress('正在读取正文（${i + 1}/${scenes.length} 章）…');
@@ -776,26 +865,42 @@ void _writeStructuredEntry(
   }
 }
 
-String _formatChapterHeading(int chapterNumber, String rawTitle) {
-  final trimmed = rawTitle.trim();
-  if (_existingChapterPrefixPattern.hasMatch(trimmed)) {
-    return trimmed;
+({String heading, String fileStem}) _composeSceneHeading(
+  SceneRecord scene,
+  int fallbackNumber,
+) {
+  final rawLabel = scene.chapterLabel.trim();
+  final normalizedLabel = normalizeChapterLabel(rawLabel);
+  final label = normalizedLabel.isEmpty
+      ? '第${fallbackNumber.toString().padLeft(2, '0')}章'
+      : normalizedLabel;
+  final safeLabel = _sanitizeFileName(label, fallback: '未命名章节');
+  final title = scene.title.trim();
+  if (title.isEmpty) {
+    return (heading: label, fileStem: safeLabel);
   }
-  final numStr = chapterNumber.toString().padLeft(2, '0');
-  return '第$numStr章 $trimmed';
+  final titleParsed = parseChapterHeadingLabel(title);
+  final labelParsed = parseChapterHeadingLabel(label);
+  if (titleParsed != null &&
+      labelParsed != null &&
+      titleParsed.number == labelParsed.number &&
+      titleParsed.unit == labelParsed.unit) {
+    return (
+      heading: title,
+      fileStem: _sanitizeFileName(title, fallback: '未命名章节'),
+    );
+  }
+  final titleBody = titleParsed == null ? title : chapterHeadingBody(title);
+  if (titleBody.isEmpty) {
+    return (heading: label, fileStem: safeLabel);
+  }
+  return (
+    heading: '$label $titleBody',
+    fileStem: '${safeLabel}_${_sanitizeFileName(titleBody, fallback: '未命名章节')}',
+  );
 }
 
-String _buildChapterFileName(
-  int chapterNumber,
-  String rawTitle,
-  Set<String> usedNames,
-) {
-  final numStr = chapterNumber.toString().padLeft(2, '0');
-  final trimmed = rawTitle.trim();
-  final safeChapter = _sanitizeFileName(trimmed, fallback: '未命名章节');
-  final baseName = _existingChapterPrefixPattern.hasMatch(trimmed)
-      ? safeChapter
-      : '第$numStr章_$safeChapter';
+String _buildChapterFileName(String baseName, Set<String> usedNames) {
   if (usedNames.add(baseName)) {
     return '$baseName.md';
   }
@@ -804,6 +909,54 @@ String _buildChapterFileName(
     suffix++;
   }
   return '${baseName}_$suffix.md';
+}
+
+({int start, int end, String quotedText, bool offsetReliable})
+_resolveExportAnnotationSpan(ReviewAnchor anchor, String rawBody) {
+  final rawHash = ReviewAnchor.hashDocument(rawBody);
+  final currentSpan = anchor.toTextEvidenceSpan();
+  final canTrustStoredSpan =
+      anchor.matchState == AnchorMatchState.reanchored ||
+      anchor.sourceVersionHash == rawHash;
+  if (canTrustStoredSpan &&
+      currentSpan != null &&
+      currentSpan.startOffset >= 0 &&
+      currentSpan.endOffset <= rawBody.length &&
+      currentSpan.startOffset < currentSpan.endOffset &&
+      rawBody.substring(currentSpan.startOffset, currentSpan.endOffset) ==
+          currentSpan.localExcerpt) {
+    return (
+      start: currentSpan.startOffset,
+      end: currentSpan.endOffset,
+      quotedText: currentSpan.localExcerpt,
+      offsetReliable: true,
+    );
+  }
+  final relocated = const ReviewAnchorRelocator().relocate(
+    anchor,
+    currentText: rawBody,
+    currentHash: rawHash,
+  );
+  final relocatedSpan = relocated.anchor.toTextEvidenceSpan();
+  if (relocatedSpan != null &&
+      relocatedSpan.startOffset >= 0 &&
+      relocatedSpan.endOffset <= rawBody.length &&
+      relocatedSpan.startOffset < relocatedSpan.endOffset &&
+      rawBody.substring(relocatedSpan.startOffset, relocatedSpan.endOffset) ==
+          relocatedSpan.localExcerpt) {
+    return (
+      start: relocatedSpan.startOffset,
+      end: relocatedSpan.endOffset,
+      quotedText: relocatedSpan.localExcerpt,
+      offsetReliable: true,
+    );
+  }
+  return (
+    start: anchor.startOffset,
+    end: anchor.endOffset,
+    quotedText: anchor.quotedText,
+    offsetReliable: false,
+  );
 }
 
 String _sanitizeFileName(String raw, {required String fallback}) {
