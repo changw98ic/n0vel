@@ -177,6 +177,7 @@ void main() {
       for (final model in [
         'codex/gpt-6.2-sol',
         'opencode-go/deepseek-v4.1-flash[1m]',
+        'remote-magpie/opencode-go/gemini-4-argon',
         'openai/gpt-5.4',
         'anthropic/claude-sonnet-4-6',
       ]) {

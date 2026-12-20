@@ -124,7 +124,7 @@ bool isSupportedModelFromUtils(String model) {
   );
   if (isCatalogModel(normalized)) return true;
   if (normalized.contains('/')) {
-    final match = RegExp(r'^[^/\s]+/([^/\s]+)$').firstMatch(normalized);
+    final match = RegExp(r'^(?:[^/\s]+/)+([^/\s]+)$').firstMatch(normalized);
     if (match == null) return false;
     final modelName = match[1]!;
     return supportedModels.contains(modelName) ||

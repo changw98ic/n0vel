@@ -348,6 +348,51 @@ void main() {
       expect(modelField.controller?.text, 'deepseek-reasoner');
     });
 
+    testWidgets('saves auto-discovered nested provider model IDs', (
+      tester,
+    ) async {
+      const modelId = 'remote-magpie/opencode-go/gemini-4-argon';
+      final storage = InMemoryAppSettingsStorage();
+      final store = AppSettingsStore(storage: storage);
+      NovelWriterApp.debugRegistryOverride!.registerSingleton(store);
+      addTearDown(store.dispose);
+      debugAppLlmModelDiscovererOverride =
+          ({
+            required String baseUrl,
+            String apiKey = '',
+            Duration timeout = const Duration(seconds: 10),
+          }) async => const AppLlmModelDiscoveryResult(models: [modelId]);
+
+      await pumpSettingsPage(tester);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(SettingsShellPage.baseUrlFieldKey),
+        'https://byok.example.test/v1',
+      );
+      await tester.enterText(
+        find.byKey(SettingsShellPage.apiKeyFieldKey),
+        'test-key',
+      );
+      await tester.tap(find.byKey(SettingsShellPage.discoverModelsButtonKey));
+      await tester.pumpAndSettle();
+      expect(find.text('已发现 1 个可用模型，点选即可填入'), findsOneWidget);
+      await tester.tap(find.text(modelId));
+      await tester.pumpAndSettle();
+
+      final saveButton = tester.widget<FilledButton>(
+        find.descendant(
+          of: find.byKey(SettingsShellPage.saveButtonKey),
+          matching: find.byType(FilledButton),
+        ),
+      );
+      expect(saveButton.onPressed, isNotNull);
+      await tester.tap(find.byKey(SettingsShellPage.saveButtonKey));
+      await tester.pumpAndSettle();
+
+      expect((await storage.load())!['model'], modelId);
+      expect(store.snapshot.model, modelId);
+    });
+
     testWidgets('switches cleanly between all four settings tabs', (
       tester,
     ) async {
