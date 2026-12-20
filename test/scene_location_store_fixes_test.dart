@@ -166,30 +166,33 @@ void main() {
     },
   );
 
-  test('SceneRecord.fromJson keeps volume and chapter label fields separate', () {
-    final scene = SceneRecord.fromJson({
-      'id': 'scene-canonical',
-      'chapterLabel': '第3章 / 场景 02',
-      'volumeTitle': '第二卷 故乡',
-      'title': '家书',
-      'summary': '',
-      'writingStatus': 'drafting',
-    });
-    expect(scene.chapterLabel, '第3章 / 场景 02');
-    expect(scene.displayChapterLabel, '第3章 / 场景 02');
-    expect(scene.volumeTitle, '第二卷 故乡');
-    expect(scene.chapterOnlyLabel, '第二卷 故乡 · 第3章');
+  test(
+    'SceneRecord.fromJson keeps volume and chapter label fields separate',
+    () {
+      final scene = SceneRecord.fromJson({
+        'id': 'scene-canonical',
+        'chapterLabel': '第3章 / 场景 02',
+        'volumeTitle': '第二卷 故乡',
+        'title': '家书',
+        'summary': '',
+        'writingStatus': 'drafting',
+      });
+      expect(scene.chapterLabel, '第3章 / 场景 02');
+      expect(scene.displayChapterLabel, '第3章 / 场景 02');
+      expect(scene.volumeTitle, '第二卷 故乡');
+      expect(scene.chapterOnlyLabel, '第二卷 故乡 · 第3章');
 
-    final unscoped = SceneRecord.fromJson({
-      'id': 'scene-unscoped',
-      'chapterLabel': '第一卷 的雨夜 · 上',
-      'title': '雨夜',
-      'summary': '',
-      'writingStatus': 'drafting',
-    });
-    expect(unscoped.chapterLabel, '第一卷 的雨夜 · 上');
-    expect(unscoped.volumeTitle, isEmpty);
-  });
+      final unscoped = SceneRecord.fromJson({
+        'id': 'scene-unscoped',
+        'chapterLabel': '第一卷 的雨夜 · 上',
+        'title': '雨夜',
+        'summary': '',
+        'writingStatus': 'drafting',
+      });
+      expect(unscoped.chapterLabel, '第一卷 的雨夜 · 上');
+      expect(unscoped.volumeTitle, isEmpty);
+    },
+  );
 
   test(
     'location edits retain scene suffix and parse volume recent locations',

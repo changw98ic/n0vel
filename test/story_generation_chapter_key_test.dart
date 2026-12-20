@@ -346,7 +346,6 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
-
 }
 
 Finder _chipForChapter(WidgetTester tester, String chapterLabel) {
