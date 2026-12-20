@@ -267,7 +267,9 @@ class _ExternalImportPreviewDialogState
         '${plan.invalidDialogueOverrideCount} 条对白分类',
     ];
     final hasLossNotice =
-        lossParts.isNotEmpty || plan.unreadableFiles.isNotEmpty;
+        lossParts.isNotEmpty ||
+        plan.unreadableFiles.isNotEmpty ||
+        plan.unresolvedStructureCount > 0;
 
     return DesktopModalDialog(
       title: '导入预览与分类确认',
@@ -643,8 +645,23 @@ class _ExternalImportPreviewDialogState
                           fontWeight: AppDesignTokens.weightSemibold,
                         ),
                       ),
-                    if (plan.unreadableFiles.isNotEmpty) ...[
+                    if (plan.unresolvedStructureCount > 0) ...[
                       if (lossParts.isNotEmpty) const SizedBox(height: 4),
+                      Text(
+                        '存在未解析的结构，需要手动处理。',
+                        key: const ValueKey<String>(
+                          'external-import-unresolved-structure-notice',
+                        ),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.error,
+                          fontWeight: AppDesignTokens.weightSemibold,
+                        ),
+                      ),
+                    ],
+                    if (plan.unreadableFiles.isNotEmpty) ...[
+                      if (lossParts.isNotEmpty ||
+                          plan.unresolvedStructureCount > 0)
+                        const SizedBox(height: 4),
                       Text(
                         '有 ${plan.unreadableFiles.length} 个文件未能读取，未导入。',
                         key: const ValueKey<String>(
@@ -701,7 +718,6 @@ String? _unreadableFileImpact(String path) {
   return switch (name) {
     '批注.json' => '其中的批注无法恢复',
     '工作台记录.json' => '其中的分场、审阅记录和对白分类无法恢复',
-    '作品结构.json' => '其中的章节结构信息和细纲关联状态无法恢复',
     _ => null,
   };
 }

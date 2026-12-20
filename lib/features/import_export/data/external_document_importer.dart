@@ -844,6 +844,7 @@ class ExternalImportPlan {
     this.invalidSubSceneCount = 0,
     this.invalidReviewEntryCount = 0,
     this.invalidDialogueOverrideCount = 0,
+    this.unresolvedStructureCount = 0,
     this.mergeDuplicateCharacters = const {},
     this.annotationPlacementSelections = const {},
   });
@@ -858,6 +859,7 @@ class ExternalImportPlan {
   final int invalidSubSceneCount;
   final int invalidReviewEntryCount;
   final int invalidDialogueOverrideCount;
+  final int unresolvedStructureCount;
   final Set<String> mergeDuplicateCharacters;
 
   final Map<String, int?> annotationPlacementSelections;
@@ -873,6 +875,7 @@ class ExternalImportPlan {
     int? invalidSubSceneCount,
     int? invalidReviewEntryCount,
     int? invalidDialogueOverrideCount,
+    int? unresolvedStructureCount,
     Set<String>? mergeDuplicateCharacters,
     Map<String, int?>? annotationPlacementSelections,
   }) => ExternalImportPlan(
@@ -889,6 +892,8 @@ class ExternalImportPlan {
         invalidReviewEntryCount ?? this.invalidReviewEntryCount,
     invalidDialogueOverrideCount:
         invalidDialogueOverrideCount ?? this.invalidDialogueOverrideCount,
+    unresolvedStructureCount:
+        unresolvedStructureCount ?? this.unresolvedStructureCount,
     mergeDuplicateCharacters:
         mergeDuplicateCharacters ?? this.mergeDuplicateCharacters,
     annotationPlacementSelections:
@@ -933,6 +938,7 @@ class ExternalImportResult {
     this.invalidSubSceneCount = 0,
     this.invalidReviewEntryCount = 0,
     this.invalidDialogueOverrideCount = 0,
+    this.unresolvedStructureCount = 0,
     this.subSceneCount = 0,
     this.reviewEntryCount = 0,
     this.dialogueOverrideCount = 0,
@@ -950,6 +956,7 @@ class ExternalImportResult {
   final int invalidSubSceneCount;
   final int invalidReviewEntryCount;
   final int invalidDialogueOverrideCount;
+  final int unresolvedStructureCount;
   final int subSceneCount;
   final int reviewEntryCount;
   final int dialogueOverrideCount;
@@ -1496,6 +1503,7 @@ Future<ExternalImportPlan> prepareExternalImportFromPaths(
       invalidSubSceneCount: payload.invalidSubSceneCount,
       invalidReviewEntryCount: payload.invalidReviewEntryCount,
       invalidDialogueOverrideCount: payload.invalidDialogueOverrideCount,
+      unresolvedStructureCount: payload.unresolvedStructureCount,
       fileStructures: payload.fileStructures,
       relativeRootPath: relativeRootPath,
       onProgress: onProgress,
@@ -1560,6 +1568,7 @@ typedef _ImportPayload = ({
   int invalidSubSceneCount,
   int invalidReviewEntryCount,
   int invalidDialogueOverrideCount,
+  int unresolvedStructureCount,
   Map<String, ImportedDocumentStructure> fileStructures,
   List<String> errors,
 });
@@ -1600,6 +1609,7 @@ _ImportPayload _loadImportedPayload({
   var invalidSubSceneCount = 0;
   var invalidReviewEntryCount = 0;
   var invalidDialogueOverrideCount = 0;
+  var unresolvedStructureCount = 0;
   final fileStructures = <String, ImportedDocumentStructure>{};
   final errors = <String>[];
   for (final payload in payloadFiles) {
@@ -1650,11 +1660,15 @@ _ImportPayload _loadImportedPayload({
   }
   for (final file in structureFiles) {
     try {
-      _readImportedFileStructures(file, fileStructures, sceneOutlineStates);
+      unresolvedStructureCount += _readImportedFileStructures(
+        file,
+        fileStructures,
+        sceneOutlineStates,
+      );
     } on FormatException {
-      errors.add(file.path);
+      unresolvedStructureCount += 1;
     } on FileSystemException {
-      errors.add(file.path);
+      unresolvedStructureCount += 1;
     }
   }
   return (
@@ -1665,6 +1679,7 @@ _ImportPayload _loadImportedPayload({
     invalidSubSceneCount: invalidSubSceneCount,
     invalidReviewEntryCount: invalidReviewEntryCount,
     invalidDialogueOverrideCount: invalidDialogueOverrideCount,
+    unresolvedStructureCount: unresolvedStructureCount,
     fileStructures: fileStructures,
     errors: errors,
   );
@@ -1710,7 +1725,7 @@ _lostWorkbenchCounts(Object? rawScene) {
   );
 }
 
-void _readImportedFileStructures(
+int _readImportedFileStructures(
   File manifestFile,
   Map<String, ImportedDocumentStructure> target,
   List<ImportedSceneOutlineState> targetSceneStates,
@@ -1719,83 +1734,105 @@ void _readImportedFileStructures(
   if (decoded is! Map || decoded['schemaVersion'] != 1) {
     throw const FormatException('作品结构文件版本不支持');
   }
-  final rawFiles = decoded['files'];
-  if (rawFiles is! List) {
-    throw const FormatException('作品结构文件缺少文件列表');
-  }
   final manifestDirectory = manifestFile.parent.absolute;
   final directoryPrefix =
       manifestDirectory.path.endsWith(Platform.pathSeparator)
       ? manifestDirectory.path
       : '${manifestDirectory.path}${Platform.pathSeparator}';
   final parsedEntries = <String, ImportedDocumentStructure>{};
-  for (final rawFile in rawFiles) {
-    if (rawFile is! Map) {
-      throw const FormatException('作品结构文件条目格式错误');
-    }
-    final path = rawFile['path'];
-    final roleName = rawFile['role'];
-    final entryLevel = rawFile['entryLevel'];
-    final rawOrder = rawFile['order'];
-    final rawVolume = rawFile['volume'];
-    final rawChapterLabel = rawFile['chapterLabel'];
-    final rawTitle = rawFile['title'];
-    if (path is! String ||
-        path.trim().isEmpty ||
-        roleName is! String ||
-        entryLevel is! int ||
-        entryLevel < 1 ||
-        entryLevel > 6 ||
-        (rawVolume != null && rawVolume is! String) ||
-        (rawChapterLabel != null && rawChapterLabel is! String) ||
-        (rawTitle != null && rawTitle is! String)) {
-      throw const FormatException('作品结构文件条目字段缺失');
-    }
-    final role = switch (roleName) {
-      'manuscript' => ImportedDocumentRole.manuscript,
-      'characterSetting' => ImportedDocumentRole.characterSetting,
-      'worldSetting' => ImportedDocumentRole.worldSetting,
-      'detailedOutline' => ImportedDocumentRole.detailedOutline,
-      _ => throw const FormatException('作品结构文件条目用途无效'),
-    };
-    if (rawOrder != null && (rawOrder is! int || rawOrder < 1)) {
-      throw const FormatException('作品结构文件条目顺序无效');
-    }
-    final chapterOrder = rawOrder as int?;
-    if (role == ImportedDocumentRole.manuscript) {
-      if (chapterOrder == null) {
-        throw const FormatException('作品结构文件条目缺少章节顺序');
+  var unresolvedCount = 0;
+  final rawFiles = decoded['files'];
+  if (rawFiles is List) {
+    for (final rawFile in rawFiles) {
+      if (rawFile is! Map) {
+        unresolvedCount += 1;
+        continue;
       }
-      if (rawVolume is! String ||
-          rawChapterLabel is! String ||
-          rawTitle is! String) {
-        throw const FormatException('作品结构文件条目缺少章节信息');
+      final path = rawFile['path'];
+      final roleName = rawFile['role'];
+      final entryLevel = rawFile['entryLevel'];
+      final rawOrder = rawFile['order'];
+      final rawVolume = rawFile['volume'];
+      final rawChapterLabel = rawFile['chapterLabel'];
+      final rawTitle = rawFile['title'];
+      if (path is! String ||
+          path.trim().isEmpty ||
+          roleName is! String ||
+          entryLevel is! int ||
+          entryLevel < 1 ||
+          entryLevel > 6 ||
+          (rawVolume != null && rawVolume is! String) ||
+          (rawChapterLabel != null && rawChapterLabel is! String) ||
+          (rawTitle != null && rawTitle is! String)) {
+        unresolvedCount += 1;
+        continue;
       }
+      final role = switch (roleName) {
+        'manuscript' => ImportedDocumentRole.manuscript,
+        'characterSetting' => ImportedDocumentRole.characterSetting,
+        'worldSetting' => ImportedDocumentRole.worldSetting,
+        'detailedOutline' => ImportedDocumentRole.detailedOutline,
+        _ => null,
+      };
+      if (role == null) {
+        unresolvedCount += 1;
+        continue;
+      }
+      if (rawOrder != null && (rawOrder is! int || rawOrder < 1)) {
+        unresolvedCount += 1;
+        continue;
+      }
+      final chapterOrder = rawOrder as int?;
+      if (role == ImportedDocumentRole.manuscript &&
+          (chapterOrder == null ||
+              rawVolume is! String ||
+              rawChapterLabel is! String ||
+              rawTitle is! String)) {
+        unresolvedCount += 1;
+        continue;
+      }
+      final String resolvedPath;
+      try {
+        resolvedPath = File.fromUri(
+          manifestDirectory.uri.resolve(path),
+        ).absolute.path;
+      } on FormatException {
+        unresolvedCount += 1;
+        continue;
+      }
+      if (!resolvedPath.startsWith(directoryPrefix)) {
+        unresolvedCount += 1;
+        continue;
+      }
+      parsedEntries[resolvedPath] = ImportedDocumentStructure(
+        role: role,
+        entryLevel: entryLevel,
+        path: path.trim(),
+        chapterOrder: chapterOrder,
+        volumeTitle: rawVolume is String ? rawVolume.trim() : '',
+        chapterLabel: rawChapterLabel is String ? rawChapterLabel.trim() : '',
+        title: rawTitle is String ? rawTitle.trim() : '',
+      );
     }
-    final resolved = File.fromUri(manifestDirectory.uri.resolve(path)).absolute;
-    if (!resolved.path.startsWith(directoryPrefix)) {
-      throw const FormatException('作品结构文件条目路径无效');
-    }
-    parsedEntries[resolved.path] = ImportedDocumentStructure(
-      role: role,
-      entryLevel: entryLevel,
-      path: path.trim(),
-      chapterOrder: chapterOrder,
-      volumeTitle: rawVolume is String ? rawVolume.trim() : '',
-      chapterLabel: rawChapterLabel is String ? rawChapterLabel.trim() : '',
-      title: rawTitle is String ? rawTitle.trim() : '',
-    );
+  } else {
+    unresolvedCount += 1;
   }
   final rawSceneStates = decoded['sceneStates'];
-  if (rawSceneStates is! List) {
-    throw const FormatException('作品结构文件缺少场景关联状态');
+  final parsedSceneStates = <ImportedSceneOutlineState>[];
+  if (rawSceneStates is List) {
+    for (final rawState in rawSceneStates) {
+      try {
+        parsedSceneStates.add(ImportedSceneOutlineState.fromJson(rawState));
+      } on FormatException {
+        unresolvedCount += 1;
+      }
+    }
+  } else {
+    unresolvedCount += 1;
   }
-  final parsedSceneStates = <ImportedSceneOutlineState>[
-    for (final rawState in rawSceneStates)
-      ImportedSceneOutlineState.fromJson(rawState),
-  ];
   target.addAll(parsedEntries);
   targetSceneStates.addAll(parsedSceneStates);
+  return unresolvedCount;
 }
 
 Future<ExternalImportPlan> prepareExternalImportFromFiles(
@@ -1809,6 +1846,7 @@ Future<ExternalImportPlan> prepareExternalImportFromFiles(
   int invalidSubSceneCount = 0,
   int invalidReviewEntryCount = 0,
   int invalidDialogueOverrideCount = 0,
+  int unresolvedStructureCount = 0,
   Map<String, ImportedDocumentStructure> fileStructures = const {},
   String? relativeRootPath,
   ImportExportProgressCallback? onProgress,
@@ -1973,6 +2011,7 @@ Future<ExternalImportPlan> prepareExternalImportFromFiles(
     invalidSubSceneCount: invalidSubSceneCount,
     invalidReviewEntryCount: invalidReviewEntryCount,
     invalidDialogueOverrideCount: invalidDialogueOverrideCount,
+    unresolvedStructureCount: unresolvedStructureCount,
   );
 }
 
@@ -4836,6 +4875,7 @@ Future<ExternalImportResult> applyExternalImportPlan({
     invalidSubSceneCount: plan.invalidSubSceneCount,
     invalidReviewEntryCount: plan.invalidReviewEntryCount,
     invalidDialogueOverrideCount: plan.invalidDialogueOverrideCount,
+    unresolvedStructureCount: plan.unresolvedStructureCount,
     subSceneCount: subSceneCount,
     reviewEntryCount: reviewEntryCount,
     dialogueOverrideCount: dialogueOverrideCount,

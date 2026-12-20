@@ -369,6 +369,7 @@ ExternalImportResult _result({
   int invalidSubSceneCount = 0,
   int invalidReviewEntryCount = 0,
   int invalidDialogueOverrideCount = 0,
+  int unresolvedStructureCount = 0,
 }) => ExternalImportResult(
   project: project,
   chapterCount: 2,
@@ -382,6 +383,7 @@ ExternalImportResult _result({
   invalidSubSceneCount: invalidSubSceneCount,
   invalidReviewEntryCount: invalidReviewEntryCount,
   invalidDialogueOverrideCount: invalidDialogueOverrideCount,
+  unresolvedStructureCount: unresolvedStructureCount,
 );
 
 String? _focusedOptionKey() {
@@ -713,6 +715,7 @@ void main() {
         invalidSubSceneCount: 2,
         invalidReviewEntryCount: 3,
         invalidDialogueOverrideCount: 4,
+        unresolvedStructureCount: 2,
         annotationPlacementSelections: {'0:0': null},
       );
 
@@ -749,44 +752,49 @@ void main() {
       expect(result.invalidSubSceneCount, 2);
       expect(result.invalidReviewEntryCount, 3);
       expect(result.invalidDialogueOverrideCount, 4);
+      expect(result.unresolvedStructureCount, 2);
       expect(result.unreadableFiles, ['坏文件.md']);
       expect(result.annotationPlacementSelections, {'0:0': null});
     },
   );
 
-  testWidgets('preview reports unrecoverable records and backup guidance', (
-    tester,
-  ) async {
-    const initialPlan = ExternalImportPlan(
-      bookTitle: '旧版备份',
-      items: [
-        ImportedDocumentItem(
-          sourceName: '第一章.md',
-          content: '正文内容。',
-          role: ImportedDocumentRole.manuscript,
-        ),
-      ],
-      unreadableFiles: ['/tmp/备份/作品结构.json'],
-      invalidAnnotationCount: 1,
-      invalidSubSceneCount: 2,
-      invalidReviewEntryCount: 3,
-      invalidDialogueOverrideCount: 1,
-    );
+  testWidgets(
+    'preview reports unrecoverable records, unresolved structure, and backup guidance',
+    (tester) async {
+      const initialPlan = ExternalImportPlan(
+        bookTitle: '旧版备份',
+        items: [
+          ImportedDocumentItem(
+            sourceName: '第一章.md',
+            content: '正文内容。',
+            role: ImportedDocumentRole.manuscript,
+          ),
+        ],
+        unreadableFiles: ['/tmp/备份/批注.json'],
+        invalidAnnotationCount: 1,
+        invalidSubSceneCount: 2,
+        invalidReviewEntryCount: 3,
+        invalidDialogueOverrideCount: 1,
+        unresolvedStructureCount: 1,
+      );
 
-    await _openPreviewDialog(tester, initialPlan);
+      await _openPreviewDialog(tester, initialPlan);
 
-    expect(
-      find.byKey(const ValueKey<String>('external-import-loss-notice')),
-      findsOneWidget,
-    );
-    expect(find.text('无法恢复：1 条批注、2 个分场、3 条审阅记录、1 条对白分类。'), findsOneWidget);
-    expect(find.text('有 1 个文件未能读取，未导入。'), findsOneWidget);
-    expect(find.textContaining('其中的章节结构信息和细纲关联状态无法恢复。'), findsOneWidget);
-    expect(find.text('请保留原始备份。当前版本只读取当前备份格式，不会自动转换旧版备份。'), findsOneWidget);
-  });
+      expect(
+        find.byKey(const ValueKey<String>('external-import-loss-notice')),
+        findsOneWidget,
+      );
+      expect(find.text('无法恢复：1 条批注、2 个分场、3 条审阅记录、1 条对白分类。'), findsOneWidget);
+      expect(find.text('存在未解析的结构，需要手动处理。'), findsOneWidget);
+      expect(find.text('有 1 个文件未能读取，未导入。'), findsOneWidget);
+      expect(find.textContaining('其中的批注无法恢复。'), findsOneWidget);
+      expect(find.textContaining('作品结构信息和细纲关联状态无法恢复'), findsNothing);
+      expect(find.text('请保留原始备份。当前版本只读取当前备份格式，不会自动转换旧版备份。'), findsOneWidget);
+    },
+  );
 
   testWidgets(
-    'legacy backup preview lists unrecoverable annotations and dialogue records before import',
+    'legacy backup preview reports unresolved structure and unrecoverable annotations and dialogue records',
     (tester) async {
       final root = _legacyBackupRoot();
       await _pumpImportPage(tester);
@@ -796,9 +804,10 @@ void main() {
       expect(find.text('导入预览与分类确认'), findsOneWidget);
       expect(find.textContaining('将导入：1 章正文'), findsOneWidget);
       expect(find.text('无法恢复：1 条批注、1 条对白分类。'), findsOneWidget);
-      expect(find.text('有 1 个文件未能读取，未导入。'), findsOneWidget);
-      expect(find.textContaining('未能读取文件'), findsOneWidget);
-      expect(find.textContaining('其中的章节结构信息和细纲关联状态无法恢复。'), findsOneWidget);
+      expect(find.text('存在未解析的结构，需要手动处理。'), findsOneWidget);
+      expect(find.text('有 1 个文件未能读取，未导入。'), findsNothing);
+      expect(find.textContaining('未能读取文件'), findsNothing);
+      expect(find.textContaining('作品结构信息和细纲关联状态无法恢复'), findsNothing);
       expect(find.text('请保留原始备份。当前版本只读取当前备份格式，不会自动转换旧版备份。'), findsOneWidget);
     },
   );
@@ -1072,6 +1081,16 @@ void main() {
       );
       expect(outcome.isError, isTrue);
       expect(outcome.message, contains('有 3 个文件未能读取，未导入。'));
+    });
+
+    test('unresolved structure asks for manual handling', () {
+      final outcome = formatExternalImportOutcome(
+        result: _result(project: project, unresolvedStructureCount: 2),
+        unreadableFileCount: 0,
+      );
+      expect(outcome.isError, isTrue);
+      expect(outcome.message, contains('存在未解析的结构，需要手动处理。'));
+      expect(outcome.message, isNot(contains('无法恢复')));
     });
 
     test('mixed outcomes keep every reason and stay an error', () {

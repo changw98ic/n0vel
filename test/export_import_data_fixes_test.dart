@@ -208,7 +208,7 @@ void main() {
   );
 
   test(
-    'structure manifest without canonical chapter fields is reported as unreadable',
+    'structure manifest without canonical chapter fields reports unresolved structure',
     () async {
       final root = Directory.systemTemp.createTempSync(
         'n0vel_export_fix_manifest_strict_',
@@ -235,15 +235,13 @@ void main() {
       );
 
       final plan = await prepareExternalImportFromPaths([bookDir.path]);
-      expect(
-        plan.unreadableFiles.any((path) => path.endsWith('作品结构.json')),
-        isTrue,
-      );
+      expect(plan.unreadableFiles, isEmpty);
+      expect(plan.unresolvedStructureCount, 2);
       final chapters = [
         for (final item in plan.items)
           if (item.role == ImportedDocumentRole.manuscript) ...item.chapters,
       ];
-      expect(chapters.map((chapter) => chapter.chapterLabel), everyElement(''));
+      expect(chapters.map((chapter) => chapter.title), ['第01章 开篇']);
     },
   );
 

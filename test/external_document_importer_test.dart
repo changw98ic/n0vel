@@ -159,6 +159,96 @@ void main() {
   );
 
   test(
+    'keeps valid structure entries and reports unresolved structures',
+    () async {
+      final root = Directory.systemTemp.createTempSync(
+        'n0vel_partial_structure_',
+      );
+      addTearDown(() => root.deleteSync(recursive: true));
+      _writeRelative(root, '正文/第一章 已声明.md', '# 第一章 已声明\n\n第一章正文。');
+      _writeRelative(root, '正文/第二章 未声明.md', '# 第二章 未声明\n\n第二章正文。');
+      _writeRelative(
+        root,
+        '作品结构.json',
+        jsonEncode({
+          'schemaVersion': 1,
+          'files': [
+            {
+              'path': '正文/第一章 已声明.md',
+              'role': 'manuscript',
+              'entryLevel': 1,
+              'order': 1,
+              'volume': '第一卷',
+              'chapterLabel': '第 1 章',
+              'title': '第一章 已声明',
+            },
+            {
+              'path': '正文/第二章 未声明.md',
+              'role': 'manuscript',
+              'entryLevel': 1,
+              'order': 2,
+            },
+            '坏条目',
+          ],
+          'sceneStates': [
+            {
+              'sceneTitle': '第一章 已声明',
+              'chapterLabel': '第 1 章',
+              'volumeTitle': '第一卷',
+              'manuscriptPath': '正文/第一章 已声明.md',
+              'pinnedOutlineNode': null,
+              'linkedWorldNodes': [],
+            },
+            {'sceneTitle': '不完整'},
+          ],
+        }),
+      );
+
+      final plan = await prepareExternalImportFromPaths([root.path]);
+      expect(plan.unreadableFiles, isEmpty);
+      expect(plan.unresolvedStructureCount, 3);
+      expect(plan.chapterCount, 2);
+      expect(plan.sceneOutlineStates, hasLength(1));
+      expect(plan.sceneOutlineStates.single.manuscriptPath, '正文/第一章 已声明.md');
+      final manuscriptItems = plan.items
+          .where((item) => item.role == ImportedDocumentRole.manuscript)
+          .toList();
+      expect(manuscriptItems, hasLength(2));
+      final declared = manuscriptItems.singleWhere(
+        (item) => item.declaredChapterOrder == 1,
+      );
+      expect(declared.chapters.single.volumeTitle, '第一卷');
+      expect(declared.chapters.single.chapterLabel, '第 1 章');
+      expect(declared.chapters.single.title, '第一章 已声明');
+      final inferred = manuscriptItems.singleWhere(
+        (item) => item.declaredChapterOrder == null,
+      );
+      expect(inferred.chapters.single.title, '第二章 未声明');
+    },
+  );
+
+  test(
+    'reports unsupported structure manifest as unresolved without blocking import',
+    () async {
+      final root = Directory.systemTemp.createTempSync(
+        'n0vel_unsupported_structure_',
+      );
+      addTearDown(() => root.deleteSync(recursive: true));
+      _writeRelative(root, '第一章.md', '正文内容。');
+      _writeRelative(
+        root,
+        '作品结构.json',
+        jsonEncode({'schemaVersion': 2, 'files': [], 'sceneStates': []}),
+      );
+
+      final plan = await prepareExternalImportFromPaths([root.path]);
+      expect(plan.unreadableFiles, isEmpty);
+      expect(plan.unresolvedStructureCount, 1);
+      expect(plan.chapterCount, 1);
+    },
+  );
+
+  test(
     'exports formatted Markdown zip and round-trips cleanly on re-import',
     () async {
       final exportDir = Directory.systemTemp.createTempSync('n0vel_zip_rt_');

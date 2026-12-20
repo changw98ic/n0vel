@@ -12,6 +12,13 @@ class _PendingRequest {
   final Completer<Map<String, Object?>> completer;
   final void Function(String delta)? onDelta;
   final void Function(String status)? onStatus;
+  Timer? timeoutTimer;
+  void Function()? onProgress;
+
+  void cancelTimeout() {
+    timeoutTimer?.cancel();
+    timeoutTimer = null;
+  }
 }
 
 class IoPiSidecarClient implements PiSidecarClient {
@@ -160,6 +167,7 @@ class IoPiSidecarClient implements PiSidecarClient {
     if (decoded['event'] == 'delta') {
       final delta = decoded['text']?.toString() ?? '';
       if (delta.isNotEmpty) {
+        pending.onProgress?.call();
         pending.onDelta?.call(delta);
       }
       return;
@@ -167,12 +175,14 @@ class IoPiSidecarClient implements PiSidecarClient {
     if (decoded['event'] == 'status') {
       final label = decoded['label']?.toString() ?? '';
       if (label.isNotEmpty) {
+        pending.onProgress?.call();
         pending.onStatus?.call(label);
       }
       return;
     }
 
     _pending.remove(id);
+    pending.cancelTimeout();
     if (decoded['ok'] == true) {
       final result = decoded['result'];
       if (result is Map<String, Object?>) {
@@ -196,8 +206,11 @@ class IoPiSidecarClient implements PiSidecarClient {
     ];
     for (final id in ids) {
       final entry = _pending.remove(id);
-      if (entry != null && !entry.completer.isCompleted) {
-        entry.completer.completeError(error);
+      if (entry != null) {
+        entry.cancelTimeout();
+        if (!entry.completer.isCompleted) {
+          entry.completer.completeError(error);
+        }
       }
     }
   }
@@ -206,13 +219,15 @@ class IoPiSidecarClient implements PiSidecarClient {
     final entries = List<_PendingRequest>.from(_pending.values);
     _pending.clear();
     for (final entry in entries) {
+      entry.cancelTimeout();
       if (!entry.completer.isCompleted) {
         entry.completer.completeError(error);
       }
     }
   }
 
-  ({String id, Future<Map<String, Object?>> result}) _sendRequest(
+  ({String id, Future<Map<String, Object?>> result, _PendingRequest pending})
+  _sendRequest(
     Process process,
     String method,
     Map<String, Object?> params, {
@@ -221,7 +236,8 @@ class IoPiSidecarClient implements PiSidecarClient {
   }) {
     final id = 'pi-${++_nextId}';
     final completer = Completer<Map<String, Object?>>();
-    _pending[id] = _PendingRequest(process, completer, onDelta, onStatus);
+    final pending = _PendingRequest(process, completer, onDelta, onStatus);
+    _pending[id] = pending;
     process.stdin.writeln(
       jsonEncode(<String, Object?>{
         'id': id,
@@ -229,7 +245,7 @@ class IoPiSidecarClient implements PiSidecarClient {
         'params': params,
       }),
     );
-    return (id: id, result: completer.future);
+    return (id: id, result: completer.future, pending: pending);
   }
 
   void _cancelTimedOutChat(
@@ -266,16 +282,33 @@ class IoPiSidecarClient implements PiSidecarClient {
       onDelta: onDelta,
       onStatus: onStatus,
     );
+    if (method == 'chat') {
+      final sessionKey = params['sessionKey'];
+      void armTimeout() {
+        request.pending.cancelTimeout();
+        request.pending.timeoutTimer = Timer(timeout, () {
+          if (!identical(_pending[request.id], request.pending)) return;
+          request.pending.timeoutTimer = null;
+          _pending.remove(request.id);
+          if (sessionKey is String) {
+            _cancelTimedOutChat(process, sessionKey, request.id);
+          }
+          if (!request.pending.completer.isCompleted) {
+            request.pending.completer.completeError(
+              TimeoutException('Pi Sidecar 响应超时（${timeout.inSeconds}s）'),
+            );
+          }
+        });
+      }
+
+      request.pending.onProgress = armTimeout;
+      armTimeout();
+      return request.result;
+    }
     return request.result.timeout(
       timeout,
       onTimeout: () {
         _pending.remove(request.id);
-        if (method == 'chat') {
-          final sessionKey = params['sessionKey'];
-          if (sessionKey is String) {
-            _cancelTimedOutChat(process, sessionKey, request.id);
-          }
-        }
         throw TimeoutException('Pi Sidecar 响应超时（${timeout.inSeconds}s）');
       },
     );

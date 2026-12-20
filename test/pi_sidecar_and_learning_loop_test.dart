@@ -375,4 +375,86 @@ void main() async {
     );
     expect(reply, '重试成功');
   });
+
+  test('IoPiSidecarClient resets chat timeout on streaming progress', () async {
+    final dir = await Directory.systemTemp.createTemp('pi-sidecar-progress-');
+    addTearDown(() => dir.delete(recursive: true));
+    final executable = File(Platform.resolvedExecutable);
+    final dartName = Platform.isWindows ? 'dart.exe' : 'dart';
+    final dartBin = executable.uri.pathSegments.last == dartName
+        ? executable.path
+        : File.fromUri(
+            executable.uri.resolve('../../../dart-sdk/bin/$dartName'),
+          ).path;
+    final script = await File('${dir.path}/progress.dart').writeAsString('''
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+void main() async {
+  var chatCount = 0;
+  await for (final line in stdin.transform(utf8.decoder).transform(const LineSplitter())) {
+    final req = jsonDecode(line) as Map<String, dynamic>;
+    final id = req['id'];
+    final method = req['method'];
+    if (method == 'health') {
+      stdout.writeln(jsonEncode({'id': id, 'ok': true, 'result': {'skills': [], 'learnedRules': [], 'availableModels': []}}));
+      await stdout.flush();
+      continue;
+    }
+    if (method == 'cancel_chat') {
+      stdout.writeln(jsonEncode({'id': id, 'ok': true, 'result': {'cancelled': true}}));
+      await stdout.flush();
+      continue;
+    }
+    if (method != 'chat') {
+      stdout.writeln(jsonEncode({'id': id, 'ok': false, 'error': 'unexpected'}));
+      await stdout.flush();
+      continue;
+    }
+    chatCount++;
+    if (chatCount == 1) {
+      for (var i = 0; i < 5; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        stdout.writeln(jsonEncode({'event': 'delta', 'id': id, 'text': '片段\$i'}));
+        await stdout.flush();
+      }
+      stdout.writeln(jsonEncode({'id': id, 'ok': true, 'result': {'text': '持续输出完成'}}));
+      await stdout.flush();
+    } else {
+      stdout.writeln(jsonEncode({'event': 'delta', 'id': id, 'text': '开头'}));
+      await stdout.flush();
+    }
+  }
+}
+''');
+    final client = IoPiSidecarClient(
+      executableOverride: dartBin,
+      argumentsOverride: [script.path],
+      chatTimeout: const Duration(milliseconds: 200),
+    );
+    addTearDown(client.dispose);
+    expect((await client.health()).available, isTrue);
+    final deltas = <String>[];
+    final reply = await client.chat(
+      sessionKey: 'progress-session',
+      message: '持续输出',
+      storyContext: '',
+      draftExcerpt: '',
+      openMarkCount: 0,
+      onDelta: deltas.add,
+    );
+    expect(reply, '持续输出完成');
+    expect(deltas.join(), '片段0片段1片段2片段3片段4');
+    await expectLater(
+      client.chat(
+        sessionKey: 'progress-session',
+        message: '中途卡住',
+        storyContext: '',
+        draftExcerpt: '',
+        openMarkCount: 0,
+      ),
+      throwsA(isA<TimeoutException>()),
+    );
+    expect((await client.health()).available, isTrue);
+  });
 }

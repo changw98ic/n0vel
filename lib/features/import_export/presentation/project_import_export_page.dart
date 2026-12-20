@@ -38,6 +38,7 @@ enum _SingleFileExportChapterScope { all, current, selected }
       '有 ${result.invalidReviewEntryCount} 条审阅记录格式错误，未导入。',
     if (result.invalidDialogueOverrideCount > 0)
       '有 ${result.invalidDialogueOverrideCount} 条对白分类格式错误，未导入。',
+    if (result.unresolvedStructureCount > 0) '存在未解析的结构，需要手动处理。',
   ];
   final authorSkippedMessage = result.authorSkippedAnnotationCount > 0
       ? '已按你的选择跳过 ${result.authorSkippedAnnotationCount} 条批注。'
