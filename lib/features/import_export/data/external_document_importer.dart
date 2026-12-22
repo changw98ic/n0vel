@@ -1055,7 +1055,6 @@ List<String> _directorySegments(String fullPath) {
 }
 
 List<String> _commonDirectoryParts(List<File> files) {
-  if (files.isEmpty) return const <String>[];
   var common = _directorySegments(files.first.absolute.path);
   for (final file in files.skip(1)) {
     final parts = _directorySegments(file.absolute.path);
@@ -1080,9 +1079,7 @@ bool _isStructuralDirectoryName(String segment) {
 }
 
 bool _isFileCompatibleWithStructuralDirectory(String segment, File file) {
-  final name = file.uri.pathSegments.isEmpty
-      ? file.path
-      : file.uri.pathSegments.last;
+  final name = file.uri.pathSegments.last;
   final stem = _stripExtension(name);
   final normalized = segment.toLowerCase();
   if (_looksLikeVolumeDirectory(segment)) return true;
@@ -1140,9 +1137,7 @@ bool _selectedDirectoryCarriesStructuralName(Directory dir) {
       return false;
     }
     if (entity is Directory) {
-      final childParts = _pathParts(entity.absolute.path);
-      if (childParts.isEmpty) continue;
-      final child = childParts.last;
+      final child = _pathParts(entity.absolute.path).last;
       if (_isStructuralDirectoryName(child) && child != segment) {
         return false;
       }
@@ -1238,10 +1233,6 @@ ImportedDocumentRole? _inferRoleFromDirectory(String fullPath) {
   return null;
 }
 
-bool _isInManuscriptDirectory(String fullPath) {
-  return _directorySegments(fullPath).any(_isManuscriptDirectorySegment);
-}
-
 bool _isInCharacterDirectory(String fullPath) {
   return _directorySegments(
     fullPath,
@@ -1319,8 +1310,7 @@ bool _isSingleEntryDocument({
 }
 
 String _filenameStemFromPath(String fullPath) {
-  final parts = _pathParts(fullPath);
-  return parts.isEmpty ? '' : _stripExtension(parts.last);
+  return _stripExtension(_pathParts(fullPath).last);
 }
 
 bool _isCharacterDirectoryGuideName(String raw) {
@@ -1384,9 +1374,6 @@ ImportedDocumentRole inferDocumentRole(
   String? fullPath,
 }) {
   if (fullPath != null) {
-    if (_isInManuscriptDirectory(fullPath)) {
-      return ImportedDocumentRole.manuscript;
-    }
     final directoryRole = _inferRoleFromDirectory(fullPath);
     if (directoryRole != null) return directoryRole;
   }
@@ -1591,7 +1578,7 @@ _ImportPayload _loadImportedPayload({
   for (final root in roots) {
     if (!root.existsSync()) continue;
     for (final entity in root.listSync(recursive: true, followLinks: false)) {
-      if (entity is! File || entity.uri.pathSegments.isEmpty) continue;
+      if (entity is! File) continue;
       final name = entity.uri.pathSegments.last;
       if (name == '批注.json') {
         payloadFiles.add((file: entity, isWorkbench: false));
@@ -2487,7 +2474,7 @@ List<String> _splitMarkdownTableRow(String line) {
 bool _isTableSeparatorLine(String line) {
   if (!line.contains('|') && !line.contains('-')) return false;
   final cells = _splitMarkdownTableRow(line);
-  return cells.isNotEmpty && cells.every(_tableSeparatorCell.hasMatch);
+  return cells.every(_tableSeparatorCell.hasMatch);
 }
 
 List<_MarkdownTable> _extractMarkdownTables(List<String> lines) {
@@ -2526,19 +2513,17 @@ List<_MarkdownTable> _extractMarkdownTables(List<String> lines) {
         }
         j++;
       }
-      if (header.isNotEmpty) {
-        tables.add(
-          _MarkdownTable(
-            header: header,
-            rows: rows,
-            startLine: i,
-            endLine: j,
-            sectionHeading: _groupPathFromTitles([
-              for (final heading in headingStack) heading.title,
-            ]),
-          ),
-        );
-      }
+      tables.add(
+        _MarkdownTable(
+          header: header,
+          rows: rows,
+          startLine: i,
+          endLine: j,
+          sectionHeading: _groupPathFromTitles([
+            for (final heading in headingStack) heading.title,
+          ]),
+        ),
+      );
       i = j;
       continue;
     }
@@ -2909,7 +2894,7 @@ String _stripTableRangesFromLines(
     final trimmedValue = value.trim();
     if (trimmedValue.isEmpty) return;
     final existing = fields[key];
-    if (existing == null || existing.isEmpty) {
+    if (existing == null) {
       fields[key] = trimmedValue;
     } else if (existing != trimmedValue) {
       fields[key] = '$existing\n$trimmedValue';
@@ -2934,7 +2919,7 @@ String _stripTableRangesFromLines(
 
       if (rawSectionLevel != null) {
         if (level > rawSectionLevel) {
-          final parentExportedLevel = rawSectionExportLevel ?? 4;
+          final parentExportedLevel = rawSectionExportLevel!;
           summaryLines.add(
             nestedHeadingLine(
               rawTitle,
@@ -2948,9 +2933,10 @@ String _stripTableRangesFromLines(
       }
 
       if (currentFieldKey != null) {
-        if (currentFieldLevel != null && level > currentFieldLevel) {
+        final fieldLevel = currentFieldLevel!;
+        if (level > fieldLevel) {
           sectionLines[currentFieldKey]!.add(
-            nestedHeadingLine(rawTitle, 4 + (level - currentFieldLevel)),
+            nestedHeadingLine(rawTitle, 4 + (level - fieldLevel)),
           );
           continue;
         }
@@ -3005,12 +2991,12 @@ String _canonicalFieldKey(String rawLabel) {
     '定位' || '角色' => 'role',
     '核心需求' => 'need',
     '备注' => 'note',
+    '摘要' => 'summary',
     '引用摘要' => 'referenceSummary',
     '分类' || '类型' => 'type',
     '地点' || '位置' => 'location',
     '详情' || '附属信息' => 'detail',
     '规则摘要' || '规则' => 'ruleSummary',
-    '摘要' => 'summary',
     _ => rawLabel,
   };
 }
@@ -3089,7 +3075,6 @@ ParsedCharacterEntry? _parseCharacterTableRow({
   var referenceSummary = '';
 
   void appendValue(String key, String value) {
-    if (value.isEmpty) return;
     switch (key) {
       case 'role':
         role = role.isEmpty ? value : '$role\n$value';
@@ -3106,12 +3091,16 @@ ParsedCharacterEntry? _parseCharacterTableRow({
     }
   }
 
-  for (var i = 0; i < header.length; i++) {
+  final columnCount = header.length > row.length ? header.length : row.length;
+  for (var i = 0; i < columnCount; i++) {
     if (i == nameColumn) continue;
-    final label = header[i].trim();
-    if (label.isEmpty) continue;
+    final label = i < header.length ? header[i].trim() : '';
     final value = _cellAt(row, i);
     if (value.isEmpty || _tablePlaceholderValue.hasMatch(value)) continue;
+    if (i >= header.length || label.isEmpty) {
+      extraLines.add('- $value');
+      continue;
+    }
     final normalized = label.replaceAll(RegExp(r'[\s*`：:]'), '').toLowerCase();
     if (RegExp(r'(身份|定位|职位|头衔|阵营|职业|role)').hasMatch(normalized)) {
       appendValue('role', value);
@@ -3132,7 +3121,6 @@ ParsedCharacterEntry? _parseCharacterTableRow({
     }
   }
   if (sectionHeading != null &&
-      sectionHeading.trim().isNotEmpty &&
       !_isGenericCharacterSectionHeading(sectionHeading)) {
     extraLines.insert(0, '- 分组：${sectionHeading.trim()}');
   }
@@ -3174,7 +3162,7 @@ bool _isNoteOnlyTableRow(List<String> header, List<String> row, int keyColumn) {
 }
 
 String _prependSummaryGroup(String summary, String? group) {
-  if (group == null || group.trim().isEmpty) return summary.trim();
+  if (group == null) return summary.trim();
   final line = '- 分组：${group.trim()}';
   final body = summary.trim();
   return body.isEmpty ? line : '$line\n$body';
@@ -3207,7 +3195,6 @@ ParsedCharacterEntry _appendCharacterSummary(
   String addition,
 ) {
   final extra = addition.trim();
-  if (extra.isEmpty) return entry;
   return (
     name: entry.name,
     summary: entry.summary.isEmpty ? extra : '${entry.summary}\n\n$extra',
@@ -3222,7 +3209,7 @@ ParsedCharacterEntry _prependCharacterGroup(
   ParsedCharacterEntry entry,
   String? group,
 ) {
-  if (group == null || group.trim().isEmpty) return entry;
+  if (group == null) return entry;
   final line = '- 分组：${group.trim()}';
   if (entry.summary.split('\n').any((item) => item.trim() == line)) {
     return entry;
@@ -3253,16 +3240,11 @@ String _stripLeadingSameNameHeading(String content, String name) {
   final trimmed = content.trim();
   if (trimmed.isEmpty) return trimmed;
   final lines = trimmed.split('\n');
-  var index = 0;
-  while (index < lines.length && lines[index].trim().isEmpty) {
-    index++;
-  }
-  if (index >= lines.length) return trimmed;
-  final heading = _anyMarkdownHeading.firstMatch(lines[index].trim());
+  final heading = _anyMarkdownHeading.firstMatch(lines.first.trim());
   if (heading == null) return trimmed;
   final title = _cleanInlineMarkdown(heading.group(2)!).trim();
   if (title != _cleanInlineMarkdown(name).trim()) return trimmed;
-  return lines.sublist(index + 1).join('\n').trim();
+  return lines.skip(1).join('\n').trim();
 }
 
 ParsedCharacterDocument parseCharacterDocument(
@@ -3376,6 +3358,19 @@ ParsedCharacterDocument parseCharacterDocument(
       } else {
         pendingNotes.add(fallback);
       }
+    }
+    if (handledAnyRow &&
+        pendingNotes.isNotEmpty &&
+        unclassifiedRows.isNotEmpty) {
+      final last = unclassifiedRows.last;
+      final note = pendingNotes.join('\n\n');
+      unclassifiedRows[unclassifiedRows.length -
+          1] = ParsedCharacterUnclassifiedRow(
+        rowNumber: last.rowNumber,
+        summary: last.summary.isEmpty ? note : '${last.summary}\n\n$note',
+        sectionHeading: last.sectionHeading,
+      );
+      pendingNotes.clear();
     }
     if (handledAnyRow) characterTables.add(table);
   }
@@ -3636,12 +3631,16 @@ ParsedWorldEntry? _parseWorldTableRow({
   var ruleSummary = '';
   var referenceSummary = '';
 
-  for (var i = 0; i < header.length; i++) {
+  final columnCount = header.length > row.length ? header.length : row.length;
+  for (var i = 0; i < columnCount; i++) {
     if (i == titleColumn) continue;
-    final label = header[i].trim();
-    if (label.isEmpty) continue;
+    final label = i < header.length ? header[i].trim() : '';
     final value = _cellAt(row, i);
     if (value.isEmpty || _tablePlaceholderValue.hasMatch(value)) continue;
+    if (i >= header.length || label.isEmpty) {
+      extraLines.add('- $value');
+      continue;
+    }
     final normalized = label.replaceAll(RegExp(r'[\s*`：:]'), '').toLowerCase();
     if (RegExp(r'(分类|类型|type|category)').hasMatch(normalized)) {
       type = type.isEmpty ? value : '$type\n$value';
@@ -3664,7 +3663,6 @@ ParsedWorldEntry? _parseWorldTableRow({
     }
   }
   if (sectionHeading != null &&
-      sectionHeading.trim().isNotEmpty &&
       !_isGenericCharacterSectionHeading(sectionHeading)) {
     extraLines.insert(0, '- 分组：${sectionHeading.trim()}');
   }
@@ -3682,7 +3680,6 @@ ParsedWorldEntry? _parseWorldTableRow({
 
 ParsedWorldEntry _appendWorldSummary(ParsedWorldEntry entry, String addition) {
   final extra = addition.trim();
-  if (extra.isEmpty) return entry;
   return (
     title: entry.title,
     summary: entry.summary.isEmpty ? extra : '${entry.summary}\n\n$extra',
@@ -3695,7 +3692,7 @@ ParsedWorldEntry _appendWorldSummary(ParsedWorldEntry entry, String addition) {
 }
 
 ParsedWorldEntry _prependWorldGroup(ParsedWorldEntry entry, String? group) {
-  if (group == null || group.trim().isEmpty) return entry;
+  if (group == null) return entry;
   final line = '- 分组：${group.trim()}';
   if (entry.summary.split('\n').any((item) => item.trim() == line)) {
     return entry;
@@ -3898,22 +3895,17 @@ ParsedWorldDocument parseWorldDocument(
         final headingMatch = _anyMarkdownHeading.firstMatch(lines[line].trim());
         if (headingMatch != null) {
           final level = headingMatch.group(1)!.length;
-          if (level > heading.level) {
-            var nextLine = line + 1;
-            while (nextLine < blockEnd) {
-              final nestedMatch = _anyMarkdownHeading.firstMatch(
-                lines[nextLine].trim(),
-              );
-              if (nestedMatch != null &&
-                  nestedMatch.group(1)!.length <= level) {
-                break;
-              }
-              nextLine++;
+          var nextLine = line + 1;
+          while (nextLine < blockEnd) {
+            final nestedMatch = _anyMarkdownHeading.firstMatch(
+              lines[nextLine].trim(),
+            );
+            if (nestedMatch != null && nestedMatch.group(1)!.length <= level) {
+              break;
             }
-            line = nextLine;
-            continue;
+            nextLine++;
           }
-          line++;
+          line = nextLine;
           continue;
         }
         if (!markdownTableLines.contains(line)) {
@@ -3933,7 +3925,7 @@ ParsedWorldDocument parseWorldDocument(
           for (final index in ancestors.take(position + 1))
             headings[index].title,
         ]);
-        if (groupTitle != null && groupTitle.trim().isNotEmpty) {
+        if (groupTitle != null) {
           groups.add(
             ParsedWorldGroup(
               title: groupTitle,
@@ -3959,11 +3951,6 @@ ParsedWorldDocument parseWorldDocument(
     );
     if (titleColumn < 0) continue;
     final tableParentNotes = parentNotesForLine(table.startLine);
-    if (separateGroupNotes) {
-      for (final group in tableParentNotes.groups) {
-        recordGroup(group.title, group.note, group.lineIndex);
-      }
-    }
     final convertedEntryIndexes = <int>[];
     final pendingNotes = <String>[];
     var handledAnyRow = false;
@@ -4036,7 +4023,26 @@ ParsedWorldDocument parseWorldDocument(
         pendingNotes.add(fallback);
       }
     }
+    if (handledAnyRow &&
+        pendingNotes.isNotEmpty &&
+        unclassifiedRows.isNotEmpty) {
+      final last = unclassifiedRows.last;
+      final note = pendingNotes.join('\n\n');
+      unclassifiedRows[unclassifiedRows.length -
+          1] = ParsedWorldUnclassifiedRow(
+        rowNumber: last.rowNumber,
+        summary: last.summary.isEmpty ? note : '${last.summary}\n\n$note',
+        entry: _appendWorldSummary(last.entry, note),
+        sectionHeading: last.sectionHeading,
+      );
+      pendingNotes.clear();
+    }
     if (handledAnyRow) {
+      if (separateGroupNotes) {
+        for (final group in tableParentNotes.groups) {
+          recordGroup(group.title, group.note, group.lineIndex);
+        }
+      }
       worldTables.add(table);
       claimedParentNoteLines.addAll(tableParentNotes.lines);
     }
@@ -4316,14 +4322,16 @@ Future<ExternalImportResult> applyExternalImportPlan({
       if (item.role == ImportedDocumentRole.detailedOutline)
         item.content.trim(),
   ];
-  final projectSummary = outlineTexts.isNotEmpty
-      ? outlineTexts
-            .map(_outlineSynopsis)
-            .where((text) => text.isNotEmpty)
-            .join('\n\n')
-      : detailedOutlineTexts.isNotEmpty
-      ? detailedOutlineTexts.first
-      : '';
+  final outlineSummary = outlineTexts
+      .map(_outlineSynopsis)
+      .where((text) => text.isNotEmpty)
+      .join('\n\n');
+  final projectSummary = outlineSummary.isNotEmpty
+      ? outlineSummary
+      : detailedOutlineTexts.firstWhere(
+          (text) => text.isNotEmpty,
+          orElse: () => '',
+        );
 
   final extractedGenre = outlineTexts.isNotEmpty
       ? _outlineGenreLinePattern
@@ -4657,10 +4665,9 @@ Future<ExternalImportResult> applyExternalImportPlan({
   var annotationCount = 0;
   var authorSkippedAnnotationCount = 0;
   var unmatchedAnnotationCount = 0;
-  var invalidAnnotationCount = 0;
+  final invalidAnnotationCount = plan.invalidAnnotationCount;
   var processedAnnotations = 0;
   if (quickMarkStore != null) {
-    invalidAnnotationCount = plan.invalidAnnotationCount;
     if (plan.annotationScenes.isNotEmpty) {
       await reportStage('正在恢复批改标注（共 $annotationTotal 条）…', force: true);
       for (
@@ -4674,8 +4681,23 @@ Future<ExternalImportResult> applyExternalImportPlan({
           manuscriptPath: bundle.manuscriptPath,
           sourcePaths: createdSourcePaths,
         );
-        if (sceneIndex == null || sceneIndex >= createdBodies.length) {
-          unmatchedAnnotationCount += bundle.annotations.length;
+        if (sceneIndex == null) {
+          for (
+            var annotationIndex = 0;
+            annotationIndex < bundle.annotations.length;
+            annotationIndex++
+          ) {
+            final selectionKey = importedAnnotationPlacementKey(
+              bundleIndex,
+              annotationIndex,
+            );
+            if (plan.annotationPlacementSelections.containsKey(selectionKey) &&
+                plan.annotationPlacementSelections[selectionKey] == null) {
+              authorSkippedAnnotationCount++;
+            } else {
+              unmatchedAnnotationCount++;
+            }
+          }
           processedAnnotations += bundle.annotations.length;
           completedSteps += bundle.annotations.length;
           await reportStage(
@@ -4755,7 +4777,7 @@ Future<ExternalImportResult> applyExternalImportPlan({
         manuscriptPath: bundle.manuscriptPath,
         sourcePaths: createdSourcePaths,
       );
-      if (sceneIndex == null || sceneIndex >= createdBodies.length) {
+      if (sceneIndex == null) {
         final skippedSteps = _workbenchBundleStepCount(
           bundle,
           includeSubScenes: subSceneStore != null,
@@ -4938,15 +4960,14 @@ DialogueClassification? _tryParseDialogueClassification(String value) {
 int? _findTargetScene(
   List<SceneRecord> scenes, {
   required String manuscriptPath,
-  List<String> sourcePaths = const [],
+  required List<String> sourcePaths,
   Set<int> excluded = const {},
 }) {
   return _findUniqueImportTarget(
     length: scenes.length,
     manuscriptPath: manuscriptPath,
     excluded: excluded,
-    sourcePathAt: (index) =>
-        index < sourcePaths.length ? sourcePaths[index] : '',
+    sourcePathAt: (index) => sourcePaths[index],
   );
 }
 
@@ -5231,10 +5252,6 @@ ReviewAnchor _buildImportedAnnotationAnchor({
   required String selectionKey,
   required Map<String, int?> selections,
 }) {
-  if (selections.containsKey(selectionKey) &&
-      selections[selectionKey] == null) {
-    return null;
-  }
   final inspection = inspectImportedTextRange(
     documentText,
     quotedText: record.quotedText,
@@ -5251,8 +5268,7 @@ ReviewAnchor _buildImportedAnnotationAnchor({
   }
   if (inspection.candidates.length > 1 &&
       selections.containsKey(selectionKey)) {
-    final selectedStart = selections[selectionKey];
-    if (selectedStart == null) return null;
+    final selectedStart = selections[selectionKey]!;
     final selectedEnd = selectedStart + record.quotedText.length;
     if (selectedStart >= 0 &&
         selectedEnd <= documentText.length &&
@@ -5477,7 +5493,10 @@ String normalizeChapterLabel(String raw) {
         ? int.tryParse(rawNumber)?.toString().padLeft(2, '0') ?? rawNumber
         : rawNumber;
     final unit = chineseMatch.group(2)!;
-    final rest = chapterOnly.substring(chineseMatch.end).trim();
+    final rest = chapterOnly
+        .substring(chineseMatch.end)
+        .replaceFirst(RegExp(r'^[ \t　:：·.\-—]+'), '')
+        .trim();
     return rest.isEmpty ? '第$number$unit' : '第$number$unit $rest';
   }
   final englishMatch = RegExp(
@@ -5619,7 +5638,11 @@ String _intToChineseNumeral(int value) {
     final thousands = value ~/ 1000;
     final rest = value % 1000;
     if (rest == 0) return '${digits[thousands]}千';
-    final restText = rest < 100
+    final restText = rest < 10
+        ? '零${digits[rest]}'
+        : rest < 20
+        ? '零一十${rest == 10 ? '' : digits[rest % 10]}'
+        : rest < 100
         ? '零${_intToChineseNumeral(rest)}'
         : _intToChineseNumeral(rest);
     return '${digits[thousands]}千$restText';
@@ -5772,7 +5795,7 @@ List<({String text, String volume})> _parseOutlineCatalogEntries(
 }
 
 final _outlineChapterEntryStart = RegExp(
-  r'^(?:第\s*[零〇一二两三四五六七八九十百千万0-9]+\s*[章回节卷]|Chapter\s+\d+)',
+  r'^(?:第\s*[零〇一二两三四五六七八九十百千万0-9]+\s*[章回节卷]|Chapter[ \t]+(?:\d+|[IVXLCDM]+)(?=$|[ \t:.\-\]]))',
   caseSensitive: false,
 );
 

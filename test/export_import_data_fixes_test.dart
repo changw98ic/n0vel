@@ -1783,6 +1783,306 @@ void main() {
       expect(first.id, isNot(second.id));
     },
   );
+
+  test(
+    'empty catalog-only outline falls back to detailed outline for project summary',
+    () async {
+      const plan = ExternalImportPlan(
+        bookTitle: '目录空回退',
+        items: [
+          ImportedDocumentItem(
+            sourceName: '大纲.md',
+            content: '# 大纲\n\n## 章节目录\n\n',
+            role: ImportedDocumentRole.outline,
+          ),
+          ImportedDocumentItem(
+            sourceName: '细纲.md',
+            content: '# 细纲\n\n## 第1章 起航\n\n起航细纲内容。',
+            role: ImportedDocumentRole.detailedOutline,
+          ),
+        ],
+      );
+      final applied = await _applyToFreshRegistry(plan);
+      expect(applied.result.project.summary, contains('起航细纲内容。'));
+      expect(
+        applied.workspace.currentProjectOrNull?.summary,
+        contains('起航细纲内容。'),
+      );
+    },
+  );
+
+  test(
+    'chinese numeral formats thousand chapters with interleaved zeros and outline matches Roman Chapter I',
+    () async {
+      const chapters =
+          <
+            ({
+              String source,
+              String title,
+              String label,
+              String outlineTitle,
+              String summary,
+            })
+          >[
+            (
+              source: '第1005章 起航.md',
+              title: '第1005章 起航',
+              label: '第 1005 章',
+              outlineTitle: '第一千零五章 起航',
+              summary: '一千零五摘要',
+            ),
+            (
+              source: '第1010章 长路.md',
+              title: '第1010章 长路',
+              label: '第 1010 章',
+              outlineTitle: '第一千零一十章 长路',
+              summary: '一千零一十摘要',
+            ),
+            (
+              source: '第1015章 渡口.md',
+              title: '第1015章 渡口',
+              label: '第 1015 章',
+              outlineTitle: '第一千零一十五章 渡口',
+              summary: '一千零一十五摘要',
+            ),
+            (
+              source: '第1020章 雾夜.md',
+              title: '第1020章 雾夜',
+              label: '第 1020 章',
+              outlineTitle: '第一千零二十章 雾夜',
+              summary: '一千零二十摘要',
+            ),
+            (
+              source: '第1099章 归帆.md',
+              title: '第1099章 归帆',
+              label: '第 1099 章',
+              outlineTitle: '第一千零九十九章 归帆',
+              summary: '一千零九十九摘要',
+            ),
+            (
+              source: '第1100章 远港.md',
+              title: '第1100章 远港',
+              label: '第 1100 章',
+              outlineTitle: '第一千一百章 远港',
+              summary: '一千一百摘要',
+            ),
+          ];
+      final plan = ExternalImportPlan(
+        bookTitle: '章号匹配',
+        items: [
+          for (final chapter in chapters)
+            ImportedDocumentItem(
+              sourceName: chapter.source,
+              content: '# ${chapter.title}\n\n正文。',
+              role: ImportedDocumentRole.manuscript,
+              exportedChapter: ParsedChapter(
+                title: chapter.title,
+                body: '正文。',
+                chapterLabel: chapter.label,
+                sourcePath: chapter.source,
+              ),
+            ),
+          const ImportedDocumentItem(
+            sourceName: 'Chapter I 起航.md',
+            content: '# Chapter I 起航\n\n罗马正文。',
+            role: ImportedDocumentRole.manuscript,
+            exportedChapter: ParsedChapter(
+              title: 'Chapter I 起航',
+              body: '罗马正文。',
+              chapterLabel: 'Chapter I',
+              sourcePath: 'Chapter I 起航.md',
+            ),
+          ),
+          ImportedDocumentItem(
+            sourceName: '大纲.md',
+            content:
+                '# 大纲\n\n${chapters.map((chapter) => '- ${chapter.outlineTitle}：${chapter.summary}').join('\n')}\n- Chapter I 起航：罗马摘要',
+            role: ImportedDocumentRole.outline,
+          ),
+        ],
+      );
+      final applied = await _applyToFreshRegistry(plan);
+      expect(applied.result.chapterCount, chapters.length + 1);
+      expect(applied.workspace.scenes.map((scene) => scene.summary).toList(), [
+        for (final chapter in chapters) chapter.summary,
+        '罗马摘要',
+      ]);
+    },
+  );
+
+  test(
+    'markdown zip exports detailed outline file when only group nodes exist and splits slash paths consistently',
+    () async {
+      final exportDir = Directory.systemTemp.createTempSync(
+        'n0vel_export_fix_group_only_',
+      );
+      addTearDown(() => exportDir.deleteSync(recursive: true));
+      final registry = createTestRegistry();
+      addTearDown(registry.disposeAll);
+      final workspace = registry.resolve<AppWorkspaceStore>();
+      final draft = registry.resolve<AppDraftStore>();
+      workspace.createProject(projectName: '分组细纲');
+      workspace.createWorldNode(
+        title: '第一卷/海港',
+        type: '细纲分组',
+        summary: '海港分组说明。',
+      );
+      workspace.createWorldNode(
+        title: '第一卷/海港/码头',
+        type: '细纲分组',
+        summary: '码头分组说明。',
+      );
+
+      final exported = await exportProjectAsMarkdownZip(
+        workspaceStore: workspace,
+        draftStore: draft,
+        outputDirectory: exportDir,
+      );
+      expect(
+        _centralDirectoryPaths(File(exported.zipPath)),
+        contains('分组细纲/细纲.md'),
+      );
+      final collected = collectImportFilesSync([exported.zipPath]);
+      addTearDown(collected.cleanup);
+      final detailed = _extractedFileContent(collected, '细纲.md');
+      expect(detailed, contains('## 第一卷'));
+      expect(detailed, contains('### 海港'));
+      expect(detailed, contains('#### 码头'));
+      expect(detailed, contains('海港分组说明。'));
+      expect(detailed, contains('码头分组说明。'));
+      final manifest =
+          jsonDecode(_extractedFileContent(collected, '作品结构.json'))
+              as Map<String, Object?>;
+      final detailedEntries = [
+        for (final raw in manifest['files']! as List<Object?>)
+          if (raw is Map && raw['role'] == 'detailedOutline') raw,
+      ];
+      expect(detailedEntries, hasLength(1));
+      expect(detailedEntries.single['path'], '细纲.md');
+      expect(detailedEntries.single['entryLevel'], 5);
+    },
+  );
+
+  test(
+    'detailed outline export keeps empty-summary groups and deduplicates multi-paragraph group notes',
+    () async {
+      final exportDir = Directory.systemTemp.createTempSync(
+        'n0vel_export_fix_group_edges_',
+      );
+      addTearDown(() => exportDir.deleteSync(recursive: true));
+      final registry = createTestRegistry();
+      addTearDown(registry.disposeAll);
+      final workspace = registry.resolve<AppWorkspaceStore>();
+      final draft = registry.resolve<AppDraftStore>();
+      workspace.createProject(projectName: '分组细纲边界');
+      workspace.createWorldNode(
+        title: '第一卷/海港',
+        type: '细纲分组',
+        summary: '第一段说明。\n\n第二段说明。',
+      );
+      workspace.createWorldNode(title: '第一卷/空组', type: '细纲分组', summary: '');
+      workspace.createWorldNode(
+        title: '第1章 码头',
+        type: '细纲',
+        summary: '码头正文摘要。\n- 分组：第一卷/海港\n- 分组说明：第一段说明。\n\n第二段说明。',
+      );
+      workspace.createWorldNode(
+        title: '第2章 无组',
+        type: '细纲',
+        summary: '无组正文摘要。\n- 分组说明：不应导出的孤立说明',
+      );
+
+      final exported = await exportProjectAsMarkdownZip(
+        workspaceStore: workspace,
+        draftStore: draft,
+        outputDirectory: exportDir,
+      );
+      final collected = collectImportFilesSync([exported.zipPath]);
+      addTearDown(collected.cleanup);
+      final detailed = _extractedFileContent(collected, '细纲.md');
+      expect(detailed, contains('## 第一卷'));
+      expect(detailed, contains('### 海港'));
+      expect(detailed, contains('### 空组'));
+      expect(RegExp('第一段说明。').allMatches(detailed).length, 1);
+      expect(RegExp('第二段说明。').allMatches(detailed).length, 1);
+      expect(detailed, contains('码头正文摘要。'));
+      expect(detailed, contains('无组正文摘要。'));
+      expect(detailed, isNot(contains('分组说明')));
+      expect(detailed, isNot(contains('不应导出的孤立说明')));
+    },
+  );
+
+  test(
+    'applyExternalImportPlan preserves invalidAnnotationCount without quickMarkStore and counts explicit skips on missing scene',
+    () async {
+      const plan = ExternalImportPlan(
+        bookTitle: '批注统计口径',
+        items: [
+          ImportedDocumentItem(
+            sourceName: '第一章 存在.md',
+            content: '# 第一章 存在\n\n正文。',
+            role: ImportedDocumentRole.manuscript,
+            exportedChapter: ParsedChapter(
+              title: '第一章 存在',
+              body: '正文。',
+              chapterLabel: '第 1 章',
+              sourcePath: '正文/存在.md',
+            ),
+          ),
+        ],
+        annotationScenes: [
+          ImportedSceneAnnotations(
+            sceneTitle: '缺失场景',
+            chapterLabel: '第 9 章',
+            manuscriptPath: '正文/缺失.md',
+            annotations: [
+              ImportedAnnotationRecord(
+                category: 'custom',
+                note: '显式跳过',
+                status: 'open',
+                quotedText: '正文',
+                startOffset: 0,
+                endOffset: 2,
+                offsetReliable: true,
+                createdAtMs: 1,
+                updatedAtMs: 1,
+              ),
+              ImportedAnnotationRecord(
+                category: 'custom',
+                note: '未选择',
+                status: 'open',
+                quotedText: '正文',
+                startOffset: 0,
+                endOffset: 2,
+                offsetReliable: true,
+                createdAtMs: 1,
+                updatedAtMs: 1,
+              ),
+            ],
+          ),
+        ],
+        invalidAnnotationCount: 3,
+        annotationPlacementSelections: {'0:0': null},
+      );
+
+      final withoutMarksRegistry = createTestRegistry();
+      addTearDown(withoutMarksRegistry.disposeAll);
+      final withoutMarks = await applyExternalImportPlan(
+        plan: plan,
+        workspaceStore: withoutMarksRegistry.resolve<AppWorkspaceStore>(),
+        draftStore: withoutMarksRegistry.resolve<AppDraftStore>(),
+      );
+      expect(withoutMarks.annotationCount, 0);
+      expect(withoutMarks.invalidAnnotationCount, 3);
+
+      final withMarks = await _applyToFreshRegistry(plan);
+      expect(withMarks.result.annotationCount, 0);
+      expect(withMarks.result.authorSkippedAnnotationCount, 1);
+      expect(withMarks.result.unmatchedAnnotationCount, 1);
+      expect(withMarks.result.invalidAnnotationCount, 3);
+      expect(withMarks.result.skippedAnnotationCount, 5);
+    },
+  );
 }
 
 Future<

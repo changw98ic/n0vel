@@ -693,9 +693,6 @@ mixin _ProjectSceneOps on _WorkspaceFields {
   }
 
   void updateCurrentSceneChapterLabel(String chapterLabel) {
-    if (_currentProjectId.isEmpty) {
-      return;
-    }
     updateCurrentSceneLocation(
       chapterLabel: chapterLabel,
       volumeTitle: currentScene.volumeTitle,

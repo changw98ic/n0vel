@@ -151,8 +151,8 @@ final class ReviewAnchorRelocator {
     }
 
     final context = _ContextMatcher(
-      prefix: hasFinalContext ? finalPrefix : anchor.prefixContext,
-      suffix: hasFinalContext ? finalSuffix : anchor.suffixContext,
+      prefix: finalPrefix,
+      suffix: finalSuffix,
       text: currentText,
     );
     final exactQuotes = <_Candidate>[];

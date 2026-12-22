@@ -30,8 +30,8 @@ class QuickMarkStore extends AppProjectScopedStore {
   ];
 
   List<QuickMarkAnnotation> annotationsForScene(String sceneScopeId) {
-    if (sceneScopeId == activeProjectId) return annotations;
     if (sceneScopeId.isEmpty) return const [];
+    if (sceneScopeId == activeProjectId) return annotations;
     return List.unmodifiable(_storage.load(sceneScopeId));
   }
 
@@ -47,6 +47,7 @@ class QuickMarkStore extends AppProjectScopedStore {
     required int updatedAtMs,
     ReviewAnchor Function(String id, String sceneScopeId)? anchorBuilder,
   }) async {
+    if (sceneScopeId.isEmpty) throw StateError('No active scene');
     final id = _newAnnotationId();
     final annotation = QuickMarkAnnotation(
       id: id,

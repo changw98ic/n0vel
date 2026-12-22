@@ -109,12 +109,13 @@ class SqliteSubSceneStorage implements SubSceneStorage {
       });
 
   @override
-  void upsertSubScene(ChapterSubScene subScene) =>
-      withAuthoringDb(_dbPath, (db) {
-        _ensureTables(db);
-        final payload = jsonEncode(subScene.anchor.toJson());
-        db.execute(
-          '''
+  void upsertSubScene(ChapterSubScene subScene) => withAuthoringDb(_dbPath, (
+    db,
+  ) {
+    _ensureTables(db);
+    final payload = jsonEncode(subScene.anchor.toJson());
+    db.execute(
+      '''
         INSERT INTO $_subScenesTable (
           id, scene_scope_id, title, anchor_json, created_at_ms, updated_at_ms
         ) VALUES (?, ?, ?, ?, ?, ?)
@@ -124,19 +125,19 @@ class SqliteSubSceneStorage implements SubSceneStorage {
           updated_at_ms = excluded.updated_at_ms
         WHERE $_subScenesTable.scene_scope_id = excluded.scene_scope_id
         ''',
-          [
-            subScene.id,
-            subScene.sceneScopeId,
-            subScene.title,
-            payload,
-            subScene.createdAtMs,
-            subScene.updatedAtMs,
-          ],
-        );
-        if (db.updatedRows == 0) {
-          throw StateError('Sub-scene not found in scene: ${subScene.id}');
-        }
-      });
+      [
+        subScene.id,
+        subScene.sceneScopeId,
+        subScene.title,
+        payload,
+        subScene.createdAtMs,
+        subScene.updatedAtMs,
+      ],
+    );
+    if (db.updatedRows == 0) {
+      throw StateError('Sub-scene belongs to another scene: ${subScene.id}');
+    }
+  });
 
   @override
   void removeSubScene(
@@ -157,11 +158,12 @@ class SqliteSubSceneStorage implements SubSceneStorage {
   });
 
   @override
-  void upsertReview(SubSceneReviewEntry entry) =>
-      withAuthoringDb(_dbPath, (db) {
-        _ensureTables(db);
-        db.execute(
-          '''
+  void upsertReview(SubSceneReviewEntry entry) => withAuthoringDb(_dbPath, (
+    db,
+  ) {
+    _ensureTables(db);
+    db.execute(
+      '''
         INSERT INTO $_reviewsTable (
           id, sub_scene_id, scene_scope_id, category, reviewer, content,
           created_at_ms, updated_at_ms
@@ -173,21 +175,21 @@ class SqliteSubSceneStorage implements SubSceneStorage {
           updated_at_ms = excluded.updated_at_ms
         WHERE $_reviewsTable.scene_scope_id = excluded.scene_scope_id
         ''',
-          [
-            entry.id,
-            entry.subSceneId,
-            entry.sceneScopeId,
-            entry.category.name,
-            entry.reviewer,
-            entry.content,
-            entry.createdAtMs,
-            entry.updatedAtMs,
-          ],
-        );
-        if (db.updatedRows == 0) {
-          throw StateError('Review entry not found in scene: ${entry.id}');
-        }
-      });
+      [
+        entry.id,
+        entry.subSceneId,
+        entry.sceneScopeId,
+        entry.category.name,
+        entry.reviewer,
+        entry.content,
+        entry.createdAtMs,
+        entry.updatedAtMs,
+      ],
+    );
+    if (db.updatedRows == 0) {
+      throw StateError('Review entry belongs to another scene: ${entry.id}');
+    }
+  });
 
   @override
   void removeReview(String sceneScopeId, String id) =>

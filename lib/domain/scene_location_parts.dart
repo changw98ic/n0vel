@@ -12,7 +12,7 @@ class SceneLocationParts {
   final String title;
 
   static final RegExp _chapterNumberPattern = RegExp(
-    r'第\s*([零〇○一二两三四五六七八九十百千万0-9]+)\s*[章回]',
+    r'第\s*([零〇○一二两三四五六七八九十百千万0-9]+)\s*[章回节]',
   );
   static final RegExp _sceneNumberPattern = RegExp(r'场景\s*0*(\d+)');
 
@@ -149,7 +149,7 @@ String formatSceneChapterLabel(int chapterNumber, {String? sceneLabel}) {
 }
 
 final RegExp _titleChapterPattern = RegExp(
-  r'^第\s*([零〇○一二两三四五六七八九十百千万0-9]+)\s*[章回]',
+  r'^第\s*([零〇○一二两三四五六七八九十百千万0-9]+)\s*[章回节]',
 );
 final RegExp _titleEnglishChapterPattern = RegExp(
   r'^chapter\s*([0-9]+)',
@@ -234,16 +234,48 @@ String sceneVolumeKey(String raw) {
     }
   }
   final englishVolume = RegExp(
-    r'^(?:volume|vol\.?)\s*([0-9]+)\s*(.*)$',
+    r'^(?:volume|vol\.?)\s*([0-9]+|[ivxlcdm]+)(?=$|[\s　·:：\-_.（(])(.*)$',
     caseSensitive: false,
   ).firstMatch(trimmed);
   if (englishVolume != null) {
-    final number = int.tryParse(englishVolume.group(1) ?? '');
-    if (number != null) {
+    final rawNumber = englishVolume.group(1) ?? '';
+    final number = int.tryParse(rawNumber) ?? _parseRomanNumeral(rawNumber);
+    if (number != null && number > 0) {
       return '第$number卷:${_normalizeVolumeNamePart(englishVolume.group(2) ?? '')}';
     }
   }
   return _normalizeVolumeNamePart(trimmed);
+}
+
+int? _parseRomanNumeral(String raw) {
+  final input = raw.trim().toLowerCase();
+  if (input.isEmpty) return null;
+  if (!RegExp(
+    r'^m{0,3}(cm|cd|d?c{0,3})(xc|xl|l?x{0,3})(ix|iv|v?i{0,3})$',
+  ).hasMatch(input)) {
+    return null;
+  }
+  const values = <String, int>{
+    'i': 1,
+    'v': 5,
+    'x': 10,
+    'l': 50,
+    'c': 100,
+    'd': 500,
+    'm': 1000,
+  };
+  var total = 0;
+  var previous = 0;
+  for (var index = input.length - 1; index >= 0; index--) {
+    final value = values[input[index]]!;
+    if (value < previous) {
+      total -= value;
+    } else {
+      total += value;
+      previous = value;
+    }
+  }
+  return total <= 0 ? null : total;
 }
 
 String _compactSceneLabelPart(String value) =>

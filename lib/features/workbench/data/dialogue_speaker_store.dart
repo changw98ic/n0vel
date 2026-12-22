@@ -70,6 +70,7 @@ class DialogueSpeakerStore extends AppProjectScopedStore {
       ),
       updatedAtMs: DateTime.now().millisecondsSinceEpoch,
     );
+    final staleIds = <String>[];
     if (segment.speakerOverrideId != null && _overrides.length > 1) {
       final relocated = const ReviewAnchorRelocator().relocateAll([
         for (final old in _overrides.values)
@@ -79,13 +80,16 @@ class DialogueSpeakerStore extends AppProjectScopedStore {
         final anchor = result.anchor;
         if (anchor.effectiveStart == startOffset &&
             anchor.effectiveEnd == endOffset) {
-          _storage.remove(sceneScopeId, anchor.id);
-          _overrides.remove(anchor.id);
+          staleIds.add(anchor.id);
         }
       }
     }
     _storage.save(override);
     _overrides[id] = override;
+    for (final staleId in staleIds) {
+      _storage.remove(sceneScopeId, staleId);
+      _overrides.remove(staleId);
+    }
     notifyListeners();
     return override;
   }
@@ -135,6 +139,7 @@ class DialogueSpeakerStore extends AppProjectScopedStore {
       updatedAtMs: DateTime.now().millisecondsSinceEpoch,
       classification: classification,
     );
+    final staleIds = <String>[];
     if (existingId != null && _overrides.length > 1) {
       final relocated = const ReviewAnchorRelocator().relocateAll([
         for (final old in _overrides.values)
@@ -144,13 +149,16 @@ class DialogueSpeakerStore extends AppProjectScopedStore {
         final anchor = result.anchor;
         if (anchor.effectiveStart == startOffset &&
             anchor.effectiveEnd == endOffset) {
-          _storage.remove(sceneScopeId, anchor.id);
-          _overrides.remove(anchor.id);
+          staleIds.add(anchor.id);
         }
       }
     }
     _storage.save(override);
     _overrides[id] = override;
+    for (final staleId in staleIds) {
+      _storage.remove(sceneScopeId, staleId);
+      _overrides.remove(staleId);
+    }
     notifyListeners();
     return override;
   }

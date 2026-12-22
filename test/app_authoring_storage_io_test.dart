@@ -19,6 +19,7 @@ import 'package:novel_writer/app/state/app_version_storage_io.dart';
 import 'package:novel_writer/app/state/app_workspace_store.dart';
 import 'package:novel_writer/app/state/app_workspace_storage.dart';
 import 'package:novel_writer/app/state/app_workspace_storage_io.dart';
+import 'package:novel_writer/app/state/cached_project_storage.dart';
 import 'package:novel_writer/app/state/workspace_codec_utils.dart'
     show defaultAuditIssues;
 import 'package:novel_writer/app/theme/app_theme.dart';
@@ -50,6 +51,12 @@ class _FailingDraftStorage implements AppDraftStorage {
   }) async {
     throw Exception('draft save failed');
   }
+}
+
+class _CachedFailingDraftStorage extends CachedProjectStorage
+    implements AppDraftStorage {
+  _CachedFailingDraftStorage()
+    : super(_FailingDraftStorage(), writeDelay: Duration.zero, maxRetries: 0);
 }
 
 class _FailingVersionStorage implements AppVersionStorage {
@@ -718,6 +725,162 @@ void main() {
           .map((row) => row['name'] as String)
           .toSet();
       expect(tableNames, contains('workspace_scenes'));
+    },
+  );
+
+  test(
+    'sqlite workspace storage deletes project cleanly on fresh v33 database',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'novel_writer_authoring_fresh_v33_delete_test',
+      );
+      addTearDown(() async {
+        if (await directory.exists()) {
+          await directory.delete(recursive: true);
+        }
+      });
+
+      final dbPath = '${directory.path}/authoring.db';
+      final storage = SqliteAppWorkspaceStorage(dbPath: dbPath);
+      final store = AppWorkspaceStore(storage: storage);
+      addTearDown(store.dispose);
+
+      final first = store.createProject(projectName: '待删除作品');
+      final second = store.createProject(projectName: '保留作品');
+      await store.flushPersistence();
+
+      final result = await store.deleteProjectAndWait(first);
+      expect(result.status, DeleteProjectStatus.deleted);
+      await store.flushPersistence();
+
+      final restored = AppWorkspaceStore(storage: storage);
+      addTearDown(restored.dispose);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(restored.projects.map((project) => project.id), [second.id]);
+      expect(restored.projects.single.title, '保留作品');
+    },
+  );
+
+  test(
+    'sqlite workspace storage cleans legacy writing stats tables when present',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'novel_writer_authoring_legacy_writing_stats_test',
+      );
+      addTearDown(() async {
+        if (await directory.exists()) {
+          await directory.delete(recursive: true);
+        }
+      });
+
+      final dbPath = '${directory.path}/authoring.db';
+      final storage = SqliteAppWorkspaceStorage(dbPath: dbPath);
+      final store = AppWorkspaceStore(storage: storage);
+      addTearDown(store.dispose);
+
+      final first = store.createProject(projectName: '历史数据待删除');
+      final second = store.createProject(projectName: '历史数据保留');
+      await store.flushPersistence();
+
+      final seedDatabase = sqlite3.open(dbPath);
+      try {
+        seedDatabase.execute(
+          'CREATE TABLE writing_daily_stats (project_id TEXT NOT NULL, day TEXT)',
+        );
+        seedDatabase.execute(
+          'INSERT INTO writing_daily_stats (project_id, day) VALUES (?, ?)',
+          [first.id, '2026-01-01'],
+        );
+        seedDatabase.execute(
+          'INSERT INTO writing_daily_stats (project_id, day) VALUES (?, ?)',
+          [second.id, '2026-01-02'],
+        );
+      } finally {
+        seedDatabase.dispose();
+      }
+
+      final result = await store.deleteProjectAndWait(first);
+      expect(result.status, DeleteProjectStatus.deleted);
+
+      final verifyDatabase = sqlite3.open(dbPath);
+      try {
+        final remainingRows = verifyDatabase
+            .select('SELECT project_id FROM writing_daily_stats')
+            .map((row) => row['project_id'] as String)
+            .toList();
+        expect(remainingRows, [second.id]);
+      } finally {
+        verifyDatabase.dispose();
+      }
+    },
+  );
+
+  test(
+    'importTextForScope keeps previous snapshot and marks failed when persistence throws',
+    () async {
+      final failingStore = AppDraftStore(storage: _FailingDraftStorage());
+      addTearDown(failingStore.dispose);
+      final originalText = failingStore.snapshot.text;
+
+      await expectLater(
+        failingStore.importTextForScope(
+          sceneScopeId: failingStore.activeProjectId,
+          text: '不会成功写入的导入正文',
+        ),
+        throwsException,
+      );
+      expect(failingStore.snapshot.text, originalText);
+      expect(failingStore.persistenceStatus, DraftPersistenceStatus.failed);
+      expect(failingStore.persistenceError, isNotNull);
+
+      final successfulStore = AppDraftStore(storage: InMemoryAppDraftStorage());
+      addTearDown(successfulStore.dispose);
+      await successfulStore.importTextForScope(
+        sceneScopeId: successfulStore.activeProjectId,
+        text: '成功导入的正文',
+      );
+      expect(successfulStore.snapshot.text, '成功导入的正文');
+      expect(successfulStore.persistenceStatus, DraftPersistenceStatus.saved);
+      expect(successfulStore.persistenceError, isNull);
+    },
+  );
+
+  test(
+    'importTextForScope drops cached and pending writes when CachedProjectStorage fails',
+    () async {
+      final cached = _CachedFailingDraftStorage();
+      final store = AppDraftStore(storage: cached);
+      addTearDown(store.dispose);
+      await Future<void>.delayed(Duration.zero);
+      expect(store.isRestoring, isFalse);
+      final activeScope = store.activeProjectId;
+      final originalText = store.snapshot.text;
+
+      await expectLater(
+        store.importTextForScope(sceneScopeId: activeScope, text: '活跃场景失败导入'),
+        throwsA(isA<CachedProjectStorageWriteException>()),
+      );
+      expect(store.snapshot.text, originalText);
+      expect(store.persistenceStatus, DraftPersistenceStatus.failed);
+      expect(store.persistenceError, isA<CachedProjectStorageWriteException>());
+      expect(cached.hasPendingWriteFor(activeScope), isFalse);
+      expect(await cached.load(projectId: activeScope), isNull);
+      expect(await store.readTextForScope(activeScope), originalText);
+
+      const inactiveScope = 'project-other::scene-1';
+      await expectLater(
+        store.importTextForScope(
+          sceneScopeId: inactiveScope,
+          text: '非活跃场景失败导入',
+        ),
+        throwsA(isA<CachedProjectStorageWriteException>()),
+      );
+      expect(store.snapshot.text, originalText);
+      expect(cached.hasPendingWriteFor(inactiveScope), isFalse);
+      expect(await cached.load(projectId: inactiveScope), isNull);
+      expect(await store.readTextForScope(inactiveScope), isEmpty);
+
+      await store.flushPersistence();
     },
   );
 }

@@ -41,17 +41,7 @@ class WorkbenchRevisionStudioDrawer extends StatefulWidget {
     required this.onTriggerQualityRating,
     required this.onJumpToEvidence,
     required this.onClose,
-    this.selectedLocalCategories = const {
-      LocalProofreadCategory.repetition,
-      LocalProofreadCategory.typo,
-      LocalProofreadCategory.collocation,
-      LocalProofreadCategory.characterVoice,
-      LocalProofreadCategory.actionLogic,
-      LocalProofreadCategory.punctuation,
-      LocalProofreadCategory.continuity,
-      LocalProofreadCategory.structure,
-      LocalProofreadCategory.style,
-    },
+    this.selectedLocalCategories,
     this.onLocalCategoriesChanged,
     this.dismissedLocalFindingIds = const {},
     this.onDismissLocalFinding,
@@ -84,7 +74,7 @@ class WorkbenchRevisionStudioDrawer extends StatefulWidget {
   final VoidCallback onTriggerQualityRating;
   final ValueChanged<TextEvidenceSpan> onJumpToEvidence;
   final VoidCallback onClose;
-  final Set<LocalProofreadCategory> selectedLocalCategories;
+  final Set<LocalProofreadCategory>? selectedLocalCategories;
   final ValueChanged<Set<LocalProofreadCategory>>? onLocalCategoriesChanged;
   final Set<String> dismissedLocalFindingIds;
   final ValueChanged<LocalProofreadFinding>? onDismissLocalFinding;
@@ -102,6 +92,13 @@ class WorkbenchRevisionStudioDrawer extends StatefulWidget {
 class _WorkbenchRevisionStudioDrawerState
     extends State<WorkbenchRevisionStudioDrawer> {
   _RevisionTab _tab = _RevisionTab.review;
+
+  static final _allLocalCategories = Set<LocalProofreadCategory>.unmodifiable(
+    LocalProofreadCategory.values,
+  );
+
+  Set<LocalProofreadCategory> get _selectedLocalCategories =>
+      widget.selectedLocalCategories ?? _allLocalCategories;
 
   static const _dimensions = {
     'prosePrecision': '用词精确',
@@ -295,7 +292,7 @@ class _WorkbenchRevisionStudioDrawerState
   ) {
     final theme = Theme.of(context);
     final palette = desktopPalette(context);
-    final selected = widget.selectedLocalCategories.contains(category);
+    final selected = _selectedLocalCategories.contains(category);
     final count = local == null
         ? 0
         : local.findings
@@ -325,7 +322,7 @@ class _WorkbenchRevisionStudioDrawerState
       onSelected: widget.onLocalCategoriesChanged == null
           ? null
           : (isSelected) {
-              final next = {...widget.selectedLocalCategories};
+              final next = {..._selectedLocalCategories};
               if (isSelected) {
                 next.add(category);
               } else {
@@ -339,12 +336,16 @@ class _WorkbenchRevisionStudioDrawerState
   Widget _localFindings(BuildContext context, LocalProofreadReport local) {
     final theme = Theme.of(context);
     final palette = desktopPalette(context);
+    final selectedCategories = _selectedLocalCategories;
     final findings = [
       for (final finding in local.findings)
-        if (widget.selectedLocalCategories.contains(finding.category) &&
+        if (selectedCategories.contains(finding.category) &&
             !widget.dismissedLocalFindingIds.contains(finding.id))
           finding,
     ];
+    final hasRawCategoryFindings = local.findings.any(
+      (finding) => selectedCategories.contains(finding.category),
+    );
     final children = <Widget>[
       Text(
         '问题数 ${findings.length} · 对话占比 ${_percent(local.dialogueRatio)}'
@@ -352,7 +353,7 @@ class _WorkbenchRevisionStudioDrawerState
         style: theme.textTheme.bodySmall,
       ),
     ];
-    if (widget.selectedLocalCategories.isEmpty) {
+    if (selectedCategories.isEmpty) {
       children.add(
         Padding(
           padding: const EdgeInsets.only(top: AppDesignTokens.space8),
@@ -363,7 +364,10 @@ class _WorkbenchRevisionStudioDrawerState
       children.add(
         Padding(
           padding: const EdgeInsets.only(top: AppDesignTokens.space8),
-          child: Text('所选类别未发现问题。', style: theme.textTheme.bodySmall),
+          child: Text(
+            hasRawCategoryFindings ? '所选类别问题均已忽略。' : '所选类别未发现问题。',
+            style: theme.textTheme.bodySmall,
+          ),
         ),
       );
     } else {
@@ -394,10 +398,13 @@ class _WorkbenchRevisionStudioDrawerState
   }
 
   Widget _localFindingRow(BuildContext context, LocalProofreadFinding finding) {
+    final createQuickMark = widget.onCreateQuickMarkFromFinding;
+    final dismiss = widget.onDismissLocalFinding;
     final canConvert =
         finding.anchor != null &&
         finding.anchor!.isResolved &&
-        widget.onCreateQuickMarkFromFinding != null;
+        createQuickMark != null;
+    final canDismiss = dismiss != null;
     return ListTile(
       dense: true,
       contentPadding: EdgeInsets.zero,
@@ -411,29 +418,31 @@ class _WorkbenchRevisionStudioDrawerState
             LocalProofreadSeverity.warning => '警告',
             LocalProofreadSeverity.info => '提示',
           }, warning: finding.severity == LocalProofreadSeverity.error),
-          PopupMenuButton<_LocalFindingAction>(
-            tooltip: '快速检查结果操作',
-            padding: EdgeInsets.zero,
-            onSelected: (action) {
-              switch (action) {
-                case _LocalFindingAction.convertToMark:
-                  widget.onCreateQuickMarkFromFinding?.call(finding);
-                case _LocalFindingAction.dismiss:
-                  widget.onDismissLocalFinding?.call(finding);
-              }
-            },
-            itemBuilder: (context) => [
-              if (canConvert)
-                const PopupMenuItem(
-                  value: _LocalFindingAction.convertToMark,
-                  child: Text('转为标注'),
-                ),
-              const PopupMenuItem(
-                value: _LocalFindingAction.dismiss,
-                child: Text('忽略此提示'),
-              ),
-            ],
-          ),
+          if (canConvert || canDismiss)
+            PopupMenuButton<_LocalFindingAction>(
+              tooltip: '快速检查结果操作',
+              padding: EdgeInsets.zero,
+              onSelected: (action) {
+                switch (action) {
+                  case _LocalFindingAction.convertToMark:
+                    createQuickMark!(finding);
+                  case _LocalFindingAction.dismiss:
+                    dismiss!(finding);
+                }
+              },
+              itemBuilder: (context) => [
+                if (canConvert)
+                  const PopupMenuItem(
+                    value: _LocalFindingAction.convertToMark,
+                    child: Text('转为标注'),
+                  ),
+                if (canDismiss)
+                  const PopupMenuItem(
+                    value: _LocalFindingAction.dismiss,
+                    child: Text('忽略此提示'),
+                  ),
+              ],
+            ),
         ],
       ),
       onTap: finding.anchor == null

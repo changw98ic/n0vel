@@ -184,6 +184,11 @@ void main() {
       '第三章 天台交锋',
     ]);
     expect(scenes.map((scene) => scene.chapterLabel), [
+      '第 1 章 / 场景 01',
+      '第 2 章 / 场景 01',
+      '第 3 章 / 场景 01',
+    ]);
+    expect(scenes.map((scene) => scene.chapterOnlyLabel), [
       '第 1 章',
       '第 2 章',
       '第 3 章',

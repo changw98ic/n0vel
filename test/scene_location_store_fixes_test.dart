@@ -87,7 +87,9 @@ void main() {
     expect(SceneLocationParts.fromLabel('第七十一章 雨夜').chapterNumber, 71);
     expect(SceneLocationParts.fromLabel('第一章 对白').chapterNumber, 1);
     expect(SceneLocationParts.fromLabel('第一百零二章 对白').chapterNumber, 102);
+    expect(SceneLocationParts.fromLabel('第3节 码头').chapterNumber, 3);
     expect(sceneChapterNumberFromTitle('Chapter 4 - 灯塔'), 4);
+    expect(sceneChapterNumberFromTitle('第三节 码头'), 3);
 
     workspace.createProject(projectName: '分卷编号');
     workspace.createScene(
@@ -145,6 +147,7 @@ void main() {
       }
       expect(sceneVolumeKey('第3卷 七号坏批'), sceneVolumeKey('第三卷 七号坏批'));
       expect(sceneVolumeKey('第 3 卷　七号坏批'), sceneVolumeKey('第三卷 七号坏批'));
+      expect(sceneVolumeKey('Volume IV'), sceneVolumeKey('第四卷'));
 
       final registry = createTestRegistry();
       addTearDown(registry.disposeAll);
@@ -254,6 +257,15 @@ void main() {
         chapterLabelFromRecentLocation('第 1 卷 / 场景 12 · 仓库夜谈'),
         '第 1 卷 / 场景 12',
       );
+      expect(
+        chapterLabelFromRecentLocation('第一卷 · 雾港 · 第 1 章 / 场景 01 · 雾港夜雨'),
+        '第 1 章 / 场景 01',
+      );
+      expect(
+        chapterLabelFromRecentLocation('第一卷 · 雾港 · 第 4 章 / 场景 02 · 第3章 家书'),
+        '第 4 章 / 场景 02',
+      );
+      expect(chapterLabelFromRecentLocation('第一卷 · 雾港 · 第 2 章'), '第 2 章');
     },
   );
 

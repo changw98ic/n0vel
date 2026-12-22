@@ -70,7 +70,8 @@ void main() {
     final scenes = workspaceStore.scenes;
     expect(scenes, hasLength(1));
     expect(scenes.first.title, '第一章 无声的共振层');
-    expect(scenes.first.chapterLabel, '第 1 章');
+    expect(scenes.first.chapterLabel, '第 1 章 / 场景 01');
+    expect(scenes.first.chapterOnlyLabel, '第 1 章');
     expect(scenes.first.summary, contains('章节目标：'));
     expect(scenes.first.summary, contains('主要冲突：'));
     expect(scenes.first.summary, contains('转折点：'));

@@ -2347,7 +2347,7 @@ Future<AppLlmChatResult> requestStoryGenerationPassWithRetry({
     if (effectivePolicy.allowsContentRedraw &&
         canDispatchAgain &&
         result.succeeded &&
-        (shouldRetryOutput?.call(result.text ?? '') ?? false) &&
+        (shouldRetryOutput?.call(result.text!) ?? false) &&
         outputRetries < maxOutputRetries) {
       await _recordAttemptEvidence(
         recorder: attemptEvidenceRecorder,
@@ -2751,12 +2751,6 @@ int _normalizeTokenLimit(int value) {
 }
 
 int _nextTokenLimit(int current, {required int ceiling}) {
-  if (current <= AppLlmChatRequest.unlimitedMaxTokens) {
-    return AppLlmChatRequest.unlimitedMaxTokens;
-  }
-  if (current < storyGenerationEditorialMaxTokens) {
-    return storyGenerationEditorialMaxTokens.clamp(1, ceiling);
-  }
   final doubled = current * 2;
   return doubled > ceiling ? ceiling : doubled;
 }
@@ -2769,7 +2763,7 @@ bool _shouldRetryWithMoreTokens({
     return false;
   }
   if (result.succeeded) {
-    final text = result.text ?? '';
+    final text = result.text!;
     return _looksEmptyOrTruncated(
       text: text,
       completionTokens: result.completionTokens,
@@ -2818,8 +2812,7 @@ bool _looksEmptyOrTruncated({
     return true;
   }
 
-  if (trimmed.length <= 8 &&
-      (trimmed == '...' || trimmed == '…' || trimmed == '……')) {
+  if (trimmed == '...' || trimmed == '…' || trimmed == '……') {
     return true;
   }
 

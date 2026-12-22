@@ -161,8 +161,8 @@ class SubSceneStore extends AppProjectScopedStore {
 
   Future<void> removeSubScene(String id) async {
     final sceneScopeId = activeProjectId;
-    final removed = _subScenes.remove(id);
     _storage.removeSubScene(sceneScopeId, id);
+    final removed = _subScenes.remove(id);
     _reviews.removeWhere((_, entry) => entry.subSceneId == id);
     if (removed != null) notifyListeners();
   }
@@ -285,9 +285,8 @@ class SubSceneStore extends AppProjectScopedStore {
 
   Future<void> removeReviewEntry(String id) async {
     final sceneScopeId = activeProjectId;
-    final removed = _reviews.remove(id);
     _storage.removeReview(sceneScopeId, id);
-    if (removed != null) notifyListeners();
+    if (_reviews.remove(id) != null) notifyListeners();
   }
 
   void relocateForText(String currentText) {

@@ -1024,9 +1024,9 @@ void main() {
       manifest,
       cancellation,
       executionId: 'execution-heartbeat',
-      leaseDurationMs: 45,
+      leaseDurationMs: 600,
       executor: (context) async {
-        await Future<void>.delayed(const Duration(milliseconds: 90));
+        await Future<void>.delayed(const Duration(milliseconds: 1200));
         final slot = authorityDb
             .select(
               '''SELECT lease_owner, lease_epoch, lease_expires_at_ms
@@ -1052,6 +1052,16 @@ void main() {
       },
     );
     expect(report.cellPass3.single.passed, isTrue);
+    final renewals = authorityDb.select(
+      '''SELECT trial_slot_id, COUNT(*) AS renewal_count
+         FROM eval_dispatch_events
+         WHERE execution_id = 'execution-heartbeat' AND event_type = 'renewed'
+         GROUP BY trial_slot_id''',
+    );
+    expect(renewals, hasLength(3));
+    for (final row in renewals) {
+      expect(row['renewal_count'] as int, greaterThanOrEqualTo(2));
+    }
   });
 }
 

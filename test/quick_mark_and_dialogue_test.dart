@@ -140,6 +140,99 @@ void main() {
   );
 
   test(
+    'DialogueSpeakerStore does not remove duplicate overrides before save succeeds',
+    () async {
+      const text = '“先等等。”';
+      final backing = InMemoryDialogueSpeakerStorage();
+      DialogueSpeakerOverride override(String id, int updatedAtMs) =>
+          DialogueSpeakerOverride(
+            id: id,
+            sceneScopeId: sceneScopeId,
+            speakerName: '旧说话人',
+            anchor: ReviewAnchor.fromSelection(
+              id: id,
+              sceneScopeId: sceneScopeId,
+              documentText: text,
+              startOffset: 0,
+              endOffset: text.length,
+            ),
+            updatedAtMs: updatedAtMs,
+            classification: DialogueClassification.written,
+          );
+      backing.save(override('existing', 2));
+      backing.save(override('duplicate', 1));
+      final storage = _FailingDialogueSpeakerStorage(backing);
+      final store = DialogueSpeakerStore(
+        storage: storage,
+        fallbackProjectId: sceneScopeId,
+      );
+      addTearDown(store.dispose);
+
+      await expectLater(
+        store.setManualSpeaker(
+          speakerName: '陈雪',
+          documentText: text,
+          startOffset: 0,
+          endOffset: text.length,
+        ),
+        throwsA(isA<StateError>()),
+      );
+      expect(
+        store.overrides.map((item) => item.id),
+        unorderedEquals(['existing', 'duplicate']),
+      );
+      expect(
+        backing.load(sceneScopeId).map((item) => item.id),
+        unorderedEquals(['existing', 'duplicate']),
+      );
+
+      await expectLater(
+        store.setClassification(
+          classification: DialogueClassification.excluded,
+          documentText: text,
+          startOffset: 0,
+          endOffset: text.length,
+        ),
+        throwsA(isA<StateError>()),
+      );
+      expect(
+        store.overrides.map((item) => item.id),
+        unorderedEquals(['existing', 'duplicate']),
+      );
+      expect(
+        backing.load(sceneScopeId).map((item) => item.id),
+        unorderedEquals(['existing', 'duplicate']),
+      );
+    },
+  );
+
+  test(
+    'QuickMarkStore rejects empty sceneScopeId on importAnnotation and returns empty for empty query',
+    () async {
+      final store = QuickMarkStore(
+        storage: InMemoryQuickMarkStorage(),
+        fallbackProjectId: '',
+      );
+      addTearDown(store.dispose);
+      expect(store.annotationsForScene(''), isEmpty);
+      await expectLater(
+        store.importAnnotation(
+          sceneScopeId: '',
+          category: QuickMarkCategory.typo,
+          note: '',
+          status: QuickMarkStatus.open,
+          documentText: '正文。',
+          startOffset: 0,
+          endOffset: 2,
+          createdAtMs: 1,
+          updatedAtMs: 1,
+        ),
+        throwsStateError,
+      );
+    },
+  );
+
+  test(
     'automatic relocation is transient and manual re-anchoring persists',
     () async {
       const original = '长街尽头积着落叶，透着点点灯光。';
@@ -510,10 +603,19 @@ void main() {
   test(
     'dialogue segments can be classified as written, monologue, quote, or excluded',
     () async {
-      const text = '纸上写着“林小”和“满”。林默道：“这是谁写的？”';
+      const text =
+          '“明天一早出发。”\n'
+          '“明天一早出发。”\n'
+          '林默道：“这是谁写的？”';
       final store = speakers();
       final segments = parser.parse(text, knownCharacterNames: const ['林默']);
       expect(segments, hasLength(3));
+      expect(
+        parser
+            .detectIssues(segments)
+            .map((issue) => (issue.segmentIndex, issue.kind)),
+        contains((2, DialogueDiagnosticKind.repeatedLine)),
+      );
       final written = await store.setClassification(
         classification: DialogueClassification.written,
         documentText: text,
@@ -538,12 +640,7 @@ void main() {
       expect(classified[0].speaker, isNull);
       expect(classified[1].isExcluded, isTrue);
       expect(classified[2].speaker, '林默');
-      expect(
-        parser
-            .detectIssues(classified)
-            .where((issue) => issue.segmentIndex <= 2),
-        isEmpty,
-      );
+      expect(parser.detectIssues(classified), isEmpty);
       final persisted = speakers();
       expect(
         persisted.overrides
@@ -563,4 +660,25 @@ void main() {
       );
     },
   );
+}
+
+class _FailingDialogueSpeakerStorage implements DialogueSpeakerStorage {
+  _FailingDialogueSpeakerStorage(this._inner);
+
+  final InMemoryDialogueSpeakerStorage _inner;
+
+  @override
+  List<DialogueSpeakerOverride> load(String sceneScopeId) =>
+      _inner.load(sceneScopeId);
+
+  @override
+  void save(DialogueSpeakerOverride override) =>
+      throw StateError('Speaker save failed');
+
+  @override
+  void remove(String sceneScopeId, String id) =>
+      _inner.remove(sceneScopeId, id);
+
+  @override
+  void clearProject(String projectId) => _inner.clearProject(projectId);
 }

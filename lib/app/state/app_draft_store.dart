@@ -60,6 +60,8 @@ class AppDraftStore extends AppProjectScopedStore {
 
   AppDraftSnapshot get snapshot => _snapshot;
 
+  bool get isRestoring => _isRestoring;
+
   DraftPersistenceStatus get persistenceStatus => _persistenceStatus;
 
   Object? get persistenceError => _persistenceError;
@@ -114,20 +116,48 @@ class AppDraftStore extends AppProjectScopedStore {
     required String sceneScopeId,
     required String text,
   }) async {
-    if (sceneScopeId == activeProjectId) {
-      markMutated();
-      _persistRevision++;
-      _isRestoring = false;
-      _snapshot = AppDraftSnapshot(text: text);
-      _persistenceStatus = DraftPersistenceStatus.saved;
-      _persistenceError = null;
-      notifyListeners();
+    Future<void> saveScope() {
+      final data = AppDraftSnapshot(text: text).toJson();
+      if (_storage case final CachedProjectStorage cachedStorage) {
+        return cachedStorage.save(
+          data,
+          projectId: sceneScopeId,
+          retainOnFailure: false,
+        );
+      }
+      return _storage.save(data, projectId: sceneScopeId);
     }
-    final pendingSave = _storage.save(
-      AppDraftSnapshot(text: text).toJson(),
-      projectId: sceneScopeId,
-    );
-    await Future.wait([pendingSave, flushForScope(sceneScopeId)]);
+
+    if (sceneScopeId != activeProjectId) {
+      final pendingSave = saveScope();
+      await Future.wait([pendingSave, flushForScope(sceneScopeId)]);
+      return;
+    }
+    final targetRevision = ++_persistRevision;
+    _persistenceStatus = DraftPersistenceStatus.saving;
+    _persistenceError = null;
+    notifyListeners();
+    try {
+      final pendingSave = saveScope();
+      await Future.wait([pendingSave, flushForScope(sceneScopeId)]);
+      if (targetRevision == _persistRevision &&
+          sceneScopeId == activeProjectId) {
+        markMutated();
+        _isRestoring = false;
+        _snapshot = AppDraftSnapshot(text: text);
+        _persistenceStatus = DraftPersistenceStatus.saved;
+        _persistenceError = null;
+        notifyListeners();
+      }
+    } catch (error) {
+      if (targetRevision == _persistRevision &&
+          sceneScopeId == activeProjectId) {
+        _persistenceStatus = DraftPersistenceStatus.failed;
+        _persistenceError = error;
+        notifyListeners();
+      }
+      rethrow;
+    }
   }
 
   Future<void> updateTextAndPersist(String text) async {

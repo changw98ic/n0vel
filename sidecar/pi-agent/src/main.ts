@@ -74,8 +74,28 @@ interface CompletedChatTurn {
 const sessions = new Map<string, { session: AgentSession; signature: string }>();
 const activeChatTurns = new Map<string, ActiveChatTurn>();
 const completedChatTurns = new Map<string, CompletedChatTurn>();
+const pendingChatRequestIds = new Map<string, Set<string>>();
+const cancelledPendingRequestIds = new Set<string>();
 const chatQueues = new Map<string, Promise<void>>();
+const CANCEL_SETTLE_TIMEOUT_MS = 5000;
 let cachedRuntime: ModelRuntime | null = null;
+
+async function waitWithTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), ms);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
 
 async function withChatLock<T>(
   sessionKey: string,
@@ -533,12 +553,27 @@ async function handleRequest(req: RpcRequest): Promise<void> {
 
       case "reset_session": {
         const sessionKey = String(params.sessionKey ?? "");
-        const existing = sessions.get(sessionKey);
-        completedChatTurns.delete(sessionKey);
-        if (existing) {
-          existing.session.dispose();
-          sessions.delete(sessionKey);
+        const pendingIds = pendingChatRequestIds.get(sessionKey);
+        if (pendingIds) {
+          for (const id of pendingIds) cancelledPendingRequestIds.add(id);
         }
+        const active = activeChatTurns.get(sessionKey);
+        let abortPromise: Promise<void> | undefined;
+        if (active) {
+          active.cancelled = true;
+          abortPromise = Promise.resolve(active.session.abort()).catch(() => {});
+        }
+        await withChatLock(sessionKey, async () => {
+          if (abortPromise) {
+            await waitWithTimeout(abortPromise, CANCEL_SETTLE_TIMEOUT_MS);
+          }
+          completedChatTurns.delete(sessionKey);
+          const existing = sessions.get(sessionKey);
+          if (existing) {
+            existing.session.dispose();
+            sessions.delete(sessionKey);
+          }
+        });
         emit({ id: req.id, ok: true, result: { reset: true } });
         return;
       }
@@ -551,8 +586,12 @@ async function handleRequest(req: RpcRequest): Promise<void> {
         if (active && active.requestId === requestId) {
           active.cancelled = true;
           cancelled = true;
-          await active.session.abort();
-          await active.settled;
+          await waitWithTimeout(
+            Promise.resolve(active.session.abort())
+              .catch(() => {})
+              .then(() => active.settled),
+            CANCEL_SETTLE_TIMEOUT_MS,
+          );
         } else {
           const completed = completedChatTurns.get(sessionKey);
           if (completed && completed.requestId === requestId) {
@@ -562,6 +601,11 @@ async function handleRequest(req: RpcRequest): Promise<void> {
               completed.session,
               completed.originLeafId,
             );
+            cancelled = true;
+          } else if (
+            pendingChatRequestIds.get(sessionKey)?.has(requestId)
+          ) {
+            cancelledPendingRequestIds.add(requestId);
             cancelled = true;
           }
         }
@@ -599,57 +643,81 @@ async function handleRequest(req: RpcRequest): Promise<void> {
           .filter(Boolean)
           .join("\n\n");
 
+        const pendingIds =
+          pendingChatRequestIds.get(sessionKey) ?? new Set<string>();
+        pendingIds.add(req.id);
+        pendingChatRequestIds.set(sessionKey, pendingIds);
         const text = await withChatLock(sessionKey, async () => {
-          const session = await getOrCreateSession(
-            sessionKey,
-            systemPrompt,
-            providerParamsFrom(params),
-            { enableWebTools },
-          );
-          const originLeafId = session.sessionManager.getLeafId();
-          let markSettled!: () => void;
-          const settled = new Promise<void>((resolve) => {
-            markSettled = resolve;
-          });
-          const turn: ActiveChatTurn = {
-            requestId: req.id,
-            session,
-            originLeafId,
-            cancelled: false,
-            settled,
-            markSettled,
+          const clearPending = () => {
+            pendingIds.delete(req.id);
+            if (
+              pendingIds.size === 0 &&
+              pendingChatRequestIds.get(sessionKey) === pendingIds
+            ) {
+              pendingChatRequestIds.delete(sessionKey);
+            }
           };
-          activeChatTurns.set(sessionKey, turn);
-          let succeeded = false;
           try {
-            const reply = await runPrompt(
-              session,
-              userTurn,
-              req.id,
-              enableWebTools,
-            );
-            if (turn.cancelled) {
+            if (cancelledPendingRequestIds.delete(req.id)) {
               return null;
             }
-            succeeded = true;
-            completedChatTurns.set(sessionKey, {
+            const session = await getOrCreateSession(
+              sessionKey,
+              systemPrompt,
+              providerParamsFrom(params),
+              { enableWebTools },
+            );
+            if (cancelledPendingRequestIds.delete(req.id)) {
+              return null;
+            }
+            clearPending();
+            const originLeafId = session.sessionManager.getLeafId();
+            let markSettled!: () => void;
+            const settled = new Promise<void>((resolve) => {
+              markSettled = resolve;
+            });
+            const turn: ActiveChatTurn = {
               requestId: req.id,
               session,
               originLeafId,
-            });
-            return reply;
-          } finally {
-            if (activeChatTurns.get(sessionKey) === turn) {
-              activeChatTurns.delete(sessionKey);
-            }
-            if (!succeeded) {
-              const completed = completedChatTurns.get(sessionKey);
-              if (completed?.requestId === req.id) {
-                completedChatTurns.delete(sessionKey);
+              cancelled: false,
+              settled,
+              markSettled,
+            };
+            activeChatTurns.set(sessionKey, turn);
+            let succeeded = false;
+            try {
+              const reply = await runPrompt(
+                session,
+                userTurn,
+                req.id,
+                enableWebTools,
+              );
+              if (turn.cancelled) {
+                return null;
               }
-              rollbackChatTurn(sessionKey, session, originLeafId);
+              succeeded = true;
+              completedChatTurns.set(sessionKey, {
+                requestId: req.id,
+                session,
+                originLeafId,
+              });
+              return reply;
+            } finally {
+              if (activeChatTurns.get(sessionKey) === turn) {
+                activeChatTurns.delete(sessionKey);
+              }
+              try {
+                if (!succeeded) {
+                  rollbackChatTurn(sessionKey, session, originLeafId);
+                }
+              } finally {
+                turn.markSettled();
+              }
             }
-            turn.markSettled();
+          } finally {
+            clearPending();
+            cancelledPendingRequestIds.delete(req.id);
           }
         });
         if (text === null) {

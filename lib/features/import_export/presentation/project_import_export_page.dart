@@ -144,7 +144,6 @@ class _ProjectImportExportPageState
   }
 
   void _setCancelledStatus() {
-    if (!mounted) return;
     const message = '已取消导入，未导入任何内容。';
     setState(() {
       _progressActive = false;
@@ -643,7 +642,7 @@ class _ProjectImportExportPageState
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    '· 单文件：仅正文只含正文内容；完整作品额外包含大纲、人物、设定和版本历史列表。两种范围都不包含批注、AI 对话和生成记录。',
+                    '· 单文件：仅正文包含作品标题、稿件信息、目录和正文；完整作品额外包含人物、设定和章节摘要（纯文本格式仅含作品信息与正文）。两种范围都不包含批注、版本历史、AI 对话和生成记录。',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: palette.secondaryText,
                       height: 1.5,

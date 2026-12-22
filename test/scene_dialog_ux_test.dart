@@ -12,6 +12,73 @@ import 'test_support/test_registry.dart';
 
 void main() {
   testWidgets(
+    'SceneVolumePicker handles a real volume named like custom sentinel without crashing',
+    (tester) async {
+      await _setSurface(tester, const Size(1400, 1000));
+      const sentinel = '__scene_custom_volume__';
+      final controller = TextEditingController();
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(
+            body: SceneVolumePicker(
+              value: sentinel,
+              options: const [sentinel, '第一卷 海港'],
+              customMode: false,
+              customController: controller,
+              onChanged: (_) {},
+              onCustomModeChanged: (_) {},
+            ),
+          ),
+        ),
+      );
+      expect(tester.takeException(), isNull);
+      final dropdown = tester.widget<DropdownButton<String>>(
+        find.byType(DropdownButton<String>),
+      );
+      expect(dropdown.value, sentinel);
+      final values = dropdown.items!.map((item) => item.value).toList();
+      expect(values, hasLength(values.toSet().length));
+      expect(values, contains(sentinel));
+      expect(values, contains('${sentinel}_'));
+    },
+  );
+
+  testWidgets(
+    'chapter dialog _save uses stripped volume even without onChanged',
+    (tester) async {
+      await _setSurface(tester, const Size(1400, 1000));
+      const openKey = ValueKey<String>('open-chapter-dialog');
+      const labelKey = ValueKey<String>('chapter-label-field');
+      final confirmed = <SceneLocationDialogResult>[];
+      await _pumpDialogHost(
+        tester,
+        openButtonKey: openKey,
+        onOpen: (context) async {
+          await showChapterDialog(
+            context,
+            initialValue: '第 1 章 / 场景 02',
+            initialVolume: '第一卷 海港',
+            volumeOptions: const ['第一卷 海港'],
+            fieldKey: labelKey,
+            onConfirm: confirmed.add,
+          );
+        },
+      );
+      await _openDialog(tester, openKey);
+      tester.widget<TextField>(find.byKey(labelKey)).controller!.text =
+          '第二卷 故乡 · 第5章 / 场景 02';
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, '保存'));
+      await tester.pumpAndSettle();
+      expect(confirmed, hasLength(1));
+      expect(confirmed.single.chapterLabel, '第5章 / 场景 02');
+      expect(confirmed.single.volumeTitle, '第二卷 故乡');
+    },
+  );
+
+  testWidgets(
     'new scene dialog fits 900x560 at 1.3 text scale and scrolls to bottom controls',
     (tester) async {
       await _setSurface(tester, const Size(900, 560));

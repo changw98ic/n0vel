@@ -326,9 +326,10 @@ String chapterLabelFromRecentLocation(String recentLocation) {
   }
   if (parts.length >= 2 &&
       !parts.first.contains('/') &&
-      looksLikeSceneVolumeTitle(parts.first) &&
-      looksLikeSceneChapterLabel(parts[1])) {
-    return parts[1];
+      looksLikeSceneVolumeTitle(parts.first)) {
+    for (var i = 1; i < parts.length; i++) {
+      if (looksLikeSceneChapterLabel(parts[i])) return parts[i];
+    }
   }
   return parts.first;
 }

@@ -15,6 +15,9 @@ mixin _ResourceStyleOps on _WorkspaceFields {
     String? referenceSummary,
   }) {
     final targetProjectId = projectId ?? _currentProjectId;
+    if (targetProjectId.isEmpty || !hasProjectWithId(targetProjectId)) {
+      throw StateError('Project not found: $targetProjectId');
+    }
     final existing = _charactersForProject(targetProjectId);
     final nextIndex = _nextNumberedIndex(
       existing.map((character) => character.name),
@@ -127,7 +130,7 @@ mixin _ResourceStyleOps on _WorkspaceFields {
     String? referenceSummary,
   }) {
     final targetProjectId = projectId ?? _currentProjectId;
-    if (targetProjectId.isEmpty) {
+    if (targetProjectId.isEmpty || !hasProjectWithId(targetProjectId)) {
       return null;
     }
     final existing = _worldNodesForProject(targetProjectId);

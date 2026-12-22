@@ -394,4 +394,171 @@ describe("pi-agent chat turn synchronization", () => {
     ]);
     expect(messages[1].text).toContain("同一个问题");
   });
+
+  test("cancelling a queued chat skips execution and preserves history", async () => {
+    const firstResponses: ServerResponse[] = [];
+    const provider = await createProvider((index, res) => {
+      if (index === 0) {
+        firstResponses.push(res);
+        return;
+      }
+      sendSseReply(res, "后续回答");
+    });
+    const sidecar = startSidecar();
+
+    const first = sidecar.request(
+      "queue-1",
+      "chat",
+      chatParams("queue-session", "第一轮问题", provider.baseUrl),
+    );
+    await sidecar.waitFor(() => provider.requests.length === 1);
+
+    const queued = sidecar.request(
+      "queue-2",
+      "chat",
+      chatParams("queue-session", "排队的问题", provider.baseUrl),
+    );
+    const cancel = await sidecar.request("cancel-queued", "cancel_chat", {
+      sessionKey: "queue-session",
+      requestId: "queue-2",
+    });
+    expect(cancel.ok).toBe(true);
+    expect(cancel.result.cancelled).toBe(true);
+
+    expect(firstResponses).toHaveLength(1);
+    sendSseReply(firstResponses[0], "第一轮回答");
+    const firstReply = await first;
+    expect(firstReply.ok).toBe(true);
+    expect(firstReply.result.text).toBe("第一轮回答");
+
+    const queuedReply = await queued;
+    expect(queuedReply.ok).toBe(false);
+    expect(queuedReply.error).toBe("请求已取消");
+
+    const third = await sidecar.request(
+      "queue-3",
+      "chat",
+      chatParams("queue-session", "第三轮问题", provider.baseUrl),
+    );
+    expect(third.ok).toBe(true);
+    expect(third.result.text).toBe("后续回答");
+
+    expect(provider.requests).toHaveLength(2);
+    const messages = messageSummaries(provider.requests[1]);
+    expect(messages.map((message) => message.role)).toEqual([
+      "system",
+      "user",
+      "assistant",
+      "user",
+    ]);
+    expect(messages[1].text).toContain("第一轮问题");
+    expect(messages[2].text).toBe("第一轮回答");
+    expect(messages[3].text).toContain("第三轮问题");
+    expect(
+      messages.some((message) => message.text.includes("排队的问题")),
+    ).toBe(false);
+  });
+
+  test("reset_session aborts active chat and waits for lock before disposing", async () => {
+    const provider = await createProvider((index, res) => {
+      if (index === 0) return;
+      sendSseReply(res, "重置后回答");
+    });
+    const sidecar = startSidecar();
+
+    const running = sidecar.request(
+      "reset-chat-1",
+      "chat",
+      chatParams("reset-session", "旧会话问题", provider.baseUrl),
+    );
+    await sidecar.waitFor(() => provider.requests.length === 1);
+
+    const reset = await sidecar.request("reset-1", "reset_session", {
+      sessionKey: "reset-session",
+    });
+    expect(reset.ok).toBe(true);
+    expect(reset.result.reset).toBe(true);
+
+    const aborted = await running;
+    expect(aborted.ok).not.toBe(true);
+
+    const next = await sidecar.request(
+      "reset-chat-2",
+      "chat",
+      chatParams("reset-session", "新会话问题", provider.baseUrl),
+    );
+    expect(next.ok).toBe(true);
+    expect(next.result.text).toBe("重置后回答");
+
+    expect(provider.requests).toHaveLength(2);
+    const messages = messageSummaries(provider.requests[1]);
+    expect(messages.map((message) => message.role)).toEqual([
+      "system",
+      "user",
+    ]);
+    expect(messages[1].text).toContain("新会话问题");
+    expect(messages[1].text).not.toContain("旧会话问题");
+  });
+
+  test("chats arriving during reset_session wait for a fresh session", async () => {
+    const provider = await createProvider((index, res) => {
+      if (index === 0) {
+        sendSseReply(res, "历史回答");
+      } else if (index === 2) {
+        sendSseReply(res, "新会话回答");
+      }
+    });
+    const sidecar = startSidecar();
+
+    const history = await sidecar.request(
+      "reset-race-1",
+      "chat",
+      chatParams("reset-race-session", "历史问题", provider.baseUrl),
+    );
+    expect(history.ok).toBe(true);
+    expect(history.result.text).toBe("历史回答");
+
+    const oldChat = sidecar.request(
+      "reset-race-2",
+      "chat",
+      chatParams("reset-race-session", "旧会话问题", provider.baseUrl),
+    );
+    await sidecar.waitFor(() => provider.requests.length === 2);
+
+    const reset = sidecar.request("reset-race-reset", "reset_session", {
+      sessionKey: "reset-race-session",
+    });
+    const afterReset = sidecar.request(
+      "reset-race-3",
+      "chat",
+      chatParams("reset-race-session", "重置后的问题", provider.baseUrl),
+    );
+
+    const resetReply = await reset;
+    expect(resetReply.ok).toBe(true);
+    expect(resetReply.result.reset).toBe(true);
+
+    const oldReply = await oldChat;
+    expect(oldReply.ok).not.toBe(true);
+
+    const afterResetReply = await afterReset;
+    expect(afterResetReply.ok).toBe(true);
+    expect(afterResetReply.result.text).toBe("新会话回答");
+
+    expect(provider.requests).toHaveLength(3);
+    const messages = messageSummaries(provider.requests[2]);
+    expect(messages.map((message) => message.role)).toEqual([
+      "system",
+      "user",
+    ]);
+    expect(messages[1].text).toContain("重置后的问题");
+    expect(
+      messages.some(
+        (message) =>
+          message.text.includes("历史问题") ||
+          message.text.includes("历史回答") ||
+          message.text.includes("旧会话问题"),
+      ),
+    ).toBe(false);
+  });
 });

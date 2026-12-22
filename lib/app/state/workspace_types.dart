@@ -148,7 +148,7 @@ class WritingPositionRecord {
     final caretRaw = raw['caretOffset'];
     final scrollRaw = raw['scrollOffset'];
     final caret = caretRaw is num
-        ? caretRaw.toInt()
+        ? (caretRaw.isFinite ? caretRaw.toInt() : null)
         : int.tryParse(caretRaw?.toString() ?? '');
     final scroll = scrollRaw is num
         ? scrollRaw.toDouble()

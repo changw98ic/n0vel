@@ -539,7 +539,9 @@ class _WorkbenchEditorPaneState extends State<WorkbenchEditorPane> {
                           tooltip: '一键自动排版（首行缩进与段距）',
                           onPressed: widget.onAutoFormat!,
                         ),
-                      if (hasOutline && !compact)
+                      if (hasOutline &&
+                          widget.onTogglePinnedOutline != null &&
+                          !compact)
                         subtleAction(
                           key: WorkbenchShellPage.pinnedOutlineToggleKey,
                           icon: widget.isPinnedOutline
@@ -550,7 +552,7 @@ class _WorkbenchEditorPaneState extends State<WorkbenchEditorPane> {
                               ? '取消固定显示本章细纲'
                               : '固定显示本章细纲',
                           selected: widget.isPinnedOutline,
-                          onPressed: widget.onTogglePinnedOutline ?? () {},
+                          onPressed: widget.onTogglePinnedOutline!,
                         ),
                       if (!compact)
                         subtleAction(
@@ -584,9 +586,11 @@ class _WorkbenchEditorPaneState extends State<WorkbenchEditorPane> {
                                 child: const Text('自动排版'),
                               ),
                             ],
-                            if (compact && hasOutline)
+                            if (compact &&
+                                hasOutline &&
+                                widget.onTogglePinnedOutline != null)
                               PopupMenuItem(
-                                value: widget.onTogglePinnedOutline ?? () {},
+                                value: widget.onTogglePinnedOutline!,
                                 child: Text(
                                   widget.isPinnedOutline ? '取消固定细纲' : '固定显示细纲',
                                 ),

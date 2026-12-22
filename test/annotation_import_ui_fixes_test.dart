@@ -428,6 +428,42 @@ void main() {
     );
   });
 
+  testWidgets(
+    'showImportedAnnotationPlacementDialog returns empty map without opening dialog when prompts is empty',
+    (tester) async {
+      final launch = await _openPlacementDialog(tester, const []);
+      expect(launch.completed, isTrue);
+      expect(launch.result, isEmpty);
+      expect(find.text('确认批注位置'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'preview shows final character count without merge note when no duplicate names exist',
+    (tester) async {
+      const initialPlan = ExternalImportPlan(
+        bookTitle: '无同名档案',
+        items: [
+          ImportedDocumentItem(
+            sourceName: '人物设定.md',
+            content: '# 人物设定\n\n## 林默\n\n- 身份：记者',
+            role: ImportedDocumentRole.characterSetting,
+          ),
+        ],
+      );
+
+      await _openPreviewDialog(tester, initialPlan);
+
+      final label = tester.widget<Text>(
+        find.byKey(
+          const ValueKey<String>('external-import-final-character-count'),
+        ),
+      );
+      expect(label.data, '最终人物卡：1 张');
+      expect(find.textContaining('未选择归并同名档案'), findsNothing);
+    },
+  );
+
   testWidgets('placement dialog blocks barrier and back dismissal', (
     tester,
   ) async {

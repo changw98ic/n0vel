@@ -69,7 +69,7 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
   String displayVolumeFor(SceneRecord scene) {
     final volume = scene.volumeTitle.trim();
     if (volume.isEmpty) return '';
-    return volumeDisplayNames[sceneVolumeKey(volume)] ?? volume;
+    return volumeDisplayNames[sceneVolumeKey(volume)]!;
   }
 
   if (!outputDirectory.existsSync()) {
@@ -118,9 +118,7 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
   var lastReportedStep = -1;
   Future<void> reportProgress(String message, {bool force = false}) async {
     if (onProgress == null) return;
-    if (!force &&
-        completedSteps - lastReportedStep < reportEvery &&
-        completedSteps < totalSteps) {
+    if (!force && completedSteps - lastReportedStep < reportEvery) {
       return;
     }
     lastReportedStep = completedSteps;
@@ -253,7 +251,7 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
       declareStructuredFile('人物设定.md', 'characterSetting', 3);
     }
 
-    if (detailedNodes.isNotEmpty) {
+    if (detailedNodes.isNotEmpty || detailedGroupNodes.isNotEmpty) {
       await reportProgress('正在导出细纲（共 ${detailedNodes.length} 条）…', force: true);
       final detailedExport = _buildDetailedOutlineMarkdown(
         detailedNodes,
@@ -312,7 +310,7 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
       String volumeFolderFor(String volume) {
         final existing = volumeFolders[volume];
         if (existing != null) return existing;
-        final base = _sanitizeFileName(volume, fallback: '未分卷');
+        final base = _cleanPathComponent(volume);
         var candidate = base;
         var suffix = 2;
         while (!usedVolumeFolders.add(candidate)) {
@@ -391,7 +389,7 @@ Future<MarkdownZipExportResult> exportProjectAsMarkdownZip({
           '${project.id}::${scene.id}',
         );
         if (annotations.isNotEmpty) {
-          final rawBody = rawBodiesBySceneId[scene.id] ?? '';
+          final rawBody = rawBodiesBySceneId[scene.id]!;
           annotationScenes.add(
             ImportedSceneAnnotations(
               sceneTitle: scene.title,
@@ -611,9 +609,7 @@ Future<File> exportProjectAsSingleFile({
   var lastReportedStep = -1;
   Future<void> reportProgress(String message, {bool force = false}) async {
     if (onProgress == null) return;
-    if (!force &&
-        completedSteps - lastReportedStep < reportEvery &&
-        completedSteps < totalSteps) {
+    if (!force && completedSteps - lastReportedStep < reportEvery) {
       return;
     }
     lastReportedStep = completedSteps;
@@ -698,37 +694,43 @@ String _dialogueClassificationWire(DialogueClassification classification) {
   List<WorldNodeRecord> detailedNodes,
   List<WorldNodeRecord> groupNodes,
 ) {
-  final groupNotes = <String, String>{};
-  void recordGroupNote(String rawTitle, String? rawNote) {
-    final title = rawTitle.trim();
-    final note = rawNote?.trim() ?? '';
-    if (title.isEmpty || note.isEmpty) return;
-    final existing = groupNotes[title];
-    if (existing == null) {
-      groupNotes[title] = note;
-    } else if (existing != note && !existing.contains(note)) {
-      groupNotes[title] = '$existing\n\n$note';
-    }
-  }
-
   List<String> groupSegments(String? rawPath) {
     if (rawPath == null) return const [];
     return rawPath
-        .split(' / ')
+        .split(RegExp(r'\s*/\s*'))
         .map((segment) => segment.trim())
         .where((segment) => segment.isNotEmpty)
         .toList();
   }
 
+  final groupNotes = <String, String>{};
+  final groupPaths = <String>{};
+  void recordGroup(String rawTitle, String? rawNote) {
+    final path = groupSegments(rawTitle).join(' / ');
+    if (path.isEmpty) return;
+    groupPaths.add(path);
+    final note = (rawNote ?? '').replaceAll('\r\n', '\n').trim();
+    if (note.isEmpty) return;
+    final segments = {
+      for (final part in groupNotes[path]?.split('\n\n') ?? const <String>[])
+        if (part.trim().isNotEmpty) part.trim(),
+      for (final part in note.split('\n\n'))
+        if (part.trim().isNotEmpty) part.trim(),
+    };
+    groupNotes[path] = segments.join('\n\n');
+  }
+
+  var maxDepth = 0;
   for (final node in groupNodes) {
-    recordGroupNote(node.title, node.summary);
+    recordGroup(node.title, node.summary);
+    final depth = groupSegments(node.title).length;
+    if (depth > maxDepth) maxDepth = depth;
   }
   final entries = <({WorldNodeRecord node, String? groupPath, String body})>[];
-  var maxDepth = 0;
   for (final node in detailedNodes) {
     final split = _splitDetailedOutlineSummary(node.summary);
     if (split.groupPath != null) {
-      recordGroupNote(split.groupPath!, split.groupNote);
+      recordGroup(split.groupPath!, split.groupNote);
     }
     if (split.groupPath != null) {
       final depth = groupSegments(split.groupPath).length;
@@ -736,7 +738,7 @@ String _dialogueClassificationWire(DialogueClassification classification) {
     }
     entries.add((node: node, groupPath: split.groupPath, body: split.body));
   }
-  final chapterLevel = maxDepth == 0 ? 3 : (2 + maxDepth).clamp(3, 6);
+  final chapterLevel = (2 + maxDepth).clamp(3, 6);
   final buf = StringBuffer()..writeln('# 细纲');
   var currentPath = <String>[];
   final writtenNotePaths = <String>{};
@@ -783,7 +785,7 @@ String _dialogueClassificationWire(DialogueClassification classification) {
       ],
     );
   }
-  for (final path in groupNotes.keys.toList()) {
+  for (final path in groupPaths) {
     if (writtenNotePaths.contains(path)) continue;
     writeGroupPath(groupSegments(path));
   }
@@ -815,7 +817,11 @@ _splitDetailedOutlineSummary(String raw) {
     bodyLines.add(lines[i]);
   }
   if (groupPath == null) {
-    return (body: normalized.trim(), groupPath: null, groupNote: null);
+    return (
+      body: bodyLines.join('\n').trim(),
+      groupPath: null,
+      groupNote: null,
+    );
   }
   return (
     body: bodyLines.join('\n').trim(),
@@ -877,7 +883,7 @@ void _writeStructuredEntry(
   final label = normalizedLabel.isEmpty
       ? '第${fallbackNumber.toString().padLeft(2, '0')}章'
       : normalizedLabel;
-  final safeLabel = _sanitizeFileName(label, fallback: '未命名章节');
+  final safeLabel = _cleanPathComponent(label);
   final title = scene.title.trim();
   if (title.isEmpty) {
     return (heading: label, fileStem: safeLabel);
@@ -888,10 +894,7 @@ void _writeStructuredEntry(
       labelParsed != null &&
       titleParsed.number == labelParsed.number &&
       titleParsed.unit == labelParsed.unit) {
-    return (
-      heading: title,
-      fileStem: _sanitizeFileName(title, fallback: '未命名章节'),
-    );
+    return (heading: title, fileStem: _cleanPathComponent(title));
   }
   final titleBody = titleParsed == null ? title : chapterHeadingBody(title);
   if (titleBody.isEmpty) {
@@ -899,7 +902,7 @@ void _writeStructuredEntry(
   }
   return (
     heading: '$label $titleBody',
-    fileStem: '${safeLabel}_${_sanitizeFileName(titleBody, fallback: '未命名章节')}',
+    fileStem: '${safeLabel}_${_cleanPathComponent(titleBody)}',
   );
 }
 
@@ -1004,11 +1007,15 @@ _resolveExportAnnotationSpan(QuickMarkAnnotation annotation, String rawBody) {
   );
 }
 
-String _sanitizeFileName(String raw, {required String fallback}) {
-  final cleaned = raw
+String _cleanPathComponent(String raw) {
+  return raw
       .trim()
       .replaceAll(RegExp(r'[\\/:*?"<>|]+'), '_')
       .replaceAll(RegExp(r'\s+'), ' ');
+}
+
+String _sanitizeFileName(String raw, {required String fallback}) {
+  final cleaned = _cleanPathComponent(raw);
   return cleaned.isEmpty ? fallback : cleaned;
 }
 

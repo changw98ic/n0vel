@@ -89,7 +89,7 @@ void main() {
       final eventLog = AppEventLog(storage: logStorage);
       final settings = AppSettingsStore(
         storage: InMemoryAppSettingsStorage(),
-        llmClient: createCachedAppLlmClient(),
+        llmClient: createDefaultAppLlmClient(),
         eventLog: eventLog,
       );
       addTearDown(settings.dispose);

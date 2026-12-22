@@ -8,9 +8,7 @@ Future<Map<String, int?>?> showImportedAnnotationPlacementDialog(
   BuildContext context, {
   required List<ImportedAnnotationPlacementPrompt> prompts,
 }) {
-  if (prompts.isEmpty) {
-    return Future.value(const <String, int?>{});
-  }
+  if (prompts.isEmpty) return Future.value(const <String, int?>{});
   return showDialog<Map<String, int?>>(
     context: context,
     barrierDismissible: false,
@@ -485,9 +483,10 @@ class _AnnotationPlacementDialogState
   ) {
     if (selected == null) return '未选择';
     if (selected == _skipValue) return '已选择跳过';
-    final candidateIndex = prompt.candidates.indexWhere(
+    final candidate = prompt.candidates.firstWhere(
       (candidate) => candidate.startOffset == selected,
     );
+    final candidateIndex = prompt.candidates.indexOf(candidate);
     return '已选第 ${candidateIndex + 1} 处';
   }
 }

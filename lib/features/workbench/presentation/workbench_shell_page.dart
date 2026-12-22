@@ -220,8 +220,7 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
     ...LocalProofreadCategory.values,
   };
   final _dismissedLocalFindingIds = <String>{};
-  ({List<String> recentSceneTexts, List<StoryMemoryChunk> canonMemories})?
-  _localProofreadInputs;
+  List<String>? _localProofreadRecentSceneTexts;
   String? _activeSubSceneId;
   int _showReviewRequest = 0;
   int? _activeDialogueIndex;
@@ -327,7 +326,7 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
         _draftFocusNode.requestFocus();
         _scheduleOpeningPosition();
       }
-      if (mounted && _revisionToolsAvailable) {
+      if (_revisionToolsAvailable) {
         _refreshReviewForDraft();
         unawaited(_refreshStoryContext());
       }
@@ -391,15 +390,15 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
     });
   }
 
-  void _flushWritingPosition({String? scopeId}) {
+  void _flushWritingPosition() {
     _writingPositionTimer?.cancel();
     _writingPositionTimer = null;
-    _persistWritingPositionForScope(scopeId ?? _activeDraftScopeId);
+    _persistWritingPositionForScope(_activeDraftScopeId);
   }
 
   void _persistWritingPositionForScope(String scopeId) {
     final separator = scopeId.indexOf('::');
-    if (separator <= 0 || separator + 2 > scopeId.length) return;
+    if (separator <= 0) return;
     final projectId = scopeId.substring(0, separator);
     final sceneId = scopeId.substring(separator + 2);
     if (sceneId.isEmpty) return;
@@ -525,6 +524,7 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
       return;
     }
     _pendingOpeningPosition = false;
+    _pendingReturnAnchor = null;
     _lastDraftText = _draftController.text;
     _dismissedLocalFindingIds.clear();
     _findingCache = null;
@@ -608,7 +608,7 @@ class _WorkbenchShellPageState extends ConsumerState<WorkbenchShellPage> {
         _selectedAnnotationIds = {};
         _localProofreadReport = null;
         _dismissedLocalFindingIds.clear();
-        _localProofreadInputs = null;
+        _localProofreadRecentSceneTexts = null;
         _activeSubSceneId = null;
         _focusedStoryEntityId = null;
         _storyContext = null;

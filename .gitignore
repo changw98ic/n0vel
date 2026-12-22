@@ -106,3 +106,5 @@ build/
 coverage/
 cpb-task/state/
 cpb-task/worktrees/
+.codegraph/
+*.bun-build

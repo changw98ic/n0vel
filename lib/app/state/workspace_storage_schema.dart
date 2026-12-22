@@ -4,12 +4,6 @@ class WorkspaceSchema {
   static void ensureSchema(sqlite3.Database database) {
     _ensureColumn(
       database,
-      tableName: 'workspace_scenes',
-      columnName: 'volume_title',
-      definition: "TEXT NOT NULL DEFAULT ''",
-    );
-    _ensureColumn(
-      database,
       tableName: 'workspace_characters',
       columnName: 'linked_scene_ids',
       definition: "TEXT NOT NULL DEFAULT '[]'",

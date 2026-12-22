@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:novel_writer/app/llm/pi/learning_loop_store.dart';
 import 'package:novel_writer/app/llm/pi/pi_sidecar_client.dart';
@@ -453,8 +454,101 @@ void main() async {
         draftExcerpt: '',
         openMarkCount: 0,
       ),
-      throwsA(isA<TimeoutException>()),
+      throwsA(
+        isA<TimeoutException>().having(
+          (error) => error.message,
+          'message',
+          allOf(contains('200ms'), isNot(contains('0s'))),
+        ),
+      ),
     );
     expect((await client.health()).available, isTrue);
   });
+
+  test(
+    'IoPiSidecarClient cleans up pending cancel_chat when sidecar does not reply',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('pi-sidecar-cleanup-');
+      addTearDown(() => dir.delete(recursive: true));
+      final executable = File(Platform.resolvedExecutable);
+      final dartName = Platform.isWindows ? 'dart.exe' : 'dart';
+      final dartBin = executable.uri.pathSegments.last == dartName
+          ? executable.path
+          : File.fromUri(
+              executable.uri.resolve('../../../dart-sdk/bin/$dartName'),
+            ).path;
+      final script = await File('${dir.path}/cleanup.dart').writeAsString('''
+import 'dart:convert';
+import 'dart:io';
+void main() async {
+  var chatCount = 0;
+  String? staleCancelId;
+  await for (final line in stdin.transform(utf8.decoder).transform(const LineSplitter())) {
+    final req = jsonDecode(line) as Map<String, dynamic>;
+    final id = req['id'];
+    final method = req['method'];
+    if (method == 'cancel_chat') {
+      staleCancelId = id as String?;
+      continue;
+    }
+    if (method == 'chat') {
+      chatCount++;
+      if (chatCount == 1) continue;
+      if (staleCancelId != null) {
+        stdout.writeln(jsonEncode({'id': staleCancelId, 'ok': true, 'result': {'cancelled': true}}));
+        await stdout.flush();
+        staleCancelId = null;
+      }
+      stdout.writeln(jsonEncode({'id': id, 'ok': true, 'result': {'text': '恢复成功'}}));
+      await stdout.flush();
+      continue;
+    }
+    stdout.writeln(jsonEncode({'id': id, 'ok': true, 'result': {'skills': [], 'learnedRules': [], 'availableModels': []}}));
+    await stdout.flush();
+  }
+}
+''');
+      final logged = <String>[];
+      final cancelTimeoutLogged = Completer<void>();
+      final originalDebugPrint = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) {
+        if (message != null) {
+          logged.add(message);
+          if (message.contains('取消超时对话失败') &&
+              !cancelTimeoutLogged.isCompleted) {
+            cancelTimeoutLogged.complete();
+          }
+        }
+        originalDebugPrint(message, wrapWidth: wrapWidth);
+      };
+      addTearDown(() => debugPrint = originalDebugPrint);
+      final client = IoPiSidecarClient(
+        executableOverride: dartBin,
+        argumentsOverride: [script.path],
+        chatTimeout: const Duration(milliseconds: 100),
+      );
+      addTearDown(client.dispose);
+      await expectLater(
+        client.chat(
+          sessionKey: 'cleanup-session',
+          message: '第一次会超时',
+          storyContext: '',
+          draftExcerpt: '',
+          openMarkCount: 0,
+        ),
+        throwsA(isA<TimeoutException>()),
+      );
+      await cancelTimeoutLogged.future.timeout(const Duration(seconds: 2));
+      final reply = await client.chat(
+        sessionKey: 'cleanup-session',
+        message: '第二次恢复',
+        storyContext: '',
+        draftExcerpt: '',
+        openMarkCount: 0,
+      );
+      expect(reply, '恢复成功');
+      expect(logged.where((line) => line.contains('收到未匹配请求')), isNotEmpty);
+      await client.dispose().timeout(const Duration(seconds: 2));
+    },
+  );
 }

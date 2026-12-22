@@ -233,8 +233,12 @@ class _SceneVolumePickerState extends State<SceneVolumePicker> {
         matchedOption = selected;
       }
     }
+    var customOptionValue = sceneVolumeCustomOption;
+    while (normalizedOptions.contains(customOptionValue)) {
+      customOptionValue = '${customOptionValue}_';
+    }
     final dropdownValue = widget.customMode
-        ? sceneVolumeCustomOption
+        ? customOptionValue
         : (matchedOption ?? '');
     final itemStyle = theme.textTheme.bodyMedium;
     return Column(
@@ -275,7 +279,7 @@ class _SceneVolumePickerState extends State<SceneVolumePicker> {
                     ),
                   ),
                 DropdownMenuItem(
-                  value: sceneVolumeCustomOption,
+                  value: customOptionValue,
                   child: Text(
                     '新建分卷…',
                     maxLines: 1,
@@ -286,7 +290,7 @@ class _SceneVolumePickerState extends State<SceneVolumePicker> {
               ],
               onChanged: (next) {
                 if (next == null) return;
-                if (next == sceneVolumeCustomOption) {
+                if (next == customOptionValue) {
                   widget.customController.clear();
                   widget.onCustomModeChanged(true);
                   widget.onChanged('');

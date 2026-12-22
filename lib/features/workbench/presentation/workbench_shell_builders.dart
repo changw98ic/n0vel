@@ -94,7 +94,7 @@ Widget _buildShellBody(_WorkbenchShellPageState state, BuildContext context) {
           pinnedNodeId: pinnedOutlineNodeId,
         );
   final outlineBody = outlineNode == null
-      ? ''
+      ? null
       : detailedOutlineBody(outlineNode);
   final isOutlinePinned =
       outlineNode != null && pinnedOutlineNodeId == outlineNode.id;

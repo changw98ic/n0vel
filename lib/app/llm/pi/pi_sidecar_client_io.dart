@@ -205,12 +205,10 @@ class IoPiSidecarClient implements PiSidecarClient {
         if (identical(entry.value.process, process)) entry.key,
     ];
     for (final id in ids) {
-      final entry = _pending.remove(id);
-      if (entry != null) {
-        entry.cancelTimeout();
-        if (!entry.completer.isCompleted) {
-          entry.completer.completeError(error);
-        }
+      final entry = _pending.remove(id)!;
+      entry.cancelTimeout();
+      if (!entry.completer.isCompleted) {
+        entry.completer.completeError(error);
       }
     }
   }
@@ -257,13 +255,26 @@ class IoPiSidecarClient implements PiSidecarClient {
       'sessionKey': sessionKey,
       'requestId': requestId,
     });
+    final cancelTimeout = chatTimeout < const Duration(seconds: 10)
+        ? chatTimeout
+        : const Duration(seconds: 10);
     unawaited(
-      cancel.result.then<void>(
-        (_) {},
-        onError: (Object error) {
-          AppLog.w('取消超时对话失败：$error', tag: 'PiSidecar');
-        },
-      ),
+      cancel.result
+          .timeout(
+            cancelTimeout,
+            onTimeout: () {
+              _pending.remove(cancel.id);
+              throw TimeoutException(
+                'Pi Sidecar 取消响应超时（${cancelTimeout.inMilliseconds}ms）',
+              );
+            },
+          )
+          .then<void>(
+            (_) {},
+            onError: (Object error) {
+              AppLog.w('取消超时对话失败：$error', tag: 'PiSidecar');
+            },
+          ),
     );
   }
 
@@ -282,20 +293,22 @@ class IoPiSidecarClient implements PiSidecarClient {
       onDelta: onDelta,
       onStatus: onStatus,
     );
+    final timeoutLabel =
+        timeout.inMilliseconds >= 1000 && timeout.inMilliseconds % 1000 == 0
+        ? '${timeout.inSeconds}s'
+        : '${timeout.inMilliseconds}ms';
     if (method == 'chat') {
-      final sessionKey = params['sessionKey'];
+      final sessionKey = params['sessionKey'] as String;
       void armTimeout() {
         request.pending.cancelTimeout();
         request.pending.timeoutTimer = Timer(timeout, () {
           if (!identical(_pending[request.id], request.pending)) return;
           request.pending.timeoutTimer = null;
           _pending.remove(request.id);
-          if (sessionKey is String) {
-            _cancelTimedOutChat(process, sessionKey, request.id);
-          }
+          _cancelTimedOutChat(process, sessionKey, request.id);
           if (!request.pending.completer.isCompleted) {
             request.pending.completer.completeError(
-              TimeoutException('Pi Sidecar 响应超时（${timeout.inSeconds}s）'),
+              TimeoutException('Pi Sidecar 响应超时（$timeoutLabel）'),
             );
           }
         });
@@ -309,7 +322,7 @@ class IoPiSidecarClient implements PiSidecarClient {
       timeout,
       onTimeout: () {
         _pending.remove(request.id);
-        throw TimeoutException('Pi Sidecar 响应超时（${timeout.inSeconds}s）');
+        throw TimeoutException('Pi Sidecar 响应超时（$timeoutLabel）');
       },
     );
   }

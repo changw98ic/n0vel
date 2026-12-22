@@ -135,6 +135,7 @@ class WorkbenchSubSceneDrawer extends StatelessWidget {
     final palette = desktopPalette(context);
     final active = activeSubSceneId == subScene.id;
     final rangeLabel = _rangeLabel(subScene);
+    final excerpt = _excerptFor(subScene);
 
     return Container(
       margin: const EdgeInsets.only(bottom: AppDesignTokens.space12),
@@ -190,11 +191,10 @@ class WorkbenchSubSceneDrawer extends StatelessWidget {
                             value: _SubSceneAction.rename,
                             child: Text('重命名'),
                           ),
-                          if (!subScene.isResolved)
-                            const PopupMenuItem(
-                              value: _SubSceneAction.repair,
-                              child: Text('用当前选区重新定位'),
-                            ),
+                          const PopupMenuItem(
+                            value: _SubSceneAction.repair,
+                            child: Text('用当前选区重新定位'),
+                          ),
                           const PopupMenuItem(
                             value: _SubSceneAction.delete,
                             child: Text('删除分场'),
@@ -232,7 +232,7 @@ class WorkbenchSubSceneDrawer extends StatelessWidget {
                       ),
                     ),
                     child: Text(
-                      subScene.quotedText,
+                      excerpt,
                       maxLines: 3,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.bodySmall?.copyWith(
@@ -469,14 +469,19 @@ class WorkbenchSubSceneDrawer extends StatelessWidget {
     );
   }
 
+  String _excerptFor(ChapterSubScene subScene) =>
+      (subScene.isResolved ? subScene.anchor.resolvedQuotedText : null) ??
+      subScene.quotedText;
+
   String _rangeLabel(ChapterSubScene subScene) {
-    final paragraphs = subScene.quotedText
+    final excerpt = _excerptFor(subScene);
+    final paragraphs = excerpt
         .split(RegExp(r'\r?\n'))
         .where((line) => line.trim().isNotEmpty)
         .length;
     final chars = subScene.isResolved
         ? subScene.end! - subScene.start!
-        : subScene.quotedText.length;
+        : excerpt.length;
     if (!subScene.isResolved) {
       return '原覆盖 $paragraphs 段 · $chars 字';
     }
@@ -614,7 +619,7 @@ class _SubSceneReviewDialogState extends State<_SubSceneReviewDialog> {
                     ),
                 ],
                 onChanged: (value) {
-                  if (value != null) setState(() => _category = value);
+                  setState(() => _category = value!);
                 },
               ),
             ),

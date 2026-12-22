@@ -1071,6 +1071,48 @@ void main() {
         expect(nodes, hasLength(20));
       },
     );
+    test('WritingPositionRecord.tryParse rejects non-finite caretOffset', () {
+      expect(
+        WritingPositionRecord.tryParse({
+          'caretOffset': double.nan,
+          'scrollOffset': 0,
+        }),
+        isNull,
+      );
+      expect(
+        WritingPositionRecord.tryParse({
+          'caretOffset': double.infinity,
+          'scrollOffset': 0,
+        }),
+        isNull,
+      );
+      expect(
+        WritingPositionRecord.tryParse({
+          'caretOffset': 4,
+          'scrollOffset': 0,
+        })?.caretOffset,
+        4,
+      );
+    });
+
+    test(
+      'createCharacter and createWorldNode reject missing or unknown projectId',
+      () {
+        final store = AppWorkspaceStore(storage: InMemoryAppWorkspaceStorage());
+        addTearDown(store.dispose);
+
+        expect(
+          () => store.createCharacter(projectId: ''),
+          throwsA(isA<StateError>()),
+        );
+        expect(
+          () => store.createCharacter(projectId: 'missing-project'),
+          throwsA(isA<StateError>()),
+        );
+        expect(store.createWorldNode(projectId: ''), isNull);
+        expect(store.createWorldNode(projectId: 'missing-project'), isNull);
+      },
+    );
   });
 }
 

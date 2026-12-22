@@ -25,15 +25,11 @@ import 'app_llm_client_types.dart';
 import 'app_llm_client_gateway.dart';
 import 'app_llm_logging_middleware.dart';
 import 'app_llm_provider_outcome_seal.dart';
-import 'app_llm_response_cache.dart';
 
 AppLlmClient createDefaultAppLlmClient() => platform.createAppLlmClient();
 
-AppLlmClient createCachedAppLlmClient() =>
-    AppLlmResponseCache(delegate: platform.createAppLlmClient());
-
 AppLlmClient createResilientAppLlmClient({AppLlmClient? delegate}) =>
-    AppLlmClientGateway(delegate: delegate ?? createCachedAppLlmClient());
+    AppLlmClientGateway(delegate: delegate ?? createDefaultAppLlmClient());
 
 AppLlmClient createLoggedAppLlmClient({AppEventLog? eventLog}) =>
     AppLlmLoggingMiddleware(

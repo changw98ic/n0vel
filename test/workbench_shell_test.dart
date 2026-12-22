@@ -11,6 +11,7 @@ import 'package:novel_writer/app/events/app_event_bus.dart';
 import 'package:novel_writer/app/llm/app_llm_client.dart';
 import 'package:novel_writer/app/logging/app_event_log.dart';
 import 'package:novel_writer/app/logging/app_event_log_storage.dart';
+import 'package:novel_writer/app/navigation/app_navigator.dart';
 import 'package:novel_writer/app/navigation/route_registration.dart';
 import 'package:novel_writer/app/state/app_ai_history_storage.dart';
 import 'package:novel_writer/app/state/app_ai_history_store.dart';
@@ -1051,6 +1052,119 @@ void main() {
     expect(find.textContaining('最多保留最近 10 份'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets(
+    'editing draft clears stale pending return anchor and allows position save',
+    (tester) async {
+      AppNavigator.register(
+        AppRoutes.settings,
+        (context, _) => const Scaffold(body: Text('测试设置页')),
+      );
+      addTearDown(registerAppRoutes);
+      final registry = ServiceRegistry();
+      addTearDown(registry.disposeAll);
+      _registerWorkbenchStores(registry);
+      final workspace = registry.resolve<AppWorkspaceStore>();
+      workspace.createProject(projectName: '返回锚点测试');
+      workspace.createScene('测试场景');
+      final scene = workspace.currentScene;
+      final draftStore = registry.resolve<AppDraftStore>();
+      await draftStore.updateTextAndPersist('原始正文内容');
+      await _pumpWorkbench(tester, registry);
+
+      final field = find.byKey(WorkbenchShellPage.editorTextFieldKey);
+      final controller = tester.widget<TextField>(field).controller!;
+      controller.selection = const TextSelection.collapsed(offset: 5);
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(workspace.writingPositionForScene(scene.id)?.caretOffset, 5);
+
+      await _openWritingMenu(tester);
+      await tester.tap(find.widgetWithText(PopupMenuItem<VoidCallback>, '设置'));
+      await tester.pumpAndSettle();
+      expect(find.text('测试设置页'), findsOneWidget);
+
+      await draftStore.updateTextAndPersist('改写');
+      await tester.pump();
+      expect(controller.text, '改写');
+
+      Navigator.of(tester.element(find.text('测试设置页'))).pop();
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.text('原始正文内容'), findsNothing);
+      expect(controller.text, '改写');
+      expect(workspace.writingPositionForScene(scene.id)?.caretOffset, 2);
+    },
+  );
+
+  testWidgets(
+    'returning to a scene keeps the pending return anchor while draft restore is in flight',
+    (tester) async {
+      AppNavigator.register(
+        AppRoutes.settings,
+        (context, _) => const Scaffold(body: Text('测试设置页')),
+      );
+      addTearDown(registerAppRoutes);
+      final storage = _ControlledDraftStorage();
+      final registry = ServiceRegistry();
+      addTearDown(registry.disposeAll);
+      _registerWorkbenchStores(registry, draftStorage: storage);
+      final workspace = registry.resolve<AppWorkspaceStore>();
+      final draftStore = registry.resolve<AppDraftStore>();
+      workspace.createProject(projectName: '返回锚点恢复测试');
+      workspace.createScene('场景甲', reusePlaceholder: false);
+      final sceneA = workspace.currentScene;
+      await draftStore.updateTextAndPersist('场景甲正文内容');
+      workspace.createScene('场景乙', reusePlaceholder: false);
+      final sceneB = workspace.currentScene;
+      await draftStore.updateTextAndPersist('场景乙正文内容');
+      final scopeA = '${workspace.currentProjectId}::${sceneA.id}';
+      final scopeB = '${workspace.currentProjectId}::${sceneB.id}';
+      workspace.updateCurrentScene(
+        sceneId: sceneA.id,
+        recentLocation: sceneA.displayLocation,
+      );
+      await tester.pump();
+      await _pumpWorkbench(tester, registry);
+
+      final field = find.byKey(WorkbenchShellPage.editorTextFieldKey);
+      final controller = tester.widget<TextField>(field).controller!;
+      expect(controller.text, '场景甲正文内容');
+      controller.selection = const TextSelection.collapsed(offset: 7);
+      await tester.pump(const Duration(milliseconds: 350));
+
+      await _openWritingMenu(tester);
+      await tester.tap(find.widgetWithText(PopupMenuItem<VoidCallback>, '设置'));
+      await tester.pumpAndSettle();
+      expect(find.text('测试设置页'), findsOneWidget);
+
+      workspace.updateCurrentScene(
+        sceneId: sceneB.id,
+        recentLocation: sceneB.displayLocation,
+      );
+      await tester.pumpAndSettle();
+      expect(draftStore.activeProjectId, scopeB);
+      expect(draftStore.snapshot.text, '场景乙正文内容');
+
+      storage.configureLoadGate(projectId: scopeA, allowedLoads: 1);
+      Navigator.of(tester.element(find.text('测试设置页'))).pop();
+      await tester.pumpAndSettle();
+      await storage.blockedLoadStarted!.future.timeout(
+        const Duration(seconds: 2),
+      );
+      expect(draftStore.isRestoring, isTrue);
+      expect(draftStore.snapshot.text, isEmpty);
+      expect(controller.text, isEmpty);
+
+      storage.loadGate!.complete();
+      await tester.pumpAndSettle();
+      expect(draftStore.isRestoring, isFalse);
+      expect(draftStore.snapshot.text, '场景甲正文内容');
+      expect(controller.text, '场景甲正文内容');
+      expect(controller.selection.baseOffset, 7);
+      expect(controller.selection.extentOffset, 7);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 }
 
 Future<void> _pumpWorkbench(
@@ -1128,6 +1242,35 @@ class _ControlledDraftStorage extends InMemoryAppDraftStorage
   bool fail = false;
   int flushCalls = 0;
   Object? flushError;
+  String? gatedProjectId;
+  int allowedGatedLoads = 0;
+  int _gatedLoadsSeen = 0;
+  Completer<void>? loadGate;
+  Completer<void>? blockedLoadStarted;
+
+  void configureLoadGate({
+    required String projectId,
+    required int allowedLoads,
+  }) {
+    gatedProjectId = projectId;
+    allowedGatedLoads = allowedLoads;
+    _gatedLoadsSeen = 0;
+    loadGate = Completer<void>();
+    blockedLoadStarted = Completer<void>();
+  }
+
+  @override
+  Future<Map<String, Object?>?> load({required String projectId}) async {
+    if (projectId == gatedProjectId) {
+      _gatedLoadsSeen++;
+      if (_gatedLoadsSeen > allowedGatedLoads) {
+        final blocked = blockedLoadStarted;
+        if (blocked != null && !blocked.isCompleted) blocked.complete();
+        await loadGate!.future;
+      }
+    }
+    return super.load(projectId: projectId);
+  }
 
   @override
   Future<void> save(

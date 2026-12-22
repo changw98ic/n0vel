@@ -4,6 +4,7 @@ import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
 import '../../domain/workspace_models.dart';
 import '../../features/story_generation/data/generation_material_manifest_repository.dart';
+import '../logging/app_log.dart';
 import '../rag/vector_store_schema.dart';
 
 import 'app_authoring_storage_io_support.dart';
@@ -184,14 +185,16 @@ class SqliteAppWorkspaceStorage implements AppWorkspaceStorage {
         ),
         'scenesByProject': WorkspaceStorageHelpers.groupRowsByProject(
           rows: scenes,
-          rowMapper: (row) => {
-            'id': row['id'] as String,
-            'chapterLabel': row['chapter_label'] as String,
-            'title': row['title'] as String,
-            'summary': row['summary'] as String,
-            'writingStatus': row['writing_status'] as String,
-            if ((row['volume_title'] as String? ?? '').isNotEmpty)
-              'volumeTitle': row['volume_title'] as String,
+          rowMapper: (row) {
+            final volumeTitle = row['volume_title'] as String;
+            return {
+              'id': row['id'] as String,
+              'chapterLabel': row['chapter_label'] as String,
+              'title': row['title'] as String,
+              'summary': row['summary'] as String,
+              'writingStatus': row['writing_status'] as String,
+              if (volumeTitle.isNotEmpty) 'volumeTitle': volumeTitle,
+            };
           },
         ),
         'worldNodesByProject': WorkspaceStorageHelpers.groupRowsByProject(
@@ -577,9 +580,6 @@ class SqliteAppWorkspaceStorage implements AppWorkspaceStorage {
       vectorLshBucketsTable,
       vectorEmbeddingsTable,
       'fulltext_chapter_contents',
-      'writing_daily_stats',
-      'writing_project_stats',
-      'writing_goals',
     ]) {
       database.execute('DELETE FROM $table WHERE project_id = ?', [projectId]);
     }
@@ -592,11 +592,18 @@ class SqliteAppWorkspaceStorage implements AppWorkspaceStorage {
         .select(
           "SELECT name FROM sqlite_schema WHERE type = 'table' "
           "AND name IN ('rag_document_tags', 'rag_documents', "
-          "'author_feedback_projects', 'review_task_projects', 'story_generation_run_state')",
+          "'author_feedback_projects', 'review_task_projects', 'story_generation_run_state', "
+          "'writing_daily_stats', 'writing_project_stats', 'writing_goals')",
         )
         .map((row) => row['name'])
         .toSet();
-    for (final table in const ['rag_document_tags', 'rag_documents']) {
+    for (final table in const [
+      'rag_document_tags',
+      'rag_documents',
+      'writing_daily_stats',
+      'writing_project_stats',
+      'writing_goals',
+    ]) {
       if (optionalTables.contains(table)) {
         database.execute('DELETE FROM $table WHERE project_id = ?', [
           projectId,
@@ -670,12 +677,15 @@ class SqliteAppWorkspaceStorage implements AppWorkspaceStorage {
     final result = <String, Map<String, Object?>>{};
     for (final row in rows) {
       if (row['preference_key'] != 'workbench_ui') continue;
-      final raw = row['preference_value'] as String?;
-      if (raw == null || raw.trim().isEmpty) continue;
+      final raw = row['preference_value'] as String;
       final Object? decoded;
       try {
         decoded = jsonDecode(raw);
-      } on FormatException {
+      } on FormatException catch (error) {
+        AppLog.w(
+          '忽略损坏的工作台界面状态（projectId=${row['project_id']}）：$error',
+          tag: 'WorkspaceStorage',
+        );
         continue;
       }
       if (decoded is! Map) continue;

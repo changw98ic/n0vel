@@ -607,7 +607,9 @@ class _ExternalImportPreviewDialogState
             Text(
               mergedAwayCount > 0
                   ? '最终人物卡：${characterCardCounts.after} 张（归并前 ${characterCardCounts.before} 张，已选择归并 $mergedAwayCount 份重复档案）'
-                  : '最终人物卡：${characterCardCounts.after} 张（未选择归并同名档案）',
+                  : duplicateGroups.isNotEmpty
+                  ? '最终人物卡：${characterCardCounts.after} 张（未选择归并同名档案）'
+                  : '最终人物卡：${characterCardCounts.after} 张',
               key: const ValueKey<String>(
                 'external-import-final-character-count',
               ),

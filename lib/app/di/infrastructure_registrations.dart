@@ -40,7 +40,7 @@ void registerInfrastructureServices(ServiceRegistry registry) {
   );
   registry.registerFactory<AppLlmClient>(
     (r) => AppLlmConnectionRouter(
-      byokClient: createCachedAppLlmClient(),
+      byokClient: createDefaultAppLlmClient(),
       acpClients: {
         for (final agent in AcpAgent.values)
           agent: AcpLlmClient.withProcessManager(

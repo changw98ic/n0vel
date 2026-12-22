@@ -5850,6 +5850,153 @@ $groupNote
       }
     },
   );
+
+  test(
+    'parseWorldDocument keeps ### 摘要 as field heading instead of separate world entry',
+    () {
+      final parsed = parseWorldDocument('''
+# 世界观
+
+## 雾港法则
+
+### 摘要
+雾港法则总述。
+
+### 规则
+夜禁不可出港。
+''', fallbackTitle: '世界观');
+      expect(parsed.entries, hasLength(1));
+      expect(parsed.entries.single.title, '雾港法则');
+      expect(parsed.entries.single.summary, contains('雾港法则总述。'));
+      expect(parsed.entries.single.ruleSummary, contains('夜禁不可出港。'));
+    },
+  );
+
+  test(
+    'inferDocumentRole prefers nearest character or world directory over outer manuscript ancestor',
+    () {
+      expect(
+        inferDocumentRole('林默.md', '主角背景', fullPath: '/work/小说正文/人物/林默.md'),
+        ImportedDocumentRole.characterSetting,
+      );
+      expect(
+        inferDocumentRole(
+          '雾港.md',
+          '规则',
+          fullPath: '/work/chapters/world/雾港.md',
+        ),
+        ImportedDocumentRole.worldSetting,
+      );
+      expect(
+        inferDocumentRole('第一章.md', '正文内容。', fullPath: '/work/正文/第一卷/第一章.md'),
+        ImportedDocumentRole.manuscript,
+      );
+    },
+  );
+
+  test(
+    'normalizeChapterLabel trims separator after Chinese chapter number',
+    () {
+      expect(normalizeChapterLabel('第1章：标题'), '第01章 标题');
+      expect(normalizeChapterLabel('第3节：码头'), '第03节 码头');
+    },
+  );
+
+  test(
+    'table rows wider than header preserve extra cells for character and world tables',
+    () {
+      final character = parseCharacterDocument('''
+# 人物设定
+
+| 姓名 | 身份 |
+| --- | --- |
+| 陆沉 | 船工 | 持有铜钥匙 |
+''', fallbackName: '人物设定');
+      expect(character.entries, hasLength(1));
+      expect(character.entries.single.name, '陆沉');
+      expect(character.entries.single.role, '船工');
+      expect(character.entries.single.summary, contains('持有铜钥匙'));
+
+      final world = parseWorldDocument('''
+# 世界观
+
+| 名称 | 分类 |
+| --- | --- |
+| 雾港 | 地点 | 夜间封港 |
+''', fallbackTitle: '世界观');
+      expect(world.entries, hasLength(1));
+      expect(world.entries.single.title, '雾港');
+      expect(world.entries.single.type, '地点');
+      expect(world.entries.single.summary, contains('夜间封港'));
+    },
+  );
+
+  test(
+    'world table with no handled rows does not register empty group node',
+    () {
+      final parsed = parseWorldDocument(
+        '''
+# 细纲
+
+## 第一卷 海港
+
+卷导语。
+
+| 名称 | 说明 |
+| --- | --- |
+|  |  |
+
+## 第1章 启航
+
+起航正文。
+''',
+        fallbackTitle: '细纲',
+        separateGroupNotes: true,
+        detailedOutline: true,
+      );
+      expect(parsed.groups, isEmpty);
+      expect(parsed.entries.map((entry) => entry.title), contains('第1章 启航'));
+    },
+  );
+
+  test(
+    'character and world tables append trailing note rows to the last unclassified row',
+    () {
+      final character = parseCharacterDocument('''
+# 人物设定
+
+| 姓名 | 角色 | 备注 |
+| --- | --- | --- |
+|  | 守门人 | 未归类说明 |
+|  |  | 追加备注 |
+''', fallbackName: '人物设定');
+      expect(character.entries, isEmpty);
+      expect(character.unclassifiedRows, hasLength(1));
+      expect(character.unclassifiedRows.single.rowNumber, 1);
+      expect(character.unclassifiedRows.single.summary, contains('守门人'));
+      expect(character.unclassifiedRows.single.summary, contains('未归类说明'));
+      expect(character.unclassifiedRows.single.summary, contains('追加备注'));
+
+      final world = parseWorldDocument('''
+# 世界观
+
+| 名称 | 分类 | 备注 |
+| --- | --- | --- |
+|  | 地点 | 未归类说明 |
+|  |  | 追加备注 |
+''', fallbackTitle: '世界观');
+      expect(world.entries, isEmpty);
+      expect(world.unclassifiedRows, hasLength(1));
+      final unclassified = world.unclassifiedRows.single;
+      expect(unclassified.rowNumber, 1);
+      expect(unclassified.summary, contains('地点'));
+      expect(unclassified.summary, contains('未归类说明'));
+      expect(unclassified.summary, contains('追加备注'));
+      expect(unclassified.entry.type, '地点');
+      expect(unclassified.entry.summary, contains('未归类说明'));
+      expect(unclassified.entry.summary, contains('追加备注'));
+    },
+  );
 }
 
 Future<Map<String, Object?>> _cycleSnapshot({

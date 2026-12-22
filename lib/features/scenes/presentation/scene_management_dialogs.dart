@@ -269,7 +269,7 @@ class _NewSceneDialogState extends State<_NewSceneDialog> {
       associateOutline,
       outlineNodeId,
     );
-    if (error != null && error.trim().isNotEmpty) {
+    if (error != null) {
       setState(() {
         _locationError = error;
       });
@@ -618,7 +618,7 @@ Future<void> showChapterDialog(
       customVolumeFieldKey: customVolumeFieldKey,
     ),
   );
-  if (result == null || result.chapterLabel.trim().isEmpty) {
+  if (result == null) {
     return;
   }
   onConfirm(result);
@@ -727,12 +727,15 @@ class _ChapterLocationDialogState extends State<_ChapterLocationDialog> {
     final chapterLabel = labelSplit.volumeTitle.isNotEmpty
         ? labelSplit.chapterLabel
         : label;
-    final selectedVolume = _customMode ? customVolume : _volumeTitle.trim();
+    final selectedVolume = labelSplit.volumeTitle.isNotEmpty
+        ? (sceneVolumeOptionFor(labelSplit.volumeTitle, widget.volumeOptions) ??
+              labelSplit.volumeTitle)
+        : (_customMode ? customVolume : _volumeTitle.trim());
     final conflict = widget.validateLocation?.call(
       chapterLabel,
       selectedVolume,
     );
-    if (conflict != null && conflict.trim().isNotEmpty) {
+    if (conflict != null) {
       setState(() {
         _locationError = conflict;
       });

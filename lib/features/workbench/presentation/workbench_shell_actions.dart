@@ -696,10 +696,16 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
     final workspace = ref.read(appWorkspaceStoreProvider);
     if ((workspace.currentProjectOrNull?.sceneId ?? '') !=
         pendingAnchor.sceneId) {
+      _pendingReturnAnchor = null;
       return;
     }
     final controller = _draftController;
     if (controller.text != pendingAnchor.expectedText) {
+      if (!_draftStore.isRestoring &&
+          controller.text == _draftStore.snapshot.text) {
+        _pendingReturnAnchor = null;
+        _scheduleWritingPositionSave();
+      }
       return;
     }
     final clampedSelection = clampWorkbenchEditorSelection(
@@ -1440,7 +1446,7 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
       context,
       initialTitle: suggested,
     );
-    if (title == null || !mounted || !_isActiveScope(scope)) return;
+    if (title == null || !_isActiveScope(scope)) return;
     if (_draftController.text != text) {
       _showWorkbenchMessage('正文已变化，请重新选择分场范围。');
       return;
@@ -1454,7 +1460,7 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
             startOffset: range.start,
             endOffset: range.end,
           );
-      if (!mounted || !_isActiveScope(scope)) return;
+      if (!_isActiveScope(scope)) return;
       _updateView(() => _activeSubSceneId = created.id);
       _openWorkbenchPanel(WorkbenchToolPanel.subScenes);
       _selectSubScene(created);
@@ -1541,24 +1547,27 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
     _appendSelectionPrompt(selection, text, label: '关于分场“${subScene.title}”');
   }
 
-  Future<void> _persistSubScene(
+  Future<bool> _persistSubScene(
     String errorMessage,
     Future<void> Function() action,
   ) async {
     try {
       await action();
+      return true;
     } catch (error) {
       if (mounted) _showWorkbenchMessage('$errorMessage：$error');
+      return false;
     }
   }
 
-  Future<void> _renameSubScene(ChapterSubScene subScene, String title) =>
-      _persistSubScene(
-        '分场标题保存失败',
-        () => ref
-            .read(subSceneStoreProvider)
-            .updateSubSceneTitle(id: subScene.id, title: title),
-      );
+  Future<void> _renameSubScene(ChapterSubScene subScene, String title) async {
+    await _persistSubScene(
+      '分场标题保存失败',
+      () => ref
+          .read(subSceneStoreProvider)
+          .updateSubSceneTitle(id: subScene.id, title: title),
+    );
+  }
 
   Future<void> _repairSubScene(ChapterSubScene subScene) async {
     final text = _draftController.text;
@@ -1581,11 +1590,11 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
   }
 
   Future<void> _deleteSubScene(ChapterSubScene subScene) async {
-    await _persistSubScene(
+    final deleted = await _persistSubScene(
       '分场删除失败',
       () => ref.read(subSceneStoreProvider).removeSubScene(subScene.id),
     );
-    if (mounted && _activeSubSceneId == subScene.id) {
+    if (deleted && mounted && _activeSubSceneId == subScene.id) {
       _updateView(() => _activeSubSceneId = null);
     }
   }
@@ -1595,17 +1604,19 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
     required SubSceneReviewCategory category,
     required String reviewer,
     required String content,
-  }) => _persistSubScene(
-    '审阅记录保存失败',
-    () => ref
-        .read(subSceneStoreProvider)
-        .addReviewEntry(
-          subSceneId: subScene.id,
-          category: category,
-          reviewer: reviewer,
-          content: content,
-        ),
-  );
+  }) async {
+    await _persistSubScene(
+      '审阅记录保存失败',
+      () => ref
+          .read(subSceneStoreProvider)
+          .addReviewEntry(
+            subSceneId: subScene.id,
+            category: category,
+            reviewer: reviewer,
+            content: content,
+          ),
+    );
+  }
 
   Future<void> _updateSubSceneReview({
     required ChapterSubScene subScene,
@@ -1613,30 +1624,33 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
     required SubSceneReviewCategory category,
     required String reviewer,
     required String content,
-  }) => _persistSubScene(
-    '审阅记录保存失败',
-    () => ref
-        .read(subSceneStoreProvider)
-        .updateReviewEntry(
-          id: entry.id,
-          category: category,
-          reviewer: reviewer,
-          content: content,
-        ),
-  );
+  }) async {
+    await _persistSubScene(
+      '审阅记录保存失败',
+      () => ref
+          .read(subSceneStoreProvider)
+          .updateReviewEntry(
+            id: entry.id,
+            category: category,
+            reviewer: reviewer,
+            content: content,
+          ),
+    );
+  }
 
-  Future<void> _deleteSubSceneReview(SubSceneReviewEntry entry) =>
-      _persistSubScene(
-        '审阅记录删除失败',
-        () => ref.read(subSceneStoreProvider).removeReviewEntry(entry.id),
-      );
+  Future<void> _deleteSubSceneReview(SubSceneReviewEntry entry) async {
+    await _persistSubScene(
+      '审阅记录删除失败',
+      () => ref.read(subSceneStoreProvider).removeReviewEntry(entry.id),
+    );
+  }
 
   void _setLocalProofreadCategories(Set<LocalProofreadCategory> categories) {
     if (setEquals(_localProofreadCategories, categories)) return;
     _updateView(() => _localProofreadCategories = {...categories});
-    final inputs = _localProofreadInputs;
-    if (_localProofreadReport != null && inputs != null) {
-      _recomputeLocalReport(inputs, switchToReview: false);
+    final recentSceneTexts = _localProofreadRecentSceneTexts;
+    if (_localProofreadReport != null && recentSceneTexts != null) {
+      _recomputeLocalReport(recentSceneTexts, switchToReview: false);
     } else {
       _scheduleReviewDecorations();
     }
@@ -1668,7 +1682,7 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
       _showWorkbenchMessage('这段正文已变化，无法转为标注。');
       return;
     }
-    await _persistQuickMark('转为标注失败', () async {
+    final created = await _persistQuickMark('转为标注失败', () async {
       await ref
           .read(quickMarkStoreProvider)
           .addAnnotation(
@@ -1679,7 +1693,7 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
             note: '${finding.title}：${finding.message}',
           );
     });
-    if (mounted) _showWorkbenchMessage('已转为标注');
+    if (created && mounted) _showWorkbenchMessage('已转为标注');
   }
 
   static QuickMarkCategory _quickMarkCategoryFor(
@@ -1746,14 +1760,16 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
     });
   }
 
-  Future<void> _persistQuickMark(
+  Future<bool> _persistQuickMark(
     String errorMessage,
     Future<void> Function() persist,
   ) async {
     try {
       await persist();
+      return true;
     } catch (error) {
       if (mounted) _showWorkbenchMessage('$errorMessage：$error');
+      return false;
     }
   }
 
@@ -1790,22 +1806,25 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
     });
   }
 
-  Future<void> _toggleQuickMarkResolved(QuickMarkAnnotation mark) =>
-      _persistQuickMark('标注状态保存失败', () async {
-        await ref
-            .read(quickMarkStoreProvider)
-            .updateAnnotation(
-              id: mark.id,
-              status: mark.status == QuickMarkStatus.open
-                  ? QuickMarkStatus.resolved
-                  : QuickMarkStatus.open,
-            );
-      });
+  Future<void> _toggleQuickMarkResolved(QuickMarkAnnotation mark) async {
+    await _persistQuickMark('标注状态保存失败', () async {
+      await ref
+          .read(quickMarkStoreProvider)
+          .updateAnnotation(
+            id: mark.id,
+            status: mark.status == QuickMarkStatus.open
+                ? QuickMarkStatus.resolved
+                : QuickMarkStatus.open,
+          );
+    });
+  }
 
-  Future<void> _deleteQuickMark(QuickMarkAnnotation mark) => _persistQuickMark(
-    '标注删除失败',
-    () => ref.read(quickMarkStoreProvider).removeAnnotation(mark.id),
-  );
+  Future<void> _deleteQuickMark(QuickMarkAnnotation mark) async {
+    await _persistQuickMark(
+      '标注删除失败',
+      () => ref.read(quickMarkStoreProvider).removeAnnotation(mark.id),
+    );
+  }
 
   Future<void> _runRevisionAi(
     String errorMessage,
@@ -2056,31 +2075,31 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
     final recent = await _readRecentSceneTexts(workspace, scene);
     if (!_isActiveScope(scope)) return;
     _flushDraftReview();
-    final inputs = (
-      recentSceneTexts: recent,
-      canonMemories: _canonMemories(workspace, scene, _draftController.text),
-    );
     _updateView(() {
-      _localProofreadInputs = inputs;
+      _localProofreadRecentSceneTexts = recent;
       _dismissedLocalFindingIds.clear();
     });
-    _recomputeLocalReport(inputs, switchToReview: true);
+    _recomputeLocalReport(recent, switchToReview: true);
     _openWorkbenchPanel(WorkbenchToolPanel.revision);
   }
 
   void _recomputeLocalReport(
-    ({List<String> recentSceneTexts, List<StoryMemoryChunk> canonMemories})
-    inputs, {
+    List<String> recentSceneTexts, {
     required bool switchToReview,
   }) {
     final scope = _draftStore.activeProjectId;
+    final workspace = _orb.workspaceStore;
+    final scene = workspace.currentSceneOrNull;
+    final canonMemories = scene == null
+        ? const <StoryMemoryChunk>[]
+        : _canonMemories(workspace, scene, _draftController.text);
     final report = ref
         .read(localFastProofreaderProvider)
         .check(
           sceneScopeId: scope,
           documentText: _draftController.text,
-          recentSceneTexts: inputs.recentSceneTexts,
-          canonMemories: inputs.canonMemories,
+          recentSceneTexts: recentSceneTexts,
+          canonMemories: canonMemories,
           categories: _localProofreadCategories,
           characterNames: _knownCharacterNames,
           dialogueOverrides: ref.read(dialogueSpeakerStoreProvider).overrides,
