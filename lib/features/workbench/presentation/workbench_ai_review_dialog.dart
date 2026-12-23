@@ -105,102 +105,95 @@ class _WorkbenchAiReviewDialogState extends State<WorkbenchAiReviewDialog> {
               ),
               const SizedBox(height: AppDesignTokens.space12),
             ],
-            Flexible(
-              child: SingleChildScrollView(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (prompts.isNotEmpty) ...[
-                      Text(
-                        widget.continueMode ? '续写方向' : '修改意图',
-                        style: theme.textTheme.titleSmall,
-                      ),
-                      const SizedBox(height: AppDesignTokens.space4),
-                      for (final MapEntry(key: prompt, value: labels)
-                          in prompts.entries)
-                        Text(
-                          prompts.length == 1
-                              ? prompt
-                              : '${labels.join('、')} · $prompt',
-                          style: theme.textTheme.bodyMedium,
-                        ),
-                      const SizedBox(height: AppDesignTokens.space12),
-                    ],
-                    ExpansionTile(
-                      tilePadding: EdgeInsets.zero,
-                      childrenPadding: const EdgeInsets.only(
-                        bottom: AppDesignTokens.space8,
-                      ),
-                      title: const Text('请求详情'),
-                      textColor: palette.foregroundPrimary,
-                      collapsedTextColor: palette.tertiaryText,
-                      expandedCrossAxisAlignment: CrossAxisAlignment.start,
-                      expandedAlignment: Alignment.centerLeft,
-                      children: [
-                        for (final detail in [
-                          if (metadata.providerSummary.isNotEmpty)
-                            '模型服务 · ${metadata.providerSummary}',
-                          if (metadata.endpointLabel.isNotEmpty)
-                            '接口 · ${metadata.endpointLabel}',
-                          if (metadata.styleSummary.isNotEmpty)
-                            '风格 · ${metadata.styleSummary}',
-                          if (metadata.sceneSummary.isNotEmpty)
-                            '章节 · ${metadata.sceneSummary}',
-                          metadata.characterSummary,
-                          metadata.worldSummary,
-                          if (metadata.simulationSummary.trim().isNotEmpty)
-                            '模拟摘要 · ${metadata.simulationSummary}',
-                        ])
-                          if (detail.isNotEmpty)
-                            Padding(
-                              padding: const EdgeInsets.only(
-                                bottom: AppDesignTokens.space4,
-                              ),
-                              child: Text(
-                                detail,
-                                style: theme.textTheme.bodySmall,
-                              ),
-                            ),
-                      ],
-                    ),
-                    const SizedBox(height: AppDesignTokens.space8),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (prompts.isNotEmpty) ...[
+                  Text(
+                    widget.continueMode ? '续写方向' : '修改意图',
+                    style: theme.textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: AppDesignTokens.space4),
+                  for (final MapEntry(key: prompt, value: labels)
+                      in prompts.entries)
                     Text(
-                      keptCount == 0
-                          ? '至少保留 1 个修改块'
-                          : '保留 $keptCount / ${widget.blocks.length} 个修改块',
-                      style: theme.textTheme.labelMedium?.copyWith(
-                        color: palette.tertiaryText,
-                      ),
+                      prompts.length == 1
+                          ? prompt
+                          : '${labels.join('、')} · $prompt',
+                      style: theme.textTheme.bodyMedium,
                     ),
-                    for (final (index, block) in widget.blocks.indexed) ...[
-                      const SizedBox(height: AppDesignTokens.space12),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              block.blockLabel,
-                              style: theme.textTheme.titleSmall,
-                            ),
+                  const SizedBox(height: AppDesignTokens.space12),
+                ],
+                ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  childrenPadding: const EdgeInsets.only(
+                    bottom: AppDesignTokens.space8,
+                  ),
+                  title: const Text('请求详情'),
+                  textColor: palette.foregroundPrimary,
+                  collapsedTextColor: palette.tertiaryText,
+                  expandedCrossAxisAlignment: CrossAxisAlignment.start,
+                  expandedAlignment: Alignment.centerLeft,
+                  children: [
+                    for (final detail in [
+                      if (metadata.providerSummary.isNotEmpty)
+                        '模型服务 · ${metadata.providerSummary}',
+                      if (metadata.endpointLabel.isNotEmpty)
+                        '接口 · ${metadata.endpointLabel}',
+                      if (metadata.styleSummary.isNotEmpty)
+                        '风格 · ${metadata.styleSummary}',
+                      if (metadata.sceneSummary.isNotEmpty)
+                        '章节 · ${metadata.sceneSummary}',
+                      metadata.characterSummary,
+                      metadata.worldSummary,
+                      if (metadata.simulationSummary.trim().isNotEmpty)
+                        '模拟摘要 · ${metadata.simulationSummary}',
+                    ])
+                      if (detail.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(
+                            bottom: AppDesignTokens.space4,
                           ),
-                          Checkbox(
-                            value: _included[index],
-                            semanticLabel: '保留${block.blockLabel}',
-                            onChanged: _isSaving
-                                ? null
-                                : (value) => setState(() {
-                                    _included[index] = value!;
-                                  }),
-                          ),
-                        ],
-                      ),
-                      SemanticDiffView(
-                        original: widget.continueMode ? '' : block.originalText,
-                        revised: block.suggestionText,
-                      ),
-                    ],
+                          child: Text(detail, style: theme.textTheme.bodySmall),
+                        ),
                   ],
                 ),
-              ),
+                const SizedBox(height: AppDesignTokens.space8),
+                Text(
+                  keptCount == 0
+                      ? '至少保留 1 个修改块'
+                      : '保留 $keptCount / ${widget.blocks.length} 个修改块',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: palette.tertiaryText,
+                  ),
+                ),
+                for (final (index, block) in widget.blocks.indexed) ...[
+                  const SizedBox(height: AppDesignTokens.space12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          block.blockLabel,
+                          style: theme.textTheme.titleSmall,
+                        ),
+                      ),
+                      Checkbox(
+                        value: _included[index],
+                        semanticLabel: '保留${block.blockLabel}',
+                        onChanged: _isSaving
+                            ? null
+                            : (value) => setState(() {
+                                _included[index] = value!;
+                              }),
+                      ),
+                    ],
+                  ),
+                  SemanticDiffView(
+                    original: widget.continueMode ? '' : block.originalText,
+                    revised: block.suggestionText,
+                  ),
+                ],
+              ],
             ),
           ],
         ),
@@ -294,7 +287,7 @@ Future<void> showAiReviewDialog({
           return '正文保存失败：$error';
         }
         if (draftStore.activeProjectId != scopeId) {
-          return '正文已保存。章节已切换，未创建恢复点。';
+          return '正文已保存。章节已切换，未创建版本快照。';
         }
         try {
           await versionStore.captureSnapshotAndPersist(
@@ -304,14 +297,14 @@ Future<void> showAiReviewDialog({
         } catch (saveError) {
           if (draftStore.activeProjectId != scopeId ||
               draftStore.snapshot.text != acceptedText) {
-            return '恢复点保存失败，正文已变化，请核对正文：$saveError';
+            return '版本快照保存失败，正文已变化，请核对正文：$saveError';
           }
           try {
             await draftStore.updateTextAndPersist(original);
           } catch (rollbackError) {
-            return '恢复点保存失败：$saveError。正文恢复失败：$rollbackError';
+            return '版本快照保存失败：$saveError。正文恢复失败：$rollbackError';
           }
-          return '恢复点保存失败，已恢复原正文：$saveError';
+          return '版本快照保存失败，已恢复原正文：$saveError';
         }
         try {
           onAcceptedBlockIndices?.call(indices);

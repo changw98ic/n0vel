@@ -368,7 +368,7 @@ void main() {
         final palette = desktopPalette(context);
         expect(palette.canvas, const Color(0xFF0B0C18));
         expect(palette.primary, const Color(0xFFB2A4FF));
-        expect(find.text('黑洞星河'), findsAtLeastNWidgets(2));
+        expect(find.text('黑洞星河'), findsOneWidget);
       },
     );
   });

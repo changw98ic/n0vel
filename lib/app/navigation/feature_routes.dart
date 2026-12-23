@@ -12,7 +12,8 @@ import 'reading_route_data.dart';
 void registerFeatureRoutes() {
   AppNavigator.register(
     AppRoutes.characters,
-    (context, _) => const CharacterLibraryPage(),
+    (context, args) =>
+        CharacterLibraryPage(initialCharacterId: args is String ? args : null),
   );
   AppNavigator.register(
     AppRoutes.worldbuilding,

@@ -318,106 +318,111 @@ class WorkbenchEditorState extends State<WorkbenchEditor>
                   : expanded
                   ? 28.0
                   : 24.0;
-              return Padding(
-                padding: EdgeInsets.fromLTRB(
-                  outerHorizontal,
-                  isDeep ? 16 : 10,
-                  outerHorizontal,
-                  isDeep ? 16 : 8,
-                ),
-                child: Align(
-                  alignment: isDeep ? Alignment.topCenter : Alignment.topLeft,
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(
-                      maxWidth: isDeep
-                          ? math.max(typography.maxWidth + 160, 960.0)
-                          : double.infinity,
-                    ),
-                    child: DecoratedBox(
-                      decoration: isDeep
-                          ? const BoxDecoration(color: Colors.transparent)
-                          : BoxDecoration(
-                              color: palette.elevated,
-                              borderRadius: AppDesignTokens.borderRadiusMedium,
-                              border: Border.all(
-                                color: palette.border.withValues(alpha: 0.7),
+              final columnWidth = math.min(
+                math.max(0.0, constraints.maxWidth - outerHorizontal * 2),
+                typography.maxWidth,
+              );
+              return GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => widget.focusNode.requestFocus(),
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    outerHorizontal,
+                    isDeep ? 16 : 10,
+                    outerHorizontal,
+                    isDeep ? 16 : 8,
+                  ),
+                  child: Align(
+                    alignment: Alignment.topCenter,
+                    child: SizedBox(
+                      width: columnWidth,
+                      child: DecoratedBox(
+                        decoration: isDeep
+                            ? const BoxDecoration(color: Colors.transparent)
+                            : BoxDecoration(
+                                color: palette.elevated,
+                                borderRadius:
+                                    AppDesignTokens.borderRadiusMedium,
+                                border: Border.all(
+                                  color: palette.border.withValues(alpha: 0.7),
+                                ),
                               ),
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            TextField(
+                              key: widget.textFieldKey,
+                              controller: widget.controller,
+                              focusNode: widget.focusNode,
+                              scrollController: widget.scrollController,
+                              undoController: widget.undoController,
+                              readOnly: widget.readOnly,
+                              maxLines: null,
+                              expands: true,
+                              textAlignVertical: TextAlignVertical.top,
+                              inputFormatters: widget.enableAutoParagraphIndent
+                                  ? const [ChineseParagraphIndentFormatter()]
+                                  : null,
+                              style: style.copyWith(letterSpacing: 0.25),
+                              cursorColor: appImpastoVermilion,
+                              cursorWidth: 2,
+                              decoration: InputDecoration(
+                                hintText: widget.hintText,
+                                hintStyle: style.copyWith(
+                                  color: palette.tertiaryText,
+                                ),
+                                border: InputBorder.none,
+                                enabledBorder: InputBorder.none,
+                                focusedBorder: InputBorder.none,
+                                filled: false,
+                                contentPadding: EdgeInsets.fromLTRB(
+                                  innerHorizontal,
+                                  20,
+                                  innerHorizontal,
+                                  48,
+                                ),
+                              ),
+                              contextMenuBuilder: (context, editable) {
+                                if (_isMac &&
+                                    widget.onQuickMarkTrigger != null &&
+                                    _isControlClick(kPrimaryButton)) {
+                                  return const SizedBox.shrink();
+                                }
+                                return widget.contextMenuBuilder?.call(
+                                      context,
+                                      editable,
+                                    ) ??
+                                    AdaptiveTextSelectionToolbar.editableText(
+                                      editableTextState: editable,
+                                    );
+                              },
                             ),
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          TextField(
-                            key: widget.textFieldKey,
-                            controller: widget.controller,
-                            focusNode: widget.focusNode,
-                            scrollController: widget.scrollController,
-                            undoController: widget.undoController,
-                            readOnly: widget.readOnly,
-                            maxLines: null,
-                            expands: true,
-                            textAlignVertical: TextAlignVertical.top,
-                            inputFormatters: widget.enableAutoParagraphIndent
-                                ? const [ChineseParagraphIndentFormatter()]
-                                : null,
-                            style: style.copyWith(letterSpacing: 0.25),
-                            cursorColor: appImpastoVermilion,
-                            cursorWidth: 2,
-                            decoration: InputDecoration(
-                              hintText: widget.hintText,
-                              hintStyle: style.copyWith(
-                                color: palette.tertiaryText,
-                              ),
-                              border: InputBorder.none,
-                              enabledBorder: InputBorder.none,
-                              focusedBorder: InputBorder.none,
-                              filled: false,
-                              contentPadding: EdgeInsets.fromLTRB(
-                                innerHorizontal,
-                                20,
-                                innerHorizontal,
-                                48,
-                              ),
-                            ),
-                            contextMenuBuilder: (context, editable) {
-                              if (_isMac &&
-                                  widget.onQuickMarkTrigger != null &&
-                                  _isControlClick(kPrimaryButton)) {
-                                return const SizedBox.shrink();
-                              }
-                              return widget.contextMenuBuilder?.call(
-                                    context,
-                                    editable,
-                                  ) ??
-                                  AdaptiveTextSelectionToolbar.editableText(
-                                    editableTextState: editable,
-                                  );
-                            },
-                          ),
-                          // Claim these mouse gestures before the field's own tap
-                          // recognizers can move the caret or replace the selection.
-                          RawGestureDetector(
-                            behavior: HitTestBehavior.translucent,
-                            gestures: {
-                              EagerGestureRecognizer:
-                                  GestureRecognizerFactoryWithHandlers<
-                                    EagerGestureRecognizer
-                                  >(
-                                    () => EagerGestureRecognizer(
-                                      supportedDevices: {
-                                        PointerDeviceKind.mouse,
-                                      },
-                                      allowedButtonsFilter: (buttons) =>
-                                          _actionForButtons(buttons) != null,
-                                    ),
-                                    (_) {},
-                                  ),
-                            },
-                            child: Listener(
+                            // Claim these mouse gestures before the field's own tap
+                            // recognizers can move the caret or replace the selection.
+                            RawGestureDetector(
                               behavior: HitTestBehavior.translucent,
-                              onPointerDown: _handlePointerDown,
+                              gestures: {
+                                EagerGestureRecognizer:
+                                    GestureRecognizerFactoryWithHandlers<
+                                      EagerGestureRecognizer
+                                    >(
+                                      () => EagerGestureRecognizer(
+                                        supportedDevices: {
+                                          PointerDeviceKind.mouse,
+                                        },
+                                        allowedButtonsFilter: (buttons) =>
+                                            _actionForButtons(buttons) != null,
+                                      ),
+                                      (_) {},
+                                    ),
+                              },
+                              child: Listener(
+                                behavior: HitTestBehavior.translucent,
+                                onPointerDown: _handlePointerDown,
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   ),

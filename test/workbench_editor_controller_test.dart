@@ -336,8 +336,8 @@ void main() {
       );
 
       final field = tester.getRect(find.byKey(_EditorFixture.textFieldKey));
-      expect(field.width, 776);
-      expect(field.left, 12);
+      expect(field.width, 740);
+      expect(field.left, 30);
       await tester.sendEventToBinding(
         const PointerScrollEvent(
           position: Offset(5, 300),

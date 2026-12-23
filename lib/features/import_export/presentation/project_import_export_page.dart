@@ -83,11 +83,17 @@ class ProjectImportExportPage extends ConsumerStatefulWidget {
   static const statusMessageKey = ValueKey<String>(
     'project-import-export-status-message',
   );
+  static const statusIconKey = ValueKey<String>(
+    'project-import-export-status-icon',
+  );
   static const progressBarKey = ValueKey<String>(
     'project-import-export-progress-bar',
   );
   static const progressPercentKey = ValueKey<String>(
     'project-import-export-progress-percent',
+  );
+  static const openImportedProjectButtonKey = ValueKey<String>(
+    'project-import-export-open-imported-work',
   );
 
   @override
@@ -115,6 +121,8 @@ class _ProjectImportExportPageState
   double? _progressFraction;
   String? _lastStatusMessage;
   bool _lastStatusIsError = false;
+  bool _lastStatusIsCancelled = false;
+  String? _lastImportedProjectId;
 
   @override
   void dispose() {
@@ -140,20 +148,22 @@ class _ProjectImportExportPageState
       _progressFraction = null;
       _lastStatusMessage = message;
       _lastStatusIsError = true;
+      _lastStatusIsCancelled = false;
+      _lastImportedProjectId = null;
     });
   }
 
   void _setCancelledStatus() {
+    if (!mounted) return;
     const message = '已取消导入，未导入任何内容。';
     setState(() {
       _progressActive = false;
       _progressFraction = null;
       _lastStatusMessage = message;
       _lastStatusIsError = false;
+      _lastStatusIsCancelled = true;
+      _lastImportedProjectId = null;
     });
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text(message)));
   }
 
   Future<void> _reportProgress(ImportExportProgress progress) async {
@@ -163,6 +173,7 @@ class _ProjectImportExportPageState
       _progressFraction = progress.fraction;
       _lastStatusMessage = progress.message;
       _lastStatusIsError = false;
+      _lastStatusIsCancelled = false;
     });
     await WidgetsBinding.instance.endOfFrame;
   }
@@ -186,6 +197,8 @@ class _ProjectImportExportPageState
       _progressFraction = null;
       _lastStatusMessage = null;
       _lastStatusIsError = false;
+      _lastStatusIsCancelled = false;
+      _lastImportedProjectId = null;
     });
     try {
       final dirPath = await _resolveExportDirectory();
@@ -208,6 +221,7 @@ class _ProjectImportExportPageState
         _progressFraction = null;
         _lastStatusMessage = message;
         _lastStatusIsError = false;
+        _lastStatusIsCancelled = false;
       });
     } on LocalFilePickerException catch (error) {
       _setErrorStatus('导出压缩包失败：${error.message}');
@@ -259,6 +273,8 @@ class _ProjectImportExportPageState
       _progressFraction = null;
       _lastStatusMessage = null;
       _lastStatusIsError = false;
+      _lastStatusIsCancelled = false;
+      _lastImportedProjectId = null;
     });
     try {
       final dirPath = await _resolveExportDirectory();
@@ -279,6 +295,7 @@ class _ProjectImportExportPageState
         _progressFraction = null;
         _lastStatusMessage = message;
         _lastStatusIsError = false;
+        _lastStatusIsCancelled = false;
       });
     } on LocalFilePickerException catch (error) {
       _setErrorStatus('导出单文件失败：${error.message}');
@@ -317,9 +334,7 @@ class _ProjectImportExportPageState
   Future<void> _previewAndImportFromPathInput() async {
     final raw = _externalPathController.text.trim();
     if (raw.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('请先选择 .zip / 文件 / 文件夹，或粘贴本地路径')),
-      );
+      _setErrorStatus('请先选择 .zip / 文件 / 文件夹，或粘贴本地路径');
       return;
     }
     await _previewAndImportPaths([raw]);
@@ -333,6 +348,8 @@ class _ProjectImportExportPageState
       _progressFraction = null;
       _lastStatusMessage = '正在读取文件并生成导入预览…';
       _lastStatusIsError = false;
+      _lastStatusIsCancelled = false;
+      _lastImportedProjectId = null;
     });
     try {
       final ExternalImportPlan initialPlan;
@@ -361,6 +378,7 @@ class _ProjectImportExportPageState
           _progressFraction = null;
           _lastStatusMessage = message;
           _lastStatusIsError = true;
+          _lastStatusIsCancelled = false;
         });
         return;
       }
@@ -369,6 +387,7 @@ class _ProjectImportExportPageState
         _progressFraction = null;
         _lastStatusMessage = null;
         _lastStatusIsError = false;
+        _lastStatusIsCancelled = false;
       });
       final confirmed = await showExternalImportPreviewDialog(
         context,
@@ -431,11 +450,11 @@ class _ProjectImportExportPageState
         _progressFraction = null;
         _lastStatusMessage = outcome.message;
         _lastStatusIsError = outcome.isError;
+        _lastStatusIsCancelled = false;
+        _lastImportedProjectId = result.project.id;
       });
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(outcome.message)));
-      if (workspaceStore.currentProjectId == result.project.id) {
+      if (!outcome.isError &&
+          workspaceStore.currentProjectId == result.project.id) {
         await AppNavigator.push(context, AppRoutes.workbench);
       }
     } finally {
@@ -459,6 +478,8 @@ class _ProjectImportExportPageState
         ? appDangerColor
         : _progressActive
         ? theme.colorScheme.primary
+        : _lastStatusIsCancelled
+        ? palette.secondaryText
         : appSuccessColor;
 
     return DesktopShellFrame(
@@ -517,10 +538,13 @@ class _ProjectImportExportPageState
                   Row(
                     children: [
                       Icon(
+                        key: ProjectImportExportPage.statusIconKey,
                         _lastStatusIsError
                             ? Icons.error_outline
                             : _progressActive
                             ? Icons.hourglass_top_rounded
+                            : _lastStatusIsCancelled
+                            ? Icons.info_outline
                             : Icons.check_circle_outline,
                         size: 18,
                         color: statusColor,
@@ -558,6 +582,17 @@ class _ProjectImportExportPageState
                           alpha: 0.12,
                         ),
                       ),
+                    ),
+                  ],
+                  if (_lastImportedProjectId != null &&
+                      workspace.currentProjectId == _lastImportedProjectId &&
+                      !_progressActive) ...[
+                    const SizedBox(height: 8),
+                    OutlinedButton(
+                      key: ProjectImportExportPage.openImportedProjectButtonKey,
+                      onPressed: () =>
+                          AppNavigator.push(context, AppRoutes.workbench),
+                      child: const Text('打开已导入作品'),
                     ),
                   ],
                 ],
@@ -606,57 +641,67 @@ class _ProjectImportExportPageState
             ),
             const SizedBox(height: 12),
             Container(
-              key: ProjectImportExportPage.exportBackupScopeCardKey,
               width: double.infinity,
-              padding: const EdgeInsets.all(14),
               decoration: appPanelDecoration(context, color: palette.subtle),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
+              child: Theme(
+                data: theme.copyWith(dividerColor: Colors.transparent),
+                child: ExpansionTile(
+                  key: ProjectImportExportPage.exportBackupScopeCardKey,
+                  initiallyExpanded: false,
+                  tilePadding: const EdgeInsets.symmetric(horizontal: 14),
+                  childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+                  dense: true,
+                  visualDensity: VisualDensity.compact,
+                  shape: const Border(),
+                  collapsedShape: const Border(),
+                  title: Row(
                     children: [
                       Icon(
-                        Icons.info_outline,
+                        Icons.info_outline_rounded,
                         size: 18,
                         color: theme.colorScheme.primary,
                       ),
                       const SizedBox(width: 8),
-                      Text('导出与备份范围', style: theme.textTheme.titleSmall),
+                      Expanded(
+                        child: Text(
+                          '导出与备份范围',
+                          style: theme.textTheme.titleSmall,
+                        ),
+                      ),
                     ],
                   ),
-                  const SizedBox(height: 8),
-                  Text(
-                    '这里导出的是当前作品，文件写入你选择的文件夹，不会改动本机数据。',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: palette.foregroundPrimary,
-                      height: 1.5,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    '· Markdown 压缩包：包含大纲、人物设定、细纲、设定资料、正文、批注、分场/审阅记录/对白分类和作品结构，可重新导入恢复这些记录；不包含 AI 对话、生成记录和版本历史。',
+                  subtitle: Text(
+                    '当前作品会导出到你选择的文件夹，不会改动本机数据。',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: palette.secondaryText,
-                      height: 1.5,
                     ),
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '· 单文件：仅正文包含作品标题、稿件信息、目录和正文；完整作品额外包含人物、设定和章节摘要（纯文本格式仅含作品信息与正文）。两种范围都不包含批注、版本历史、AI 对话和生成记录。',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: palette.secondaryText,
-                      height: 1.5,
+                  children: [
+                    Text(
+                      '· Markdown 压缩包：包含大纲、人物设定、细纲、设定资料、正文、批注与作品资料（分场、审阅记录、对白分类和结构信息），可重新导入恢复这些记录；不包含 AI 对话、生成记录和版本历史。',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: palette.secondaryText,
+                        height: 1.5,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '· 自动备份：不会定时执行，只在删除作品前自动创建；整库备份位于应用数据目录的 backups 文件夹，包含所有作品、设置、批注、版本历史、AI 对话和生成记录，最多保留最近 10 份，只能整库恢复。',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: palette.secondaryText,
-                      height: 1.5,
+                    const SizedBox(height: 4),
+                    Text(
+                      '· 单文件：仅正文包含作品标题、稿件信息、目录和正文；完整作品额外包含人物、设定和章节摘要（纯文本格式仅含作品信息与正文）。两种范围都不包含批注、版本历史、AI 对话和生成记录。',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: palette.secondaryText,
+                        height: 1.5,
+                      ),
                     ),
-                  ),
-                ],
+                    const SizedBox(height: 4),
+                    Text(
+                      '· 自动备份：不会定时执行，只在删除作品前自动创建；整库备份位于应用数据目录的 backups 文件夹，包含所有作品、设置、批注、版本历史、AI 对话和生成记录，最多保留最近 10 份，只能整库恢复。',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: palette.secondaryText,
+                        height: 1.5,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
             const SizedBox(height: 12),
@@ -664,7 +709,8 @@ class _ProjectImportExportPageState
               key: ProjectImportExportPage.exportOutputDirectoryFieldKey,
               controller: _exportDirectoryController,
               decoration: const InputDecoration(
-                hintText: '可选：直接输入导出目录路径（留空则弹出系统目录选择）',
+                labelText: '导出目录',
+                hintText: '可选：直接输入路径（留空则弹出系统目录选择）',
                 isDense: true,
               ),
             ),
@@ -711,7 +757,7 @@ class _ProjectImportExportPageState
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    '自动整理为清晰可读的 Markdown 文件夹并打包为 .zip：包含 大纲.md、人物设定.md、细纲.md、设定资料.md、正文/、批改标注（批注.json）、工作台记录.json（分场、审阅记录、对白分类）以及 作品结构.json（导回时用于识别文件用途与标题层级）。解压即可阅读，导回后可恢复批注、分场、审阅记录和对白分类。AI 对话、生成记录和版本历史不在此压缩包中。',
+                    '自动整理为清晰可读的 Markdown 文件夹并打包为 .zip，解压即可阅读；重新导入可恢复批注与作品资料。不包含 AI 对话、生成记录和版本历史。',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: palette.secondaryText,
                       height: 1.5,
@@ -724,7 +770,7 @@ class _ProjectImportExportPageState
                     title: '选择压缩包章节范围',
                     value: _zipScope,
                     items: const [
-                      (_ZipExportChapterScope.all, '整卷（全部章节）'),
+                      (_ZipExportChapterScope.all, '全部章节'),
                       (_ZipExportChapterScope.selected, '选定章节'),
                     ],
                     onChanged: (v) => setState(() => _zipScope = v),
@@ -816,7 +862,7 @@ class _ProjectImportExportPageState
                     title: '选择单文件章节范围',
                     value: _singleFileScope,
                     items: [
-                      const (_SingleFileExportChapterScope.all, '整卷（全部章节）'),
+                      const (_SingleFileExportChapterScope.all, '全部章节'),
                       (
                         _SingleFileExportChapterScope.current,
                         currentScene == null
@@ -891,28 +937,34 @@ class _ProjectImportExportPageState
           ],
         ),
         const SizedBox(height: 4),
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          children: [
-            for (var i = 0; i < scenes.length; i++)
-              FilterChip(
-                key: ValueKey<String>('$keyPrefix-${scenes[i].id}'),
-                label: Text(
-                  scenes[i].title.trim().isEmpty
-                      ? '第 ${i + 1} 章'
-                      : scenes[i].title.trim(),
-                ),
-                selected: selectedIds.contains(scenes[i].id),
-                onSelected: (selected) => setState(() {
-                  if (selected) {
-                    selectedIds.add(scenes[i].id);
-                  } else {
-                    selectedIds.remove(scenes[i].id);
-                  }
-                }),
-              ),
-          ],
+        ConstrainedBox(
+          key: ValueKey<String>('$keyPrefix-scroll'),
+          constraints: const BoxConstraints(maxHeight: 200),
+          child: SingleChildScrollView(
+            child: Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (var i = 0; i < scenes.length; i++)
+                  FilterChip(
+                    key: ValueKey<String>('$keyPrefix-${scenes[i].id}'),
+                    label: Text(
+                      scenes[i].title.trim().isEmpty
+                          ? '第 ${i + 1} 章'
+                          : scenes[i].title.trim(),
+                    ),
+                    selected: selectedIds.contains(scenes[i].id),
+                    onSelected: (selected) => setState(() {
+                      if (selected) {
+                        selectedIds.add(scenes[i].id);
+                      } else {
+                        selectedIds.remove(scenes[i].id);
+                      }
+                    }),
+                  ),
+              ],
+            ),
+          ),
         ),
       ],
     );
@@ -970,6 +1022,7 @@ class _ProjectImportExportPageState
                     key: const ValueKey<String>('external-import-path-field'),
                     controller: _externalPathController,
                     decoration: const InputDecoration(
+                      labelText: '导入路径',
                       hintText: '也可直接粘贴 .zip、文件或文件夹路径',
                       isDense: true,
                     ),

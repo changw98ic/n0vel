@@ -741,14 +741,11 @@ mixin _ProjectSceneOps on _WorkspaceFields {
       return;
     }
     final trimmedSummary = summary.trim();
-    final nextSummary = trimmedSummary.isEmpty
-        ? '等待补充目标、冲突和收束条件。'
-        : trimmedSummary;
     final currentSceneId = currentProject.sceneId;
     _scenesByProjectId[_currentProjectId] = [
       for (final scene in _scenesForCurrentProject())
         if (scene.id == currentSceneId)
-          scene.copyWith(summary: nextSummary)
+          scene.copyWith(summary: trimmedSummary)
         else
           scene,
     ];

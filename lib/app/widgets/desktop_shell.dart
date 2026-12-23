@@ -4,11 +4,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../di/app_providers.dart';
 import '../theme/app_design_tokens.dart';
+import 'app_notice_banner.dart';
 import 'desktop_theme.dart';
 
-export 'app_popover.dart';
-export 'app_sheet.dart';
-export 'app_split_handle.dart';
 export 'desktop_header_widgets.dart';
 
 export 'desktop_status_modal.dart';
@@ -53,23 +51,24 @@ class DesktopShellFrame extends ConsumerWidget {
     final diagnosticReport = settingsStore.diagnosticReport;
     final globalNotice =
         settingsStore.hasPersistenceIssue && feedback.title != null
-        ? _DesktopGlobalNotice(
+        ? AppNoticeBanner(
             title: feedback.title!,
-            message: feedback.message ?? '',
+            message: feedback.message,
+            icon: Icons.warning_amber_rounded,
             actionLabel: settingsStore.canRetrySecureStoreAccess
                 ? '重试配置'
                 : null,
             actionKey: settingsStore.canRetrySecureStoreAccess
                 ? retrySecureStoreButtonKey
                 : null,
-            onActionTap: settingsStore.canRetrySecureStoreAccess
+            onAction: settingsStore.canRetrySecureStoreAccess
                 ? settingsStore.retrySecureStoreAccess
                 : null,
             secondaryActionLabel: diagnosticReport != null ? '复制诊断' : null,
             secondaryActionKey: diagnosticReport != null
                 ? copyDiagnosticButtonKey
                 : null,
-            onSecondaryActionTap: diagnosticReport != null
+            onSecondaryAction: diagnosticReport != null
                 ? () => copyDiagnosticToClipboard(context, diagnosticReport)
                 : null,
           )
@@ -123,85 +122,6 @@ class DesktopShellFrame extends ConsumerWidget {
             ),
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _DesktopGlobalNotice extends StatelessWidget {
-  const _DesktopGlobalNotice({
-    required this.title,
-    required this.message,
-    this.actionLabel,
-    this.actionKey,
-    this.onActionTap,
-    this.secondaryActionLabel,
-    this.secondaryActionKey,
-    this.onSecondaryActionTap,
-  });
-
-  final String title;
-  final String message;
-  final String? actionLabel;
-  final Key? actionKey;
-  final Future<void> Function()? onActionTap;
-  final String? secondaryActionLabel;
-  final Key? secondaryActionKey;
-  final Future<void> Function()? onSecondaryActionTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final palette = desktopPalette(context);
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: palette.elevated,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: palette.danger),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(Icons.warning_amber_rounded, color: palette.danger, size: 18),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title, style: theme.textTheme.titleMedium),
-                if (message.isNotEmpty) ...[
-                  const SizedBox(height: 4),
-                  Text(message, style: theme.textTheme.bodySmall),
-                ],
-              ],
-            ),
-          ),
-          if ((actionLabel != null && onActionTap != null) ||
-              (secondaryActionLabel != null &&
-                  onSecondaryActionTap != null)) ...[
-            const SizedBox(width: 12),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                if (actionLabel != null && onActionTap != null)
-                  TextButton(
-                    key: actionKey,
-                    onPressed: () => onActionTap!(),
-                    child: Text(actionLabel!),
-                  ),
-                if (secondaryActionLabel != null &&
-                    onSecondaryActionTap != null)
-                  TextButton(
-                    key: secondaryActionKey,
-                    onPressed: () => onSecondaryActionTap!(),
-                    child: Text(secondaryActionLabel!),
-                  ),
-              ],
-            ),
-          ],
-        ],
       ),
     );
   }

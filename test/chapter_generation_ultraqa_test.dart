@@ -8,6 +8,7 @@ import 'package:novel_writer/app/rag/vector_store.dart';
 import 'package:novel_writer/app/state/app_settings_storage.dart';
 import 'package:novel_writer/app/state/app_settings_store.dart';
 import 'package:novel_writer/app/state/story_generation_run_store.dart';
+import 'package:novel_writer/app/theme/app_theme.dart';
 import 'package:novel_writer/features/story_generation/data/generation_ledger_candidate_finalizer.dart';
 import 'package:novel_writer/features/story_generation/data/generation_commit_coordinator.dart';
 import 'package:novel_writer/features/story_generation/data/generation_ledger.dart';
@@ -450,6 +451,7 @@ void main() {
       );
       await tester.pumpWidget(
         MaterialApp(
+          theme: AppTheme.light(),
           home: Scaffold(
             body: WorkbenchCandidatePanel(
               presentation: snapshot.candidatePresentation,

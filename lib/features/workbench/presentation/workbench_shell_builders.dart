@@ -62,11 +62,14 @@ Widget _buildShellBody(_WorkbenchShellPageState state, BuildContext context) {
       ? _buildRightDrawer(state, context, studioPanel, settingsStore)
       : null;
 
+  final latestQualityReport = reviewAvailable
+      ? ref.watch(chapterQualityReportStoreProvider).latestReport
+      : null;
   final hasRevisionBadge =
       reviewAvailable &&
       (ref.watch(quickMarkStoreProvider).openAnnotations.isNotEmpty ||
-          ref.watch(chapterQualityReportStoreProvider).latestReadyReport !=
-              null);
+          latestQualityReport?.status == QualityReportStatus.failed ||
+          latestQualityReport?.status == QualityReportStatus.stale);
   final activeRightDrawer = orb.isSnapshotDrawerOpen
       ? WorkbenchSnapshotDrawer(
           key: ValueKey(('snapshot', draftStore.activeProjectId)),
@@ -451,11 +454,28 @@ Widget _buildStoryContextDrawer(
         if (plan.id == scene.id)
           for (final beat in plan.beats) beat.content,
   ];
-  Widget buildDrawer(String tail) => WorkbenchStoryContextDrawer(
+  final ui = state._storyContextUi;
+  final index = scene == null
+      ? -1
+      : workspace.scenes.indexWhere((item) => item.id == scene.id);
+  final previousScopeId = index > 0
+      ? '${workspace.currentProjectId}::${workspace.scenes[index - 1].id}'
+      : null;
+
+  Widget buildDrawer({
+    String previousTail = '',
+    bool previousTailLoading = false,
+    String? previousTailError,
+  }) => WorkbenchStoryContextDrawer(
     contextData: state._storyContext,
     sceneGoal: scene?.summary ?? '',
     beatSummaries: beats,
-    previousSceneTail: tail,
+    previousSceneTail: previousTail,
+    previousSceneTailLoading: previousTailLoading,
+    previousSceneTailError: previousTailError,
+    isLoading: ui.isLoading,
+    loadError: ui.error,
+    onRetry: () => state._retryStoryContextDrawer(previousScopeId),
     onUpdateSceneGoal: scene == null
         ? null
         : (goal) =>
@@ -465,32 +485,55 @@ Widget _buildStoryContextDrawer(
     onOpenCharacters: () => state._openRoute(AppRoutes.characters),
     onClose: state._closeRightDrawer,
   );
-  if (scene == null) return buildDrawer('');
-  final index = workspace.scenes.indexWhere((item) => item.id == scene.id);
-  if (index <= 0) return buildDrawer('');
-  final previousId = workspace.scenes[index - 1].id;
-  final scopeId = '${workspace.currentProjectId}::$previousId';
-  final tail = state._previousSceneTails.putIfAbsent(scopeId, () {
+
+  if (previousScopeId == null) return buildDrawer();
+  final tail = state._previousSceneTails.putIfAbsent(previousScopeId, () {
     late final Future<String> loading;
-    loading = state._draftStore.readTextForScope(scopeId).then((text) {
-      final tail = text
-          .trimRight()
-          .characters
-          .takeLast(300)
-          .toString()
-          .trimLeft();
-      if (identical(state._previousSceneTails[scopeId], loading)) {
-        state._previousSceneTails[scopeId] = SynchronousFuture(tail);
-      }
-      return tail;
-    });
+    loading = state._draftStore
+        .readTextForScope(previousScopeId)
+        .then(
+          (text) {
+            final tail = text
+                .trimRight()
+                .characters
+                .takeLast(300)
+                .toString()
+                .trimLeft();
+            if (identical(
+              state._previousSceneTails[previousScopeId],
+              loading,
+            )) {
+              state._previousSceneTails[previousScopeId] = SynchronousFuture(
+                tail,
+              );
+            }
+            return tail;
+          },
+          onError: (Object error, StackTrace stackTrace) {
+            if (identical(
+              state._previousSceneTails[previousScopeId],
+              loading,
+            )) {
+              state._previousSceneTails.remove(previousScopeId);
+            }
+            Error.throwWithStackTrace(error, stackTrace);
+          },
+        );
     return loading;
   });
   return FutureBuilder(
-    key: ValueKey(scopeId),
+    key: ValueKey(previousScopeId),
     future: tail,
-    builder: (_, snapshot) =>
-        buildDrawer(snapshot.hasError ? '' : snapshot.data ?? ''),
+    builder: (_, snapshot) {
+      final waiting = snapshot.connectionState == ConnectionState.waiting;
+      return buildDrawer(
+        previousTail: snapshot.hasError ? '' : snapshot.data ?? '',
+        previousTailLoading: waiting,
+        previousTailError: !waiting && snapshot.hasError
+            ? '${snapshot.error}'
+            : null,
+      );
+    },
   );
 }
 

@@ -834,7 +834,7 @@ void main() {
       );
       expect(confirmButton().onPressed, isNull);
       expect(find.text('已选择 0 / 2 条，还差 2 条'), findsOneWidget);
-      expect(find.text('还有 2 条批注未选择，全部选择后才能导入。'), findsOneWidget);
+      expect(find.text('还有 2 条批注未选择，可逐条选择，或点击“其余全部跳过”直接导入。'), findsOneWidget);
       expect(find.text('未选择'), findsNWidgets(2));
       expect(find.text('取消本次导入'), findsOneWidget);
       expect(find.text('1. 第二卷 故乡 · 第一章 对白'), findsOneWidget);
@@ -859,7 +859,7 @@ void main() {
       expect(confirmButton().onPressed, isNotNull);
       expect(find.text('已全部选择'), findsOneWidget);
       expect(find.text('已选择跳过'), findsOneWidget);
-      expect(find.text('还有 1 条批注未选择，全部选择后才能导入。'), findsNothing);
+      expect(find.text('还有 1 条批注未选择，可逐条选择，或点击“其余全部跳过”直接导入。'), findsNothing);
 
       await tester.tap(
         find.byKey(

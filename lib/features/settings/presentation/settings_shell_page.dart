@@ -8,6 +8,7 @@ import '../../../app/llm/app_llm_model_discovery.dart';
 import '../../../app/state/app_settings_storage.dart';
 import '../../../app/state/app_settings_store.dart';
 import '../../../app/theme/app_design_tokens.dart';
+import '../../../app/widgets/app_dialog.dart';
 import '../../../app/widgets/app_loading_state.dart';
 import '../../../app/widgets/desktop_shell.dart';
 import 'settings_dialogs.dart';
@@ -130,11 +131,7 @@ class SettingsShellPage extends ConsumerStatefulWidget {
 
 class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
   static const _maxContentWidth = 920.0;
-  static const _header = DesktopHeaderBar(
-    title: '设置',
-    subtitle: '管理 AI 连接、外观排版、高级选项与插件',
-    showBackButton: true,
-  );
+  static const _header = DesktopHeaderBar(title: '设置', showBackButton: true);
 
   final _providerController = TextEditingController();
   final _baseUrlController = TextEditingController();
@@ -151,6 +148,8 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
   bool _hydratedFromStore = false;
   bool _apiKeyVisible = false;
   bool _discoveringModels = false;
+  bool _savingConfiguration = false;
+  final Set<String> _testingProfileIds = <String>{};
   List<String> _discoveredModels = const <String>[];
   String? _discoveryError;
   int _discoveryRequestSerial = 0;
@@ -274,6 +273,18 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
     final statusMessage = showConnectionTestStatus
         ? connectionTestState.message
         : feedback.message;
+    final connectionTestProviderName = showConnectionTestStatus
+        ? connectionTestState.providerName?.trim()
+        : null;
+    final statusStripText = statusTitle == null
+        ? null
+        : connectionTestProviderName == null ||
+              connectionTestProviderName.isEmpty
+        ? statusTitle
+        : '$statusTitle · $connectionTestProviderName';
+    final connectionTestRunning =
+        showConnectionTestStatus &&
+        connectionTestState.status == AppSettingsConnectionTestStatus.running;
 
     final activeContent = switch (_activeTab) {
       _SettingsTab.ai => _buildAiTab(
@@ -290,6 +301,8 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
         statusTitle: statusTitle,
         statusMessage: statusMessage,
         diagnosticReport: diagnosticReport,
+        connectionTestProviderName: connectionTestProviderName,
+        connectionTestRunning: connectionTestRunning,
       ),
       _SettingsTab.appearance => _buildAppearanceTab(
         context: context,
@@ -308,7 +321,10 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
         parsedReceiveTimeout: parsedReceiveTimeout,
         canSaveConfigurationUi: canSaveConfigurationUi,
         statusTitle: statusTitle,
+        statusMessage: statusMessage,
         diagnosticReport: diagnosticReport,
+        connectionTestProviderName: connectionTestProviderName,
+        connectionTestRunning: connectionTestRunning,
       ),
       _SettingsTab.plugins => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -320,26 +336,15 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
       canPop: !_isFormDirty(settings),
       onPopInvokedWithResult: (didPop, _) async {
         if (didPop) return;
-        final shouldLeave = await showDialog<bool>(
+        final shouldLeave = await showAppConfirmDialog(
           context: context,
-          barrierLabel: '关闭',
-          builder: (dialogContext) => DesktopModalDialog(
-            title: '未保存的修改',
-            description: '当前设置有未保存的修改，确定要离开吗？',
-            body: null,
-            actions: [
-              OutlinedButton(
-                onPressed: () => Navigator.of(dialogContext).pop(false),
-                child: const Text('继续编辑'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.of(dialogContext).pop(true),
-                child: const Text('离开'),
-              ),
-            ],
-          ),
+          title: '未保存的修改',
+          description: '当前设置有未保存的修改，确定要离开吗？',
+          cancelText: '继续编辑',
+          confirmText: '离开',
+          isDestructive: true,
         );
-        if (shouldLeave == true && context.mounted) {
+        if (shouldLeave && context.mounted) {
           Navigator.of(context).pop();
         }
       },
@@ -399,13 +404,7 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
           },
         ),
         statusBar: DesktopStatusStrip(
-          leftText: statusTitle ?? '配置保存在本地 · 导出包不包含接口密钥',
-          rightText: switch (settings.themePreference) {
-            AppThemePreference.dark => '深色模式',
-            AppThemePreference.blackHole => '黑洞星河',
-            AppThemePreference.system => '跟随系统',
-            AppThemePreference.light => '浅色模式',
-          },
+          leftText: statusStripText ?? '配置保存在本地 · 导出包不包含接口密钥',
         ),
       ),
     );
@@ -418,42 +417,46 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
     required _SettingsTab tab,
     required bool selected,
   }) {
-    return InkWell(
-      key: _tabKey(tab),
-      onTap: () => setState(() => _activeTab = tab),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        decoration: BoxDecoration(
-          border: Border(
-            bottom: BorderSide(
-              color: selected ? appImpastoVermilion : Colors.transparent,
-              width: 2,
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: InkWell(
+        key: _tabKey(tab),
+        onTap: () => setState(() => _activeTab = tab),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(
+            border: Border(
+              bottom: BorderSide(
+                color: selected ? appImpastoVermilion : Colors.transparent,
+                width: 2,
+              ),
             ),
           ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              tab.icon,
-              size: 16,
-              color: selected
-                  ? palette.foregroundPrimary
-                  : palette.secondaryText,
-            ),
-            const SizedBox(width: 6),
-            Text(
-              tab.label,
-              style: theme.textTheme.labelLarge?.copyWith(
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                tab.icon,
+                size: 16,
                 color: selected
                     ? palette.foregroundPrimary
                     : palette.secondaryText,
-                fontWeight: selected
-                    ? AppDesignTokens.weightSemibold
-                    : AppDesignTokens.weightRegular,
               ),
-            ),
-          ],
+              const SizedBox(width: 6),
+              Text(
+                tab.label,
+                style: theme.textTheme.labelLarge?.copyWith(
+                  color: selected
+                      ? palette.foregroundPrimary
+                      : palette.secondaryText,
+                  fontWeight: selected
+                      ? AppDesignTokens.weightSemibold
+                      : AppDesignTokens.weightRegular,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -473,6 +476,8 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
     required String? statusTitle,
     required String? statusMessage,
     required String? diagnosticReport,
+    required String? connectionTestProviderName,
+    required bool connectionTestRunning,
   }) {
     final showByok = settings.aiConnectionMode == AiConnectionMode.byok;
     return Column(
@@ -574,22 +579,11 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
                 parsedSendTimeout: parsedSendTimeout,
                 parsedReceiveTimeout: parsedReceiveTimeout,
                 statusTitle: statusTitle,
+                statusMessage: statusMessage,
                 diagnosticReport: diagnosticReport,
+                connectionTestProviderName: connectionTestProviderName,
+                connectionTestRunning: connectionTestRunning,
               ),
-              if (diagnosticReport == null &&
-                  statusMessage != null &&
-                  statusMessage.isNotEmpty) ...[
-                const SizedBox(height: AppDesignTokens.space8),
-                Semantics(
-                  liveRegion: true,
-                  child: Text(
-                    statusMessage,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: statusTitle == null ? null : feedbackColor,
-                    ),
-                  ),
-                ),
-              ],
             ],
           ),
         ] else if (settingsStore.hasPersistenceIssue ||
@@ -603,22 +597,11 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
             parsedSendTimeout: parsedSendTimeout,
             parsedReceiveTimeout: parsedReceiveTimeout,
             statusTitle: statusTitle,
+            statusMessage: statusMessage,
             diagnosticReport: diagnosticReport,
+            connectionTestProviderName: connectionTestProviderName,
+            connectionTestRunning: connectionTestRunning,
           ),
-          if (diagnosticReport == null &&
-              statusMessage != null &&
-              statusMessage.isNotEmpty) ...[
-            const SizedBox(height: AppDesignTokens.space8),
-            Semantics(
-              liveRegion: true,
-              child: Text(
-                statusMessage,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: statusTitle == null ? null : feedbackColor,
-                ),
-              ),
-            ),
-          ],
         ],
       ],
     );
@@ -638,10 +621,10 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
               key: SettingsShellPage.discoverModelsButtonKey,
               onPressed: _discoveringModels ? null : _discoverModels,
               icon: _discoveringModels
-                  ? const SizedBox(
-                      width: 14,
-                      height: 14,
-                      child: CircularProgressIndicator(strokeWidth: 2),
+                  ? const AppLoadingIndicator(
+                      variant: AppLoadingVariant.inline,
+                      size: 14,
+                      strokeWidth: 2,
                     )
                   : const Icon(Icons.travel_explore_outlined, size: 16),
               label: Text(_discoveringModels ? '正在发现模型…' : '自动发现模型'),
@@ -810,7 +793,10 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
     required int parsedReceiveTimeout,
     required bool canSaveConfigurationUi,
     required String? statusTitle,
+    required String? statusMessage,
     required String? diagnosticReport,
+    required String? connectionTestProviderName,
+    required bool connectionTestRunning,
   }) {
     final showByok = settings.aiConnectionMode == AiConnectionMode.byok;
     if (!showByok) {
@@ -838,6 +824,8 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
               for (final profile in settings.providerProfiles) ...[
                 SettingsProfileCard(
                   profile: profile,
+                  isPrimary: profile.id == 'primary',
+                  isTesting: _testingProfileIds.contains(profile.id),
                   onTest: () => _testProfileConnection(profile),
                   onSetPrimary: profile.id == 'primary'
                       ? null
@@ -872,7 +860,7 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
               spacing: AppDesignTokens.space8,
               runSpacing: AppDesignTokens.space8,
               children: [
-                FilledButton.icon(
+                OutlinedButton.icon(
                   key: SettingsShellPage.providerCatalogButtonKey,
                   onPressed: () => showProviderCatalogDialog(
                     context: context,
@@ -1013,7 +1001,10 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
               parsedSendTimeout: parsedSendTimeout,
               parsedReceiveTimeout: parsedReceiveTimeout,
               statusTitle: statusTitle,
+              statusMessage: statusMessage,
               diagnosticReport: diagnosticReport,
+              connectionTestProviderName: connectionTestProviderName,
+              connectionTestRunning: connectionTestRunning,
             ),
           ],
         ),
@@ -1029,69 +1020,159 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
     required int parsedSendTimeout,
     required int parsedReceiveTimeout,
     required String? statusTitle,
+    required String? statusMessage,
     required String? diagnosticReport,
+    required String? connectionTestProviderName,
+    required bool connectionTestRunning,
+  }) {
+    final hasStatus =
+        statusTitle != null ||
+        (diagnosticReport == null &&
+            statusMessage != null &&
+            statusMessage.isNotEmpty);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: AppDesignTokens.space8,
+          runSpacing: AppDesignTokens.space8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            if (showSave)
+              AppLoadingButton(
+                key: SettingsShellPage.saveButtonKey,
+                isLoading: _savingConfiguration,
+                onPressed: canSaveConfigurationUi && !_savingConfiguration
+                    ? () async {
+                        if (_savingConfiguration) return;
+                        setState(() => _savingConfiguration = true);
+                        try {
+                          final currentTimeout = AppLlmTimeoutConfig(
+                            connectTimeoutMs: parsedConnectTimeout,
+                            sendTimeoutMs: parsedSendTimeout,
+                            receiveTimeoutMs: parsedReceiveTimeout,
+                          );
+                          final currentMaxConcurrentRequests =
+                              int.tryParse(
+                                _maxConcurrentRequestsController.text.trim(),
+                              ) ??
+                              0;
+                          await ref
+                              .read(appSettingsStoreProvider)
+                              .saveWithFeedback(
+                                providerName: _providerController.text.trim(),
+                                baseUrl: _baseUrlController.text.trim(),
+                                model: _modelController.text.trim(),
+                                apiKey: _apiKeyController.text.trim(),
+                                timeout: currentTimeout,
+                                maxConcurrentRequests:
+                                    currentMaxConcurrentRequests,
+                              );
+                          if (!mounted) return;
+                          _synchronizeControllers(
+                            ref.read(appSettingsStoreProvider).snapshot,
+                          );
+                        } finally {
+                          if (mounted) {
+                            setState(() => _savingConfiguration = false);
+                          }
+                        }
+                      }
+                    : null,
+                child: const Text('保存配置'),
+              ),
+            if (ref.read(appSettingsStoreProvider).canRetrySecureStoreAccess)
+              OutlinedButton(
+                key: SettingsShellPage.retrySecureStoreButtonKey,
+                onPressed: _retrySecureStoreAccess,
+                child: const Text('重试配置'),
+              ),
+            if (diagnosticReport != null)
+              OutlinedButton(
+                key: SettingsShellPage.copyDiagnosticButtonKey,
+                onPressed: () =>
+                    copyDiagnosticToClipboard(context, diagnosticReport),
+                child: const Text('复制诊断'),
+              ),
+          ],
+        ),
+        if (hasStatus) ...[
+          const SizedBox(height: AppDesignTokens.space8),
+          _buildConnectionStatus(
+            feedbackColor: feedbackColor,
+            statusTitle: statusTitle,
+            statusMessage: statusMessage,
+            statusProviderName: connectionTestProviderName,
+            diagnosticReport: diagnosticReport,
+            running: connectionTestRunning,
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildConnectionStatus({
+    required Color feedbackColor,
+    required String? statusTitle,
+    required String? statusMessage,
+    required String? statusProviderName,
+    required String? diagnosticReport,
+    required bool running,
   }) {
     final theme = Theme.of(context);
-    return Wrap(
-      spacing: AppDesignTokens.space8,
-      runSpacing: AppDesignTokens.space8,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        if (showSave)
-          AppLoadingButton(
-            key: SettingsShellPage.saveButtonKey,
-            onPressed: canSaveConfigurationUi
-                ? () async {
-                    final currentTimeout = AppLlmTimeoutConfig(
-                      connectTimeoutMs: parsedConnectTimeout,
-                      sendTimeoutMs: parsedSendTimeout,
-                      receiveTimeoutMs: parsedReceiveTimeout,
-                    );
-                    final currentMaxConcurrentRequests =
-                        int.tryParse(
-                          _maxConcurrentRequestsController.text.trim(),
-                        ) ??
-                        0;
-                    await ref
-                        .read(appSettingsStoreProvider)
-                        .saveWithFeedback(
-                          providerName: _providerController.text.trim(),
-                          baseUrl: _baseUrlController.text.trim(),
-                          model: _modelController.text.trim(),
-                          apiKey: _apiKeyController.text.trim(),
-                          timeout: currentTimeout,
-                          maxConcurrentRequests: currentMaxConcurrentRequests,
-                        );
-                    if (!mounted) return;
-                    _synchronizeControllers(
-                      ref.read(appSettingsStoreProvider).snapshot,
-                    );
-                  }
-                : null,
-            child: const Text('保存配置'),
-          ),
-        if (ref.read(appSettingsStoreProvider).canRetrySecureStoreAccess)
-          OutlinedButton(
-            key: SettingsShellPage.retrySecureStoreButtonKey,
-            onPressed: _retrySecureStoreAccess,
-            child: const Text('重试配置'),
-          ),
-        if (diagnosticReport != null)
-          OutlinedButton(
-            key: SettingsShellPage.copyDiagnosticButtonKey,
-            onPressed: () =>
-                copyDiagnosticToClipboard(context, diagnosticReport),
-            child: const Text('复制诊断'),
-          ),
-        if (statusTitle != null)
-          Text(
-            statusTitle,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: feedbackColor,
-              fontWeight: AppDesignTokens.weightSemibold,
+    final palette = desktopPalette(context);
+    final title = statusTitle;
+    final providerName = statusProviderName?.trim();
+    final hasMessage =
+        diagnosticReport == null &&
+        statusMessage != null &&
+        statusMessage.isNotEmpty;
+    return Semantics(
+      liveRegion: true,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (title != null)
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (running) ...[
+                  const AppLoadingIndicator(
+                    variant: AppLoadingVariant.inline,
+                    size: 14,
+                    strokeWidth: 2,
+                  ),
+                  const SizedBox(width: AppDesignTokens.space8),
+                ],
+                Flexible(
+                  child: Text(
+                    title,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: feedbackColor,
+                      fontWeight: AppDesignTokens.weightSemibold,
+                    ),
+                  ),
+                ),
+              ],
             ),
-          ),
-      ],
+          if (providerName != null && providerName.isNotEmpty) ...[
+            const SizedBox(height: AppDesignTokens.space4),
+            Text(
+              '服务：$providerName',
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: palette.secondaryText,
+              ),
+            ),
+          ],
+          if (hasMessage) ...[
+            const SizedBox(height: AppDesignTokens.space4),
+            Text(
+              statusMessage,
+              style: theme.textTheme.bodySmall?.copyWith(color: feedbackColor),
+            ),
+          ],
+        ],
+      ),
     );
   }
 
@@ -1188,15 +1269,25 @@ class _SettingsShellPageState extends ConsumerState<SettingsShellPage> {
     );
   }
 
-  void _testProfileConnection(AppLlmProviderProfile profile) {
+  Future<void> _testProfileConnection(AppLlmProviderProfile profile) async {
+    if (!_testingProfileIds.add(profile.id)) return;
     final settingsStore = ref.read(appSettingsStoreProvider);
-    settingsStore.testConnection(
-      baseUrl: profile.baseUrl,
-      model: profile.model,
-      apiKey: profile.apiKey,
-      providerName: profile.providerName,
-      timeout: const AppLlmTimeoutConfig.uniform(30000),
-    );
+    setState(() {});
+    try {
+      await settingsStore.testConnection(
+        baseUrl: profile.baseUrl,
+        model: profile.model,
+        apiKey: profile.apiKey,
+        providerName: profile.providerName,
+        timeout: const AppLlmTimeoutConfig.uniform(30000),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _testingProfileIds.remove(profile.id));
+      } else {
+        _testingProfileIds.remove(profile.id);
+      }
+    }
   }
 
   Color _feedbackColor(AppSettingsFeedbackTone tone) {

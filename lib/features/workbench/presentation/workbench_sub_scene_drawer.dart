@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../app/theme/app_design_tokens.dart';
+import '../../../app/widgets/app_dialog.dart';
 import '../../../app/widgets/desktop_status_modal.dart';
 import '../../../app/widgets/desktop_theme.dart';
 import '../domain/chapter_sub_scene_models.dart';
@@ -89,7 +90,7 @@ class WorkbenchSubSceneDrawer extends StatelessWidget {
                 ),
                 const SizedBox(height: AppDesignTokens.space4),
                 Text(
-                  '分场只记录正文起止位置，不会拆分章节。每场可以保存独立审阅记录。',
+                  '分场只记录正文范围，不会拆分章节。每个分场可以保存独立审阅记录。',
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: palette.secondaryText,
                   ),
@@ -99,7 +100,7 @@ class WorkbenchSubSceneDrawer extends StatelessWidget {
                   child: subScenes.isEmpty
                       ? Center(
                           child: Text(
-                            '本场还没有分场。\n在正文中选中一场戏，右键选择“保存为一场戏”。',
+                            '本场还没有分场。\n在正文中选中一段内容，右键选择“保存为分场”。',
                             textAlign: TextAlign.center,
                             style: theme.textTheme.bodySmall?.copyWith(
                               color: palette.secondaryText,
@@ -220,7 +221,7 @@ class WorkbenchSubSceneDrawer extends StatelessWidget {
                   ],
                   if (!subScene.isResolved) ...[
                     const SizedBox(height: AppDesignTokens.space4),
-                    _tag(context, '锚点需重新定位', warning: true),
+                    _tag(context, '原文已改动，需要重新定位', warning: true),
                   ],
                   const SizedBox(height: AppDesignTokens.space8),
                   Container(
@@ -280,7 +281,7 @@ class WorkbenchSubSceneDrawer extends StatelessWidget {
                   const SizedBox(height: AppDesignTokens.space8),
                   if (reviews.isEmpty)
                     Text(
-                      '这一场还没有审阅记录。',
+                      '这个分场还没有审阅记录。',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: palette.secondaryText,
                       ),
@@ -422,7 +423,7 @@ class WorkbenchSubSceneDrawer extends StatelessWidget {
           subScene,
           reviewCount,
         );
-        if (confirmed != true || !context.mounted) return;
+        if (!confirmed || !context.mounted) return;
         await onDeleteSubScene(subScene);
     }
   }
@@ -479,19 +480,17 @@ class WorkbenchSubSceneDrawer extends StatelessWidget {
         .split(RegExp(r'\r?\n'))
         .where((line) => line.trim().isNotEmpty)
         .length;
-    final chars = subScene.isResolved
-        ? subScene.end! - subScene.start!
-        : excerpt.length;
+    final chars = excerpt.replaceAll(RegExp(r'\s+'), '').length;
     if (!subScene.isResolved) {
       return '原覆盖 $paragraphs 段 · $chars 字';
     }
-    return '位置 ${subScene.start}–${subScene.end} · 覆盖 $paragraphs 段 · $chars 字';
+    return '覆盖 $paragraphs 段 · $chars 字';
   }
 }
 
 Future<String?> showSubSceneTitleDialog(
   BuildContext context, {
-  String title = '保存为一场戏',
+  String title = '保存为分场',
   String initialTitle = '',
 }) {
   var value = initialTitle.trim();
@@ -509,7 +508,10 @@ Future<String?> showSubSceneTitleDialog(
           body: TextFormField(
             initialValue: initialTitle,
             autofocus: true,
-            decoration: const InputDecoration(hintText: '输入分场标题…'),
+            decoration: const InputDecoration(
+              labelText: '分场标题',
+              hintText: '输入分场标题…',
+            ),
             onChanged: (text) => setState(() => value = text.trim()),
             onFieldSubmitted: (_) => confirm(),
           ),
@@ -640,7 +642,10 @@ class _SubSceneReviewDialogState extends State<_SubSceneReviewDialog> {
             minLines: 3,
             maxLines: 6,
             autofocus: true,
-            decoration: const InputDecoration(hintText: '记录这次审阅的发现…'),
+            decoration: const InputDecoration(
+              labelText: '审阅内容',
+              hintText: '记录这次审阅的发现…',
+            ),
             onChanged: (_) => setState(() {}),
           ),
         ],
@@ -659,31 +664,20 @@ class _SubSceneReviewDialogState extends State<_SubSceneReviewDialog> {
   }
 }
 
-Future<bool?> _confirmDeleteSubScene(
+Future<bool> _confirmDeleteSubScene(
   BuildContext context,
   ChapterSubScene subScene,
   int reviewCount,
-) => showDialog<bool>(
+) => showAppConfirmDialog(
   context: context,
-  builder: (context) => DesktopModalDialog(
-    title: '删除分场',
-    width: 420,
-    body: Text(
-      reviewCount == 0
-          ? '删除“${subScene.title}”？分场边界会被移除，正文不会改变。'
-          : '删除“${subScene.title}”及其 $reviewCount 条审阅记录？正文不会改变，审阅记录无法恢复。',
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.of(context).pop(false),
-        child: const Text('取消'),
-      ),
-      FilledButton(
-        onPressed: () => Navigator.of(context).pop(true),
-        child: const Text('删除'),
-      ),
-    ],
+  title: '删除分场',
+  body: Text(
+    reviewCount == 0
+        ? '删除“${subScene.title}”？分场边界会被移除，正文不会改变。'
+        : '删除“${subScene.title}”及其 $reviewCount 条审阅记录？正文不会改变，审阅记录无法恢复。',
   ),
+  confirmText: '删除',
+  isDestructive: true,
 );
 
 String _formatTimestamp(int ms) {

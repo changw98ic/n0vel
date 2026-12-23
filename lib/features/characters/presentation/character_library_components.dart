@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../app/theme/app_design_tokens.dart';
 import '../../../app/widgets/desktop_shell.dart';
+import '../../../domain/workspace_models.dart';
 
 class CharacterListButton extends StatelessWidget {
   const CharacterListButton({
@@ -106,23 +107,20 @@ class CharacterStateCard extends StatelessWidget {
   const CharacterStateCard({
     required this.title,
     required this.message,
-    required this.accent,
     super.key,
   });
 
   final String title;
   final String message;
-  final Color accent;
 
   @override
   Widget build(BuildContext context) {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(AppDesignTokens.space12),
-      decoration: BoxDecoration(
+      decoration: appPanelDecoration(
+        context,
         color: desktopPalette(context).subtle,
-        borderRadius: BorderRadius.circular(AppDesignTokens.radiusMedium),
-        border: Border.all(color: desktopPalette(context).borderStrong),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -136,137 +134,126 @@ class CharacterStateCard extends StatelessWidget {
   }
 }
 
-class CharacterCallToActionState extends StatelessWidget {
-  const CharacterCallToActionState({
-    required this.title,
-    required this.message,
-    required this.buttonLabel,
-    required this.onPressed,
+class CharacterSceneLinkPickerDialog extends StatefulWidget {
+  const CharacterSceneLinkPickerDialog({
+    required this.candidateScenes,
     super.key,
   });
 
-  final String title;
-  final String message;
-  final String buttonLabel;
-  final VoidCallback onPressed;
+  static const searchFieldKey = ValueKey<String>(
+    'character-library-scene-picker-search',
+  );
+
+  final List<SceneRecord> candidateScenes;
+
+  @override
+  State<CharacterSceneLinkPickerDialog> createState() =>
+      _CharacterSceneLinkPickerDialogState();
+}
+
+class _CharacterSceneLinkPickerDialogState
+    extends State<CharacterSceneLinkPickerDialog> {
+  final TextEditingController _searchController = TextEditingController();
+  final Set<String> _selectedSceneIds = <String>{};
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  List<SceneRecord> get _filteredScenes {
+    final query = _searchController.text.trim().toLowerCase();
+    if (query.isEmpty) {
+      return widget.candidateScenes;
+    }
+    return [
+      for (final scene in widget.candidateScenes)
+        if (scene.displayLocation.toLowerCase().contains(query)) scene,
+    ];
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: Column(
+    final theme = Theme.of(context);
+    final filtered = _filteredScenes;
+    return DesktopModalDialog(
+      title: '添加关联场景',
+      description: '搜索并选择要关联到当前角色的场景。',
+      width: 520,
+      body: Column(
         mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(title, style: Theme.of(context).textTheme.headlineSmall),
-          const SizedBox(height: AppDesignTokens.space8),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
-            child: Text(
-              message,
-              style: Theme.of(context).textTheme.bodyMedium,
-              textAlign: TextAlign.center,
+          TextField(
+            key: CharacterSceneLinkPickerDialog.searchFieldKey,
+            controller: _searchController,
+            decoration: const InputDecoration(
+              labelText: '搜索场景',
+              hintText: '按章节或场景名搜索',
+              prefixIcon: Icon(Icons.search),
             ),
+            onChanged: (_) => setState(() {}),
           ),
-          const SizedBox(height: AppDesignTokens.space16),
-          FilledButton(onPressed: onPressed, child: Text(buttonLabel)),
+          const SizedBox(height: AppDesignTokens.space12),
+          if (widget.candidateScenes.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(
+                vertical: AppDesignTokens.space16,
+              ),
+              child: Text('没有可添加的场景', style: theme.textTheme.bodyMedium),
+            )
+          else if (filtered.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(
+                vertical: AppDesignTokens.space16,
+              ),
+              child: Text('没有匹配的场景', style: theme.textTheme.bodyMedium),
+            )
+          else
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 320),
+              child: ListView.builder(
+                primary: false,
+                shrinkWrap: true,
+                padding: EdgeInsets.zero,
+                itemCount: filtered.length,
+                itemBuilder: (context, index) {
+                  final scene = filtered[index];
+                  return CheckboxListTile(
+                    key: ValueKey('character-library-scene-option-${scene.id}'),
+                    value: _selectedSceneIds.contains(scene.id),
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    title: Text(scene.displayLocation),
+                    onChanged: (checked) {
+                      setState(() {
+                        if (checked == true) {
+                          _selectedSceneIds.add(scene.id);
+                        } else {
+                          _selectedSceneIds.remove(scene.id);
+                        }
+                      });
+                    },
+                  );
+                },
+              ),
+            ),
         ],
       ),
-    );
-  }
-}
-
-class CharacterCenteredPanelState extends StatelessWidget {
-  const CharacterCenteredPanelState({
-    required this.title,
-    required this.message,
-    super.key,
-  });
-
-  final String title;
-  final String message;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      decoration: appPanelDecoration(
-        context,
-        color: desktopPalette(context).subtle,
-      ),
-      padding: const EdgeInsets.all(AppDesignTokens.space24),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Text(title, style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: AppDesignTokens.space8),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 280),
-            child: Text(
-              message,
-              style: Theme.of(context).textTheme.bodySmall,
-              textAlign: TextAlign.center,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class CharacterDeleteOverlay extends StatelessWidget {
-  const CharacterDeleteOverlay({
-    required this.characterName,
-    required this.sceneLabel,
-    this.onCancel,
-    this.onForceDelete,
-    super.key,
-  });
-
-  final String characterName;
-  final String sceneLabel;
-  final VoidCallback? onCancel;
-  final VoidCallback? onForceDelete;
-
-  @override
-  Widget build(BuildContext context) {
-    return ColoredBox(
-      color: const Color(0x99F6F0E6),
-      child: Center(
-        child: Container(
-          width: 728,
-          padding: const EdgeInsets.all(AppDesignTokens.space20),
-          decoration: BoxDecoration(
-            color: desktopPalette(context).surface,
-            borderRadius: BorderRadius.circular(AppDesignTokens.radiusXLarge),
-            border: Border.all(color: desktopPalette(context).borderStrong),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('删除被引用角色？', style: Theme.of(context).textTheme.titleLarge),
-              const SizedBox(height: AppDesignTokens.space16),
-              Text(
-                '角色"$characterName"仍被 $sceneLabel 引用。继续删除会导致相关场景失去角色绑定。\n\n建议先回到工作台或角色库移除引用，再执行删除。',
-                style: Theme.of(context).textTheme.bodyMedium,
-              ),
-              const SizedBox(height: AppDesignTokens.space16),
-              CharacterInfoBlock(title: '引用场景', message: sceneLabel),
-              const SizedBox(height: AppDesignTokens.space16),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  OutlinedButton(onPressed: onCancel, child: const Text('取消')),
-                  const SizedBox(width: 10),
-                  FilledButton(
-                    onPressed: onForceDelete,
-                    child: const Text('确认删除'),
-                  ),
-                ],
-              ),
-            ],
-          ),
+      actions: [
+        OutlinedButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
         ),
-      ),
+        FilledButton(
+          onPressed: _selectedSceneIds.isEmpty
+              ? null
+              : () => Navigator.of(context).pop(_selectedSceneIds.toList()),
+          child: const Text('确定'),
+        ),
+      ],
     );
   }
 }

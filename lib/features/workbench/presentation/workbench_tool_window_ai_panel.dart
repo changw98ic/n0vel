@@ -89,9 +89,12 @@ class _EditorialAiChatPanelState extends State<_EditorialAiChatPanel> {
     final warning = panel.settingsHasPersistenceIssue
         ? panel.settingsFeedback.title
         : null;
-    final send = panel.isGeneratingAi
+    final send =
+        panel.isGeneratingAi ||
+            !panel.canGenerateAi ||
+            panel.onSendChatMessage == null
         ? null
-        : () => panel.onSendChatMessage?.call(
+        : () => panel.onSendChatMessage!.call(
             null,
             enableWebSearch: _webSearchEnabled,
           );
@@ -114,96 +117,99 @@ class _EditorialAiChatPanelState extends State<_EditorialAiChatPanel> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SizedBox(height: AppDesignTokens.space8),
-        InkWell(
-          borderRadius: AppDesignTokens.borderRadiusMedium,
-          onTap: () => setState(() => _showSkillsDrawer = !_showSkillsDrawer),
-          child: Container(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppDesignTokens.space12,
-              vertical: 6,
-            ),
-            decoration: BoxDecoration(
-              color: palette.canvas,
-              border: Border.all(color: palette.border),
-              borderRadius: AppDesignTokens.borderRadiusMedium,
-            ),
-            child: Row(
-              children: [
-                Icon(
-                  Icons.hub_outlined,
-                  size: 14,
-                  color: panel.isPiSidecarActive
-                      ? palette.primary
-                      : palette.tertiaryText,
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    '${_activeConnectionSummary(panel.settings)} · ${panel.learnedRules.isEmpty ? '风格学习' : '已学 ${panel.learnedRules.length} 条风格'}',
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: palette.secondaryText,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+        if (panel.canGenerateAi) ...[
+          const SizedBox(height: AppDesignTokens.space8),
+          InkWell(
+            borderRadius: AppDesignTokens.borderRadiusMedium,
+            onTap: () => setState(() => _showSkillsDrawer = !_showSkillsDrawer),
+            child: Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppDesignTokens.space12,
+                vertical: 6,
+              ),
+              decoration: BoxDecoration(
+                color: palette.canvas,
+                border: Border.all(color: palette.border),
+                borderRadius: AppDesignTokens.borderRadiusMedium,
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.hub_outlined,
+                    size: 14,
+                    color: panel.isPiSidecarActive
+                        ? palette.primary
+                        : palette.tertiaryText,
                   ),
-                ),
-                Icon(
-                  _showSkillsDrawer
-                      ? Icons.keyboard_arrow_up
-                      : Icons.keyboard_arrow_down,
-                  size: 16,
-                  color: palette.tertiaryText,
-                ),
-              ],
-            ),
-          ),
-        ),
-        if (_showSkillsDrawer) ...[
-          const SizedBox(height: 6),
-          Container(
-            padding: const EdgeInsets.all(10),
-            decoration: cardDecoration,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (panel.learnedRules.isEmpty)
-                  Text('暂无已学习偏好', style: caption)
-                else
-                  for (final rule in panel.learnedRules)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 4),
-                      child: Row(
-                        children: [
-                          Expanded(child: Text('· $rule', style: body)),
-                          if (panel.onRemoveLearnedRule != null)
-                            IconButton(
-                              tooltip: '移除此偏好',
-                              visualDensity: VisualDensity.compact,
-                              iconSize: 14,
-                              onPressed: () => panel.onRemoveLearnedRule!(rule),
-                              icon: const Icon(Icons.close),
-                            ),
-                        ],
-                      ),
-                    ),
-                if (panel.pendingLearningSampleCount > 0 &&
-                    panel.onTriggerLearningDistillation != null) ...[
-                  const SizedBox(height: 6),
-                  OutlinedButton(
-                    onPressed: panel.isLearningDistilling
-                        ? null
-                        : panel.onTriggerLearningDistillation,
+                  const SizedBox(width: 6),
+                  Expanded(
                     child: Text(
-                      panel.isLearningDistilling
-                          ? '正在提炼…'
-                          : '提炼偏好（${panel.pendingLearningSampleCount}）',
+                      '${_activeConnectionSummary(panel.settings)} · ${panel.learnedRules.isEmpty ? '风格学习' : '已学 ${panel.learnedRules.length} 条风格'}',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: palette.secondaryText,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
+                  ),
+                  Icon(
+                    _showSkillsDrawer
+                        ? Icons.keyboard_arrow_up
+                        : Icons.keyboard_arrow_down,
+                    size: 16,
+                    color: palette.tertiaryText,
                   ),
                 ],
-              ],
+              ),
             ),
           ),
+          if (_showSkillsDrawer) ...[
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: cardDecoration,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (panel.learnedRules.isEmpty)
+                    Text('暂无已学习偏好', style: caption)
+                  else
+                    for (final rule in panel.learnedRules)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: Row(
+                          children: [
+                            Expanded(child: Text('· $rule', style: body)),
+                            if (panel.onRemoveLearnedRule != null)
+                              IconButton(
+                                tooltip: '移除此偏好',
+                                visualDensity: VisualDensity.compact,
+                                iconSize: 14,
+                                onPressed: () =>
+                                    panel.onRemoveLearnedRule!(rule),
+                                icon: const Icon(Icons.close),
+                              ),
+                          ],
+                        ),
+                      ),
+                  if (panel.pendingLearningSampleCount > 0 &&
+                      panel.onTriggerLearningDistillation != null) ...[
+                    const SizedBox(height: 6),
+                    OutlinedButton(
+                      onPressed: panel.isLearningDistilling
+                          ? null
+                          : panel.onTriggerLearningDistillation,
+                      child: Text(
+                        panel.isLearningDistilling
+                            ? '正在提炼…'
+                            : '提炼偏好（${panel.pendingLearningSampleCount}）',
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
         ],
         const SizedBox(height: AppDesignTokens.space8),
         if (panel.openMarkCount > 0 && panel.onOpenRevisionStudio != null) ...[
@@ -329,29 +335,21 @@ class _EditorialAiChatPanelState extends State<_EditorialAiChatPanel> {
                             ),
                             backgroundColor: palette.elevated,
                             side: BorderSide(color: palette.border),
-                            onPressed: panel.isGeneratingAi
+                            onPressed:
+                                panel.isGeneratingAi ||
+                                    panel.onSendChatMessage == null
                                 ? null
                                 : () {
-                                    if (prompt == '联网查证背景资料') {
+                                    final enableWebSearch =
+                                        _webSearchEnabled ||
+                                        prompt == '联网查证背景资料';
+                                    if (enableWebSearch && !_webSearchEnabled) {
                                       setState(() => _webSearchEnabled = true);
-                                      final current =
-                                          panel.aiPromptController.text;
-                                      final next = current.trim().isEmpty
-                                          ? '联网查证：'
-                                          : current.trimLeft().startsWith('联网')
-                                          ? current
-                                          : '联网查证：$current';
-                                      panel.aiPromptController.value =
-                                          TextEditingValue(
-                                            text: next,
-                                            selection: TextSelection.collapsed(
-                                              offset: next.length,
-                                            ),
-                                          );
-                                      panel.aiPromptFocusNode?.requestFocus();
-                                    } else {
-                                      panel.onSendChatMessage?.call(prompt);
                                     }
+                                    panel.onSendChatMessage!.call(
+                                      prompt,
+                                      enableWebSearch: enableWebSearch,
+                                    );
                                   },
                           ),
                       ],
@@ -482,14 +480,6 @@ class _EditorialAiChatPanelState extends State<_EditorialAiChatPanel> {
           ),
         ),
         if (panel.canGenerateAi) ...[
-          if (panel.chatMessages.isNotEmpty && panel.onClearChat != null)
-            Align(
-              alignment: Alignment.centerRight,
-              child: TextButton(
-                onPressed: panel.isGeneratingAi ? null : panel.onClearChat,
-                child: const Text('清空对话'),
-              ),
-            ),
           TextField(
             key: WorkbenchShellPage.aiPromptFieldKey,
             controller: panel.aiPromptController,
@@ -542,16 +532,28 @@ class _EditorialAiChatPanelState extends State<_EditorialAiChatPanel> {
                 side: BorderSide(
                   color: _webSearchEnabled ? palette.primary : palette.border,
                 ),
-                onSelected: panel.isGeneratingAi
+                onSelected:
+                    panel.isGeneratingAi || panel.onSendChatMessage == null
                     ? null
                     : (value) => setState(() => _webSearchEnabled = value),
               ),
+              if (panel.chatMessages.isNotEmpty && panel.onClearChat != null)
+                TextButton(
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppDesignTokens.space8,
+                    ),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  onPressed: panel.isGeneratingAi ? null : panel.onClearChat,
+                  child: const Text('清空对话'),
+                ),
               const Spacer(),
               FilledButton(
                 key: WorkbenchShellPage.aiGenerateButtonKey,
                 onPressed:
-                    panel.aiPromptController.text.trim().isEmpty &&
-                        !panel.isGeneratingAi
+                    send == null || panel.aiPromptController.text.trim().isEmpty
                     ? null
                     : send,
                 child: Text(

@@ -70,7 +70,11 @@ class WorldbuildingInfoBlock extends StatelessWidget {
   }
 }
 
-class WorldbuildingEditableTextField extends StatelessWidget {
+/// 受控的世界观设定输入框。
+///
+/// 外部写入（例如“新增规则”追加文本）会同步到内部 controller；
+/// 用户手动输入时 store 的裁剪回写不会被反向覆盖，也不会跳光标。
+class WorldbuildingEditableTextField extends StatefulWidget {
   const WorldbuildingEditableTextField({
     required this.fieldKey,
     required this.label,
@@ -87,14 +91,82 @@ class WorldbuildingEditableTextField extends StatelessWidget {
   final int maxLines;
 
   @override
+  State<WorldbuildingEditableTextField> createState() =>
+      _WorldbuildingEditableTextFieldState();
+}
+
+class _WorldbuildingEditableTextFieldState
+    extends State<WorldbuildingEditableTextField> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialValue);
+  }
+
+  @override
+  void didUpdateWidget(covariant WorldbuildingEditableTextField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final nextValue = widget.initialValue;
+    if (widget.fieldKey != oldWidget.fieldKey) {
+      _controller.value = TextEditingValue(
+        text: nextValue,
+        selection: TextSelection.collapsed(offset: nextValue.length),
+      );
+      return;
+    }
+    if (nextValue == oldWidget.initialValue ||
+        nextValue == _controller.text ||
+        nextValue == _controller.text.trim()) {
+      return;
+    }
+    final previousText = _controller.text;
+    final previousSelection = _controller.selection;
+    final placeCursorAtEnd =
+        nextValue.startsWith(previousText) ||
+        nextValue.startsWith(previousText.trim()) ||
+        !previousSelection.isValid;
+    final nextSelection = placeCursorAtEnd
+        ? TextSelection.collapsed(offset: nextValue.length)
+        : TextSelection(
+            baseOffset: _clampOffset(
+              previousSelection.baseOffset,
+              nextValue.length,
+            ),
+            extentOffset: _clampOffset(
+              previousSelection.extentOffset,
+              nextValue.length,
+            ),
+          );
+    _controller.value = TextEditingValue(
+      text: nextValue,
+      selection: nextSelection,
+    );
+  }
+
+  static int _clampOffset(int offset, int length) {
+    if (offset < 0 || offset > length) {
+      return length;
+    }
+    return offset;
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return TextFormField(
-      key: fieldKey,
-      initialValue: initialValue,
-      maxLines: maxLines,
-      onChanged: onChanged,
+      key: widget.fieldKey,
+      controller: _controller,
+      maxLines: widget.maxLines,
+      onChanged: widget.onChanged,
       decoration: InputDecoration(
-        labelText: label,
+        labelText: widget.label,
         border: const OutlineInputBorder(),
       ),
     );
@@ -105,13 +177,11 @@ class WorldbuildingStateCard extends StatelessWidget {
   const WorldbuildingStateCard({
     required this.title,
     required this.message,
-    required this.accent,
     super.key,
   });
 
   final String title;
   final String message;
-  final Color accent;
 
   @override
   Widget build(BuildContext context) {
@@ -130,139 +200,6 @@ class WorldbuildingStateCard extends StatelessWidget {
           const SizedBox(height: 8),
           Text(message, style: Theme.of(context).textTheme.bodySmall),
         ],
-      ),
-    );
-  }
-}
-
-class WorldbuildingCallToActionState extends StatelessWidget {
-  const WorldbuildingCallToActionState({
-    required this.title,
-    required this.message,
-    required this.buttonLabel,
-    required this.onPressed,
-    super.key,
-  });
-
-  final String title;
-  final String message;
-  final String buttonLabel;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(title, style: Theme.of(context).textTheme.headlineSmall),
-          const SizedBox(height: 8),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
-            child: Text(
-              message,
-              style: Theme.of(context).textTheme.bodyMedium,
-              textAlign: TextAlign.center,
-            ),
-          ),
-          const SizedBox(height: 16),
-          FilledButton(onPressed: onPressed, child: Text(buttonLabel)),
-        ],
-      ),
-    );
-  }
-}
-
-class WorldbuildingCenteredPanelState extends StatelessWidget {
-  const WorldbuildingCenteredPanelState({
-    required this.title,
-    required this.message,
-    super.key,
-  });
-
-  final String title;
-  final String message;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      decoration: appPanelDecoration(
-        context,
-        color: desktopPalette(context).subtle,
-      ),
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Text(title, style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 8),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 300),
-            child: Text(
-              message,
-              style: Theme.of(context).textTheme.bodySmall,
-              textAlign: TextAlign.center,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class WorldbuildingDeleteOverlay extends StatelessWidget {
-  const WorldbuildingDeleteOverlay({
-    required this.nodeTitle,
-    this.onCancel,
-    this.onConfirm,
-    super.key,
-  });
-
-  final String nodeTitle;
-  final VoidCallback? onCancel;
-  final VoidCallback? onConfirm;
-
-  @override
-  Widget build(BuildContext context) {
-    return ColoredBox(
-      color: const Color(0x99F6F0E6),
-      child: Center(
-        child: Container(
-          width: 760,
-          padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(
-            color: desktopPalette(context).surface,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: desktopPalette(context).borderStrong),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('删除关联节点？', style: Theme.of(context).textTheme.titleLarge),
-              const SizedBox(height: 16),
-              Text(
-                '节点"$nodeTitle"仍被场景引用。确认删除后，该节点将被移除并自动解除与相关场景的绑定。',
-                style: Theme.of(context).textTheme.bodyMedium,
-              ),
-              const SizedBox(height: 16),
-              WorldbuildingInfoBlock(
-                title: '当前层级',
-                message: '$nodeTitle\n规则摘要\n引用场景',
-              ),
-              const SizedBox(height: 16),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  OutlinedButton(onPressed: onCancel, child: const Text('取消')),
-                  const SizedBox(width: 10),
-                  FilledButton(onPressed: onConfirm, child: const Text('确认删除')),
-                ],
-              ),
-            ],
-          ),
-        ),
       ),
     );
   }

@@ -18,6 +18,8 @@ import 'settings/settings_models.dart';
 /// 从 AppSettingsStore 中提取，通过 mixin 组合保持 store 公开 API 不变。
 /// 依赖 AppSettingsStoreLogging mixin 提供日志辅助。
 mixin AppSettingsStoreSave on AppStoreListenable, AppSettingsStoreLogging {
+  int _connectionTestRequestSerial = 0;
+
   // --- Store 字段访问器（由 AppSettingsStore 实现） ---
 
   AppSettingsSnapshot get storeSnapshot;
@@ -103,6 +105,8 @@ mixin AppSettingsStoreSave on AppStoreListenable, AppSettingsStoreLogging {
     int? maxConcurrentRequests,
     int? maxTokens,
   }) async {
+    _connectionTestRequestSerial++;
+    storeConnectionTestState = const AppSettingsConnectionTestState.idle();
     final normalizedModel = storeAiRequestService.normalizeRequestedModel(
       model,
     );
@@ -207,6 +211,8 @@ mixin AppSettingsStoreSave on AppStoreListenable, AppSettingsStoreLogging {
     int? maxConcurrentRequests,
     int? maxTokens,
   }) async {
+    final requestSerial = ++_connectionTestRequestSerial;
+    final resolvedProviderName = providerName ?? storeSnapshot.providerName;
     final normalizedModel = storeAiRequestService.normalizeRequestedModel(
       model,
     );
@@ -214,7 +220,7 @@ mixin AppSettingsStoreSave on AppStoreListenable, AppSettingsStoreLogging {
         timeout ?? AppLlmTimeoutConfig.uniform(timeoutMs ?? 30000);
     final correlationId = storeEventLog.newCorrelationId('settings-connection');
     final metadata = settingsMetadata(
-      providerName: storeSnapshot.providerName,
+      providerName: resolvedProviderName,
       baseUrl: baseUrl,
       model: normalizedModel,
       apiKey: apiKey,
@@ -249,6 +255,7 @@ mixin AppSettingsStoreSave on AppStoreListenable, AppSettingsStoreLogging {
         outcome: validation.outcome,
         title: validation.feedback.title,
         message: validation.feedback.message,
+        providerName: resolvedProviderName,
       );
       scheduleSettingsLog(
         action: 'settings.connection_test.failed',
@@ -264,12 +271,14 @@ mixin AppSettingsStoreSave on AppStoreListenable, AppSettingsStoreLogging {
     }
 
     clearPersistenceIssueState();
-    storeConnectionTestState = const AppSettingsConnectionTestState(
+    final runningConnectionTestState = AppSettingsConnectionTestState(
       status: AppSettingsConnectionTestStatus.running,
       outcome: AppSettingsConnectionTestOutcome.none,
       title: '正在测试连接',
       message: '发送最小化请求并等待模型返回。',
+      providerName: resolvedProviderName,
     );
+    storeConnectionTestState = runningConnectionTestState;
     storeFeedback = const AppSettingsFeedback(
       title: '正在测试连接',
       message: '发送最小化请求并等待模型返回。',
@@ -283,12 +292,16 @@ mixin AppSettingsStoreSave on AppStoreListenable, AppSettingsStoreLogging {
       apiKey: apiKey,
       timeout: resolvedTimeout,
       maxTokens: maxTokens ?? storeSnapshot.maxTokens,
-      providerName: providerName ?? storeSnapshot.providerName,
+      providerName: resolvedProviderName,
     );
+    if (requestSerial != _connectionTestRequestSerial) {
+      return;
+    }
     storeConnectionTestState = storeAiRequestService.connectionStateFromResult(
       baseUrl: baseUrl,
       model: normalizedModel,
       result: result,
+      providerName: resolvedProviderName,
     );
     storeFeedback = AppSettingsFeedback(
       title: storeConnectionTestState.title,

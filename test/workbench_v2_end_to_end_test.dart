@@ -64,7 +64,7 @@ void main() {
       );
       await _shortcut(tester, LogicalKeyboardKey.keyM, shift: true);
       await _tap(tester, find.text('错别字'));
-      await _tap(tester, find.text('确认'));
+      await _tap(tester, find.widgetWithText(FilledButton, '添加标注'));
       expect(marks.openAnnotations.single.anchor.quotedText, '旧门');
       expect(
         _styledText(tester).any(
@@ -92,7 +92,7 @@ void main() {
       await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
       await tester.pumpAndSettle();
       await _tap(tester, find.text('表达不自然'));
-      await _tap(tester, find.text('确认'));
+      await _tap(tester, find.widgetWithText(FilledButton, '添加标注'));
       expect(marks.openAnnotations, hasLength(2));
       expect(marks.openAnnotations.last.anchor.quotedText, '沈渡扶住椅背。');
 
@@ -127,7 +127,7 @@ void main() {
         }
       });
       await _tap(tester, find.text('接受变更'));
-      expect(protectedAtWrite.single.label, 'AI 批量修订前恢复点');
+      expect(protectedAtWrite.single.label, 'AI 批量修订前快照');
       expect(protectedAtWrite.single.content, original);
       expect(_controller(tester).text, '柳溪推开铁门。沈渡扶住椅背。');
       expect(marks.annotations.map((mark) => mark.status), [
@@ -363,9 +363,9 @@ void main() {
       expect(find.text('最终文字'), findsOneWidget);
       expect(find.text('铁门'), findsOneWidget);
 
-      await _tap(tester, find.byKey(WorkbenchShellPage.openVersionsButtonKey));
-      expect(find.text('版本恢复点'), findsOneWidget);
-      await _restoreSnapshotLabeled(tester, 'AI 批量修订前恢复点');
+      await _openVersionsDrawer(tester);
+      expect(find.text('版本快照'), findsOneWidget);
+      await _restoreSnapshotLabeled(tester, 'AI 批量修订前快照');
       expect(_controller(tester).text, original);
       expect(marks.annotations.first.anchor.matchState, AnchorMatchState.exact);
       expect(marks.annotations.first.anchor.quotedText, '旧门');
@@ -377,15 +377,14 @@ void main() {
         ),
         '旧门',
       );
-      if (find.text('版本恢复点').evaluate().isNotEmpty) {
-        await _tap(tester, find.byTooltip('关闭版本恢复点'));
+      if (find.text('版本快照').evaluate().isNotEmpty) {
+        await _tap(tester, find.byTooltip('关闭版本快照'));
       }
       await _shortcut(tester, LogicalKeyboardKey.keyJ, shift: true);
-      expect(find.text('当前正文为原句'), findsOneWidget);
       expect(find.text('最终文字'), findsOneWidget);
       expect(find.text('锚点需修复'), findsNothing);
 
-      await _tap(tester, find.byKey(WorkbenchShellPage.openVersionsButtonKey));
+      await _openVersionsDrawer(tester);
       await _restoreSnapshotLabeled(tester, 'AI 接受变更');
       expect(_controller(tester).text, revised);
       expect(
@@ -468,11 +467,11 @@ void main() {
         isNot(updated.lastIndexOf(centerFinal)),
       );
 
-      await _tap(tester, find.byKey(WorkbenchShellPage.openVersionsButtonKey));
-      await _restoreSnapshotLabeled(tester, 'AI 批量修订前恢复点');
+      await _openVersionsDrawer(tester);
+      await _restoreSnapshotLabeled(tester, 'AI 批量修订前快照');
       expect(_controller(tester).text, original);
-      if (find.text('版本恢复点').evaluate().isNotEmpty) {
-        await _tap(tester, find.byTooltip('关闭版本恢复点'));
+      if (find.text('版本快照').evaluate().isNotEmpty) {
+        await _tap(tester, find.byTooltip('关闭版本快照'));
       }
       const restoredText = '$original\n尾声。';
       await tester.enterText(_field, restoredText);
@@ -644,9 +643,9 @@ void main() {
         );
         await controlClick(point, buttons);
         expect(find.text('快速标注'), findsNothing);
-        expect(find.text('添加标注'), findsOneWidget);
+        expect(find.widgetWithText(FilledButton, '添加标注'), findsOneWidget);
         await _tap(tester, find.text('剧情逻辑问题'));
-        await _tap(tester, find.text('确认'));
+        await _tap(tester, find.widgetWithText(FilledButton, '添加标注'));
       }
       final marks = registry.resolve<QuickMarkStore>().openAnnotations;
       expect(marks.map((mark) => mark.anchor.quotedText), [
@@ -673,9 +672,9 @@ void main() {
       offset: original.indexOf('新门'),
     );
     await _shortcut(tester, LogicalKeyboardKey.keyM, shift: true);
-    expect(find.text('添加标注'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, '添加标注'), findsOneWidget);
     await _tap(tester, find.text('错别字'));
-    await _tap(tester, find.text('确认'));
+    await _tap(tester, find.widgetWithText(FilledButton, '添加标注'));
     final marks = registry.resolve<QuickMarkStore>();
     expect(marks.openAnnotations.single.anchor.quotedText, '旧门关上了。');
     final workspace = registry.resolve<AppWorkspaceStore>();
@@ -899,6 +898,16 @@ void main() {
       expect(reports.latestReport!.status, QualityReportStatus.ready);
       expect(find.text('评分完成'), findsOneWidget);
       expect(find.byType(LinearProgressIndicator), findsNWidgets(7));
+      final tokenDetails = find.text('模型与 Token');
+      await tester.scrollUntilVisible(
+        tokenDetails,
+        160,
+        scrollable: find.descendant(
+          of: _studio,
+          matching: find.byType(Scrollable),
+        ),
+      );
+      await _tap(tester, tokenDetails);
       final footer = find.text('模型：gpt-4.1-mini · Token：180（输入 124 / 输出 56）');
       await tester.scrollUntilVisible(
         footer,
@@ -1105,7 +1114,7 @@ void main() {
       expect(find.byType(WorkbenchForeshadowingHintBanner), findsNothing);
       for (final label in [
         '切换对白模式',
-        '打开审校与章节评分',
+        '打开批改',
         '运行本地快检（0 Token）',
         '打开故事上下文',
         '账号与免费 AI 登录',
@@ -1158,11 +1167,11 @@ void main() {
       });
       await tester.pumpAndSettle();
 
-      await _tap(tester, find.byKey(WorkbenchShellPage.openVersionsButtonKey));
-      expect(find.text('版本恢复点'), findsOneWidget);
+      await _openVersionsDrawer(tester);
+      expect(find.text('版本快照'), findsOneWidget);
       expect(find.text('第一稿'), findsOneWidget);
 
-      await _tap(tester, find.text('恢复'));
+      await _tap(tester, find.text('恢复到此版本'));
 
       expect(_controller(tester).text, '旧词');
       expect(draft.snapshot.text, '旧词');
@@ -1676,10 +1685,14 @@ void main() {
 
       expect(find.byTooltip('返回书架'), findsOneWidget);
       expect(find.byTooltip('AI 对话'), findsOneWidget);
-      expect(find.byTooltip('标注与批量修改'), findsOneWidget);
-      expect(find.byTooltip('对白模式'), findsOneWidget);
+      expect(find.byTooltip('批改'), findsOneWidget);
       expect(find.byTooltip('故事上下文'), findsOneWidget);
+      await _tap(tester, find.byTooltip('更多工具'));
+      expect(find.byTooltip('对白模式'), findsOneWidget);
       expect(find.byTooltip('快速检查'), findsOneWidget);
+      expect(find.text('版本快照'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
       expect(find.text('对话'), findsOneWidget);
       expect(find.text('批改'), findsOneWidget);
       expect(find.text('作品资料'), findsNothing);
@@ -1716,7 +1729,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('正文章节'), findsNothing);
 
-      await tester.tap(find.byTooltip('标注与批量修改'));
+      await tester.tap(find.byTooltip('批改'));
       await tester.pumpAndSettle();
       expect(find.byKey(WorkbenchShellPage.toolWindowKey), findsOneWidget);
     },
@@ -1792,6 +1805,11 @@ Future<void> _tap(WidgetTester tester, Finder finder) async {
   await tester.pumpAndSettle();
 }
 
+Future<void> _openVersionsDrawer(WidgetTester tester) async {
+  await _tap(tester, find.byTooltip('更多工具'));
+  await _tap(tester, find.byKey(WorkbenchShellPage.openVersionsButtonKey));
+}
+
 Future<void> _restoreSnapshotLabeled(WidgetTester tester, String label) async {
   final ancestors = find.ancestor(
     of: find.text(label),
@@ -1800,7 +1818,7 @@ Future<void> _restoreSnapshotLabeled(WidgetTester tester, String label) async {
   for (final element in ancestors.evaluate()) {
     final button = find.descendant(
       of: find.byElementPredicate((candidate) => candidate == element),
-      matching: find.text('恢复'),
+      matching: find.text('恢复到此版本'),
     );
     if (button.evaluate().isNotEmpty) {
       await _tap(tester, button.first);

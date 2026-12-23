@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -9,9 +10,11 @@ import 'package:novel_writer/app/state/app_settings_storage.dart';
 import 'package:novel_writer/app/state/app_settings_store.dart';
 import 'package:novel_writer/app/state/app_workspace_store.dart';
 import 'package:novel_writer/app/state/story_generation_run_store.dart';
+import 'package:novel_writer/app/state/story_generation_store.dart';
 import 'package:novel_writer/app/theme/app_theme.dart';
 import 'package:novel_writer/features/settings/presentation/settings_shell_page.dart';
 import 'package:novel_writer/features/story_generation/plugin/multi_agent_story_studio_plugin.dart';
+import 'package:novel_writer/features/workbench/presentation/workbench_candidate_panel.dart';
 import 'package:novel_writer/features/workbench/presentation/workbench_command_palette.dart';
 import 'package:novel_writer/features/workbench/presentation/workbench_shell_page.dart';
 
@@ -177,7 +180,7 @@ void main() {
 
     expect(find.byKey(WorkbenchShellPage.runRecoveryPromptKey), findsNothing);
     expect(find.text('打开沙盒监控'), findsNothing);
-    expect(find.text('在右侧打开多 Agent 试写'), findsNothing);
+    expect(find.text('在右侧打开 AI 试写'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -242,10 +245,10 @@ void main() {
 
       await _openStudioCommands(tester);
       expect(find.text('打开沙盒监控'), findsNothing);
-      expect(find.text('在右侧打开多 Agent 试写'), findsOneWidget);
-      await tester.tap(find.text('在右侧打开多 Agent 试写'));
+      expect(find.text('在右侧打开 AI 试写'), findsOneWidget);
+      await tester.tap(find.text('在右侧打开 AI 试写'));
       await tester.pumpAndSettle();
-      expect(find.text('启动多 Agent 试写'), findsOneWidget);
+      expect(find.text('启动 AI 试写'), findsOneWidget);
 
       final disable = await settings.setPluginEnabled(_pluginId, false);
       expect(disable.succeededWithoutWarnings, isTrue);
@@ -253,14 +256,14 @@ void main() {
       expect((await storage.load())!['enabledPluginIds'], isEmpty);
       expect((await storage.load())!['disabledPluginIds'], [_pluginId]);
       expect(recoveryBanner, findsNothing);
-      expect(find.text('启动多 Agent 试写'), findsNothing);
-      expect(find.text('多 Agent 试写'), findsNothing);
+      expect(find.text('启动 AI 试写'), findsNothing);
+      expect(find.text('AI 试写'), findsNothing);
 
       final enable = await settings.setPluginEnabled(_pluginId, true);
       expect(enable.succeededWithoutWarnings, isTrue);
       await tester.pumpAndSettle();
       expect((await storage.load())!['enabledPluginIds'], [_pluginId]);
-      expect(find.text('多 Agent 试写'), findsNothing);
+      expect(find.text('AI 试写'), findsNothing);
       await tester.tap(recoveryDiscard);
       await tester.pumpAndSettle();
       expect(recoveryBanner, findsNothing);
@@ -318,6 +321,161 @@ void main() {
     expect(tester.widget<SwitchListTile>(pluginToggle).value, isTrue);
     expect(settings.snapshot.enabledPluginIds.contains(_pluginId), isTrue);
   });
+
+  testWidgets(
+    'cancel failure clears when the active run finishes without retrying',
+    (tester) async {
+      final store = await _pumpControlledStudio(tester);
+      store.runGate = Completer<void>();
+
+      await tester.tap(find.byKey(MultiAgentStoryStudioPlugin.startButtonKey));
+      await tester.pump();
+      expect(store.runCalls, 1);
+      expect(
+        find.byKey(MultiAgentStoryStudioPlugin.runningIndicatorKey),
+        findsOneWidget,
+      );
+
+      store.cancelError = '取消失败';
+      await tester.tap(find.byKey(MultiAgentStoryStudioPlugin.cancelButtonKey));
+      await tester.pump();
+      await tester.pump();
+      expect(tester.takeException(), isA<StateError>());
+      expect(store.cancelCalls, 1);
+      expect(find.text('无法取消试写：取消失败'), findsOneWidget);
+      expect(
+        find.byKey(MultiAgentStoryStudioPlugin.retryButtonKey),
+        findsOneWidget,
+      );
+
+      store.runGate!.complete();
+      await tester.pump();
+      await tester.pump();
+      await tester.pumpAndSettle();
+
+      expect(find.text('无法取消试写：取消失败'), findsNothing);
+      expect(
+        find.byKey(MultiAgentStoryStudioPlugin.retryButtonKey),
+        findsNothing,
+      );
+      expect(
+        find.byKey(MultiAgentStoryStudioPlugin.runningIndicatorKey),
+        findsNothing,
+      );
+      expect(
+        find.byKey(MultiAgentStoryStudioPlugin.startButtonKey),
+        findsOneWidget,
+      );
+      expect(store.cancelCalls, 1);
+    },
+  );
+
+  testWidgets(
+    'cancel failure retry calls cancel again instead of starting a run',
+    (tester) async {
+      final store = await _pumpControlledStudio(tester);
+      store.runGate = Completer<void>();
+
+      await tester.tap(find.byKey(MultiAgentStoryStudioPlugin.startButtonKey));
+      await tester.pump();
+      store.cancelError = '取消失败';
+      await tester.tap(find.byKey(MultiAgentStoryStudioPlugin.cancelButtonKey));
+      await tester.pump();
+      await tester.pump();
+      expect(tester.takeException(), isA<StateError>());
+      final retry = find.byKey(MultiAgentStoryStudioPlugin.retryButtonKey);
+      expect(retry, findsOneWidget);
+
+      store.cancelError = null;
+      await tester.tap(retry);
+      await tester.pump();
+      await tester.pump();
+      expect(store.cancelCalls, 2);
+      expect(store.runCalls, 1);
+      expect(find.text('无法取消试写：取消失败'), findsNothing);
+      expect(
+        find.byKey(MultiAgentStoryStudioPlugin.retryButtonKey),
+        findsNothing,
+      );
+      expect(
+        find.byKey(MultiAgentStoryStudioPlugin.runningIndicatorKey),
+        findsNothing,
+      );
+
+      store.runGate!.complete();
+      await tester.pump();
+      await tester.pump();
+      await tester.pumpAndSettle();
+      expect(find.text('无法取消试写：取消失败'), findsNothing);
+      expect(store.runCalls, 1);
+    },
+  );
+
+  testWidgets('start retry reruns the start and hides while batch blocks it', (
+    tester,
+  ) async {
+    final store = await _pumpControlledStudio(tester);
+    store.runError = '服务不可用';
+
+    await tester.tap(find.byKey(MultiAgentStoryStudioPlugin.startButtonKey));
+    await tester.pump();
+    await tester.pump();
+    expect(tester.takeException(), isA<StateError>());
+    expect(store.runCalls, 1);
+    expect(find.text('无法启动试写：服务不可用'), findsOneWidget);
+    final retry = find.byKey(MultiAgentStoryStudioPlugin.retryButtonKey);
+    expect(retry, findsOneWidget);
+
+    store.batchRunning = true;
+    store.emit();
+    await tester.pump();
+    expect(find.text('无法启动试写：服务不可用'), findsOneWidget);
+    expect(retry, findsNothing);
+
+    store.batchRunning = false;
+    store.emit();
+    await tester.pump();
+    expect(retry, findsOneWidget);
+
+    store.runError = null;
+    await tester.tap(retry);
+    await tester.pump();
+    await tester.pump();
+    expect(store.runCalls, 2);
+    expect(find.textContaining('无法启动试写'), findsNothing);
+    expect(
+      find.byKey(MultiAgentStoryStudioPlugin.retryButtonKey),
+      findsNothing,
+    );
+  });
+
+  testWidgets('edited candidate retry keeps edited prose and its error label', (
+    tester,
+  ) async {
+    final store = await _pumpControlledStudio(tester, readyCandidate: true);
+    store.runError = '复审失败';
+
+    await tester.tap(find.byKey(WorkbenchCandidatePanel.editButtonKey));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), '作者改稿后的正文。');
+    await tester.pump();
+    await tester.tap(find.text('提交复审'));
+    await tester.pump();
+    await tester.pump();
+    expect(tester.takeException(), isA<StateError>());
+    expect(store.editedProseCalls, ['作者改稿后的正文。']);
+    expect(find.text('无法提交候选稿复审：复审失败'), findsOneWidget);
+    final retry = find.byKey(MultiAgentStoryStudioPlugin.retryButtonKey);
+    expect(retry, findsOneWidget);
+
+    await tester.tap(retry);
+    await tester.pump();
+    await tester.pump();
+    expect(tester.takeException(), isA<StateError>());
+    expect(store.editedProseCalls, ['作者改稿后的正文。', '作者改稿后的正文。']);
+    expect(find.text('无法提交候选稿复审：复审失败'), findsOneWidget);
+    expect(find.textContaining('无法启动试写'), findsNothing);
+  });
 }
 
 Future<void> _openStudioCommands(WidgetTester tester) async {
@@ -345,5 +503,228 @@ class _RejectingPluginSettingsStorage extends InMemoryAppSettingsStorage {
       );
     }
     return super.save(data);
+  }
+}
+
+Future<_ControlledStudioRunStore> _pumpControlledStudio(
+  WidgetTester tester, {
+  bool readyCandidate = false,
+}) async {
+  final registry = createTestRegistry();
+  final storage = InMemoryAppSettingsStorage();
+  await storage.save({
+    'providerName': '测试服务',
+    'baseUrl': 'https://api.example.test/v1',
+    'model': 'gpt-4.1-mini',
+    'apiKey': 'test-key',
+    'connectTimeoutMs': 30000,
+    'sendTimeoutMs': 30000,
+    'receiveTimeoutMs': 30000,
+    'idleTimeoutMs': 30000,
+    'maxConcurrentRequests': 1,
+    'themePreference': 'light',
+    'enabledPluginIds': [_pluginId],
+  });
+  registry.registerFactory<AppSettingsStore>(
+    (_) => AppSettingsStore(storage: storage),
+  );
+  addTearDown(registry.disposeAll);
+  final workspace = registry.resolve<AppWorkspaceStore>();
+  workspace.createProject(projectName: '试写工作室重试测试');
+  final scene = workspace.currentScene;
+  final settings = registry.resolve<AppSettingsStore>();
+  final generation = registry.resolve<StoryGenerationStore>();
+  final initialSnapshot = readyCandidate
+      ? _readyStudioSnapshot(scene.id)
+      : StoryGenerationRunSnapshot(
+          status: StoryGenerationRunStatus.idle,
+          sceneId: scene.id,
+          sceneLabel: '第 1 章',
+          headline: '等待试写',
+          summary: '',
+          stageSummary: '',
+        );
+  final store = _ControlledStudioRunStore(
+    settingsStore: settings,
+    workspaceStore: workspace,
+    generationStore: generation,
+    initialSnapshot: initialSnapshot,
+    sceneScopeId: workspace.currentSceneScopeId,
+  );
+  registry.registerFactory<StoryGenerationRunStore>((_) => store);
+  tester.view.physicalSize = const Size(1280, 820);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [serviceRegistryProvider.overrideWithValue(registry)],
+      child: MaterialApp(
+        theme: AppTheme.light(),
+        home: const WorkbenchShellPage(),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  expect(settings.isReady, isTrue);
+  expect(settings.hasAnyReadyConfiguration, isTrue);
+  await _openStudioCommands(tester);
+  await tester.tap(find.text('在右侧打开 AI 试写'));
+  await tester.pumpAndSettle();
+  expect(find.byKey(MultiAgentStoryStudioPlugin.panelBodyKey), findsOneWidget);
+  return store;
+}
+
+StoryGenerationRunSnapshot _readyStudioSnapshot(String sceneId) {
+  return StoryGenerationRunSnapshot.fromJson({
+    'status': StoryGenerationRunStatus.completed.name,
+    'phase': StoryGenerationRunPhase.feedback.name,
+    'sceneId': sceneId,
+    'sceneLabel': '第 1 章',
+    'headline': 'AI 试写完成',
+    'summary': '候选稿等待作者采纳。',
+    'stageSummary': '候选稿已生成',
+    'runId': 'run-1',
+    'candidateProse': '原始候选正文。',
+    'candidateRevision': 0,
+    'candidateHash': 'candidate-hash',
+    'candidateFinalProseHash': 'final-prose-hash',
+    'candidateDeterministicGateEvidenceHash': 'gate-hash',
+    'candidateFinalCouncilEvidenceHash': 'council-hash',
+    'candidateQualityEvidenceHash': 'quality-hash',
+    'candidatePendingWriteSetHash': 'writes-hash',
+    'candidateMaterialDigest': 'materials-hash',
+    'candidateInputDigest': 'input-hash',
+    'candidateBaseDraftHash': 'draft-hash',
+    'candidateGenerationBundleHash': 'bundle-hash',
+  });
+}
+
+class _ControlledStudioRunStore extends StoryGenerationRunStore {
+  _ControlledStudioRunStore({
+    required super.settingsStore,
+    required super.workspaceStore,
+    required super.generationStore,
+    required StoryGenerationRunSnapshot initialSnapshot,
+    required String sceneScopeId,
+  }) : _currentSnapshot = initialSnapshot,
+       _scopeId = sceneScopeId;
+
+  final String _scopeId;
+  StoryGenerationRunSnapshot _currentSnapshot;
+  bool batchRunning = false;
+  int runCalls = 0;
+  int cancelCalls = 0;
+  String? runError;
+  String? cancelError;
+  Completer<void>? runGate;
+  final editedProseCalls = <String>[];
+
+  @override
+  StoryGenerationRunSnapshot get snapshot => _currentSnapshot;
+
+  @override
+  String get activeSceneScopeId => _scopeId;
+
+  @override
+  bool get isBatchRunning => batchRunning;
+
+  void emit() => notifyListeners();
+
+  @override
+  Future<void> beginEditedCandidateRevision(String prose) async {
+    editedProseCalls.add(prose);
+    _currentSnapshot = _currentSnapshot.copyWith(
+      status: StoryGenerationRunStatus.running,
+      phase: StoryGenerationRunPhase.candidate,
+      candidateProse: prose,
+      clearCandidateProof: true,
+      headline: '作者改稿待复审',
+      summary: '等待复审。',
+      stageSummary: '等待重新验证',
+      errorDetail: '',
+    );
+    notifyListeners();
+  }
+
+  @override
+  Future<void> runCurrentScene({
+    bool forceFailure = false,
+    String? outlineOverride,
+    String? rulesOverride,
+  }) async {
+    runCalls += 1;
+    final gate = runGate;
+    if (gate != null) {
+      _currentSnapshot = StoryGenerationRunSnapshot(
+        status: StoryGenerationRunStatus.running,
+        phase: StoryGenerationRunPhase.draft,
+        sceneId: _currentSnapshot.sceneId,
+        sceneLabel: _currentSnapshot.sceneLabel,
+        headline: 'AI 正在准备本章',
+        summary: '正在准备候选稿。',
+        stageSummary: '正在准备候选稿',
+        runId: _currentSnapshot.runId.isEmpty
+            ? 'run-1'
+            : _currentSnapshot.runId,
+      );
+      notifyListeners();
+      await gate.future;
+      if (_currentSnapshot.status == StoryGenerationRunStatus.running) {
+        _currentSnapshot = _currentSnapshot.copyWith(
+          status: StoryGenerationRunStatus.completed,
+          phase: StoryGenerationRunPhase.feedback,
+          headline: 'AI 试写完成',
+          summary: '试写完成。',
+          stageSummary: '候选稿已生成',
+          errorDetail: '',
+        );
+        notifyListeners();
+      }
+      return;
+    }
+    final error = runError;
+    if (error != null) {
+      _currentSnapshot = _currentSnapshot.copyWith(
+        status: StoryGenerationRunStatus.failed,
+        phase: StoryGenerationRunPhase.fail,
+        headline: 'AI 试写失败',
+        summary: 'AI 写作停止。',
+        stageSummary: '失败',
+        errorDetail: error,
+      );
+      notifyListeners();
+      throw StateError(error);
+    }
+    _currentSnapshot = _currentSnapshot.copyWith(
+      status: StoryGenerationRunStatus.completed,
+      phase: StoryGenerationRunPhase.feedback,
+      headline: 'AI 试写完成',
+      summary: '试写完成。',
+      stageSummary: '候选稿已生成',
+      errorDetail: '',
+    );
+    notifyListeners();
+  }
+
+  @override
+  Future<bool> cancelCurrentRun() async {
+    cancelCalls += 1;
+    final error = cancelError;
+    if (error != null) {
+      throw StateError(error);
+    }
+    if (_currentSnapshot.status != StoryGenerationRunStatus.running) {
+      return false;
+    }
+    _currentSnapshot = _currentSnapshot.copyWith(
+      status: StoryGenerationRunStatus.cancelled,
+      phase: StoryGenerationRunPhase.cancel,
+      headline: 'AI 试写已取消',
+      summary: '试写已取消。',
+      stageSummary: '已取消',
+    );
+    notifyListeners();
+    return true;
   }
 }

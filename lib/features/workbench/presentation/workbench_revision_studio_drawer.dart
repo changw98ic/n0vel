@@ -150,7 +150,7 @@ class _WorkbenchRevisionStudioDrawerState
                       child: Text('批改', style: theme.textTheme.titleSmall),
                     ),
                     IconButton(
-                      tooltip: '关闭审校与评分',
+                      tooltip: '关闭批改',
                       onPressed: widget.onClose,
                       icon: const Icon(Icons.close, size: 18),
                     ),
@@ -462,11 +462,6 @@ class _WorkbenchRevisionStudioDrawerState
     final anchor = item.anchor;
     final finalText = anchor.finalQuotedText;
     final showsFinal = finalText != null && finalText != anchor.quotedText;
-    final resolvedToOriginal =
-        showsFinal &&
-        (anchor.matchState == AnchorMatchState.exact ||
-            (anchor.matchState == AnchorMatchState.reanchored &&
-                anchor.resolvedQuotedText == null));
     final historical =
         item.status == QuickMarkStatus.resolved &&
         anchor.matchState == AnchorMatchState.needsRelocation;
@@ -527,18 +522,15 @@ class _WorkbenchRevisionStudioDrawerState
                           fontWeight: AppDesignTokens.weightMedium,
                         ),
                       ),
-                      if (anchor.matchState == AnchorMatchState.reanchored &&
-                          !(resolvedToOriginal &&
-                              item.status == QuickMarkStatus.resolved))
-                        _badge(context, '已重新定位'),
                       if (historical)
                         _badge(context, '历史记录')
                       else if (anchor.matchState ==
                           AnchorMatchState.needsRelocation)
-                        _badge(context, '锚点需修复', warning: true),
-                      if (resolvedToOriginal) _badge(context, '当前正文为原句'),
-                      if (item.status == QuickMarkStatus.resolved)
-                        _badge(context, '已解决'),
+                        _badge(context, '锚点需修复', warning: true)
+                      else if (item.status == QuickMarkStatus.resolved)
+                        _badge(context, '已解决')
+                      else if (anchor.matchState == AnchorMatchState.reanchored)
+                        _badge(context, '已重新定位'),
                     ],
                   ),
                   const SizedBox(height: AppDesignTokens.space4),
@@ -861,10 +853,20 @@ class _WorkbenchRevisionStudioDrawerState
       ],
       if (report?.tokenUsage case final usage?) ...[
         Divider(color: palette.border),
-        Text(
-          '模型：${usage.providerModel} · Token：${usage.totalTokens ?? '-'}'
-          '（输入 ${usage.promptTokens ?? '-'} / 输出 ${usage.completionTokens ?? '-'}）',
-          style: theme.textTheme.bodySmall,
+        ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          childrenPadding: const EdgeInsets.only(
+            bottom: AppDesignTokens.space8,
+          ),
+          expandedCrossAxisAlignment: CrossAxisAlignment.start,
+          title: Text('模型与 Token', style: theme.textTheme.labelMedium),
+          children: [
+            Text(
+              '模型：${usage.providerModel} · Token：${usage.totalTokens ?? '-'}'
+              '（输入 ${usage.promptTokens ?? '-'} / 输出 ${usage.completionTokens ?? '-'}）',
+              style: theme.textTheme.bodySmall,
+            ),
+          ],
         ),
       ],
     ];

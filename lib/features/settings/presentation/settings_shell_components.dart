@@ -9,6 +9,7 @@ import '../../../app/state/app_settings_storage.dart';
 import '../../../app/state/app_settings_store.dart';
 import '../../../app/state/app_settings_store_validation.dart';
 import '../../../app/theme/app_design_tokens.dart';
+import '../../../app/widgets/app_loading_state.dart';
 import '../../../app/widgets/desktop_shell.dart';
 import '../../account/domain/account_models.dart';
 import '../../account/presentation/account_auth_sheet.dart';
@@ -207,17 +208,24 @@ class _SettingsAiConnectionSectionState
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            DropdownButton<AcpAgent>(
-              value: agent,
-              items: [
-                for (final item in AcpAgent.values)
-                  DropdownMenuItem(value: item, child: Text(item.label)),
-              ],
-              onChanged: (value) {
-                if (value != null && value != agent) {
-                  widget.onSelectAgent(value);
-                }
-              },
+            InputDecorator(
+              decoration: const InputDecoration(labelText: 'AI 工具类型'),
+              child: DropdownButtonHideUnderline(
+                child: DropdownButton<AcpAgent>(
+                  value: agent,
+                  isDense: true,
+                  isExpanded: true,
+                  items: [
+                    for (final item in AcpAgent.values)
+                      DropdownMenuItem(value: item, child: Text(item.label)),
+                  ],
+                  onChanged: (value) {
+                    if (value != null && value != agent) {
+                      widget.onSelectAgent(value);
+                    }
+                  },
+                ),
+              ),
             ),
             const SizedBox(height: AppDesignTokens.space12),
             SettingsFieldInputBox(
@@ -283,7 +291,20 @@ class _SettingsAiConnectionSectionState
               children: [
                 OutlinedButton(
                   onPressed: probing ? null : _probeConnection,
-                  child: Text(probing ? '正在检测…' : '检测连接与模型'),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (probing) ...[
+                        const AppLoadingIndicator(
+                          variant: AppLoadingVariant.inline,
+                          size: 14,
+                          strokeWidth: 2,
+                        ),
+                        const SizedBox(width: AppDesignTokens.space8),
+                      ],
+                      Text(probing ? '正在检测…' : '检测连接与模型'),
+                    ],
+                  ),
                 ),
                 FilledButton(
                   onPressed: () => _saveSettingsPreference(
@@ -563,8 +584,17 @@ class SettingsPluginManagement extends StatelessWidget {
         onChanged: (enabled) async {
           try {
             final result = await settings.setPluginEnabled(_pluginId, enabled);
-            if (!result.succeededWithoutWarnings) {
-              throw StateError(result.detail ?? '无法保存插件设置。');
+            if (!result.succeededWithoutWarnings && context.mounted) {
+              final detail = result.detail?.trim();
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(
+                    detail == null || detail.isEmpty
+                        ? '无法保存插件设置。'
+                        : '无法保存插件设置。$detail',
+                  ),
+                ),
+              );
             }
           } catch (error) {
             if (context.mounted) {
@@ -595,10 +625,47 @@ class SettingsChoiceButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (selected) {
-      return FilledButton(key: buttonKey, onPressed: onTap, child: Text(label));
-    }
-    return OutlinedButton(key: buttonKey, onPressed: onTap, child: Text(label));
+    final theme = Theme.of(context);
+    final palette = desktopPalette(context);
+    return Semantics(
+      selected: selected,
+      child: OutlinedButton(
+        key: buttonKey,
+        onPressed: onTap,
+        style: OutlinedButton.styleFrom(
+          foregroundColor: palette.foregroundPrimary,
+          backgroundColor: selected
+              ? Color.alphaBlend(
+                  palette.primary.withValues(alpha: 0.14),
+                  palette.buttonSecondaryFill,
+                )
+              : palette.buttonSecondaryFill,
+          side: BorderSide(
+            color: selected ? palette.primary : palette.buttonSecondaryBorder,
+            width: selected ? 1.5 : 1,
+          ),
+          textStyle: theme.textTheme.labelMedium?.copyWith(
+            fontWeight: selected
+                ? AppDesignTokens.weightSemibold
+                : AppDesignTokens.weightMedium,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (selected) ...[
+              Icon(
+                Icons.check,
+                size: AppDesignTokens.iconSmall,
+                color: palette.primary,
+              ),
+              const SizedBox(width: AppDesignTokens.space4),
+            ],
+            Text(label),
+          ],
+        ),
+      ),
+    );
   }
 }
 
@@ -656,7 +723,7 @@ class SettingsProviderCatalogCard extends StatelessWidget {
             spacing: AppDesignTokens.space8,
             runSpacing: AppDesignTokens.space8,
             children: [
-              FilledButton.icon(
+              OutlinedButton.icon(
                 onPressed: onAdd,
                 icon: const Icon(Icons.add, size: AppDesignTokens.iconMedium),
                 label: const Text('添加'),
@@ -684,6 +751,8 @@ class SettingsProfileCard extends StatelessWidget {
     required this.onDelete,
     this.onTest,
     this.onSetPrimary,
+    this.isPrimary = false,
+    this.isTesting = false,
     super.key,
   });
 
@@ -692,6 +761,8 @@ class SettingsProfileCard extends StatelessWidget {
   final VoidCallback? onDelete;
   final VoidCallback? onTest;
   final VoidCallback? onSetPrimary;
+  final bool isPrimary;
+  final bool isTesting;
 
   @override
   Widget build(BuildContext context) {
@@ -703,7 +774,10 @@ class SettingsProfileCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: palette.elevated,
         borderRadius: AppDesignTokens.borderRadiusLarge,
-        border: Border.all(color: palette.border),
+        border: Border.all(
+          color: isPrimary ? palette.primary : palette.border,
+          width: isPrimary ? 1.5 : 1,
+        ),
       ),
       child: Row(
         children: [
@@ -711,9 +785,56 @@ class SettingsProfileCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  '${profile.providerName} · ${profile.model}',
-                  style: theme.textTheme.bodyMedium,
+                Wrap(
+                  spacing: AppDesignTokens.space8,
+                  runSpacing: AppDesignTokens.space4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      '${profile.providerName} · ${profile.model}',
+                      style: theme.textTheme.bodyMedium,
+                    ),
+                    if (isPrimary)
+                      Semantics(
+                        container: true,
+                        label: '默认模型',
+                        excludeSemantics: true,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppDesignTokens.space8,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Color.alphaBlend(
+                              palette.primary.withValues(alpha: 0.14),
+                              palette.elevated,
+                            ),
+                            borderRadius: BorderRadius.circular(
+                              AppDesignTokens.radiusFull,
+                            ),
+                            border: Border.all(color: palette.primary),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.radio_button_checked,
+                                size: 14,
+                                color: palette.primary,
+                              ),
+                              const SizedBox(width: AppDesignTokens.space4),
+                              Text(
+                                '默认',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: palette.primary,
+                                  fontWeight: AppDesignTokens.weightSemibold,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
                 const SizedBox(height: AppDesignTokens.space4),
                 Text(
@@ -726,17 +847,23 @@ class SettingsProfileCard extends StatelessWidget {
           ),
           if (onTest != null)
             IconButton(
-              icon: const Icon(
-                Icons.wifi_tethering,
-                size: AppDesignTokens.iconMedium,
-              ),
-              onPressed: onTest,
-              tooltip: '测试连接',
+              icon: isTesting
+                  ? const AppLoadingIndicator(
+                      variant: AppLoadingVariant.inline,
+                      size: 16,
+                      strokeWidth: 2,
+                    )
+                  : const Icon(
+                      Icons.wifi_tethering,
+                      size: AppDesignTokens.iconMedium,
+                    ),
+              onPressed: isTesting ? null : onTest,
+              tooltip: isTesting ? '正在测试连接' : '测试连接',
             ),
-          if (onSetPrimary != null)
+          if (!isPrimary && onSetPrimary != null)
             IconButton(
               icon: const Icon(
-                Icons.radio_button_checked,
+                Icons.radio_button_unchecked,
                 size: AppDesignTokens.iconMedium,
               ),
               onPressed: onSetPrimary,
@@ -804,12 +931,9 @@ class SettingsRouteCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Tooltip(
-                  message: route.traceNamePattern,
-                  child: Text(
-                    tracePatternLabel(route.traceNamePattern),
-                    style: theme.textTheme.bodyMedium,
-                  ),
+                Text(
+                  tracePatternLabel(route.traceNamePattern),
+                  style: theme.textTheme.bodyMedium,
                 ),
                 const SizedBox(height: AppDesignTokens.space4),
                 Text(
@@ -843,7 +967,7 @@ class SettingsRouteCard extends StatelessWidget {
 }
 
 const kRoutePatternOptions = <(String, String)>[
-  ('scene_prose_generation', '散文生成'),
+  ('scene_prose_generation', '正文写作'),
   ('scene_director_polish', '导演润色'),
   ('scene_roleplay_turn', '角色扮演回合'),
   ('scene_roleplay_arbitrate', '角色仲裁'),

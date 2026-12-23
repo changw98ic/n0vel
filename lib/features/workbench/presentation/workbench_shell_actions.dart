@@ -2,6 +2,21 @@ part of 'workbench_shell_page.dart';
 
 enum _DraftRecovery { retry, discard }
 
+class _StoryContextUiState {
+  bool isLoading = false;
+  String? error;
+  int requestVersion = 0;
+}
+
+final _storyContextUiStates = Expando<_StoryContextUiState>(
+  'workbenchStoryContextUiState',
+);
+
+extension _WorkbenchStoryContextUi on _WorkbenchShellPageState {
+  _StoryContextUiState get _storyContextUi =>
+      _storyContextUiStates[this] ??= _StoryContextUiState();
+}
+
 extension _WorkbenchShellActions on _WorkbenchShellPageState {
   void _toggleChapterDrawer() {
     _orb.toggleChapterDrawer();
@@ -154,30 +169,34 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
 
       final choice = await showDialog<_DraftRecovery>(
         context: context,
-        barrierLabel: '取消',
-        builder: (dialogContext) => DesktopModalDialog(
-          title: '正文保存失败',
-          description: flushError == null
-              ? '最新正文仍在编辑器中。请选择是否重试保存。'
-              : '最新正文仍在编辑器中。保存失败：$flushError',
-          body: null,
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: const Text('取消'),
-            ),
-            TextButton(
-              onPressed: () =>
-                  Navigator.of(dialogContext).pop(_DraftRecovery.discard),
-              child: const Text('放弃离开'),
-            ),
-            FilledButton(
-              onPressed: () =>
-                  Navigator.of(dialogContext).pop(_DraftRecovery.retry),
-              child: const Text('重试保存'),
-            ),
-          ],
-        ),
+        barrierLabel: '留在本章',
+        builder: (dialogContext) {
+          final palette = desktopPalette(dialogContext);
+          return DesktopModalDialog(
+            title: '正文保存失败',
+            description: flushError == null
+                ? '最新正文仍在编辑器中。请选择留在本章、重试保存，或不保存并离开。'
+                : '最新正文仍在编辑器中。保存失败：$flushError',
+            body: null,
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: const Text('留在本章'),
+              ),
+              TextButton(
+                style: TextButton.styleFrom(foregroundColor: palette.danger),
+                onPressed: () =>
+                    Navigator.of(dialogContext).pop(_DraftRecovery.discard),
+                child: const Text('不保存，仍然离开'),
+              ),
+              FilledButton(
+                onPressed: () =>
+                    Navigator.of(dialogContext).pop(_DraftRecovery.retry),
+                child: const Text('重试保存'),
+              ),
+            ],
+          );
+        },
       );
       if (!mounted) return false;
       if (choice == _DraftRecovery.discard) return true;
@@ -339,15 +358,15 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
     _savingManualSnapshot = true;
     try {
       final saved = await versions.captureSnapshotAndPersist(
-        label: '手动恢复点',
+        label: '手动快照',
         content: text,
         kind: VersionSnapshotKind.manual,
       );
       if (mounted) {
-        _showWorkbenchMessage(saved ? '已保存恢复点' : '当前正文与最近快照一致');
+        _showWorkbenchMessage(saved ? '已保存快照' : '当前正文与最近快照一致');
       }
     } catch (error) {
-      if (mounted) _showWorkbenchMessage('保存恢复点失败：$error');
+      if (mounted) _showWorkbenchMessage('保存快照失败：$error');
     } finally {
       _savingManualSnapshot = false;
     }
@@ -383,7 +402,7 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
     }
     final scopeId = _draftStore.activeProjectId;
     await _orb.versionStore.captureSnapshotAndPersist(
-      label: '批量替换前恢复点',
+      label: '批量替换前快照',
       content: _draftController.text,
       kind: VersionSnapshotKind.restore,
       force: true,
@@ -403,7 +422,7 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
         final scopeId = _draftStore.activeProjectId;
         final original = _draftController.text;
         if (entry.content == original) {
-          _showWorkbenchMessage('正文已与此恢复点一致');
+          _showWorkbenchMessage('正文已与此快照一致');
           return;
         }
 
@@ -422,7 +441,7 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
           );
           if (!_isActiveScope(scopeId)) return;
           if (_draftController.text != original) {
-            _showWorkbenchMessage('正文已变化，请重新确认恢复点');
+            _showWorkbenchMessage('正文已变化，请重新确认快照');
             return;
           }
           await _draftStore.updateTextAndPersist(entry.content);
@@ -477,7 +496,7 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
           keys: r'\',
         ),
         command('new-scene', '新建章节', Icons.add, _createScene, keys: 'N'),
-        command('save', '保存恢复点', Icons.save_outlined, _saveSnapshot, keys: 'S'),
+        command('save', '保存快照', Icons.save_outlined, _saveSnapshot, keys: 'S'),
         if (currentScene != null)
           command(
             'complete-scene',
@@ -490,7 +509,7 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
           ),
         command(
           'versions',
-          '版本恢复点',
+          '版本快照',
           Icons.history,
           _toggleSnapshotDrawer,
           keys: 'Shift+H',
@@ -543,7 +562,7 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
           ),
           command(
             'revision',
-            '打开审校与章节评分',
+            '打开批改',
             Icons.fact_check_outlined,
             () => _openWorkbenchPanel(WorkbenchToolPanel.revision),
             keys: 'Shift+J',
@@ -617,7 +636,7 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
         if (studioEnabled)
           command(
             'panel/${MultiAgentStoryStudioPlugin.panelId}',
-            '在右侧打开${MultiAgentStoryStudioPlugin.panelLabel}',
+            '在右侧打开 ${MultiAgentStoryStudioPlugin.panelLabel}',
             Icons.groups_outlined,
             _toggleStudioPanel,
             group: '插件',
@@ -1936,13 +1955,13 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
       onBeforeAccept: () async {
         try {
           await _orb.versionStore.captureSnapshotAndPersist(
-            label: 'AI 批量修订前恢复点',
+            label: 'AI 批量修订前快照',
             content: original,
             kind: VersionSnapshotKind.preAiBatch,
             force: true,
           );
         } catch (error) {
-          return '批量修订前恢复点保存失败：$error';
+          return '批量修订前快照保存失败：$error';
         }
         return null;
       },
@@ -2183,13 +2202,17 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
   }
 
   Future<void> _refreshStoryContext() async {
+    final ui = _storyContextUi;
+    final request = ++ui.requestVersion;
     final workspace = _orb.workspaceStore;
     final scene = workspace.currentSceneOrNull;
     if (scene == null) {
-      if (_storyContext != null) {
+      if (_storyContext != null || ui.isLoading || ui.error != null) {
         _updateView(() {
           _storyContext = null;
           _foreshadowingCache = null;
+          ui.isLoading = false;
+          ui.error = null;
         });
       }
       return;
@@ -2198,10 +2221,17 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
     final projectId = workspace.currentProjectId;
     final registry = ref.read(serviceRegistryProvider);
     final service = ref.read(storyContextIndexServiceProvider);
+    if (!ui.isLoading || ui.error != null) {
+      _updateView(() {
+        ui.isLoading = true;
+        ui.error = null;
+      });
+    }
     try {
       final loading = _loadStorySources(projectId);
       final sources = await loading;
       if (!_isActiveScope(scope) ||
+          request != ui.requestVersion ||
           !identical(_storySources, loading) ||
           workspace.currentSceneOrNull?.id != scene.id) {
         return;
@@ -2251,17 +2281,33 @@ extension _WorkbenchShellActions on _WorkbenchShellPageState {
       );
       _updateView(() {
         _storyContext = next;
+        ui.isLoading = false;
+        ui.error = null;
         _refreshForeshadowingHints();
       });
     } catch (error) {
-      if (_isActiveScope(scope)) {
+      if (_isActiveScope(scope) && request == ui.requestVersion) {
         _updateView(() {
           _storyContext = null;
           _foreshadowingCache = null;
+          ui.isLoading = false;
+          ui.error = '$error';
         });
         _showWorkbenchMessage('故事上下文读取失败：$error');
       }
     }
+  }
+
+  void _retryStoryContextDrawer(String? previousScopeId) {
+    _storySources = null;
+    if (previousScopeId != null) {
+      _previousSceneTails.remove(previousScopeId);
+    }
+    final ui = _storyContextUi;
+    ui.error = null;
+    ui.isLoading = true;
+    _updateView(() {});
+    unawaited(_refreshStoryContext());
   }
 
   Future<

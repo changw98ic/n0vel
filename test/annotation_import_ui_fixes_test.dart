@@ -506,7 +506,7 @@ void main() {
           tester.widget<FilledButton>(confirmFinder);
       expect(confirmButton().onPressed, isNull);
       expect(find.text('已选择 0 / 2 条，还差 2 条'), findsOneWidget);
-      expect(find.text('还有 2 条批注未选择，全部选择后才能导入。'), findsOneWidget);
+      expect(find.text('还有 2 条批注未选择，可逐条选择，或点击“其余全部跳过”直接导入。'), findsOneWidget);
       expect(find.text('未选择'), findsNWidgets(2));
       expect(find.text('1. 第二卷 故乡 · 第一章 对白'), findsOneWidget);
       expect(find.text('备注：第二条'), findsOneWidget);
@@ -518,7 +518,7 @@ void main() {
       await tester.pump();
 
       expect(find.text('已选择 1 / 2 条，还差 1 条'), findsOneWidget);
-      expect(find.text('还有 1 条批注未选择，全部选择后才能导入。'), findsOneWidget);
+      expect(find.text('还有 1 条批注未选择，可逐条选择，或点击“其余全部跳过”直接导入。'), findsOneWidget);
       expect(find.text('已选第 2 处'), findsOneWidget);
       expect(find.text('未选择'), findsOneWidget);
       expect(confirmButton().onPressed, isNull);
@@ -577,7 +577,7 @@ void main() {
       await tester.pump();
       expect(find.text('已全部选择'), findsOneWidget);
       expect(find.text('已选择跳过'), findsOneWidget);
-      expect(find.text('还有 1 条批注未选择，全部选择后才能导入。'), findsNothing);
+      expect(find.text('还有 1 条批注未选择，可逐条选择，或点击“其余全部跳过”直接导入。'), findsNothing);
       expect(confirmButton().onPressed, isNotNull);
       final skipTile = tester.widget<RadioListTile<int>>(find.byKey(skipKey));
       expect(skipTile.selected, isTrue);
@@ -876,7 +876,7 @@ void main() {
 
     expect(_statusMessage(tester), '已取消导入，未导入任何内容。');
     expect(find.byIcon(Icons.error_outline), findsNothing);
-    expect(find.byIcon(Icons.check_circle_outline), findsOneWidget);
+    expect(find.byIcon(Icons.info_outline), findsOneWidget);
     expect(
       tester
           .widget<OutlinedButton>(

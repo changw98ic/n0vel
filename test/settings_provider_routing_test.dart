@@ -94,7 +94,10 @@ void main() {
     await openRoutingTab(tester);
     await tapVisibleKey(tester, SettingsShellPage.addProfileButtonKey);
 
-    await tester.enterText(find.widgetWithText(TextField, '标识（英文，唯一）'), id);
+    await tester.enterText(
+      find.widgetWithText(TextField, '配置标识（英文，唯一，用于区分配置）'),
+      id,
+    );
     await tester.enterText(find.widgetWithText(TextField, '模型服务名称'), name);
     await tester.enterText(find.widgetWithText(TextField, '接口地址'), url);
     await tester.enterText(find.widgetWithText(TextField, '模型'), model);
@@ -587,8 +590,7 @@ void main() {
 
       expect(find.byType(DesktopModalDialog), findsNothing);
       expect(find.text('暂未单独分配，全部使用默认模型。'), findsNothing);
-      expect(find.text('散文生成'), findsOneWidget);
-      expect(find.byTooltip('scene_prose_generation'), findsOneWidget);
+      expect(find.text('正文写作'), findsOneWidget);
       expect(find.textContaining('智谱 GLM'), findsWidgets);
     });
   });

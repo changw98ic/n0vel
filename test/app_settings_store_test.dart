@@ -1352,6 +1352,146 @@ void main() {
       expect(llmClient.calls, 1);
     },
   );
+
+  test(
+    'concurrent connection tests keep only the latest result and provider name',
+    () async {
+      final client = _GateByModelLlmClient();
+      final store = AppSettingsStore(
+        storage: InMemoryAppSettingsStorage(),
+        llmClient: client,
+      );
+      addTearDown(store.dispose);
+      const baseUrl = 'http://127.0.0.1:3456/v1';
+
+      final first = store.testConnection(
+        baseUrl: baseUrl,
+        model: 'model-a',
+        apiKey: '',
+        providerName: '服务A',
+      );
+      await client.waitStarted('model-a');
+      expect(
+        store.connectionTestState.status,
+        AppSettingsConnectionTestStatus.running,
+      );
+      expect(store.connectionTestState.providerName, '服务A');
+
+      final second = store.testConnection(
+        baseUrl: baseUrl,
+        model: 'model-b',
+        apiKey: '',
+        providerName: '服务B',
+      );
+      await client.waitStarted('model-b');
+      expect(
+        store.connectionTestState.status,
+        AppSettingsConnectionTestStatus.running,
+      );
+      expect(store.connectionTestState.providerName, '服务B');
+
+      client.complete(
+        'model-b',
+        const AppLlmChatResult.success(text: 'pong-b', latencyMs: 42),
+      );
+      await second;
+      expect(
+        store.connectionTestState.status,
+        AppSettingsConnectionTestStatus.success,
+      );
+      expect(store.connectionTestState.providerName, '服务B');
+      expect(store.connectionTestState.message, 'model-b · 42ms');
+
+      client.complete(
+        'model-a',
+        const AppLlmChatResult.failure(
+          failureKind: AppLlmFailureKind.network,
+          detail: '旧请求失败',
+        ),
+      );
+      await first;
+      expect(
+        store.connectionTestState.status,
+        AppSettingsConnectionTestStatus.success,
+      );
+      expect(store.connectionTestState.providerName, '服务B');
+      expect(store.connectionTestState.message, 'model-b · 42ms');
+    },
+  );
+
+  test(
+    'saving settings clears connection test result and ignores stale completion',
+    () async {
+      final client = _GateByModelLlmClient();
+      final store = AppSettingsStore(
+        storage: InMemoryAppSettingsStorage(),
+        llmClient: client,
+      );
+      addTearDown(store.dispose);
+      const baseUrl = 'http://127.0.0.1:3456/v1';
+
+      client.complete(
+        'model-a',
+        const AppLlmChatResult.success(text: 'pong', latencyMs: 12),
+      );
+      await store.testConnection(
+        baseUrl: baseUrl,
+        model: 'model-a',
+        apiKey: '',
+        providerName: '服务A',
+      );
+      expect(
+        store.connectionTestState.status,
+        AppSettingsConnectionTestStatus.success,
+      );
+      expect(store.connectionTestState.providerName, '服务A');
+
+      await store.saveWithFeedback(
+        providerName: '保存服务',
+        baseUrl: baseUrl,
+        model: 'model-a',
+        apiKey: '',
+        timeoutMs: 30000,
+      );
+      expect(
+        store.connectionTestState.status,
+        AppSettingsConnectionTestStatus.idle,
+      );
+      expect(store.connectionTestState.providerName, isNull);
+      final savedFeedback = store.feedback;
+      expect(savedFeedback.title, isNot('连接测试成功'));
+
+      final pending = store.testConnection(
+        baseUrl: baseUrl,
+        model: 'model-b',
+        apiKey: '',
+        providerName: '服务B',
+      );
+      await client.waitStarted('model-b');
+      expect(store.connectionTestState.providerName, '服务B');
+
+      await store.saveWithFeedback(
+        providerName: '再保存服务',
+        baseUrl: baseUrl,
+        model: 'model-a',
+        apiKey: '',
+        timeoutMs: 30000,
+      );
+      final afterSecondSave = store.feedback;
+      client.complete(
+        'model-b',
+        const AppLlmChatResult.success(text: 'pong-b', latencyMs: 9),
+      );
+      await pending;
+      expect(
+        store.connectionTestState.status,
+        AppSettingsConnectionTestStatus.idle,
+      );
+      expect(store.connectionTestState.providerName, isNull);
+      expect(store.feedback.title, afterSecondSave.title);
+      expect(store.feedback.message, afterSecondSave.message);
+    },
+  );
 }
 
 Future<HttpServer> _startSettingsLlmServer(
@@ -1810,6 +1950,37 @@ class _InMemoryAppEventLogStorage implements AppEventLogStorage {
   @override
   Future<void> write(AppEventLogEntry entry) async {
     entries.add(entry);
+  }
+}
+
+class _GateByModelLlmClient implements AppLlmClient {
+  final _gates = <String, Completer<AppLlmChatResult>>{};
+  final _started = <String, Completer<void>>{};
+  final calls = <String>[];
+
+  void complete(String model, AppLlmChatResult result) {
+    final gate = _gates.putIfAbsent(model, Completer<AppLlmChatResult>.new);
+    if (!gate.isCompleted) gate.complete(result);
+  }
+
+  Future<void> waitStarted(String model) {
+    if (calls.contains(model)) return Future<void>.value();
+    return _started.putIfAbsent(model, Completer<void>.new).future;
+  }
+
+  @override
+  Future<AppLlmChatResult> chat(AppLlmChatRequest request) {
+    calls.add(request.model);
+    final started = _started.putIfAbsent(request.model, Completer<void>.new);
+    if (!started.isCompleted) started.complete();
+    return _gates
+        .putIfAbsent(request.model, Completer<AppLlmChatResult>.new)
+        .future;
+  }
+
+  @override
+  Stream<String> chatStream(AppLlmChatRequest request) {
+    throw UnimplementedError('chatStream');
   }
 }
 

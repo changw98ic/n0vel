@@ -78,7 +78,7 @@ class _ChapterListPanel extends ConsumerWidget {
                 OutlinedButton.icon(
                   onPressed: () => showChapterBatchDialog(context),
                   icon: const Icon(Icons.playlist_play),
-                  label: const Text('批量生成'),
+                  label: const Text('多章批量生成'),
                 ),
               Expanded(
                 child: ListView(
@@ -303,6 +303,7 @@ class _WorkbenchStudioRail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = desktopPalette(context);
+    final theme = Theme.of(context);
 
     Widget railButton({
       required IconData icon,
@@ -313,7 +314,6 @@ class _WorkbenchStudioRail extends StatelessWidget {
       bool selected = false,
       bool showDot = false,
     }) {
-      final theme = Theme.of(context);
       return Tooltip(
         message: tooltip,
         waitDuration: const Duration(milliseconds: 300),
@@ -346,11 +346,11 @@ class _WorkbenchStudioRail extends StatelessWidget {
                         Text(
                           label,
                           style: theme.textTheme.labelSmall?.copyWith(
-                            fontSize: 10,
-                            height: 1.1,
+                            fontSize: 12,
+                            height: 1.15,
                             color: selected
                                 ? palette.foregroundPrimary
-                                : palette.tertiaryText,
+                                : palette.secondaryText,
                             fontWeight: selected
                                 ? AppDesignTokens.weightSemibold
                                 : AppDesignTokens.weightRegular,
@@ -379,6 +379,7 @@ class _WorkbenchStudioRail extends StatelessWidget {
                   top: 5,
                   right: 5,
                   child: Container(
+                    key: const ValueKey('workbench-rail-revision-dot'),
                     width: 6,
                     height: 6,
                     decoration: const BoxDecoration(
@@ -389,6 +390,143 @@ class _WorkbenchStudioRail extends StatelessWidget {
                 ),
             ],
           ),
+        ),
+      );
+    }
+
+    final moreSelected =
+        activePanel == WorkbenchToolPanel.dialogue ||
+        activePanel == WorkbenchToolPanel.subScenes ||
+        activePanel == WorkbenchToolPanel.settings ||
+        isDialogueActive ||
+        isSnapshotOpen;
+
+    void handleMoreAction(_RailMoreAction action) {
+      switch (action) {
+        case _RailMoreAction.dialogue:
+          onToggleDialogue();
+        case _RailMoreAction.subScenes:
+          onToggleSubScenes();
+        case _RailMoreAction.snapshots:
+          onToggleSnapshots();
+        case _RailMoreAction.localCheck:
+          onRunLocalCheck();
+        case _RailMoreAction.settings:
+          onOpenSettings();
+      }
+    }
+
+    Widget moreMenuButton() {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 3),
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Material(
+              color: moreSelected ? palette.subtle : Colors.transparent,
+              borderRadius: AppDesignTokens.borderRadiusMedium,
+              child: PopupMenuButton<_RailMoreAction>(
+                key: const ValueKey('workbench-rail-more-button'),
+                tooltip: '更多工具',
+                onSelected: handleMoreAction,
+                itemBuilder: (context) => [
+                  if (reviewAvailable) ...[
+                    PopupMenuItem(
+                      value: _RailMoreAction.dialogue,
+                      child: _railMenuItem(
+                        palette,
+                        icon: Icons.forum_outlined,
+                        label: '对白',
+                        tooltip: '对白模式',
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: _RailMoreAction.subScenes,
+                      child: _railMenuItem(
+                        palette,
+                        icon: Icons.view_agenda_outlined,
+                        label: '分场',
+                        tooltip: '分场审阅',
+                      ),
+                    ),
+                  ],
+                  PopupMenuItem(
+                    key: WorkbenchShellPage.openVersionsButtonKey,
+                    value: _RailMoreAction.snapshots,
+                    child: _railMenuItem(
+                      palette,
+                      icon: Icons.history,
+                      label: '版本快照',
+                      tooltip: '版本快照',
+                    ),
+                  ),
+                  if (reviewAvailable)
+                    PopupMenuItem(
+                      value: _RailMoreAction.localCheck,
+                      child: _railMenuItem(
+                        palette,
+                        icon: Icons.spellcheck,
+                        label: '快速检查',
+                        tooltip: '快速检查',
+                      ),
+                    ),
+                  const PopupMenuDivider(),
+                  PopupMenuItem(
+                    value: _RailMoreAction.settings,
+                    child: _railMenuItem(
+                      palette,
+                      icon: Icons.tune_outlined,
+                      label: '设置',
+                      tooltip: 'AI 连接与设置',
+                    ),
+                  ),
+                ],
+                child: SizedBox(
+                  width: 44,
+                  height: 44,
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        Icons.more_horiz,
+                        size: 18,
+                        color: moreSelected
+                            ? palette.primary
+                            : palette.secondaryText,
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '更多',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          fontSize: 12,
+                          height: 1.15,
+                          color: moreSelected
+                              ? palette.foregroundPrimary
+                              : palette.secondaryText,
+                          fontWeight: moreSelected
+                              ? AppDesignTokens.weightSemibold
+                              : AppDesignTokens.weightRegular,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            if (moreSelected)
+              Positioned(
+                left: -6,
+                top: 8,
+                bottom: 8,
+                child: Container(
+                  width: 3,
+                  decoration: BoxDecoration(
+                    color: appImpastoVermilion,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+          ],
         ),
       );
     }
@@ -418,75 +556,51 @@ class _WorkbenchStudioRail extends StatelessWidget {
               selected: activePanel == WorkbenchToolPanel.reference,
               onPressed: onToggleReference,
             ),
-            if (reviewAvailable) ...[
+            if (reviewAvailable)
               railButton(
                 icon: Icons.fact_check_outlined,
                 label: '批改',
-                tooltip: '标注与批量修改',
+                tooltip: '批改',
                 selected: activePanel == WorkbenchToolPanel.revision,
                 showDot: hasRevisionBadge,
                 onPressed: onToggleRevision,
               ),
-              railButton(
-                icon: Icons.forum_outlined,
-                label: '对白',
-                tooltip: '对白模式',
-                selected:
-                    isDialogueActive ||
-                    activePanel == WorkbenchToolPanel.dialogue,
-                onPressed: onToggleDialogue,
-              ),
-              railButton(
-                icon: Icons.view_agenda_outlined,
-                label: '分场',
-                tooltip: '分场审阅',
-                selected: activePanel == WorkbenchToolPanel.subScenes,
-                onPressed: onToggleSubScenes,
-              ),
-            ],
             railButton(
               icon: Icons.auto_stories_outlined,
-              label: '设定',
+              label: '上下文',
               tooltip: '故事上下文',
               selected: activePanel == WorkbenchToolPanel.resources,
               onPressed: onToggleStoryContext,
             ),
-            railButton(
-              key: WorkbenchShellPage.openVersionsButtonKey,
-              icon: Icons.history,
-              label: '快照',
-              tooltip: '版本恢复点',
-              selected: isSnapshotOpen,
-              onPressed: onToggleSnapshots,
-            ),
-            if (reviewAvailable) ...[
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppDesignTokens.space12,
-                  vertical: AppDesignTokens.space4,
-                ),
-                child: Divider(color: palette.border, height: 1),
-              ),
-              railButton(
-                icon: Icons.spellcheck,
-                label: '快检',
-                tooltip: '快速检查',
-                onPressed: onRunLocalCheck,
-              ),
-            ],
             const Spacer(),
-            railButton(
-              icon: Icons.tune_outlined,
-              label: '设置',
-              tooltip: 'AI 连接与设置',
-              onPressed: onOpenSettings,
-            ),
+            moreMenuButton(),
             const SizedBox(height: AppDesignTokens.space8),
           ],
         ),
       ),
     );
   }
+}
+
+enum _RailMoreAction { dialogue, subScenes, snapshots, localCheck, settings }
+
+Widget _railMenuItem(
+  DesktopPalette palette, {
+  required IconData icon,
+  required String label,
+  required String tooltip,
+}) {
+  return Tooltip(
+    message: tooltip,
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 18, color: palette.secondaryText),
+        const SizedBox(width: AppDesignTokens.space8),
+        Text(label),
+      ],
+    ),
+  );
 }
 
 class _EntityHoverLayout extends SingleChildLayoutDelegate {

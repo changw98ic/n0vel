@@ -274,7 +274,7 @@ void main() {
           if (category == QuickMarkCategory.custom) continue;
           expect(find.text(category.label).hitTestable(), findsOneWidget);
         }
-        final confirm = find.widgetWithText(FilledButton, '确认');
+        final confirm = find.widgetWithText(FilledButton, '添加标注');
         expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
         await _tap(tester, find.text(QuickMarkCategory.typo.label));
         expect(result, isNull);
@@ -385,7 +385,7 @@ void main() {
             '全选',
             '快速标注',
             '带入 AI 对话讨论',
-            '保存为一场戏',
+            '保存为分场',
           ]) {
             expect(find.text(label), findsOneWidget);
           }
@@ -395,7 +395,7 @@ void main() {
           await showMenuForSelection(
             const TextSelection(baseOffset: 0, extentOffset: 13),
           );
-          await _tap(tester, find.text('保存为一场戏'));
+          await _tap(tester, find.text('保存为分场'));
           expect(savedSubScene, isTrue);
 
           await showMenuForSelection(
@@ -404,8 +404,8 @@ void main() {
           await _tap(tester, find.text('快速标注'));
           await _tap(tester, find.text(QuickMarkCategory.pacing.label));
           expect(selectedMark, isNull);
-          expect(find.text('添加标注'), findsOneWidget);
-          await _tap(tester, find.text('确认'));
+          expect(find.text('添加标注'), findsNWidgets(2));
+          await _tap(tester, find.widgetWithText(FilledButton, '添加标注'));
           expect(selectedMark, (
             category: QuickMarkCategory.pacing,
             note: QuickMarkCategory.pacing.label,
@@ -415,7 +415,7 @@ void main() {
           expect(find.text('全选'), findsOneWidget);
           expect(find.text('快速标注'), findsNothing);
           expect(find.text('带入 AI 对话讨论'), findsNothing);
-          expect(find.text('保存为一场戏'), findsNothing);
+          expect(find.text('保存为分场'), findsNothing);
         },
       );
 

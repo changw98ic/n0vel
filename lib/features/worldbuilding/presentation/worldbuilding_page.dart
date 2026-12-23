@@ -1,5 +1,3 @@
-import 'dart:ui';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -7,19 +5,14 @@ import '../../../app/di/app_providers.dart';
 import '../../../app/navigation/app_navigator.dart';
 import '../../../app/state/app_workspace_store.dart';
 import '../../../app/theme/app_design_tokens.dart';
+import '../../../app/widgets/app_dialog.dart';
 import '../../../app/widgets/app_empty_state.dart';
-import '../../../app/widgets/app_scrollbar.dart';
 import '../../../app/widgets/app_list_filter.dart';
+import '../../../app/widgets/app_scrollbar.dart';
 import '../../../app/widgets/desktop_shell.dart';
 import 'worldbuilding_components.dart';
 
-enum WorldbuildingUiState {
-  ready,
-  empty,
-  filterNoResults,
-  missingType,
-  deleteParentConfirm,
-}
+enum WorldbuildingUiState { ready, empty, filterNoResults, missingType }
 
 class WorldbuildingPage extends ConsumerStatefulWidget {
   const WorldbuildingPage({
@@ -42,6 +35,29 @@ class WorldbuildingPage extends ConsumerStatefulWidget {
   static const deleteButtonKey = ValueKey<String>(
     'worldbuilding-delete-button',
   );
+  static const treePanelKey = ValueKey<String>('worldbuilding-tree-panel');
+  static const detailPanelKey = ValueKey<String>('worldbuilding-detail-panel');
+  static const rulesPanelKey = ValueKey<String>('worldbuilding-rules-panel');
+  static const addRuleButtonKey = ValueKey<String>('worldbuilding-add-rule');
+  static const clearSearchButtonKey = ValueKey<String>(
+    'worldbuilding-clear-search',
+  );
+  static const addLinkedSceneButtonKey = ValueKey<String>(
+    'worldbuilding-add-linked-scene',
+  );
+  static const sceneSearchFieldKey = ValueKey<String>(
+    'worldbuilding-scene-search',
+  );
+  static const confirmAddScenesButtonKey = ValueKey<String>(
+    'worldbuilding-confirm-add-scenes',
+  );
+
+  static ValueKey<String> linkedSceneChipKey(String sceneId) =>
+      ValueKey<String>('worldbuilding-linked-scene-$sceneId');
+  static ValueKey<String> unlinkSceneButtonKey(String sceneId) =>
+      ValueKey<String>('worldbuilding-unlink-scene-$sceneId');
+  static ValueKey<String> sceneOptionKey(String sceneId) =>
+      ValueKey<String>('worldbuilding-scene-option-$sceneId');
 
   final WorldbuildingUiState uiState;
 
@@ -52,7 +68,6 @@ class WorldbuildingPage extends ConsumerStatefulWidget {
 class _WorldbuildingPageState extends ConsumerState<WorldbuildingPage> {
   String? _selectedNodeId;
   int _sortIndex = 0;
-  bool _showDeleteOverlay = false;
   final TextEditingController _searchController = TextEditingController();
   final ScrollController _treeScrollController = ScrollController();
   final ScrollController _detailScrollController = ScrollController();
@@ -85,6 +100,7 @@ class _WorldbuildingPageState extends ConsumerState<WorldbuildingPage> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final palette = desktopPalette(context);
     final workspace = ref.watch(appWorkspaceStoreProvider);
     final resources = workspace.resourceLibraryFacade;
     final projectScenes = workspace.projectSceneFacade;
@@ -99,65 +115,32 @@ class _WorldbuildingPageState extends ConsumerState<WorldbuildingPage> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Left: Category tree (260px glass)
           SizedBox(
             width: 260,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(AppDesignTokens.radiusXLarge),
-              child: BackdropFilter(
-                filter: ImageFilter.blur(
-                  sigmaX: AppDesignTokens.glassBlurRadius,
-                  sigmaY: AppDesignTokens.glassBlurRadius,
-                ),
-                child: Container(
-                  decoration: frostedSidebarDecoration(context),
-                  padding: const EdgeInsets.all(18),
-                  child: _buildTree(theme, nodes, visibleNodes, current),
-                ),
-              ),
+            child: Container(
+              key: WorldbuildingPage.treePanelKey,
+              decoration: appPanelDecoration(context, color: palette.sidebar),
+              padding: const EdgeInsets.all(18),
+              child: _buildTree(theme, nodes, visibleNodes, current),
             ),
           ),
           const SizedBox(width: 24),
-          // Center: Detail (fill)
           Expanded(
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(AppDesignTokens.radiusXLarge),
-              child: BackdropFilter(
-                filter: ImageFilter.blur(
-                  sigmaX: AppDesignTokens.glassBlurRadius,
-                  sigmaY: AppDesignTokens.glassBlurRadius,
-                ),
-                child: Container(
-                  decoration: glassCardDecoration(context),
-                  padding: const EdgeInsets.all(20),
-                  child: _buildDetail(theme, resources, visibleNodes, current),
-                ),
-              ),
+            child: Container(
+              key: WorldbuildingPage.detailPanelKey,
+              decoration: appPanelDecoration(context, color: palette.surface),
+              padding: const EdgeInsets.all(20),
+              child: _buildDetail(theme, resources, projectScenes, current),
             ),
           ),
           const SizedBox(width: 24),
-          // Right: Rules panel (320px)
           SizedBox(
             width: 320,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(AppDesignTokens.radiusXLarge),
-              child: BackdropFilter(
-                filter: ImageFilter.blur(
-                  sigmaX: AppDesignTokens.glassBlurRadius,
-                  sigmaY: AppDesignTokens.glassBlurRadius,
-                ),
-                child: Container(
-                  decoration: glassCardDecoration(context),
-                  padding: const EdgeInsets.all(20),
-                  child: _buildRules(
-                    theme,
-                    resources,
-                    projectScenes,
-                    visibleNodes,
-                    current,
-                  ),
-                ),
-              ),
+            child: Container(
+              key: WorldbuildingPage.rulesPanelKey,
+              decoration: appPanelDecoration(context, color: palette.surface),
+              padding: const EdgeInsets.all(20),
+              child: _buildRules(theme, resources, projectScenes, current),
             ),
           ),
         ],
@@ -165,30 +148,20 @@ class _WorldbuildingPageState extends ConsumerState<WorldbuildingPage> {
     );
     return DesktopShellFrame(
       header: DesktopHeaderBar(
-        tabs: const ['作品资料', '设定资料', '编辑'],
+        showBackButton: true,
+        tabs: const ['书架', '作品资料', '编辑'],
         activeTabIndex: 1,
         onTabChanged: (i) async {
-          if (i == 0) {
-            final canNavigate = await AppNavTabs.confirmIfBlocked(context);
-            if (!canNavigate) return;
-            if (!context.mounted) return;
-            Navigator.of(context).popUntil((route) => route.isFirst);
+          final canNavigate = await AppNavTabs.confirmIfBlocked(context);
+          if (!canNavigate || !context.mounted) return;
+          Navigator.of(context).popUntil((route) => route.isFirst);
+          if (i == 1) {
             AppNavigator.push(context, AppRoutes.workSettingsHub);
           } else if (i == 2) {
-            final canNavigate = await AppNavTabs.confirmIfBlocked(context);
-            if (!canNavigate) return;
-            if (!context.mounted) return;
-            Navigator.of(context).popUntil((route) => route.isFirst);
             AppNavigator.push(context, AppRoutes.workbench);
           }
         },
         actions: [
-          OutlinedButton(
-            onPressed: current == null
-                ? null
-                : () => _appendRulePrompt(resources, current),
-            child: const Text('新增规则'),
-          ),
           DesignActionButton(
             key: WorldbuildingPage.newNodeButtonKey,
             icon: Icons.add,
@@ -197,34 +170,7 @@ class _WorldbuildingPageState extends ConsumerState<WorldbuildingPage> {
           ),
         ],
       ),
-      body: Stack(
-        children: [
-          if (_showDeleteOverlay)
-            IgnorePointer(child: Opacity(opacity: 0.55, child: body))
-          else
-            body,
-          if (_showDeleteOverlay && current != null)
-            Positioned.fill(
-              child: WorldbuildingDeleteOverlay(
-                nodeTitle: current.title,
-                onCancel: () => setState(() => _showDeleteOverlay = false),
-                onConfirm: () {
-                  final node = current;
-                  setState(() {
-                    resources.deleteWorldNode(node.id);
-                    final visible = _visibleNodes(resources.worldNodes);
-                    _selectedNodeId = visible.isEmpty ? null : visible.first.id;
-                    _showDeleteOverlay = false;
-                  });
-                  if (context.mounted) {
-                    ref.read(appSceneContextStoreProvider).syncContext();
-                  }
-                },
-              ),
-            ),
-        ],
-      ),
-      statusBar: const BottomSpecBar(description: '作品设定 · 世界观资料已保存'),
+      body: body,
     );
   }
 
@@ -234,50 +180,18 @@ class _WorldbuildingPageState extends ConsumerState<WorldbuildingPage> {
     List<WorldNodeRecord> visibleNodes,
     WorldNodeRecord? current,
   ) {
-    if (widget.uiState == WorldbuildingUiState.empty) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('世界观树', style: theme.textTheme.titleMedium),
-          const SizedBox(height: 8),
-          Text('当前项目没有世界观节点', style: theme.textTheme.bodySmall),
-        ],
-      );
-    }
-    if (_showFilterNoResults(visibleNodes)) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('世界观树', style: theme.textTheme.titleMedium),
-          const SizedBox(height: 8),
-          Text('0 个匹配', style: theme.textTheme.bodySmall),
-          const SizedBox(height: 12),
-          const WorldbuildingInfoBlock(
-            title: '没有匹配节点',
-            message: '试试更短的地名、组织名或规则关键词。',
-          ),
-          const SizedBox(height: 12),
-          SizedBox(
-            width: double.infinity,
-            child: OutlinedButton(
-              onPressed: () => setState(() {
-                _searchController.clear();
-              }),
-              child: const Text('清空筛选'),
-            ),
-          ),
-        ],
-      );
-    }
+    final forcedEmpty = widget.uiState == WorldbuildingUiState.empty;
+    final filterNoResults = _showFilterNoResults(visibleNodes);
+    final noNodes = nodes.isEmpty && _searchController.text.trim().isEmpty;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text('世界观树'),
+        Text('设定资料', style: theme.textTheme.titleMedium),
         const SizedBox(height: 8),
         DesktopSearchField(
           fieldKey: WorldbuildingPage.searchFieldKey,
           controller: _searchController,
-          hintText: '搜索节点',
+          hintText: '搜索设定名称、区域或类型',
           onChanged: (_) => setState(() {}),
           width: double.infinity,
         ),
@@ -288,9 +202,28 @@ class _WorldbuildingPageState extends ConsumerState<WorldbuildingPage> {
           onChanged: (i) => setState(() => _sortIndex = i),
         ),
         const SizedBox(height: 12),
-        if (visibleNodes.isEmpty)
+        if (forcedEmpty || noNodes)
           const Expanded(
-            child: AppEmptyState(title: '没有匹配节点', message: '换个关键词，或新建一个节点。'),
+            child: AppEmptyState(
+              title: '还没有设定资料',
+              message: '点击右上角“新增设定”创建第一条资料。',
+            ),
+          )
+        else if (filterNoResults || visibleNodes.isEmpty)
+          Expanded(
+            child: AppEmptyState(
+              title: '没有匹配的设定',
+              message: '换个关键词试试，或清空搜索。',
+              actions: [
+                OutlinedButton(
+                  key: WorldbuildingPage.clearSearchButtonKey,
+                  onPressed: () => setState(() {
+                    _searchController.clear();
+                  }),
+                  child: const Text('清空搜索'),
+                ),
+              ],
+            ),
           )
         else
           Expanded(
@@ -326,31 +259,11 @@ class _WorldbuildingPageState extends ConsumerState<WorldbuildingPage> {
   Widget _buildDetail(
     ThemeData theme,
     WorkspaceResourceLibraryFacade store,
-    List<WorldNodeRecord> visibleNodes,
+    WorkspaceProjectSceneFacade projectScenes,
     WorldNodeRecord? current,
   ) {
     if (widget.uiState == WorldbuildingUiState.empty) {
-      return WorldbuildingCallToActionState(
-        title: '创建第一个世界观节点',
-        message: '先建立地点、组织或关键物件，再补限制条件与引用场景。',
-        buttonLabel: '新建节点',
-        onPressed: () => _createNode(store),
-      );
-    }
-    if (_showFilterNoResults(visibleNodes)) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('节点详情', style: theme.textTheme.titleMedium),
-          const SizedBox(height: 12),
-          const Expanded(
-            child: WorldbuildingCenteredPanelState(
-              title: '未选中节点',
-              message: '当前筛选没有结果，因此这里不显示节点详情。',
-            ),
-          ),
-        ],
-      );
+      return _buildCreateFirstNodeState(store);
     }
     if (widget.uiState == WorldbuildingUiState.missingType) {
       return AppPremiumScrollbar(
@@ -360,12 +273,11 @@ class _WorldbuildingPageState extends ConsumerState<WorldbuildingPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('节点详情', style: theme.textTheme.titleMedium),
+              Text('设定详情', style: theme.textTheme.titleMedium),
               const SizedBox(height: 12),
               const WorldbuildingStateCard(
                 title: '缺少必填类型',
                 message: '当前素材尚未指定类型，因此本轮暂不写入世界观索引，也不会同步规则引用。',
-                accent: Color(0xFF51624D),
               ),
               if (current != null) ...[
                 const SizedBox(height: 12),
@@ -378,21 +290,30 @@ class _WorldbuildingPageState extends ConsumerState<WorldbuildingPage> {
     }
 
     if (current == null) {
+      if (store.worldNodes.isEmpty &&
+          _searchController.text.trim().isEmpty &&
+          widget.uiState != WorldbuildingUiState.filterNoResults) {
+        return _buildCreateFirstNodeState(store);
+      }
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('节点详情', style: theme.textTheme.titleMedium),
+          Text('设定详情', style: theme.textTheme.titleMedium),
           const SizedBox(height: 12),
-          const Expanded(
-            child: WorldbuildingCenteredPanelState(
-              title: '没有可展示的节点',
-              message: '请先搜索或新建一个世界观节点。',
+          Expanded(
+            child: Center(
+              child: Text(
+                '从左侧列表选择一个设定查看详情。',
+                style: theme.textTheme.bodySmall,
+                textAlign: TextAlign.center,
+              ),
             ),
           ),
         ],
       );
     }
 
+    final palette = desktopPalette(context);
     final groupNote = _outlineGroupNoteFor(store.worldNodes, current);
     return AppPremiumScrollbar(
       controller: _detailScrollController,
@@ -403,13 +324,19 @@ class _WorldbuildingPageState extends ConsumerState<WorldbuildingPage> {
           children: [
             Row(
               children: [
-                Text('节点详情', style: theme.textTheme.titleMedium),
-                const Spacer(),
+                Expanded(
+                  child: Text('设定详情', style: theme.textTheme.titleMedium),
+                ),
                 IconButton(
                   key: WorldbuildingPage.deleteButtonKey,
-                  onPressed: () => _confirmDeleteNode(context, store, current),
-                  tooltip: '删除节点',
-                  color: appDangerColor,
+                  onPressed: () => _confirmDeleteNode(
+                    context,
+                    store,
+                    projectScenes,
+                    current,
+                  ),
+                  tooltip: '删除设定',
+                  color: palette.danger,
                   icon: const Icon(Icons.delete_outline),
                 ),
               ],
@@ -423,6 +350,20 @@ class _WorldbuildingPageState extends ConsumerState<WorldbuildingPage> {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildCreateFirstNodeState(WorkspaceResourceLibraryFacade store) {
+    return AppEmptyState(
+      style: AppEmptyStateStyle.prominent,
+      title: '创建第一个设定',
+      message: '先建立地点、组织或关键物件，再补规则与关联场景。',
+      actions: [
+        FilledButton(
+          onPressed: () => _createNode(store),
+          child: const Text('新建设定'),
+        ),
+      ],
     );
   }
 
@@ -505,55 +446,120 @@ class _WorldbuildingPageState extends ConsumerState<WorldbuildingPage> {
     });
   }
 
+  List<SceneRecord> _linkedScenes(
+    WorkspaceProjectSceneFacade projectScenes,
+    WorldNodeRecord node,
+  ) {
+    final scenesById = <String, SceneRecord>{
+      for (final scene in projectScenes.scenes) scene.id: scene,
+    };
+    final result = <SceneRecord>[];
+    for (final sceneId in node.linkedSceneIds) {
+      final scene = scenesById[sceneId];
+      if (scene != null) {
+        result.add(scene);
+      }
+    }
+    return result;
+  }
+
+  void _setSceneLinked(
+    WorkspaceResourceLibraryFacade store,
+    WorldNodeRecord node,
+    String sceneId, {
+    required bool linked,
+  }) {
+    store.setWorldNodeSceneLinked(
+      nodeId: node.id,
+      sceneId: sceneId,
+      linked: linked,
+    );
+    ref.read(appSceneContextStoreProvider).syncContext();
+  }
+
+  Future<void> _showAddLinkedScenesDialog(
+    WorkspaceResourceLibraryFacade store,
+    WorkspaceProjectSceneFacade projectScenes,
+    WorldNodeRecord node,
+  ) async {
+    final linkedIds = node.linkedSceneIds.toSet();
+    final candidates = [
+      for (final scene in projectScenes.scenes)
+        if (!linkedIds.contains(scene.id)) scene,
+    ];
+    final selectedIds = await showDialog<List<String>>(
+      context: context,
+      barrierLabel: '关闭',
+      builder: (dialogContext) => _AddLinkedScenesDialog(scenes: candidates),
+    );
+    if (!mounted || selectedIds == null || selectedIds.isEmpty) return;
+    setState(() {
+      for (final sceneId in selectedIds) {
+        store.setWorldNodeSceneLinked(
+          nodeId: node.id,
+          sceneId: sceneId,
+          linked: true,
+        );
+      }
+    });
+    ref.read(appSceneContextStoreProvider).syncContext();
+  }
+
   Future<void> _confirmDeleteNode(
     BuildContext context,
     WorkspaceResourceLibraryFacade store,
+    WorkspaceProjectSceneFacade projectScenes,
     WorldNodeRecord node,
   ) async {
-    if (node.linkedSceneIds.isNotEmpty) {
-      setState(() {
-        _showDeleteOverlay = true;
-      });
-      return;
-    }
-    final shouldDelete = await showDialog<bool>(
-      context: context,
-      barrierLabel: '关闭',
-      builder: (dialogContext) {
-        return DesktopModalDialog(
-          title: '删除节点',
-          description: '删除后，世界观资料和场景引用关系都会被移除。',
-          body: Text(node.title, style: Theme.of(context).textTheme.bodyMedium),
-          actions: [
-            OutlinedButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('取消'),
+    final theme = Theme.of(context);
+    final affectedScenes = _linkedScenes(projectScenes, node);
+    final body = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('将删除设定“${node.title}”。', style: theme.textTheme.bodyMedium),
+        const SizedBox(height: AppDesignTokens.space12),
+        if (affectedScenes.isEmpty)
+          Text('这条设定当前没有关联场景。', style: theme.textTheme.bodySmall)
+        else ...[
+          Text(
+            '受影响场景（${affectedScenes.length} 个）：',
+            style: theme.textTheme.bodySmall,
+          ),
+          const SizedBox(height: AppDesignTokens.space8),
+          for (final scene in affectedScenes) ...[
+            Text(
+              '· ${scene.displayLocation}',
+              style: theme.textTheme.bodyMedium,
             ),
-            FilledButton(
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: const Text('删除'),
-            ),
+            const SizedBox(height: AppDesignTokens.space4),
           ],
-        );
-      },
+        ],
+      ],
     );
-    if (shouldDelete == true) {
-      setState(() {
-        store.deleteWorldNode(node.id);
-        final visible = _visibleNodes(store.worldNodes);
-        _selectedNodeId = visible.isEmpty ? null : visible.first.id;
-      });
-      if (context.mounted) {
-        ref.read(appSceneContextStoreProvider).syncContext();
-      }
-    }
+    final shouldDelete = await showAppConfirmDialog(
+      context: context,
+      title: '删除设定',
+      description: affectedScenes.isEmpty
+          ? '删除后，这条设定会从设定资料中移除。'
+          : '删除后，这条设定会从设定资料中移除，并与以下场景解除关联。',
+      body: body,
+      cancelText: '取消',
+      confirmText: '删除',
+      isDestructive: true,
+    );
+    if (!shouldDelete || !mounted) return;
+    setState(() {
+      store.deleteWorldNode(node.id);
+      final visible = _visibleNodes(store.worldNodes);
+      _selectedNodeId = visible.isEmpty ? null : visible.first.id;
+    });
+    ref.read(appSceneContextStoreProvider).syncContext();
   }
 
   Widget _buildRules(
     ThemeData theme,
     WorkspaceResourceLibraryFacade store,
     WorkspaceProjectSceneFacade projectScenes,
-    List<WorldNodeRecord> visibleNodes,
     WorldNodeRecord? current,
   ) {
     if (widget.uiState == WorldbuildingUiState.empty) {
@@ -563,26 +569,8 @@ class _WorldbuildingPageState extends ConsumerState<WorldbuildingPage> {
           Text('规则与引用', style: theme.textTheme.titleMedium),
           const SizedBox(height: 12),
           const WorldbuildingInfoBlock(
-            title: '引用场景',
-            message: '创建节点后，这里会同步展示规则摘要与关联场景。',
-          ),
-        ],
-      );
-    }
-    if (_showFilterNoResults(visibleNodes)) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('规则与引用', style: theme.textTheme.titleMedium),
-          const SizedBox(height: 12),
-          const WorldbuildingInfoBlock(
-            title: '改筛建议',
-            message: '可尝试地点名、组织名、物件名或规则关键词。',
-          ),
-          const SizedBox(height: 8),
-          const WorldbuildingInfoBlock(
-            title: '引用场景',
-            message: '筛选无结果时，不展示引用片段。',
+            title: '规则摘要',
+            message: '创建设定后，这里会同步展示规则摘要与关联场景。',
           ),
         ],
       );
@@ -600,6 +588,11 @@ class _WorldbuildingPageState extends ConsumerState<WorldbuildingPage> {
         ],
       );
     }
+
+    final palette = desktopPalette(context);
+    final linkedScenes = current == null
+        ? const <SceneRecord>[]
+        : _linkedScenes(projectScenes, current);
     return AppPremiumScrollbar(
       controller: _rulesScrollController,
       child: SingleChildScrollView(
@@ -607,7 +600,19 @@ class _WorldbuildingPageState extends ConsumerState<WorldbuildingPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('规则与引用', style: theme.textTheme.titleMedium),
+            Row(
+              children: [
+                Expanded(
+                  child: Text('规则与引用', style: theme.textTheme.titleMedium),
+                ),
+                if (current != null)
+                  OutlinedButton(
+                    key: WorldbuildingPage.addRuleButtonKey,
+                    onPressed: () => _appendRulePrompt(store, current),
+                    child: const Text('新增规则'),
+                  ),
+              ],
+            ),
             const SizedBox(height: 8),
             Text(
               '把地点、组织和规则绑定回具体场景，写作时就能直接看到限制条件。',
@@ -615,16 +620,15 @@ class _WorldbuildingPageState extends ConsumerState<WorldbuildingPage> {
             ),
             const SizedBox(height: 12),
             if (current == null)
-              const AppEmptyState(title: '暂无规则摘要', message: '请先搜索或新建一个节点。')
+              const WorldbuildingInfoBlock(
+                title: '规则摘要',
+                message: '选择左侧的设定后，这里会显示规则摘要与关联场景。',
+              )
             else ...[
-              WorldbuildingInfoBlock(
-                title: '引用场景',
-                message: current.linkedSceneIds.isEmpty
-                    ? '暂未绑定场景，可在下方选择相关场景。'
-                    : '已绑定 ${current.linkedSceneIds.length} 个场景，规则会同步到写作工作台。',
-              ),
-              const SizedBox(height: 8),
               WorldbuildingEditableTextField(
+                key: ValueKey<String>(
+                  'worldbuilding-rule-editor-${current.id}',
+                ),
                 fieldKey: ValueKey<String>(
                   'worldbuilding-rule-field-${current.id}',
                 ),
@@ -643,23 +647,62 @@ class _WorldbuildingPageState extends ConsumerState<WorldbuildingPage> {
                     ? current.summary
                     : current.referenceSummary,
               ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
+              const SizedBox(height: 12),
+              Row(
                 children: [
-                  for (final scene in projectScenes.scenes)
-                    FilterChip(
-                      label: Text(scene.title),
-                      selected: current.linkedSceneIds.contains(scene.id),
-                      onSelected: (linked) => store.setWorldNodeSceneLinked(
-                        nodeId: current.id,
-                        sceneId: scene.id,
-                        linked: linked,
-                      ),
+                  Expanded(
+                    child: Text(
+                      '已关联场景（${linkedScenes.length}）',
+                      style: theme.textTheme.titleSmall,
                     ),
+                  ),
+                  OutlinedButton(
+                    key: WorldbuildingPage.addLinkedSceneButtonKey,
+                    onPressed: () => _showAddLinkedScenesDialog(
+                      store,
+                      projectScenes,
+                      current,
+                    ),
+                    child: const Text('添加关联场景'),
+                  ),
                 ],
               ),
+              const SizedBox(height: 8),
+              if (linkedScenes.isEmpty)
+                Text(
+                  '暂未关联场景，点击“添加关联场景”选择章节场景。',
+                  style: theme.textTheme.bodySmall,
+                )
+              else
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final scene in linkedScenes)
+                      InputChip(
+                        key: WorldbuildingPage.linkedSceneChipKey(scene.id),
+                        label: Text(scene.displayLocation),
+                        onDeleted: () => _setSceneLinked(
+                          store,
+                          current,
+                          scene.id,
+                          linked: false,
+                        ),
+                        deleteIcon: Icon(
+                          Icons.close,
+                          key: WorldbuildingPage.unlinkSceneButtonKey(scene.id),
+                          size: 16,
+                          color: palette.secondaryText,
+                        ),
+                        deleteButtonTooltipMessage: '解除关联',
+                        backgroundColor: palette.subtle,
+                        side: BorderSide(color: palette.border),
+                        labelStyle: theme.textTheme.bodySmall?.copyWith(
+                          color: palette.foregroundPrimary,
+                        ),
+                      ),
+                  ],
+                ),
             ],
           ],
         ),
@@ -703,15 +746,17 @@ class _WorldbuildingPageState extends ConsumerState<WorldbuildingPage> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         WorldbuildingEditableTextField(
+          key: ValueKey<String>('worldbuilding-title-editor-${current.id}'),
           fieldKey: ValueKey<String>(
             '${WorldbuildingPage.titleFieldKey.value}-${current.id}',
           ),
-          label: '节点名称',
+          label: '设定名称',
           initialValue: current.title,
           onChanged: (value) => onFieldChanged(current.id, title: value),
         ),
         const SizedBox(height: 8),
         WorldbuildingEditableTextField(
+          key: ValueKey<String>('worldbuilding-location-editor-${current.id}'),
           fieldKey: ValueKey<String>(
             '${WorldbuildingPage.locationFieldKey.value}-${current.id}',
           ),
@@ -721,6 +766,7 @@ class _WorldbuildingPageState extends ConsumerState<WorldbuildingPage> {
         ),
         const SizedBox(height: 8),
         WorldbuildingEditableTextField(
+          key: ValueKey<String>('worldbuilding-type-editor-${current.id}'),
           fieldKey: ValueKey<String>(
             '${WorldbuildingPage.typeFieldKey.value}-${current.id}',
           ),
@@ -730,6 +776,7 @@ class _WorldbuildingPageState extends ConsumerState<WorldbuildingPage> {
         ),
         const SizedBox(height: 8),
         WorldbuildingEditableTextField(
+          key: ValueKey<String>('worldbuilding-detail-editor-${current.id}'),
           fieldKey: ValueKey<String>(
             '${WorldbuildingPage.detailFieldKey.value}-${current.id}',
           ),
@@ -740,13 +787,117 @@ class _WorldbuildingPageState extends ConsumerState<WorldbuildingPage> {
         ),
         const SizedBox(height: 8),
         WorldbuildingEditableTextField(
+          key: ValueKey<String>('worldbuilding-summary-editor-${current.id}'),
           fieldKey: ValueKey<String>(
             '${WorldbuildingPage.summaryFieldKey.value}-${current.id}',
           ),
-          label: '节点摘要',
+          label: '设定摘要',
           initialValue: current.summary,
           maxLines: 3,
           onChanged: (value) => onFieldChanged(current.id, summary: value),
+        ),
+      ],
+    );
+  }
+}
+
+class _AddLinkedScenesDialog extends StatefulWidget {
+  const _AddLinkedScenesDialog({required this.scenes});
+
+  final List<SceneRecord> scenes;
+
+  @override
+  State<_AddLinkedScenesDialog> createState() => _AddLinkedScenesDialogState();
+}
+
+class _AddLinkedScenesDialogState extends State<_AddLinkedScenesDialog> {
+  final TextEditingController _searchController = TextEditingController();
+  final Set<String> _selectedSceneIds = <String>{};
+  String _query = '';
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final query = _query.trim().toLowerCase();
+    final filtered = query.isEmpty
+        ? widget.scenes
+        : [
+            for (final scene in widget.scenes)
+              if (scene.displayLocation.toLowerCase().contains(query)) scene,
+          ];
+    return DesktopModalDialog(
+      title: '添加关联场景',
+      description: '按章节或场景名搜索，勾选后添加到当前设定。',
+      width: 560,
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            key: WorldbuildingPage.sceneSearchFieldKey,
+            controller: _searchController,
+            onChanged: (value) => setState(() => _query = value),
+            decoration: const InputDecoration(
+              labelText: '搜索场景',
+              hintText: '输入章节或场景名',
+              prefixIcon: Icon(Icons.search),
+            ),
+          ),
+          const SizedBox(height: AppDesignTokens.space12),
+          SizedBox(
+            height: 300,
+            child: filtered.isEmpty
+                ? Center(
+                    child: Text(
+                      widget.scenes.isEmpty ? '没有可添加的未关联场景。' : '没有匹配的场景。',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  )
+                : ListView.builder(
+                    itemCount: filtered.length,
+                    itemBuilder: (context, index) {
+                      final scene = filtered[index];
+                      final selected = _selectedSceneIds.contains(scene.id);
+                      return CheckboxListTile(
+                        key: WorldbuildingPage.sceneOptionKey(scene.id),
+                        value: selected,
+                        dense: true,
+                        controlAffinity: ListTileControlAffinity.leading,
+                        title: Text(scene.displayLocation),
+                        onChanged: (checked) {
+                          setState(() {
+                            if (checked == true) {
+                              _selectedSceneIds.add(scene.id);
+                            } else {
+                              _selectedSceneIds.remove(scene.id);
+                            }
+                          });
+                        },
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+      actions: [
+        OutlinedButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          key: WorldbuildingPage.confirmAddScenesButtonKey,
+          onPressed: _selectedSceneIds.isEmpty
+              ? null
+              : () => Navigator.of(
+                  context,
+                ).pop(List<String>.from(_selectedSceneIds)),
+          child: const Text('添加'),
         ),
       ],
     );

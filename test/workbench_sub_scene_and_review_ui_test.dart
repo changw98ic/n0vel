@@ -249,10 +249,7 @@ void main() {
 
       expect(find.text('分场审阅（1）'), findsOneWidget);
       expect(find.text('第一场 铁网传消息'), findsOneWidget);
-      expect(
-        find.text('位置 0–$firstEnd · 覆盖 1 段 · $firstEnd 字'),
-        findsOneWidget,
-      );
+      expect(find.text('覆盖 1 段 · $firstEnd 字'), findsOneWidget);
       expect(find.text('当前审阅分场 · 2 条记录'), findsOneWidget);
       expect(find.text('作者'), findsOneWidget);
       expect(find.text('模型甲'), findsOneWidget);
@@ -338,7 +335,7 @@ void main() {
         ),
       ),
     );
-    expect(find.text('本场还没有分场。\n在正文中选中一场戏，右键选择“保存为一场戏”。'), findsOneWidget);
+    expect(find.text('本场还没有分场。\n在正文中选中一段内容，右键选择“保存为分场”。'), findsOneWidget);
     final box = tester.getSize(find.byType(WorkbenchSubSceneDrawer));
     expect(box.width, DesktopLayoutTokens.workbenchToolWindowWidth);
   });
@@ -395,7 +392,7 @@ void main() {
     );
     expect(tester.takeException(), isNull);
     expect(find.text('当前审阅分场 · 0 条记录'), findsOneWidget);
-    expect(find.text('这一场还没有审阅记录。'), findsOneWidget);
+    expect(find.text('这个分场还没有审阅记录。'), findsOneWidget);
   });
 
   testWidgets(
@@ -518,7 +515,7 @@ void main() {
       );
       expect(find.text('新句子'), findsOneWidget);
       expect(find.text('旧内容'), findsNothing);
-      expect(find.text('位置 3–6 · 覆盖 1 段 · 3 字'), findsOneWidget);
+      expect(find.text('覆盖 1 段 · 3 字'), findsOneWidget);
 
       await tester.tap(find.byTooltip('分场操作'));
       await tester.pumpAndSettle();
@@ -662,8 +659,7 @@ void main() {
       await registry.resolve<AppDraftStore>().updateTextAndPersist('他自已走了。');
 
       await _pumpWorkbenchShell(tester, registry);
-      await tester.tap(find.byTooltip('快速检查'));
-      await tester.pumpAndSettle();
+      await _openRailMoreTool(tester, '快速检查');
       expect(find.text('疑似错别字'), findsOneWidget);
 
       await tester.tap(find.byTooltip('快速检查结果操作').first);
@@ -689,8 +685,7 @@ void main() {
       await registry.resolve<AppDraftStore>().updateTextAndPersist('港口飘起了细雨。');
 
       await _pumpWorkbenchShell(tester, registry);
-      await tester.tap(find.byTooltip('快速检查'));
-      await tester.pumpAndSettle();
+      await _openRailMoreTool(tester, '快速检查');
       expect(find.text('设定冲突'), findsOneWidget);
       expect(find.text('设定冲突 1'), findsNothing);
 
@@ -739,8 +734,7 @@ void main() {
     storage.failRemoveSubScene = true;
 
     await _pumpWorkbenchShell(tester, registry);
-    await tester.tap(find.byTooltip('分场审阅'));
-    await tester.pumpAndSettle();
+    await _openRailMoreTool(tester, '分场审阅');
     await tester.tap(find.text('第一场'));
     await tester.pumpAndSettle();
     expect(find.text('当前审阅分场 · 0 条记录'), findsOneWidget);
@@ -756,6 +750,13 @@ void main() {
     expect(find.text('当前审阅分场 · 0 条记录'), findsOneWidget);
     expect(subScenes.subScenes.map((item) => item.id), [subScene.id]);
   });
+}
+
+Future<void> _openRailMoreTool(WidgetTester tester, String tooltip) async {
+  await tester.tap(find.byTooltip('更多工具'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byTooltip(tooltip));
+  await tester.pumpAndSettle();
 }
 
 Future<void> _pumpWorkbenchShell(

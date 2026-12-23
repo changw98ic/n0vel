@@ -5,8 +5,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/di/app_providers.dart';
 import '../../../app/navigation/app_navigator.dart';
-import '../../../app/state/app_scene_context_store.dart';
-import '../../../app/state/app_workspace_store.dart';
 import '../../../app/widgets/desktop_shell.dart';
 import '../../../app/theme/app_design_tokens.dart';
 import '../../workbench/editor/workbench_word_counter.dart';
@@ -14,6 +12,10 @@ import 'work_settings_hub_components.dart';
 
 class WorkSettingsHubPage extends ConsumerStatefulWidget {
   const WorkSettingsHubPage({super.key});
+
+  static const goWriteButtonKey = ValueKey<String>(
+    'work-settings-go-write-button',
+  );
 
   @override
   ConsumerState<WorkSettingsHubPage> createState() =>
@@ -41,22 +43,20 @@ class _WorkSettingsHubPageState extends ConsumerState<WorkSettingsHubPage> {
   @override
   Widget build(BuildContext context) {
     final workspaceStore = ref.watch(appWorkspaceStoreProvider);
-    final sceneContextStore = ref.watch(appSceneContextStoreProvider);
     final draftStore = ref.watch(appDraftStoreProvider);
-    final merged = Listenable.merge([
-      workspaceStore,
-      sceneContextStore,
-      draftStore,
-    ]);
+    final merged = Listenable.merge([workspaceStore, draftStore]);
 
     return ListenableBuilder(
       listenable: merged,
       builder: (context, _) {
-        final summary = _WorkSettingsSummary.fromStores(
-          workspaceStore: workspaceStore,
-          sceneContext: sceneContextStore.snapshot,
-          draftText: draftStore.snapshot.text,
-        );
+        final projectTitle =
+            workspaceStore.currentProjectOrNull?.title.trim() ?? '';
+        final draftText = draftStore.snapshot.text;
+        final draftState = draftText.trim().isNotEmpty
+            ? '当前章正文已有 ${countEffectiveWords(draftText)} 字'
+            : '正文尚未生成';
+        final statusText =
+            '${projectTitle.isEmpty ? '未选择项目' : projectTitle} · $draftState';
 
         return DesktopShellFrame(
           header: DesktopHeaderBar(
@@ -68,22 +68,18 @@ class _WorkSettingsHubPageState extends ConsumerState<WorkSettingsHubPage> {
                 if (!context.mounted || !canNavigate) return;
                 Navigator.of(context).popUntil((route) => route.isFirst);
               } else if (i == 2) {
+                final canNavigate = await AppNavTabs.confirmIfBlocked(context);
+                if (!context.mounted || !canNavigate) return;
+                Navigator.of(context).popUntil((route) => route.isFirst);
                 AppNavigator.push(context, AppRoutes.workbench);
               }
             },
             actions: [
-              DesignActionButton(
-                icon: Icons.import_export_outlined,
-                label: '导出与备份',
+              OutlinedButton.icon(
                 onPressed: () =>
                     AppNavigator.push(context, AppRoutes.importExport),
-              ),
-              const SizedBox(width: 8),
-              DesignActionButton(
-                icon: Icons.edit_note,
-                label: '进入编辑',
-                onPressed: () =>
-                    AppNavigator.push(context, AppRoutes.workbench),
+                icon: const Icon(Icons.import_export_outlined, size: 16),
+                label: const Text('导出与备份'),
               ),
             ],
           ),
@@ -105,11 +101,7 @@ class _WorkSettingsHubPageState extends ConsumerState<WorkSettingsHubPage> {
                       width: 320,
                       child: Container(
                         padding: const EdgeInsets.all(20),
-                        decoration: BoxDecoration(
-                          color: palette.elevated,
-                          borderRadius: AppDesignTokens.borderRadiusLarge,
-                          border: Border.all(color: palette.border),
-                        ),
+                        decoration: appPanelDecoration(context),
                         child: ScrollConfiguration(
                           behavior: ScrollConfiguration.of(context).copyWith(
                             dragDevices: {
@@ -132,7 +124,7 @@ class _WorkSettingsHubPageState extends ConsumerState<WorkSettingsHubPage> {
                                         width: 4,
                                         height: 18,
                                         decoration: BoxDecoration(
-                                          color: appImpastoVermilion,
+                                          color: palette.primary,
                                           borderRadius: BorderRadius.circular(
                                             2,
                                           ),
@@ -207,7 +199,7 @@ class _WorkSettingsHubPageState extends ConsumerState<WorkSettingsHubPage> {
                                   for (final step in [
                                     (
                                       label:
-                                          '1. 章节大纲（${workspaceStore.scenes.length} 章）',
+                                          '1. 大纲规划（${workspaceStore.scenes.length} 章）',
                                       done: workspaceStore.scenes.any(
                                         (s) => s.summary.trim().isNotEmpty,
                                       ),
@@ -215,14 +207,14 @@ class _WorkSettingsHubPageState extends ConsumerState<WorkSettingsHubPage> {
                                     ),
                                     (
                                       label:
-                                          '2. 人物小传（${workspaceStore.characters.length} 位）',
+                                          '2. 人物库（${workspaceStore.characters.length} 位）',
                                       done:
                                           workspaceStore.characters.isNotEmpty,
                                       route: AppRoutes.characters,
                                     ),
                                     (
                                       label:
-                                          '3. 世界观设定（${workspaceStore.worldNodes.length} 条）',
+                                          '3. 世界观（${workspaceStore.worldNodes.length} 条）',
                                       done:
                                           workspaceStore.worldNodes.isNotEmpty,
                                       route: AppRoutes.worldbuilding,
@@ -294,6 +286,7 @@ class _WorkSettingsHubPageState extends ConsumerState<WorkSettingsHubPage> {
                                   SizedBox(
                                     width: double.infinity,
                                     child: FilledButton.icon(
+                                      key: WorkSettingsHubPage.goWriteButtonKey,
                                       onPressed: () => AppNavigator.push(
                                         context,
                                         AppRoutes.workbench,
@@ -302,7 +295,14 @@ class _WorkSettingsHubPageState extends ConsumerState<WorkSettingsHubPage> {
                                         Icons.edit_note,
                                         size: 16,
                                       ),
-                                      label: const Text('继续写作'),
+                                      label: const Text('去写作'),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 10),
+                                  Text(
+                                    statusText,
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: palette.tertiaryText,
                                     ),
                                   ),
                                 ],
@@ -317,11 +317,7 @@ class _WorkSettingsHubPageState extends ConsumerState<WorkSettingsHubPage> {
                     Expanded(
                       child: Container(
                         padding: const EdgeInsets.all(24),
-                        decoration: BoxDecoration(
-                          color: palette.elevated,
-                          borderRadius: AppDesignTokens.borderRadiusLarge,
-                          border: Border.all(color: palette.border),
-                        ),
+                        decoration: appPanelDecoration(context),
                         child: ScrollConfiguration(
                           behavior: ScrollConfiguration.of(context).copyWith(
                             dragDevices: {
@@ -401,10 +397,10 @@ class _WorkSettingsHubPageState extends ConsumerState<WorkSettingsHubPage> {
                                   const SizedBox(height: 20),
                                   Row(
                                     children: [
-                                      const Icon(
+                                      Icon(
                                         Icons.group_outlined,
                                         size: 18,
-                                        color: Color(0xFFB6813B),
+                                        color: palette.primary,
                                       ),
                                       const SizedBox(width: 8),
                                       Text(
@@ -423,7 +419,7 @@ class _WorkSettingsHubPageState extends ConsumerState<WorkSettingsHubPage> {
                                           height: 100,
                                           alignment: Alignment.center,
                                           child: Text(
-                                            '角色库暂无角色，点击右上角人物库添加',
+                                            '人物库暂无角色，点击右上角人物库添加',
                                             style: theme.textTheme.bodySmall
                                                 ?.copyWith(
                                                   color: palette.tertiaryText,
@@ -456,7 +452,7 @@ class _WorkSettingsHubPageState extends ConsumerState<WorkSettingsHubPage> {
                                                             1,
                                                           )
                                                         : '?';
-                                                    return FrostedCharacterCard(
+                                                    return WorkSettingsCharacterCard(
                                                       name: char.name,
                                                       role: char.role,
                                                       avatarInitial: initial,
@@ -465,6 +461,7 @@ class _WorkSettingsHubPageState extends ConsumerState<WorkSettingsHubPage> {
                                                             context,
                                                             AppRoutes
                                                                 .characters,
+                                                            arguments: char.id,
                                                           ),
                                                     );
                                                   },
@@ -474,10 +471,10 @@ class _WorkSettingsHubPageState extends ConsumerState<WorkSettingsHubPage> {
                                   const SizedBox(height: 24),
                                   Row(
                                     children: [
-                                      const Icon(
+                                      Icon(
                                         Icons.auto_stories_outlined,
                                         size: 18,
-                                        color: Color(0xFFB6813B),
+                                        color: palette.primary,
                                       ),
                                       const SizedBox(width: 8),
                                       Text(
@@ -522,7 +519,7 @@ class _WorkSettingsHubPageState extends ConsumerState<WorkSettingsHubPage> {
                                                   itemBuilder: (context, index) {
                                                     final scene = workspaceStore
                                                         .scenes[index];
-                                                    return FrostedChapterCard(
+                                                    return WorkSettingsChapterCard(
                                                       title: scene.title,
                                                       location: scene
                                                           .displayChapterLabel,
@@ -556,232 +553,8 @@ class _WorkSettingsHubPageState extends ConsumerState<WorkSettingsHubPage> {
               );
             },
           ),
-          statusBar: BottomSpecBar(description: summary.statusText),
         );
       },
     );
   }
-}
-
-class _WorkSettingsSummary {
-  const _WorkSettingsSummary({
-    required this.headerSubtitle,
-    required this.writingSummary,
-    required this.recentSettings,
-    required this.nextStep,
-    required this.characterSubtitle,
-    required this.worldSubtitle,
-    required this.styleSubtitle,
-    required this.statusText,
-  });
-
-  final String headerSubtitle;
-  final String writingSummary;
-  final String recentSettings;
-  final String nextStep;
-  final String characterSubtitle;
-  final String worldSubtitle;
-  final String styleSubtitle;
-  final String statusText;
-
-  factory _WorkSettingsSummary.fromStores({
-    required AppWorkspaceStore workspaceStore,
-    required AppSceneContextSnapshot sceneContext,
-    required String draftText,
-  }) {
-    final project = workspaceStore.currentProjectOrNull;
-    final scene = workspaceStore.currentSceneOrNull;
-    final projectTitle = _fallback(project?.title, '未选择项目');
-    final sceneLabel =
-        (scene == null ? null : chapterLocationLabel(scene.displayLocation)) ??
-        chapterLocationLabel(_fallback(project?.recentLocation, '未选择章节'));
-    final sceneSummary = _firstMeaningful([
-      sceneContext.sceneSummary,
-      scene?.summary,
-      project?.summary,
-    ]);
-    final hasDraft = draftText.trim().isNotEmpty;
-    final characters = workspaceStore.characters;
-    final worldNodes = workspaceStore.worldNodes;
-    final linkedCharacters = scene == null
-        ? characters
-        : characters
-              .where((character) => character.linkedSceneIds.contains(scene.id))
-              .toList(growable: false);
-    final linkedWorldNodes = scene == null
-        ? worldNodes
-        : worldNodes
-              .where((node) => node.linkedSceneIds.contains(scene.id))
-              .toList(growable: false);
-    final characterAnchor = _firstMeaningful([
-      sceneContext.characterSummary,
-      for (final character in linkedCharacters.take(2))
-        _joinNonEmpty([character.name, character.role]),
-      for (final character in characters.take(2))
-        _joinNonEmpty([character.name, character.role]),
-    ]);
-    final worldAnchor = _firstMeaningful([
-      sceneContext.worldSummary,
-      for (final node in linkedWorldNodes.take(2))
-        _joinNonEmpty([node.title, node.type]),
-      for (final node in worldNodes.take(2))
-        _joinNonEmpty([node.title, node.type]),
-    ]);
-    const styleName = '东方含蓄文青风';
-    final draftState = hasDraft
-        ? '当前章正文已有 ${countEffectiveWords(draftText)} 字'
-        : '正文尚未生成';
-    final sceneNote = _sceneNote(sceneSummary, sceneLabel);
-
-    return _WorkSettingsSummary(
-      headerSubtitle: '$projectTitle · $sceneLabel',
-      writingSummary: _joinSentences([
-        '当前章节：$sceneLabel',
-        sceneNote,
-        draftState,
-      ]),
-      recentSettings: _joinSentences([
-        characters.isEmpty
-            ? '角色库尚未建立'
-            : '角色 ${characters.length} 个 · ${_nameList(characters.map((c) => c.name))}',
-        worldNodes.isEmpty
-            ? '世界观节点尚未建立'
-            : '世界观 ${worldNodes.length} 个 · ${_nameList(worldNodes.map((n) => n.title))}',
-        '风格：$styleName',
-      ]),
-      nextStep: _nextStep(
-        hasDraft: hasDraft,
-        sceneSummary: sceneSummary,
-        characterAnchor: characterAnchor,
-        worldAnchor: worldAnchor,
-      ),
-      characterSubtitle: characters.isEmpty
-          ? '尚未建立角色档案'
-          : '管理 ${characters.length} 个角色，当前相关 ${linkedCharacters.length} 个',
-      worldSubtitle: worldNodes.isEmpty
-          ? '尚未建立世界观节点'
-          : '维护 ${worldNodes.length} 个节点，当前相关 ${linkedWorldNodes.length} 个',
-      styleSubtitle: '11 个角色原型 · 东方含蓄文青风',
-      statusText: '$projectTitle · $draftState',
-    );
-  }
-
-  static String _nextStep({
-    required bool hasDraft,
-    required String sceneSummary,
-    required String characterAnchor,
-    required String worldAnchor,
-  }) {
-    if (sceneSummary.isEmpty) {
-      return '先补齐当前章节目标和冲突，再进入正文或改稿。';
-    }
-    if (characterAnchor.isEmpty) {
-      return '为当前章节关联核心角色，补上动机和关系压力。';
-    }
-    if (worldAnchor.isEmpty) {
-      return '为当前章节补充地点规则或世界观约束，避免设定漂移。';
-    }
-    if (!hasDraft) {
-      return '设定已具备基础锚点，可以回到工作台生成或补写正文。';
-    }
-    return '正文已有内容，下一步适合带着当前设定进入问题检查。';
-  }
-}
-
-String _sceneNote(String sceneSummary, String sceneLabel) {
-  if (sceneSummary.trim().isEmpty) {
-    return '章节摘要待补充';
-  }
-  if (sceneSummary.contains('等待同步')) {
-    return '章节资料等待同步';
-  }
-  if (sceneSummary.contains(sceneLabel)) {
-    return '章节摘要已同步';
-  }
-  return _compact(sceneSummary, maxLength: 42);
-}
-
-String _fallback(String? value, String fallback) {
-  final trimmed = value?.trim() ?? '';
-  return trimmed.isEmpty ? fallback : trimmed;
-}
-
-String _firstMeaningful(Iterable<String?> values) {
-  for (final value in values) {
-    final trimmed = value?.trim() ?? '';
-    if (trimmed.isNotEmpty) {
-      return trimmed;
-    }
-  }
-  return '';
-}
-
-String _joinNonEmpty(Iterable<String> parts) {
-  return [
-    for (final part in parts)
-      if (part.trim().isNotEmpty) part.trim(),
-  ].join(' · ');
-}
-
-String _joinSentences(Iterable<String> parts) {
-  return [
-    for (final part in parts)
-      if (part.trim().isNotEmpty) _trimSentenceEnd(part.trim()),
-  ].join('。');
-}
-
-String _trimSentenceEnd(String value) {
-  var end = value.length;
-  while (end > 0 && '。！？.!?'.contains(value[end - 1])) {
-    end -= 1;
-  }
-  return value.substring(0, end);
-}
-
-String _nameList(Iterable<String> names) {
-  final normalized = [
-    for (final name in names)
-      if (name.trim().isNotEmpty) name.trim(),
-  ];
-  if (normalized.isEmpty) {
-    return '待命名';
-  }
-  final visible = normalized.take(3).join('、');
-  final hiddenCount = normalized.length - 3;
-  return hiddenCount > 0 ? '$visible 等 $hiddenCount 个' : visible;
-}
-
-String _compact(String value, {int maxLength = 28}) {
-  final normalized = _collapseWhitespace(value.trim());
-  if (normalized.length <= maxLength) {
-    return normalized;
-  }
-  return '${normalized.substring(0, maxLength - 1)}…';
-}
-
-String _collapseWhitespace(String value) {
-  final buffer = StringBuffer();
-  var previousWasWhitespace = false;
-  for (var index = 0; index < value.length; index += 1) {
-    final codeUnit = value.codeUnitAt(index);
-    if (_isWhitespace(codeUnit)) {
-      if (!previousWasWhitespace) {
-        buffer.write(' ');
-      }
-      previousWasWhitespace = true;
-    } else {
-      buffer.writeCharCode(codeUnit);
-      previousWasWhitespace = false;
-    }
-  }
-  return buffer.toString();
-}
-
-bool _isWhitespace(int codeUnit) {
-  return codeUnit == 0x09 ||
-      codeUnit == 0x0a ||
-      codeUnit == 0x0b ||
-      codeUnit == 0x0c ||
-      codeUnit == 0x0d ||
-      codeUnit == 0x20;
 }

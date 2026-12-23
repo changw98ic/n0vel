@@ -1,35 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../theme/app_design_tokens.dart';
 import 'desktop_shell.dart';
-
-class AppDialogField extends StatelessWidget {
-  const AppDialogField({super.key, required this.label, required this.child});
-
-  final String label;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(AppDesignTokens.space12),
-      decoration: glassCardDecoration(
-        context,
-        color: desktopPalette(context).glassCard,
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label, style: Theme.of(context).textTheme.bodySmall),
-          const SizedBox(height: 6),
-          child,
-        ],
-      ),
-    );
-  }
-}
 
 Future<bool> showAppConfirmDialog({
   required BuildContext context,
@@ -44,6 +15,7 @@ Future<bool> showAppConfirmDialog({
     context: context,
     barrierLabel: '关闭',
     builder: (dialogContext) {
+      final palette = desktopPalette(dialogContext);
       return DesktopModalDialog(
         title: title,
         description: description,
@@ -55,6 +27,12 @@ Future<bool> showAppConfirmDialog({
           ),
           FilledButton(
             onPressed: () => Navigator.of(dialogContext).pop(true),
+            style: isDestructive
+                ? FilledButton.styleFrom(
+                    backgroundColor: palette.danger,
+                    foregroundColor: palette.foregroundInverse,
+                  )
+                : null,
             child: Text(confirmText),
           ),
         ],
@@ -75,57 +53,87 @@ Future<String?> showAppTextInputDialog({
   String confirmText = '保存',
   double width = 720,
 }) {
-  final controller = TextEditingController(text: initialValue);
   return showDialog<String>(
     context: context,
     barrierLabel: '关闭',
-    builder: (dialogContext) {
-      return DesktopModalDialog(
-        title: title,
-        description: description,
-        width: width,
-        body: TextField(
-          key: fieldKey,
-          controller: controller,
-          maxLines: maxLines,
-          decoration: InputDecoration(hintText: hintText),
-        ),
-        actions: [
-          OutlinedButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: Text(cancelText),
-          ),
-          FilledButton(
-            onPressed: () =>
-                Navigator.of(dialogContext).pop(controller.text.trim()),
-            child: Text(confirmText),
-          ),
-        ],
-      );
-    },
+    builder: (dialogContext) => _AppTextInputDialog(
+      title: title,
+      description: description,
+      hintText: hintText,
+      initialValue: initialValue,
+      maxLines: maxLines,
+      fieldKey: fieldKey,
+      cancelText: cancelText,
+      confirmText: confirmText,
+      width: width,
+    ),
   );
 }
 
-Future<void> showAppMessageDialog({
-  required BuildContext context,
-  required String title,
-  required String message,
-  String dismissText = '确定',
-}) {
-  return showDialog<void>(
-    context: context,
-    barrierLabel: '关闭',
-    builder: (dialogContext) {
-      return DesktopModalDialog(
-        title: title,
-        body: Text(message, style: Theme.of(context).textTheme.bodyMedium),
-        actions: [
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: Text(dismissText),
-          ),
-        ],
-      );
-    },
-  );
+class _AppTextInputDialog extends StatefulWidget {
+  const _AppTextInputDialog({
+    required this.title,
+    required this.description,
+    required this.hintText,
+    required this.initialValue,
+    required this.maxLines,
+    required this.fieldKey,
+    required this.cancelText,
+    required this.confirmText,
+    required this.width,
+  });
+
+  final String title;
+  final String? description;
+  final String hintText;
+  final String initialValue;
+  final int maxLines;
+  final Key? fieldKey;
+  final String cancelText;
+  final String confirmText;
+  final double width;
+
+  @override
+  State<_AppTextInputDialog> createState() => _AppTextInputDialogState();
+}
+
+class _AppTextInputDialogState extends State<_AppTextInputDialog> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialValue);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return DesktopModalDialog(
+      title: widget.title,
+      description: widget.description,
+      width: widget.width,
+      body: TextField(
+        key: widget.fieldKey,
+        controller: _controller,
+        maxLines: widget.maxLines,
+        decoration: InputDecoration(hintText: widget.hintText),
+      ),
+      actions: [
+        OutlinedButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(widget.cancelText),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_controller.text.trim()),
+          child: Text(widget.confirmText),
+        ),
+      ],
+    );
+  }
 }

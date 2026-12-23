@@ -110,9 +110,7 @@ void main() {
           expect(find.widgetWithText(Chip, '已完成'), findsOneWidget);
           expect(find.widgetWithText(Chip, '失败'), findsOneWidget);
         }
-        await tester.tap(
-          find.widgetWithText(OutlinedButton, fromOutline ? '多章批量生成' : '批量生成'),
-        );
+        await tester.tap(find.widgetWithText(OutlinedButton, '多章批量生成'));
         await tester.pumpAndSettle();
 
         final finished = tester.widget<CheckboxListTile>(
@@ -246,13 +244,13 @@ void main() {
               of: find.byType(WorkbenchCommandPalette),
               matching: find.byType(TextField),
             ),
-            '在右侧打开多 Agent',
+            '在右侧打开 AI',
           );
           await tester.pumpAndSettle();
           await tester.sendKeyEvent(LogicalKeyboardKey.enter);
           await tester.pumpAndSettle();
           expect(find.byKey(WorkbenchShellPage.toolWindowKey), findsOneWidget);
-          expect(find.text('多 Agent 试写'), findsOneWidget);
+          expect(find.text('AI 试写'), findsOneWidget);
           await tester.sendKeyEvent(LogicalKeyboardKey.escape);
           await tester.pumpAndSettle();
           expect(find.byKey(WorkbenchShellPage.toolWindowKey), findsNothing);
@@ -344,7 +342,12 @@ void main() {
       expect(find.byTooltip('返回书架'), findsOneWidget);
       expect(find.byTooltip('故事上下文'), findsOneWidget);
       expect(find.byTooltip('AI 对话'), findsOneWidget);
-      expect(find.byTooltip('版本恢复点'), findsOneWidget);
+      expect(find.byTooltip('更多工具'), findsOneWidget);
+      await tester.tap(find.byTooltip('更多工具'));
+      await tester.pumpAndSettle();
+      expect(find.text('版本快照'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
       expect(find.text('作品资料'), findsNothing);
       expect(find.text('大纲'), findsNothing);
       final editorBackground = tester
@@ -464,7 +467,7 @@ void main() {
         await _shortcut(tester, LogicalKeyboardKey.keyS);
         expect(versions.entries.first.kind, VersionSnapshotKind.manual);
         expect(versions.entries.first.content, '晚潮来，晚潮去。');
-        expect(find.text('已保存恢复点'), findsOneWidget);
+        expect(find.text('已保存快照'), findsOneWidget);
         await _shortcut(tester, LogicalKeyboardKey.keyS);
         expect(find.text('当前正文与最近快照一致'), findsOneWidget);
         expect(
@@ -479,7 +482,7 @@ void main() {
         await _shortcut(tester, LogicalKeyboardKey.keyH, shift: true);
         expect(find.byType(WorkbenchSnapshotDrawer), findsOneWidget);
         final snapshotTile = find
-            .ancestor(of: find.text('手动恢复点'), matching: find.byType(Column))
+            .ancestor(of: find.text('手动快照'), matching: find.byType(Column))
             .first;
         await tester.tap(
           find.descendant(of: snapshotTile, matching: find.text('对比改动')),
@@ -512,7 +515,7 @@ void main() {
 
       expect(drafts.snapshot.text, '海风来，海风去。');
       expect(versions.entries.first.kind, VersionSnapshotKind.restore);
-      expect(versions.entries.first.label, '批量替换前恢复点');
+      expect(versions.entries.first.label, '批量替换前快照');
       expect(versions.entries.first.content, '晚潮来，晚潮去。');
 
       await tester.pump(const Duration(milliseconds: 600));
@@ -599,7 +602,7 @@ void main() {
       expect(find.textContaining('测试刷新失败'), findsOneWidget);
       expect(tester.widget<TextField>(field).readOnly, isTrue);
 
-      await tester.tap(find.text('取消'));
+      await tester.tap(find.text('留在本章'));
       await tester.pumpAndSettle();
       expect(tester.widget<TextField>(field).readOnly, isFalse);
       expect(workspace.currentScene.id, sceneId);
@@ -627,9 +630,9 @@ void main() {
 
       await _shortcut(tester, LogicalKeyboardKey.arrowUp, alt: true);
       expect(find.text('正文保存失败'), findsOneWidget);
-      expect(find.text('放弃离开'), findsOneWidget);
+      expect(find.text('不保存，仍然离开'), findsOneWidget);
       expect(workspace.currentScene.id, sceneId);
-      await tester.tap(find.text('取消'));
+      await tester.tap(find.text('留在本章'));
       await tester.pumpAndSettle();
       expect(drafts.snapshot.text, '保留这一行');
       expect(workspace.currentScene.id, sceneId);
@@ -800,7 +803,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('正文保存失败'), findsOneWidget);
       expect(field, findsOneWidget);
-      await tester.tap(find.text('放弃离开'));
+      await tester.tap(find.text('不保存，仍然离开'));
       await tester.pumpAndSettle();
       expect(find.text('书架测试页'), findsOneWidget);
       expect(field, findsNothing);
@@ -1048,6 +1051,10 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('导出与备份范围'), findsOneWidget);
+    await tester.tap(
+      find.byKey(ProjectImportExportPage.exportBackupScopeCardKey),
+    );
+    await tester.pumpAndSettle();
     expect(find.textContaining('不会定时执行'), findsOneWidget);
     expect(find.textContaining('最多保留最近 10 份'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());

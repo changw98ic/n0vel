@@ -132,7 +132,10 @@ class _QuickMarkComposerDialogState extends State<_QuickMarkComposerDialog> {
             textInputAction: TextInputAction.done,
             onChanged: (_) => setState(() {}),
             onSubmitted: (_) => _confirm(),
-            decoration: const InputDecoration(hintText: '写下你的修改意见…'),
+            decoration: const InputDecoration(
+              labelText: '标注意见',
+              hintText: '写下你的修改意见…',
+            ),
           ),
           const SizedBox(height: AppDesignTokens.space12),
           Wrap(
@@ -177,7 +180,7 @@ class _QuickMarkComposerDialogState extends State<_QuickMarkComposerDialog> {
         ),
         FilledButton(
           onPressed: canConfirm ? _confirm : null,
-          child: const Text('确认'),
+          child: const Text('添加标注'),
         ),
       ],
     );
@@ -189,6 +192,8 @@ Future<String?> showQuickMarkNoteDialog(
   String title = '编辑标注说明',
   String initialNote = '',
   bool requireNonEmpty = false,
+  String fieldLabel = '标注说明',
+  String hintText = '输入说明…',
 }) {
   var value = initialNote.trim();
   return showDialog<String>(
@@ -208,7 +213,10 @@ Future<String?> showQuickMarkNoteDialog(
           body: TextFormField(
             initialValue: initialNote,
             autofocus: true,
-            decoration: const InputDecoration(hintText: '输入说明…'),
+            decoration: InputDecoration(
+              labelText: fieldLabel,
+              hintText: hintText,
+            ),
             onChanged: (text) => setState(() => value = text.trim()),
             onFieldSubmitted: (_) => confirm(),
           ),
@@ -292,7 +300,7 @@ Widget buildWorkbenchSelectionContextMenu(
             onAskAiAboutSelection();
           }),
           if (onSaveAsSubScene != null)
-            action('保存为一场戏', () {
+            action('保存为分场', () {
               editableTextState.hideToolbar();
               onSaveAsSubScene();
             }),

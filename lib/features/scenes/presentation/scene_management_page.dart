@@ -19,6 +19,7 @@ class SceneManagementPage extends ConsumerStatefulWidget {
   const SceneManagementPage({super.key});
 
   static const newSceneButtonKey = ValueKey<String>('scene-management-new');
+  static const goWriteButtonKey = ValueKey<String>('scene-management-go-write');
   static const renameSceneButtonKey = ValueKey<String>(
     'scene-management-rename',
   );
@@ -101,18 +102,15 @@ class _SceneManagementPageState extends ConsumerState<SceneManagementPage> {
         showBackButton: true,
         actions: [
           if (batchAvailable)
-            OutlinedButton.icon(
-              onPressed: () => showChapterBatchDialog(context),
-              icon: const Icon(Icons.playlist_play, size: 16),
-              label: const Text('多章批量生成'),
+            Tooltip(
+              message: '多章批量生成',
+              child: OutlinedButton.icon(
+                onPressed: () => showChapterBatchDialog(context),
+                icon: const Icon(Icons.playlist_play, size: 16),
+                label: const Text('多章批量生成'),
+              ),
             ),
           OutlinedButton.icon(
-            onPressed: () => AppNavigator.push(context, AppRoutes.workbench),
-            icon: const Icon(Icons.edit_note_outlined, size: 16),
-            label: const Text('去写作'),
-          ),
-          const SizedBox(width: 8),
-          FilledButton.icon(
             key: SceneManagementPage.newSceneButtonKey,
             onPressed: () async {
               final scene = store.currentScene;
@@ -153,6 +151,15 @@ class _SceneManagementPageState extends ConsumerState<SceneManagementPage> {
             icon: const Icon(Icons.add, size: 16),
             label: const Text('新建章节'),
           ),
+          Tooltip(
+            message: '去写作',
+            child: FilledButton.icon(
+              key: SceneManagementPage.goWriteButtonKey,
+              onPressed: () => AppNavigator.push(context, AppRoutes.workbench),
+              icon: const Icon(Icons.edit_note_outlined, size: 16),
+              label: const Text('去写作'),
+            ),
+          ),
         ],
       ),
       body: Row(
@@ -169,7 +176,7 @@ class _SceneManagementPageState extends ConsumerState<SceneManagementPage> {
                 children: [
                   DesktopSearchField(
                     controller: _searchController,
-                    hintText: '搜索章节',
+                    hintText: '搜索场景',
                     onChanged: (_) => setState(() {}),
                     width: double.infinity,
                   ),
@@ -177,8 +184,8 @@ class _SceneManagementPageState extends ConsumerState<SceneManagementPage> {
                   Expanded(
                     child: scenes.isEmpty
                         ? const AppEmptyState(
-                            title: '没有匹配章节',
-                            message: '换个关键词，或新建一个章节。',
+                            title: '没有匹配的场景',
+                            message: '换个关键词，或新建章节。',
                           )
                         : AppPremiumScrollbar(
                             controller: _listScrollController,
@@ -201,7 +208,7 @@ class _SceneManagementPageState extends ConsumerState<SceneManagementPage> {
                                     ),
                                     const SizedBox(height: 8),
                                     Text(
-                                      '共 ${group.scenes.length} 个场景',
+                                      '本章共 ${group.scenes.length} 个场景',
                                       style: theme.textTheme.bodySmall,
                                     ),
                                     const SizedBox(height: 8),
@@ -210,9 +217,7 @@ class _SceneManagementPageState extends ConsumerState<SceneManagementPage> {
                                         key: scene.id == 'scene-03-rainy-dock'
                                             ? SceneManagementPage.rainyDockKey
                                             : null,
-                                        label: chapterLocationLabel(
-                                          scene.displayLocation,
-                                        ),
+                                        label: _sceneDisplayLabel(scene),
                                         selected: scene.id == currentScene.id,
                                         onPressed: () {
                                           store.updateCurrentScene(
@@ -259,17 +264,11 @@ class _SceneManagementPageState extends ConsumerState<SceneManagementPage> {
                           const SizedBox(width: 10),
                           Expanded(
                             child: Text(
-                              '${currentScene.chapterOnlyLabel} · ${currentScene.title}',
+                              _sceneDisplayLabel(currentScene),
                               style: theme.textTheme.titleMedium?.copyWith(
                                 fontWeight: FontWeight.w700,
                               ),
                             ),
-                          ),
-                          FilledButton.icon(
-                            onPressed: () =>
-                                AppNavigator.push(context, AppRoutes.workbench),
-                            icon: const Icon(Icons.edit_outlined, size: 15),
-                            label: const Text('去写这一章'),
                           ),
                         ],
                       ),
@@ -314,7 +313,7 @@ class _SceneManagementPageState extends ConsumerState<SceneManagementPage> {
                             const SizedBox(height: 6),
                             Text(
                               currentScene.summary.trim().isEmpty
-                                  ? '写下本章要推进的核心冲突或转折，进入写作台后将同步展示在右侧「设定与目标」。'
+                                  ? '写下本场要推进的核心冲突或转折，进入写作台后可在右侧「上下文」的「设定与目标」中查看。'
                                   : currentScene.summary.trim(),
                               style: theme.textTheme.bodyMedium?.copyWith(
                                 color: currentScene.summary.trim().isEmpty
@@ -328,13 +327,13 @@ class _SceneManagementPageState extends ConsumerState<SceneManagementPage> {
                       ),
                       const SizedBox(height: 16),
                       SceneDetailField(
-                        label: '章节标题',
+                        label: '场景标题',
                         value: currentScene.title,
                       ),
                       const SizedBox(height: 12),
                       SceneDetailField(
-                        label: '所属分卷 / 章号',
-                        value: currentScene.chapterOnlyLabel,
+                        label: '所属分卷与位置',
+                        value: _sceneVolumeAndLocation(currentScene),
                       ),
                     ],
                   ),
@@ -357,16 +356,6 @@ class _SceneManagementPageState extends ConsumerState<SceneManagementPage> {
                     children: [
                       Text('排布与操作', style: theme.textTheme.titleSmall),
                       const SizedBox(height: 12),
-                      FilledButton(
-                        style: FilledButton.styleFrom(
-                          minimumSize: const Size.fromHeight(36),
-                        ),
-                        onPressed: () {
-                          AppNavigator.push(context, AppRoutes.workbench);
-                        },
-                        child: const Text('打开工作台'),
-                      ),
-                      const SizedBox(height: 8),
                       OutlinedButton(
                         style: OutlinedButton.styleFrom(
                           minimumSize: const Size.fromHeight(36),
@@ -453,7 +442,7 @@ class _SceneManagementPageState extends ConsumerState<SceneManagementPage> {
                         onPressed: store.canDeleteCurrentScene
                             ? () => confirmDeleteScene(
                                 context,
-                                sceneTitle: currentScene.title,
+                                sceneTitle: _sceneDisplayLabel(currentScene),
                                 onConfirm: store.deleteCurrentScene,
                               )
                             : null,
@@ -472,6 +461,20 @@ class _SceneManagementPageState extends ConsumerState<SceneManagementPage> {
         rightText: currentScene.chapterOnlyLabel,
       ),
     );
+  }
+
+  String _sceneDisplayLabel(SceneRecord scene) {
+    final volume = scene.volumeTitle.trim();
+    return volume.isEmpty
+        ? scene.displayLocation
+        : '$volume · ${scene.displayLocation}';
+  }
+
+  String _sceneVolumeAndLocation(SceneRecord scene) {
+    final volume = scene.volumeTitle.trim();
+    return volume.isEmpty
+        ? scene.displayChapterLabel
+        : '$volume · ${scene.displayChapterLabel}';
   }
 
   List<SceneRecord> _visibleScenes(List<SceneRecord> scenes) {

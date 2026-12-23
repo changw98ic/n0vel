@@ -178,7 +178,7 @@ void main() {
         expect(store.currentScene.chapterLabel, '第 8 章 / 场景 01');
         expect(store.currentScene.chapterOnlyLabel, '第 8 章');
         store.updateCurrentSceneSummary('   ');
-        expect(store.currentScene.summary, '等待补充目标、冲突和收束条件。');
+        expect(store.currentScene.summary, isEmpty);
 
         final createdIndex = store.scenes.indexWhere(
           (scene) => scene.id == createdSceneId,

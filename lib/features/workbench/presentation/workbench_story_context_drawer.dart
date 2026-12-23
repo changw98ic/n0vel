@@ -23,6 +23,11 @@ class WorkbenchStoryContextDrawer extends StatefulWidget {
     this.sceneGoal = '',
     this.beatSummaries = const [],
     this.previousSceneTail = '',
+    this.previousSceneTailLoading = false,
+    this.previousSceneTailError,
+    this.isLoading = false,
+    this.loadError,
+    this.onRetry,
     this.onUpdateSceneGoal,
     this.initialFocusedEntityId,
     this.focusRequest = 0,
@@ -34,6 +39,11 @@ class WorkbenchStoryContextDrawer extends StatefulWidget {
   final String sceneGoal;
   final List<String> beatSummaries;
   final String previousSceneTail;
+  final bool previousSceneTailLoading;
+  final String? previousSceneTailError;
+  final bool isLoading;
+  final String? loadError;
+  final VoidCallback? onRetry;
   final ValueChanged<String>? onUpdateSceneGoal;
   final String? initialFocusedEntityId;
   final int focusRequest;
@@ -280,9 +290,68 @@ class _WorkbenchStoryContextDrawerState
                             ),
                           ),
                         ),
-                      if (widget.previousSceneTail.trim().isNotEmpty) ...[
+                      if (widget.previousSceneTailError != null) ...[
+                        const SizedBox(height: 8),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: Padding(
+                                padding: const EdgeInsets.only(top: 6),
+                                child: Text(
+                                  '上一场结尾读取失败：${widget.previousSceneTailError}',
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: palette.danger,
+                                    height: 1.4,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            if (widget.onRetry != null)
+                              TextButton(
+                                key: const ValueKey(
+                                  'story-context-previous-tail-retry',
+                                ),
+                                style: TextButton.styleFrom(
+                                  minimumSize: const Size(
+                                    0,
+                                    AppDesignTokens.space32,
+                                  ),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: AppDesignTokens.space8,
+                                  ),
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                onPressed: widget.onRetry,
+                                child: const Text('重试'),
+                              ),
+                          ],
+                        ),
+                      ] else if (widget.previousSceneTailLoading) ...[
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            const SizedBox(
+                              width: 12,
+                              height: 12,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              '正在读取上一场结尾…',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: palette.secondaryText,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ] else if (widget.previousSceneTail
+                          .trim()
+                          .isNotEmpty) ...[
                         const SizedBox(height: 8),
                         InkWell(
+                          borderRadius: AppDesignTokens.borderRadiusSmall,
                           onTap: () => setState(
                             () => _showPreviousTail = !_showPreviousTail,
                           ),
@@ -352,8 +421,12 @@ class _WorkbenchStoryContextDrawerState
                 ),
                 const SizedBox(height: AppDesignTokens.space8),
                 Expanded(
-                  child: data == null
-                      ? const Center(child: Text('本场暂无故事上下文'))
+                  child: widget.loadError != null
+                      ? _buildErrorState(theme, palette)
+                      : data == null
+                      ? widget.isLoading
+                            ? _buildLoadingState(theme, palette)
+                            : const Center(child: Text('本场暂无故事上下文'))
                       : _buildTab(data),
                 ),
                 if (_tab == _ContextTab.entities &&
@@ -367,6 +440,67 @@ class _WorkbenchStoryContextDrawerState
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLoadingState(ThemeData theme, DesktopPalette palette) {
+    return Center(
+      key: const ValueKey('story-context-loading'),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const SizedBox(
+            width: 20,
+            height: 20,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+          const SizedBox(height: AppDesignTokens.space8),
+          Text(
+            '正在读取故事上下文…',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: palette.secondaryText,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildErrorState(ThemeData theme, DesktopPalette palette) {
+    return Center(
+      key: const ValueKey('story-context-error'),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: AppDesignTokens.space8),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.error_outline, color: palette.danger, size: 20),
+            const SizedBox(height: AppDesignTokens.space8),
+            Text(
+              '故事上下文读取失败',
+              style: theme.textTheme.titleSmall,
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: AppDesignTokens.space4),
+            Text(
+              widget.loadError!,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: palette.secondaryText,
+                height: 1.4,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            if (widget.onRetry != null) ...[
+              const SizedBox(height: AppDesignTokens.space12),
+              OutlinedButton(
+                key: const ValueKey('story-context-retry'),
+                onPressed: widget.onRetry,
+                child: const Text('重试'),
+              ),
+            ],
+          ],
         ),
       ),
     );
@@ -552,12 +686,56 @@ class _WorkbenchStoryContextDrawerState
     ];
   }
 
+  void _toggleCharacter(String id) {
+    setState(() {
+      if (!_expandedCharacterIds.remove(id)) {
+        _expandedCharacterIds.add(id);
+      }
+    });
+  }
+
   Widget _buildEntry(ContextEntityCard card) {
     final theme = Theme.of(context);
     final palette = desktopPalette(context);
     final focused = card.id == widget.initialFocusedEntityId;
     final collapsible = card.kind == ContextEntityKind.character;
     final expanded = !collapsible || _expandedCharacterIds.contains(card.id);
+    final title = Text(card.title, style: theme.textTheme.titleSmall);
+    final header = collapsible
+        ? Semantics(
+            button: true,
+            hint: expanded ? '折叠人物档案' : '展开人物档案',
+            child: InkWell(
+              key: ValueKey('story-context-entity-row-${card.id}'),
+              borderRadius: AppDesignTokens.borderRadiusSmall,
+              onTap: () => _toggleCharacter(card.id),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 2),
+                child: Row(
+                  children: [
+                    Expanded(child: title),
+                    IconButton(
+                      key: ValueKey('story-context-entity-toggle-${card.id}'),
+                      tooltip: expanded ? '折叠人物档案' : '展开人物档案',
+                      onPressed: () => _toggleCharacter(card.id),
+                      iconSize: 18,
+                      visualDensity: VisualDensity.compact,
+                      constraints: const BoxConstraints.tightFor(
+                        width: 28,
+                        height: 28,
+                      ),
+                      padding: EdgeInsets.zero,
+                      icon: Icon(
+                        expanded ? Icons.expand_less : Icons.expand_more,
+                        color: palette.secondaryText,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          )
+        : Row(children: [Expanded(child: title)]);
     return Container(
       key: focused ? _focusedEntry : null,
       decoration: focused
@@ -570,36 +748,7 @@ class _WorkbenchStoryContextDrawerState
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(card.title, style: theme.textTheme.titleSmall),
-              ),
-              if (collapsible)
-                IconButton(
-                  key: ValueKey('story-context-entity-toggle-${card.id}'),
-                  tooltip: expanded ? '折叠人物档案' : '展开人物档案',
-                  onPressed: () => setState(() {
-                    if (expanded) {
-                      _expandedCharacterIds.remove(card.id);
-                    } else {
-                      _expandedCharacterIds.add(card.id);
-                    }
-                  }),
-                  iconSize: 18,
-                  visualDensity: VisualDensity.compact,
-                  constraints: const BoxConstraints.tightFor(
-                    width: 28,
-                    height: 28,
-                  ),
-                  padding: EdgeInsets.zero,
-                  icon: Icon(
-                    expanded ? Icons.expand_less : Icons.expand_more,
-                    color: palette.secondaryText,
-                  ),
-                ),
-            ],
-          ),
+          header,
           if (card.subtitle.isNotEmpty)
             Text(card.subtitle, style: theme.textTheme.labelMedium),
           if (expanded) ...[

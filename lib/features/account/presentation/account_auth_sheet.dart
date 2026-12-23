@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../../app/theme/app_design_tokens.dart';
+import '../../../app/widgets/app_loading_state.dart';
 import '../../../app/widgets/desktop_status_modal.dart';
 import '../../../app/widgets/desktop_theme.dart';
 import '../data/account_auth_service.dart';
@@ -20,6 +21,8 @@ Future<void> showAccountAuthDialog(
     onSwitchConnectionMode: onSwitchConnectionMode,
   ),
 );
+
+enum _AccountAction { sendCode, submit, logout, refreshQuota }
 
 class _AccountAuthSheet extends StatefulWidget {
   const _AccountAuthSheet({
@@ -42,6 +45,7 @@ class _AccountAuthSheetState extends State<_AccountAuthSheet> {
   final _code = TextEditingController();
   bool _register = false;
   Future<void>? _operation;
+  _AccountAction? _activeAction;
   Timer? _countdown;
   int _secondsLeft = 0;
 
@@ -53,11 +57,38 @@ class _AccountAuthSheetState extends State<_AccountAuthSheet> {
     super.dispose();
   }
 
-  void _run(Future<void> Function() operation) {
+  void _run(_AccountAction action, Future<void> Function() operation) {
     final future = operation();
     setState(() {
       _operation = future;
+      _activeAction = action;
     });
+  }
+
+  Widget _busyLabel(_AccountAction action, String label, bool busy) {
+    if (!busy || _activeAction != action) {
+      return Text(label);
+    }
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const AppLoadingIndicator(
+          variant: AppLoadingVariant.inline,
+          size: 14,
+          strokeWidth: 2,
+        ),
+        const SizedBox(width: AppDesignTokens.space8),
+        Text(label),
+      ],
+    );
+  }
+
+  String _planLabel(String value) {
+    final normalized = value.trim();
+    return switch (normalized.toLowerCase()) {
+      'free' => '免费版',
+      _ => normalized,
+    };
   }
 
   Future<void> _sendCode() async {
@@ -122,7 +153,7 @@ class _AccountAuthSheetState extends State<_AccountAuthSheet> {
           final message = error is AccountAuthException
               ? error.message
               : error != null
-              ? '账号操作失败，请查看本地凭证文件或稍后重试。'
+              ? '账号操作失败，请稍后重试。\n详情：$error'
               : state.lastError;
           final theme = Theme.of(context);
           final palette = desktopPalette(context);
@@ -188,6 +219,7 @@ class _AccountAuthSheetState extends State<_AccountAuthSheet> {
                     _register = index == 1;
                     _code.clear();
                     _operation = null;
+                    _activeAction = null;
                   });
                 },
                 tabs: const [
@@ -209,7 +241,7 @@ class _AccountAuthSheetState extends State<_AccountAuthSheet> {
             ),
             const SizedBox(height: AppDesignTokens.space12),
             Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 Expanded(
                   child: TextFormField(
@@ -219,7 +251,7 @@ class _AccountAuthSheetState extends State<_AccountAuthSheet> {
                     keyboardType: TextInputType.number,
                     autofillHints: const [AutofillHints.oneTimeCode],
                     onFieldSubmitted: (_) {
-                      if (!busy) _run(_submit);
+                      if (!busy) _run(_AccountAction.submit, _submit);
                     },
                     validator: (value) =>
                         value!.trim().isEmpty ? '请输入验证码。' : null,
@@ -230,16 +262,21 @@ class _AccountAuthSheetState extends State<_AccountAuthSheet> {
                   onPressed:
                       busy || _secondsLeft > 0 || _email.text.trim().isEmpty
                       ? null
-                      : () => _run(_sendCode),
-                  child: Text(
+                      : () => _run(_AccountAction.sendCode, _sendCode),
+                  child: _busyLabel(
+                    _AccountAction.sendCode,
                     _secondsLeft > 0 ? '$_secondsLeft 秒后重发' : '发送验证码',
+                    busy,
                   ),
                 ),
               ],
             ),
             const SizedBox(height: AppDesignTokens.space16),
-            FilledButton(
-              onPressed: busy ? null : () => _run(_submit),
+            AppLoadingButton(
+              onPressed: busy
+                  ? null
+                  : () => _run(_AccountAction.submit, _submit),
+              isLoading: busy && _activeAction == _AccountAction.submit,
               child: Text(_register ? '注册账号' : '登录账号'),
             ),
             const SizedBox(height: AppDesignTokens.space12),
@@ -284,7 +321,7 @@ class _AccountAuthSheetState extends State<_AccountAuthSheet> {
                   vertical: AppDesignTokens.space4,
                 ),
                 child: Text(
-                  quota?.plan ?? user.tier,
+                  _planLabel(quota?.plan ?? user.tier),
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: palette.foregroundPrimary,
                   ),
@@ -334,12 +371,17 @@ class _AccountAuthSheetState extends State<_AccountAuthSheet> {
             OutlinedButton(
               onPressed: busy
                   ? null
-                  : () => _run(widget.sessionStore.refreshQuota),
-              child: const Text('刷新额度'),
+                  : () => _run(
+                      _AccountAction.refreshQuota,
+                      widget.sessionStore.refreshQuota,
+                    ),
+              child: _busyLabel(_AccountAction.refreshQuota, '刷新额度', busy),
             ),
             TextButton(
-              onPressed: busy ? null : () => _run(_logout),
-              child: const Text('退出登录'),
+              onPressed: busy
+                  ? null
+                  : () => _run(_AccountAction.logout, _logout),
+              child: _busyLabel(_AccountAction.logout, '退出登录', busy),
             ),
           ],
         ),

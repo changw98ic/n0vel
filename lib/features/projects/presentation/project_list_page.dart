@@ -7,6 +7,7 @@ import '../../../app/di/app_providers.dart';
 import '../../../app/navigation/app_navigator.dart';
 import '../../../app/state/app_settings_store.dart';
 import '../../../app/state/app_workspace_store.dart';
+import '../../../app/widgets/app_dialog.dart';
 import '../../../app/widgets/app_empty_state.dart';
 import '../../../app/widgets/app_list_filter.dart';
 import '../../../app/widgets/app_scrollbar.dart';
@@ -32,6 +33,7 @@ enum ProjectListUiState {
 class ProjectListPage extends ConsumerStatefulWidget {
   const ProjectListPage({super.key, this.uiState = ProjectListUiState.ready});
 
+  static const double shelfCardHeight = 224;
   static const newProjectButtonKey = ValueKey<String>(
     'project-list-new-project-button',
   );
@@ -42,6 +44,7 @@ class ProjectListPage extends ConsumerStatefulWidget {
   static const startupDiscoveryCardKey = ValueKey<String>(
     'project-list-startup-discovery-card',
   );
+  static const retryButtonKey = ValueKey<String>('project-list-retry-button');
 
   final ProjectListUiState uiState;
 
@@ -53,13 +56,9 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
   final TextEditingController _searchController = TextEditingController();
   final ScrollController _gridScrollController = ScrollController();
   int _sortIndex = 0;
-  int _filterIndex = 0;
-  int _headerTabIndex = 0;
   bool _deletingProject = false;
   bool _autoOnboardingTriggered = false;
   Timer? _discoveryAutoDismissTimer;
-
-  static const _headerTabs = ['书架', '最近编辑'];
 
   static const _sortOptions = <AppListSortOption<ProjectRecord>>[
     AppListSortOption(label: '打开时间', compare: _compareByRecent),
@@ -75,24 +74,6 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
 
   static int _compareByGenre(ProjectRecord a, ProjectRecord b) =>
       a.genre.compareTo(b.genre);
-
-  List<AppListFilterOption<ProjectRecord>> _filterOptions(
-    BuildContext context,
-  ) {
-    final now = DateTime.now().millisecondsSinceEpoch;
-    const dayMs = 24 * 60 * 60 * 1000;
-    return [
-      AppListFilterOption<ProjectRecord>(label: '全部作品', test: (_) => true),
-      AppListFilterOption<ProjectRecord>(
-        label: '最近打开',
-        test: (p) => now - p.lastOpenedAtMs < dayMs,
-      ),
-      AppListFilterOption<ProjectRecord>(
-        label: '进行中',
-        test: (p) => p.lastOpenedAtMs > 0,
-      ),
-    ];
-  }
 
   @override
   void dispose() {
@@ -135,8 +116,16 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
 
   @override
   Widget build(BuildContext context) {
+    final palette = desktopPalette(context);
+    final theme = Theme.of(context);
     if (widget.uiState == ProjectListUiState.databaseReadFailed) {
-      return _buildDatabaseFailureShell(context);
+      return _buildShelfScaffold(
+        palette: palette,
+        theme: theme,
+        showShelfActions: false,
+        discoveryBanner: null,
+        body: _buildDatabaseFailureBody(context),
+      );
     }
     final allProjects = _projects(context);
     final projects = _visibleProjects(allProjects);
@@ -146,131 +135,142 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
     final discoveryState = settingsStore.startupDiscoveryState;
     _maybeShowFirstLaunchOnboarding(settingsStore);
     _scheduleAutoDismissIfConfigured(settingsStore, discoveryState);
-    final palette = desktopPalette(context);
-    final theme = Theme.of(context);
+    return _buildShelfScaffold(
+      palette: palette,
+      theme: theme,
+      showShelfActions: showShelfActions,
+      discoveryBanner: discoveryState.isVisible
+          ? _buildStartupDiscoveryBanner(
+              context: context,
+              palette: palette,
+              theme: theme,
+              state: discoveryState,
+              onDismiss: settingsStore.dismissStartupDiscoveryBanner,
+            )
+          : null,
+      body: _buildBody(context, allProjects, projects),
+    );
+  }
+
+  Widget _buildShelfScaffold({
+    required DesktopPalette palette,
+    required ThemeData theme,
+    required bool showShelfActions,
+    required Widget? discoveryBanner,
+    required Widget body,
+  }) {
     return Scaffold(
       backgroundColor: palette.canvas,
       body: SafeArea(
-        child: Stack(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Container(
-                  width: double.infinity,
-                  constraints: const BoxConstraints(minHeight: 56),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppDesignTokens.space24,
-                    vertical: AppDesignTokens.space8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: palette.canvas,
-                    border: Border(bottom: BorderSide(color: palette.border)),
-                  ),
-                  child: LayoutBuilder(
-                    builder: (context, constraints) {
-                      final compact = constraints.maxWidth < 560;
-                      final toolbar = Row(
-                        children: [
-                          Container(
-                            width: 4,
-                            height: 18,
-                            decoration: BoxDecoration(
-                              color: appImpastoVermilion,
-                              borderRadius: BorderRadius.circular(2),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Text(
-                            'n0vel',
-                            style: theme.textTheme.titleMedium?.copyWith(
-                              fontWeight: AppDesignTokens.weightBold,
-                              letterSpacing: 0.4,
-                            ),
-                          ),
-                          if (!compact && showShelfActions) ...[
-                            const SizedBox(width: 16),
-                            _buildNewProjectButton(),
-                            const SizedBox(width: 6),
-                            OutlinedButton(
-                              onPressed: () => AppNavigator.push(
-                                context,
-                                AppRoutes.importExport,
-                              ),
-                              child: const Text('导入'),
-                            ),
-                          ],
-                          const Spacer(),
-                          if (showShelfActions) ...[
-                            AppListSortDropdown<ProjectRecord>(
-                              options: _sortOptions,
-                              selectedIndex: _sortIndex,
-                              onChanged: (i) => setState(() => _sortIndex = i),
-                            ),
-                            const SizedBox(width: 4),
-                          ],
-                          IconButton(
-                            tooltip: '新手教程',
-                            visualDensity: VisualDensity.compact,
-                            onPressed: _openOnboardingGuide,
-                            icon: const Icon(Icons.help_outline, size: 18),
-                          ),
-                          IconButton(
-                            tooltip: '设置与 AI 连接',
-                            visualDensity: VisualDensity.compact,
-                            onPressed: () =>
-                                AppNavigator.push(context, AppRoutes.settings),
-                            icon: const Icon(Icons.tune_outlined, size: 18),
-                          ),
-                        ],
-                      );
-                      if (!compact || !showShelfActions) return toolbar;
-                      return Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          toolbar,
-                          const SizedBox(height: 8),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: [
-                              _buildNewProjectButton(),
-                              OutlinedButton(
-                                onPressed: () => AppNavigator.push(
-                                  context,
-                                  AppRoutes.importExport,
-                                ),
-                                child: const Text('导入'),
-                              ),
-                            ],
-                          ),
-                        ],
-                      );
-                    },
-                  ),
-                ),
-                Expanded(child: _buildBody(context, allProjects, projects)),
-              ],
-            ),
-            if (discoveryState.isVisible)
-              Positioned(
-                right: 24,
-                bottom: 24,
-                child: _buildStartupDiscoveryCard(
-                  context: context,
-                  palette: palette,
-                  theme: theme,
-                  state: discoveryState,
-                  onDismiss: settingsStore.dismissStartupDiscoveryBanner,
-                ),
+            Container(
+              width: double.infinity,
+              constraints: const BoxConstraints(minHeight: 56),
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppDesignTokens.space24,
+                vertical: AppDesignTokens.space8,
               ),
+              decoration: BoxDecoration(
+                color: palette.canvas,
+                border: Border(bottom: BorderSide(color: palette.border)),
+              ),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final compact = constraints.maxWidth < 560;
+                  final toolbar = Row(
+                    children: [
+                      Container(
+                        width: 4,
+                        height: 18,
+                        decoration: BoxDecoration(
+                          color: appImpastoVermilion,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Text(
+                        'n0vel',
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: AppDesignTokens.weightBold,
+                          letterSpacing: 0.4,
+                        ),
+                      ),
+                      if (!compact && showShelfActions) ...[
+                        const SizedBox(width: 16),
+                        _buildNewProjectButton(),
+                        const SizedBox(width: 6),
+                        OutlinedButton(
+                          onPressed: () => AppNavigator.push(
+                            context,
+                            AppRoutes.importExport,
+                          ),
+                          child: const Text('导入'),
+                        ),
+                      ],
+                      const Spacer(),
+                      if (showShelfActions) ...[
+                        AppListSortDropdown<ProjectRecord>(
+                          options: _sortOptions,
+                          selectedIndex: _sortIndex,
+                          onChanged: (i) => setState(() => _sortIndex = i),
+                        ),
+                        const SizedBox(width: 4),
+                      ],
+                      IconButton(
+                        tooltip: '使用指南',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: _openOnboardingGuide,
+                        icon: const Icon(Icons.help_outline, size: 18),
+                      ),
+                      IconButton(
+                        tooltip: '设置与 AI 连接',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () =>
+                            AppNavigator.push(context, AppRoutes.settings),
+                        icon: const Icon(Icons.tune_outlined, size: 18),
+                      ),
+                    ],
+                  );
+                  if (!compact || !showShelfActions) return toolbar;
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      toolbar,
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          _buildNewProjectButton(),
+                          OutlinedButton(
+                            onPressed: () => AppNavigator.push(
+                              context,
+                              AppRoutes.importExport,
+                            ),
+                            child: const Text('导入'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+            if (discoveryBanner != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
+                child: discoveryBanner,
+              ),
+            Expanded(child: body),
           ],
         ),
       ),
     );
   }
 
-  Widget _buildStartupDiscoveryCard({
+  Widget _buildStartupDiscoveryBanner({
     required BuildContext context,
     required DesktopPalette palette,
     required ThemeData theme,
@@ -279,7 +279,8 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
   }) {
     final isProbing = state.phase == AcpStartupDiscoveryPhase.probing;
     final isConfigured = state.phase == AcpStartupDiscoveryPhase.configured;
-    final title = switch (state.phase) {
+    final isNotFound = state.phase == AcpStartupDiscoveryPhase.notFound;
+    final message = switch (state.phase) {
       AcpStartupDiscoveryPhase.probing =>
         state.currentAgent == null
             ? '正在自动探测本地 AI 工具…'
@@ -293,30 +294,22 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
       key: ProjectListPage.startupDiscoveryCardKey,
       color: Colors.transparent,
       child: Container(
-        width: 340,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         decoration: BoxDecoration(
           color: palette.elevated,
           borderRadius: AppDesignTokens.borderRadiusMedium,
-          border: Border.all(color: palette.borderStrong),
-          boxShadow: [
-            BoxShadow(
-              color: palette.shadowBase.withValues(alpha: 0.12),
-              blurRadius: 14,
-              offset: const Offset(0, 4),
-            ),
-          ],
+          border: Border.all(color: palette.border),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
                 if (isProbing)
                   const SizedBox(
-                    width: 15,
-                    height: 15,
+                    width: 16,
+                    height: 16,
                     child: CircularProgressIndicator(
                       strokeWidth: 2,
                       color: appImpastoVermilion,
@@ -330,10 +323,10 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
                     size: 16,
                     color: isConfigured ? palette.success : appImpastoVermilion,
                   ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    title,
+                    message,
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: palette.foregroundPrimary,
                       fontWeight: AppDesignTokens.weightSemibold,
@@ -354,6 +347,23 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
                     ),
                     child: const Text('查看'),
                   ),
+                if (isNotFound) ...[
+                  const SizedBox(width: 4),
+                  FilledButton(
+                    onPressed: () {
+                      onDismiss();
+                      AppNavigator.push(context, AppRoutes.settings);
+                    },
+                    style: FilledButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 4,
+                      ),
+                    ),
+                    child: const Text('手动配置'),
+                  ),
+                ],
                 if (!isProbing)
                   IconButton(
                     tooltip: '关闭提示',
@@ -384,35 +394,6 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
                   color: appImpastoVermilion,
                   backgroundColor: palette.border,
                 ),
-              ),
-            ] else if (!isConfigured) ...[
-              const SizedBox(height: 6),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '未找到本地 AI 工具，请手动配置',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: palette.secondaryText,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  FilledButton(
-                    onPressed: () {
-                      onDismiss();
-                      AppNavigator.push(context, AppRoutes.settings);
-                    },
-                    style: FilledButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 4,
-                      ),
-                    ),
-                    child: const Text('去手动配置'),
-                  ),
-                ],
               ),
             ],
           ],
@@ -552,8 +533,7 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
                 final cardWidth =
                     (availableWidth - crossAxisSpacing * (columns - 1)) /
                     columns;
-                const cardHeight = 320.0;
-                final aspectRatio = cardWidth / cardHeight;
+                final aspectRatio = cardWidth / ProjectListPage.shelfCardHeight;
                 return AppPremiumScrollbar(
                   controller: _gridScrollController,
                   child: GridView.builder(
@@ -571,15 +551,18 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
                       mainAxisSpacing: mainAxisSpacing,
                     ),
                     itemCount: projects.length,
-                    itemBuilder: (context, index) => ProjectShelfCard(
-                      project: projects[index],
-                      onTap: () => _openEditor(context, projects[index]),
-                      onSecondaryTap: (offset) => _showCardContextMenu(
-                        context,
-                        projects[index],
-                        offset,
-                      ),
-                    ),
+                    itemBuilder: (context, index) {
+                      final project = projects[index];
+                      return ProjectShelfCard(
+                        project: project,
+                        onTap: () => _openEditor(context, project),
+                        onSecondaryTap: (offset) =>
+                            _showCardContextMenu(context, project, offset),
+                        onOpenDetails: () =>
+                            _openWorkSettings(context, project),
+                        onDelete: () => _confirmDeleteProject(context, project),
+                      );
+                    },
                   ),
                 );
               },
@@ -622,56 +605,67 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
     );
   }
 
-  Widget _buildDatabaseFailureShell(BuildContext context) {
+  Widget _buildDatabaseFailureBody(BuildContext context) {
     final theme = Theme.of(context);
-    return DesktopShellFrame(
-      header: DesktopHeaderBar(
-        tabs: _headerTabs,
-        activeTabIndex: _headerTabIndex,
-        onTabChanged: (i) {
-          setState(() {
-            _headerTabIndex = i;
-            if (i == 1) {
-              _filterIndex = 1;
-            } else if (i == 2) {
-              _filterIndex = 2;
-            } else {
-              _filterIndex = 0;
-            }
-          });
-        },
-      ),
-      body: Center(
+    final palette = desktopPalette(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 28, 24, 24),
+      child: Align(
+        alignment: Alignment.topLeft,
         child: Container(
-          constraints: const BoxConstraints(maxWidth: 400),
-          padding: const EdgeInsets.all(24),
+          constraints: const BoxConstraints(maxWidth: 560),
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+            color: palette.elevated,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: palette.danger),
+          ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('书架未加载', style: theme.textTheme.headlineSmall),
-              const SizedBox(height: 12),
-              Text(
-                '本地数据库读取失败，请重试。',
-                style: theme.textTheme.bodyMedium,
-                textAlign: TextAlign.center,
+              Row(
+                children: [
+                  Icon(Icons.error_outline, color: palette.danger, size: 20),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      '书架数据读取失败，请重试。',
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: palette.foregroundPrimary,
+                      ),
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: 16),
-              OutlinedButton(
-                onPressed: () => Navigator.of(context).pushReplacement(
-                  MaterialPageRoute<void>(
-                    builder: (_) => const ProjectListPage(),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  FilledButton.icon(
+                    key: ProjectListPage.retryButtonKey,
+                    onPressed: () => _retryLoadShelf(context),
+                    icon: const Icon(Icons.refresh, size: 16),
+                    label: const Text('重试'),
                   ),
-                ),
-                child: const Text('重试'),
+                  TextButton(
+                    onPressed: () =>
+                        AppNavigator.push(context, AppRoutes.settings),
+                    child: const Text('查看设置'),
+                  ),
+                ],
               ),
             ],
           ),
         ),
       ),
-      statusBar: const DesktopStatusStrip(
-        leftText: '数据库读取失败',
-        rightText: '等待恢复本地索引',
-      ),
+    );
+  }
+
+  void _retryLoadShelf(BuildContext context) {
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute<void>(builder: (_) => const ProjectListPage()),
     );
   }
 
@@ -767,7 +761,7 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
           theme: theme,
           icon: Icons.auto_stories_outlined,
           title: '新建作品',
-          subtitle: '构建完整作品大纲与设定，或先写一份草稿直接开写 →',
+          subtitle: '构建完整作品大纲与设定，或先写一份草稿直接开写',
           primary: true,
           minHeight: 184,
           onTap: _chooseBookStart,
@@ -938,48 +932,15 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
     BuildContext context,
     ProjectRecord project,
   ) async {
-    final shouldDelete = await showDialog<bool>(
+    final shouldDelete = await showAppConfirmDialog(
       context: context,
-      barrierDismissible: false,
-      barrierLabel: '关闭',
-      builder: (dialogContext) {
-        return DesktopModalDialog(
-          title: '确认删除作品',
-          body: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              ProjectDialogField(
-                label: '删除对象',
-                child: Text(
-                  project.title,
-                  style: Theme.of(context).textTheme.bodyMedium,
-                ),
-              ),
-              const SizedBox(height: 12),
-              ProjectDialogField(
-                label: '删除说明',
-                child: Text(
-                  '删除后将移除本地数据库中的作品记录和相关索引，但不会删除你手动导出的本地文稿文件。',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            OutlinedButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: const Text('删除'),
-            ),
-          ],
-        );
-      },
+      title: '确认删除作品',
+      description: '只移除《${project.title}》在本地书架中的记录，不会删除你手动导出的文件。',
+      cancelText: '取消',
+      confirmText: '删除',
+      isDestructive: true,
     );
-    if (shouldDelete != true || !context.mounted) return;
+    if (!shouldDelete || !context.mounted) return;
     if (_deletingProject) return;
     setState(() => _deletingProject = true);
     final result = await ref
@@ -1048,29 +1009,42 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
       }
       if (!mounted) return;
     }
-    final confirmed = await showNewWorkWizardDialog(
-      context: context,
-      settingsStore: ref.read(appSettingsStoreProvider),
-      discussions: discussions,
-      createdDiscussionIds: createdDiscussionIds,
-    );
-    if (confirmed == null || !mounted) return;
-    final projectId = '$_discussionProjectPrefix${confirmed.discussionId}';
-    _createPlannedBook(store, projectId, confirmed.proposal);
-    try {
-      await store.flushPersistence();
-      await discussions.remove(confirmed.discussionId);
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('开书保存未完成，可从讨论列表继续：$error')));
+    String? resumeDiscussionId;
+    while (true) {
+      if (!mounted) return;
+      final result = await showNewWorkWizardDialog(
+        context: context,
+        settingsStore: ref.read(appSettingsStoreProvider),
+        discussions: discussions,
+        createdDiscussionIds: createdDiscussionIds,
+        initialDiscussionId: resumeDiscussionId,
+      );
+      if (!mounted || result == null) return;
+      switch (result) {
+        case NewWorkOpenSettingsRequest(:final discussionId):
+          resumeDiscussionId = discussionId;
+          await AppNavigator.push(context, AppRoutes.settings);
+          continue;
+        case NewWorkCreationChoice(:final discussionId, :final proposal):
+          final projectId = '$_discussionProjectPrefix$discussionId';
+          _createPlannedBook(store, projectId, proposal);
+          try {
+            await store.flushPersistence();
+            await discussions.remove(discussionId);
+          } catch (error) {
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text('开书保存未完成，可从讨论列表继续：$error')),
+              );
+            }
+            return;
+          }
+          if (!mounted) return;
+          _searchController.clear();
+          await AppNavigator.push(context, AppRoutes.workbench);
+          return;
       }
-      return;
     }
-    if (!mounted) return;
-    _searchController.clear();
-    await AppNavigator.push(context, AppRoutes.workbench);
   }
 
   void _createPlannedBook(
@@ -1135,7 +1109,6 @@ class _ProjectListPageState extends ConsumerState<ProjectListPage> {
       searchQuery: _searchController.text.trim(),
       searchExtractor: (p) =>
           '${p.title} ${p.genre} ${p.tag} ${p.summary} ${p.displayRecentLocation}',
-      activeFilter: _filterOptions(context)[_filterIndex],
       activeSort: _sortOptions[_sortIndex],
     );
   }

@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../events/app_domain_events.dart';
-import 'desktop_shell.dart';
+import 'desktop_theme.dart';
 
 export '../events/app_domain_events.dart' show AppNoticeSeverity;
 
@@ -11,6 +11,7 @@ class AppNoticeBanner extends StatelessWidget {
     required this.title,
     this.message,
     this.severity = AppNoticeSeverity.error,
+    this.icon,
     this.actionLabel,
     this.actionKey,
     this.onAction,
@@ -22,6 +23,9 @@ class AppNoticeBanner extends StatelessWidget {
   final String title;
   final String? message;
   final AppNoticeSeverity severity;
+
+  /// Optional icon override; defaults to the icon matching [severity].
+  final IconData? icon;
   final String? actionLabel;
   final Key? actionKey;
   final VoidCallback? onAction;
@@ -53,7 +57,7 @@ class AppNoticeBanner extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             ExcludeSemantics(
-              child: Icon(_resolveIcon(), color: accent, size: 18),
+              child: Icon(icon ?? _resolveIcon(), color: accent, size: 18),
             ),
             const SizedBox(width: 12),
             Expanded(

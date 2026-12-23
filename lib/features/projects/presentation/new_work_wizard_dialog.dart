@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../../../app/navigation/app_navigator.dart';
 import '../../../app/state/app_settings_store.dart';
 import '../../../app/widgets/desktop_shell.dart';
 import '../../workbench/data/workbench_ai_controller.dart';
@@ -39,23 +38,40 @@ class NewWorkCreationResult {
   ].join('\n');
 }
 
-typedef BookCreationChoice = ({
-  String discussionId,
-  NewWorkCreationResult proposal,
-});
+sealed class NewWorkWizardResult {
+  const NewWorkWizardResult();
+}
 
-Future<BookCreationChoice?> showNewWorkWizardDialog({
+final class NewWorkCreationChoice extends NewWorkWizardResult {
+  const NewWorkCreationChoice({
+    required this.discussionId,
+    required this.proposal,
+  });
+
+  final String discussionId;
+  final NewWorkCreationResult proposal;
+}
+
+final class NewWorkOpenSettingsRequest extends NewWorkWizardResult {
+  const NewWorkOpenSettingsRequest({required this.discussionId});
+
+  final String discussionId;
+}
+
+Future<NewWorkWizardResult?> showNewWorkWizardDialog({
   required BuildContext context,
   required AppSettingsStore settingsStore,
   required BookDiscussionStore discussions,
   required Set<String> createdDiscussionIds,
-}) => showDialog<BookCreationChoice>(
+  String? initialDiscussionId,
+}) => showDialog<NewWorkWizardResult>(
   context: context,
   barrierDismissible: false,
   builder: (_) => _BookDiscussionDialog(
     settings: settingsStore,
     discussions: discussions,
     createdDiscussionIds: createdDiscussionIds,
+    initialDiscussionId: initialDiscussionId,
   ),
 );
 
@@ -64,10 +80,12 @@ class _BookDiscussionDialog extends StatefulWidget {
     required this.settings,
     required this.discussions,
     required this.createdDiscussionIds,
+    this.initialDiscussionId,
   });
   final AppSettingsStore settings;
   final BookDiscussionStore discussions;
   final Set<String> createdDiscussionIds;
+  final String? initialDiscussionId;
 
   @override
   State<_BookDiscussionDialog> createState() => _BookDiscussionDialogState();
@@ -77,11 +95,13 @@ class _BookDiscussionDialogState extends State<_BookDiscussionDialog> {
   List<BookDiscussion> _discussions = const [];
   BookDiscussion? _selected;
   bool _editing = false;
-  Object? _loadError;
+  bool _loadFailed = false;
+  String? _resumeDiscussionId;
 
   @override
   void initState() {
     super.initState();
+    _resumeDiscussionId = widget.initialDiscussionId;
     _load(initial: true);
   }
 
@@ -93,10 +113,19 @@ class _BookDiscussionDialogState extends State<_BookDiscussionDialog> {
           .list()
           .where((item) => !widget.createdDiscussionIds.contains(item.id))
           .toList();
-      _loadError = null;
+      _loadFailed = false;
+      final resumeId = _resumeDiscussionId;
+      _resumeDiscussionId = null;
+      if (resumeId != null) {
+        _selected = _discussions
+            .where((item) => item.id == resumeId)
+            .firstOrNull;
+        _editing = true;
+        return;
+      }
       _editing = initial && _discussions.isEmpty;
-    } catch (error) {
-      _loadError = error;
+    } catch (_) {
+      _loadFailed = true;
     }
   }
 
@@ -141,13 +170,13 @@ class _BookDiscussionDialogState extends State<_BookDiscussionDialog> {
                 ],
               ),
               const Divider(),
-              if (_loadError case final error?)
+              if (_loadFailed)
                 Expanded(
                   child: Center(
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text('读取讨论失败：$error'),
+                        const Text('读取讨论失败，请重试。'),
                         TextButton(
                           onPressed: () => setState(_load),
                           child: const Text('重试'),
@@ -283,10 +312,10 @@ class _BookConversationState extends State<_BookConversation> {
     if (_proposalJson case final raw?) {
       try {
         _proposal = _decodeProposal(raw);
-      } on FormatException catch (error) {
-        _error = '方案无法恢复，请重新整理：$error';
-      } on StateError catch (error) {
-        _error = '方案无法恢复，请重新整理：$error';
+      } on FormatException {
+        _error = '开书方案无法恢复，请重新整理。';
+      } on StateError {
+        _error = '开书方案无法恢复，请重新整理。';
       }
     }
     _showLatest();
@@ -324,12 +353,25 @@ class _BookConversationState extends State<_BookConversation> {
         setState(() => _saveError = null);
       }
       return true;
-    } catch (error) {
+    } catch (_) {
       if (mounted && revision == _saveRevision) {
-        setState(() => _saveError = '讨论未保存：$error');
+        setState(() => _saveError = '讨论未保存，请重试。');
       }
       return false;
     }
+  }
+
+  String _friendlyRequestError(Object error, {required bool preparePlan}) {
+    final raw = switch (error) {
+      FormatException(:final message) => message,
+      StateError(:final message) => message,
+      _ => '',
+    };
+    final message = raw.trim();
+    if (message.isNotEmpty) {
+      return message;
+    }
+    return preparePlan ? '整理开书方案失败，请检查 AI 设置后重试。' : 'AI 暂时无法回复，请检查 AI 设置后重试。';
   }
 
   Future<void> _leave(VoidCallback action) async {
@@ -395,7 +437,11 @@ class _BookConversationState extends State<_BookConversation> {
       });
       await _save();
     } catch (error) {
-      if (mounted && !_leaving) setState(() => _error = error.toString());
+      if (mounted && !_leaving) {
+        setState(
+          () => _error = _friendlyRequestError(error, preparePlan: preparePlan),
+        );
+      }
     } finally {
       if (mounted) {
         setState(() {
@@ -416,11 +462,18 @@ class _BookConversationState extends State<_BookConversation> {
     }
   }
 
+  Future<void> _openSettings() {
+    return _leave(
+      () =>
+          Navigator.pop(context, NewWorkOpenSettingsRequest(discussionId: _id)),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final palette = desktopPalette(context);
     final theme = Theme.of(context);
-    return PopScope<BookCreationChoice?>(
+    return PopScope<NewWorkWizardResult?>(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) unawaited(_leave(() => Navigator.pop(context)));
@@ -442,7 +495,7 @@ class _BookConversationState extends State<_BookConversation> {
                     ),
                     TextButton(
                       onPressed: () => _leave(widget.onList),
-                      child: const Text('讨论列表'),
+                      child: const Text('返回讨论列表'),
                     ),
                     IconButton(
                       tooltip: '关闭',
@@ -528,10 +581,7 @@ class _BookConversationState extends State<_BookConversation> {
                         ),
                       ),
                       TextButton(
-                        onPressed: () async {
-                          await AppNavigator.push(context, AppRoutes.settings);
-                          if (mounted) setState(() {});
-                        },
+                        onPressed: _busy || _leaving ? null : _openSettings,
                         child: const Text('AI 设置'),
                       ),
                     ],
@@ -570,10 +620,13 @@ class _BookConversationState extends State<_BookConversation> {
                           onPressed: _busy || value.text.trim().isNotEmpty
                               ? null
                               : () => _leave(
-                                  () => Navigator.pop(context, (
-                                    discussionId: _id,
-                                    proposal: proposal,
-                                  )),
+                                  () => Navigator.pop(
+                                    context,
+                                    NewWorkCreationChoice(
+                                      discussionId: _id,
+                                      proposal: proposal,
+                                    ),
+                                  ),
                                 ),
                           child: const Text('创建作品'),
                         ),

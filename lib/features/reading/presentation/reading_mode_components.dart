@@ -25,7 +25,7 @@ class ReadingHotzone extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final palette = desktopPalette(context);
     return SizedBox(
       width: 36,
       child: Semantics(
@@ -45,49 +45,11 @@ class ReadingHotzone extends StatelessWidget {
                     ? Icons.chevron_left_rounded
                     : Icons.chevron_right_rounded,
                 size: 28,
-                color: theme.textTheme.bodyLarge?.color?.withValues(alpha: 0.5),
+                color: palette.secondaryText.withValues(alpha: 0.75),
               ),
             ),
           ),
         ),
-      ),
-    );
-  }
-}
-
-class ReadingInlineNoticeCard extends StatelessWidget {
-  const ReadingInlineNoticeCard({super.key, required this.data});
-
-  final ReadingInlineNoticeData data;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final palette = desktopPalette(context);
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: const Color(0xFFF0EBE2),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: palette.borderStrong),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            data.title,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: palette.primary,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            data.message,
-            style: theme.textTheme.bodyMedium?.copyWith(height: 1.55),
-          ),
-        ],
       ),
     );
   }
@@ -98,16 +60,13 @@ class ReadingDocumentPages {
     required this.sceneId,
     required this.locationLabel,
     required this.pages,
+    this.pageStartOffsets = const [],
   });
 
   final String sceneId;
   final String locationLabel;
   final List<String> pages;
-}
 
-class ReadingInlineNoticeData {
-  const ReadingInlineNoticeData({required this.title, required this.message});
-
-  final String title;
-  final String message;
+  /// 每页正文在归一化文本（去除首尾空白后）中的起始偏移。
+  final List<int> pageStartOffsets;
 }

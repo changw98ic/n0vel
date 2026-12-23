@@ -43,10 +43,10 @@ class WorkbenchSnapshotDrawer extends StatelessWidget {
                 Row(
                   children: [
                     Expanded(
-                      child: Text('版本恢复点', style: theme.textTheme.titleMedium),
+                      child: Text('版本快照', style: theme.textTheme.titleMedium),
                     ),
                     IconButton(
-                      tooltip: '关闭版本恢复点',
+                      tooltip: '关闭版本快照',
                       onPressed: onClose,
                       icon: const Icon(Icons.close),
                     ),
@@ -56,12 +56,12 @@ class WorkbenchSnapshotDrawer extends StatelessWidget {
                 FilledButton.icon(
                   onPressed: onSaveSnapshot,
                   icon: const Icon(Icons.save_outlined),
-                  label: const Text('立即保存快照'),
+                  label: const Text('保存快照'),
                 ),
                 const SizedBox(height: AppDesignTokens.space12),
                 Expanded(
                   child: entries.isEmpty
-                      ? const Center(child: Text('暂无版本恢复点'))
+                      ? const Center(child: Text('暂无版本快照'))
                       : ListView.separated(
                           itemCount: entries.length,
                           separatorBuilder: (_, _) =>
@@ -118,7 +118,7 @@ class WorkbenchSnapshotDrawer extends StatelessWidget {
                                     ),
                                     TextButton(
                                       onPressed: () => onRestoreSnapshot(entry),
-                                      child: const Text('恢复'),
+                                      child: const Text('恢复到此版本'),
                                     ),
                                   ],
                                 ),

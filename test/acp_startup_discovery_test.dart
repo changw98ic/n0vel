@@ -233,7 +233,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('未发现可用的本地 AI 工具'), findsOneWidget);
-      expect(find.text('去手动配置'), findsOneWidget);
+      expect(find.text('手动配置'), findsOneWidget);
       debugDefaultTargetPlatformOverride = null;
     },
   );

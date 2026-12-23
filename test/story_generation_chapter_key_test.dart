@@ -331,7 +331,7 @@ void main() {
         findsOneWidget,
       );
 
-      await tester.tap(find.widgetWithText(OutlinedButton, '批量生成'));
+      await tester.tap(find.widgetWithText(OutlinedButton, '多章批量生成'));
       await tester.pumpAndSettle();
       expect(
         find.widgetWithText(CheckboxListTile, first.chapterOnlyLabel),

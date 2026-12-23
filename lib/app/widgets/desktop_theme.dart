@@ -363,32 +363,6 @@ BoxDecoration appModalDecoration(BuildContext context, {Color? color}) {
   );
 }
 
-BoxDecoration glassPanelDecoration(BuildContext context, {Color? color}) {
-  final palette = desktopPalette(context);
-  return BoxDecoration(
-    color: color ?? palette.glassPanel,
-    border: Border.all(color: palette.navBorder),
-    borderRadius: BorderRadius.circular(AppDesignTokens.radiusLarge),
-    boxShadow: _dualShadow(palette.shadowBase),
-  );
-}
-
-BoxDecoration glassCardDecoration(BuildContext context, {Color? color}) {
-  final palette = desktopPalette(context);
-  return BoxDecoration(
-    color: color ?? palette.glassCard,
-    border: Border.all(color: palette.glassBorder),
-    borderRadius: BorderRadius.circular(AppDesignTokens.radiusLarge),
-    boxShadow: [
-      BoxShadow(
-        color: palette.shadowBase.withValues(alpha: 0.08),
-        blurRadius: 14,
-        offset: const Offset(0, 5),
-      ),
-    ],
-  );
-}
-
 BoxDecoration darkPanelDecoration(BuildContext context, {Color? color}) {
   final palette = desktopPalette(context);
   return BoxDecoration(
@@ -409,48 +383,6 @@ BoxDecoration navBarDecoration(BuildContext context) {
         color: palette.shadowBase.withValues(alpha: 0.08),
         blurRadius: 30,
         offset: const Offset(0, 10),
-      ),
-    ],
-  );
-}
-
-BoxDecoration frostedSidebarDecoration(BuildContext context) {
-  final palette = desktopPalette(context);
-  return BoxDecoration(
-    color: palette.sidebar,
-    borderRadius: BorderRadius.circular(AppDesignTokens.radiusLarge),
-    border: Border.all(color: palette.border),
-    boxShadow: [
-      BoxShadow(
-        color: palette.shadowBase.withValues(alpha: 0.12),
-        blurRadius: 0,
-        offset: const Offset(3, 4),
-      ),
-      BoxShadow(
-        color: palette.shadowBase.withValues(alpha: 0.08),
-        blurRadius: 20,
-        offset: const Offset(0, 10),
-      ),
-    ],
-  );
-}
-
-BoxDecoration frostedEditorDecoration(BuildContext context) {
-  final palette = desktopPalette(context);
-  return BoxDecoration(
-    color: palette.surface,
-    borderRadius: BorderRadius.circular(AppDesignTokens.radiusLarge),
-    border: Border.all(color: palette.border),
-    boxShadow: [
-      BoxShadow(
-        color: palette.shadowBase.withValues(alpha: 0.10),
-        blurRadius: 0,
-        offset: const Offset(3, 4),
-      ),
-      BoxShadow(
-        color: palette.shadowBase.withValues(alpha: 0.07),
-        blurRadius: 24,
-        offset: const Offset(0, 12),
       ),
     ],
   );

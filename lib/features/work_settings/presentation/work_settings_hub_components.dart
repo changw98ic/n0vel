@@ -1,152 +1,50 @@
 import 'dart:ui';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
+import '../../../app/theme/app_design_tokens.dart';
 import '../../../app/widgets/desktop_shell.dart';
 
-class WorkSettingsStatChip extends StatelessWidget {
-  const WorkSettingsStatChip({
+class HoverableCardWrapper extends StatelessWidget {
+  const HoverableCardWrapper({
+    required this.child,
+    this.onTap,
+    this.semanticLabel,
     super.key,
-    required this.icon,
-    required this.label,
-    required this.value,
   });
-
-  final IconData icon;
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(icon, size: 14, color: theme.colorScheme.primary),
-        const SizedBox(width: 6),
-        Text('$label：', style: theme.textTheme.bodySmall),
-        Flexible(
-          child: Text(
-            value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.bodySmall?.copyWith(
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class WorkSettingsNavItem extends StatelessWidget {
-  const WorkSettingsNavItem({
-    super.key,
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String title;
-  final String subtitle;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final palette = desktopPalette(context);
-
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(8),
-        child: Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-          decoration: BoxDecoration(
-            border: Border(bottom: BorderSide(color: palette.border, width: 1)),
-          ),
-          child: Row(
-            children: [
-              Icon(icon, size: 20, color: palette.primary),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    Text(
-                      subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall,
-                    ),
-                  ],
-                ),
-              ),
-              Icon(Icons.chevron_right, size: 18, color: palette.tertiaryText),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class HoverableCardWrapper extends StatefulWidget {
-  const HoverableCardWrapper({required this.child, this.onTap, super.key});
 
   final Widget child;
   final VoidCallback? onTap;
-
-  @override
-  State<HoverableCardWrapper> createState() => _HoverableCardWrapperState();
-}
-
-class _HoverableCardWrapperState extends State<HoverableCardWrapper> {
-  bool _isHovered = false;
+  final String? semanticLabel;
 
   @override
   Widget build(BuildContext context) {
-    return MouseRegion(
-      onEnter: (_) => setState(() => _isHovered = true),
-      onExit: (_) => setState(() => _isHovered = false),
-      cursor: widget.onTap != null
-          ? SystemMouseCursors.click
-          : MouseCursor.defer,
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          curve: Curves.easeOut,
-          transformAlignment: Alignment.center,
-          transform:
-              Matrix4.translationValues(0.0, _isHovered ? -3.0 : 0.0, 0.0)
-                ..multiply(
-                  Matrix4.diagonal3Values(
-                    _isHovered ? 1.025 : 1.0,
-                    _isHovered ? 1.025 : 1.0,
-                    1.0,
-                  ),
-                ),
-          child: widget.child,
+    final palette = desktopPalette(context);
+    return Semantics(
+      button: onTap != null,
+      label: semanticLabel,
+      child: MouseRegion(
+        cursor: onTap != null ? SystemMouseCursors.click : MouseCursor.defer,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(AppDesignTokens.radiusLarge),
+            hoverColor: palette.primary.withValues(alpha: 0.05),
+            focusColor: palette.primary.withValues(alpha: 0.12),
+            splashColor: palette.primary.withValues(alpha: 0.10),
+            highlightColor: palette.primary.withValues(alpha: 0.06),
+            child: child,
+          ),
         ),
       ),
     );
   }
 }
 
-class FrostedCharacterCard extends StatelessWidget {
-  const FrostedCharacterCard({
+class WorkSettingsCharacterCard extends StatelessWidget {
+  const WorkSettingsCharacterCard({
     required this.name,
     required this.role,
     required this.avatarInitial,
@@ -166,21 +64,22 @@ class FrostedCharacterCard extends StatelessWidget {
 
     return HoverableCardWrapper(
       onTap: onTap,
-      child: Container(
+      semanticLabel: '查看角色：$name',
+      child: Ink(
         width: 140,
         padding: const EdgeInsets.all(12),
-        decoration: glassCardDecoration(context, color: palette.glassCard),
+        decoration: appPanelDecoration(context),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             CircleAvatar(
               radius: 24,
-              backgroundColor: theme.colorScheme.primary.withValues(alpha: 0.1),
+              backgroundColor: palette.primary.withValues(alpha: 0.12),
               child: Text(
                 avatarInitial,
                 style: TextStyle(
-                  color: theme.colorScheme.primary,
+                  color: palette.primary,
                   fontWeight: FontWeight.bold,
                 ),
               ),
@@ -190,7 +89,7 @@ class FrostedCharacterCard extends StatelessWidget {
               name,
               style: theme.textTheme.bodyMedium?.copyWith(
                 fontWeight: FontWeight.bold,
-                color: palette.primary,
+                color: palette.foregroundPrimary,
               ),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
@@ -213,8 +112,8 @@ class FrostedCharacterCard extends StatelessWidget {
   }
 }
 
-class FrostedChapterCard extends StatelessWidget {
-  const FrostedChapterCard({
+class WorkSettingsChapterCard extends StatelessWidget {
+  const WorkSettingsChapterCard({
     required this.title,
     required this.location,
     required this.summary,
@@ -234,26 +133,23 @@ class FrostedChapterCard extends StatelessWidget {
 
     return HoverableCardWrapper(
       onTap: onTap,
-      child: Container(
+      semanticLabel: '打开章节：$title，进入工作台',
+      child: Ink(
         width: 220,
         padding: const EdgeInsets.all(14),
-        decoration: glassCardDecoration(context, color: palette.glassCard),
+        decoration: appPanelDecoration(context),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
-                const Icon(
-                  Icons.book_outlined,
-                  size: 16,
-                  color: Color(0xFFB6813B),
-                ),
+                Icon(Icons.book_outlined, size: 16, color: palette.primary),
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
                     location,
                     style: theme.textTheme.labelSmall?.copyWith(
-                      color: const Color(0xFF77736A),
+                      color: palette.secondaryText,
                     ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -266,7 +162,7 @@ class FrostedChapterCard extends StatelessWidget {
               title,
               style: theme.textTheme.bodyMedium?.copyWith(
                 fontWeight: FontWeight.bold,
-                color: palette.primary,
+                color: palette.foregroundPrimary,
               ),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
@@ -281,19 +177,6 @@ class FrostedChapterCard extends StatelessWidget {
                 ),
                 maxLines: 3,
                 overflow: TextOverflow.ellipsis,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Align(
-              alignment: Alignment.bottomRight,
-              child: TextButton(
-                onPressed: onTap,
-                style: TextButton.styleFrom(
-                  padding: EdgeInsets.zero,
-                  minimumSize: const Size(40, 20),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                child: const Text('进入写作', style: TextStyle(fontSize: 12)),
               ),
             ),
           ],
@@ -432,10 +315,41 @@ class _PremiumHorizontalScrollViewState
     }
   }
 
+  Widget _buildArrowButton({
+    required IconData icon,
+    required VoidCallback onPressed,
+  }) {
+    final palette = desktopPalette(context);
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onPressed,
+        borderRadius: BorderRadius.circular(20),
+        child: Ink(
+          width: 36,
+          height: 36,
+          decoration: BoxDecoration(
+            color: palette.elevated,
+            shape: BoxShape.circle,
+            border: Border.all(color: palette.border),
+            boxShadow: [
+              BoxShadow(
+                color: palette.shadowBase.withValues(alpha: 0.16),
+                blurRadius: 6,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          ),
+          child: Icon(icon, color: palette.foregroundPrimary, size: 22),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final palette = desktopPalette(context);
-    final baseGradientColor = widget.gradientColor ?? palette.glassCard;
+    final baseGradientColor = widget.gradientColor ?? palette.surface;
 
     // Trigger initial check after build frame
     WidgetsBinding.instance.addPostFrameCallback((_) => _updateScrollMetrics());
@@ -541,32 +455,9 @@ class _PremiumHorizontalScrollViewState
                     opacity: (_isHovered && _showLeftArrow) ? 1.0 : 0.0,
                     child: IgnorePointer(
                       ignoring: !_isHovered || !_showLeftArrow,
-                      child: Material(
-                        color: Colors.transparent,
-                        child: InkWell(
-                          onTap: _scrollLeft,
-                          borderRadius: BorderRadius.circular(20),
-                          child: Container(
-                            width: 36,
-                            height: 36,
-                            decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.6),
-                              shape: BoxShape.circle,
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withValues(alpha: 0.2),
-                                  blurRadius: 6,
-                                  offset: const Offset(0, 2),
-                                ),
-                              ],
-                            ),
-                            child: const Icon(
-                              Icons.chevron_left,
-                              color: Colors.white,
-                              size: 22,
-                            ),
-                          ),
-                        ),
+                      child: _buildArrowButton(
+                        icon: Icons.chevron_left,
+                        onPressed: _scrollLeft,
                       ),
                     ),
                   ),
@@ -584,32 +475,9 @@ class _PremiumHorizontalScrollViewState
                     opacity: (_isHovered && _showRightArrow) ? 1.0 : 0.0,
                     child: IgnorePointer(
                       ignoring: !_isHovered || !_showRightArrow,
-                      child: Material(
-                        color: Colors.transparent,
-                        child: InkWell(
-                          onTap: _scrollRight,
-                          borderRadius: BorderRadius.circular(20),
-                          child: Container(
-                            width: 36,
-                            height: 36,
-                            decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.6),
-                              shape: BoxShape.circle,
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withValues(alpha: 0.2),
-                                  blurRadius: 6,
-                                  offset: const Offset(0, 2),
-                                ),
-                              ],
-                            ),
-                            child: const Icon(
-                              Icons.chevron_right,
-                              color: Colors.white,
-                              size: 22,
-                            ),
-                          ),
-                        ),
+                      child: _buildArrowButton(
+                        icon: Icons.chevron_right,
+                        onPressed: _scrollRight,
                       ),
                     ),
                   ),
@@ -671,7 +539,7 @@ class _PremiumHorizontalScrollViewState
                               width: thumbWidth,
                               child: Container(
                                 decoration: BoxDecoration(
-                                  color: const Color(0xFFB6813B),
+                                  color: palette.primary,
                                   borderRadius: BorderRadius.circular(1.5),
                                 ),
                               ),

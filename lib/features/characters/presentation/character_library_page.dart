@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -29,6 +28,7 @@ class CharacterLibraryPage extends ConsumerStatefulWidget {
   const CharacterLibraryPage({
     super.key,
     this.uiState = CharacterLibraryUiState.ready,
+    this.initialCharacterId,
   });
 
   static const newCharacterButtonKey = ValueKey<String>(
@@ -46,8 +46,21 @@ class CharacterLibraryPage extends ConsumerStatefulWidget {
   static const deleteButtonKey = ValueKey<String>(
     'character-library-delete-button',
   );
+  static const sidebarPanelKey = ValueKey<String>(
+    'character-library-sidebar-panel',
+  );
+  static const detailPanelKey = ValueKey<String>(
+    'character-library-detail-panel',
+  );
+  static const createCharacterNameFieldKey = ValueKey<String>(
+    'character-library-create-name-field',
+  );
+  static const addLinkedSceneButtonKey = ValueKey<String>(
+    'character-library-add-linked-scene',
+  );
 
   final CharacterLibraryUiState uiState;
+  final String? initialCharacterId;
 
   @override
   ConsumerState<CharacterLibraryPage> createState() =>
@@ -57,7 +70,6 @@ class CharacterLibraryPage extends ConsumerStatefulWidget {
 class _CharacterLibraryPageState extends ConsumerState<CharacterLibraryPage> {
   String? _selectedCharacterId;
   int _sortIndex = 0;
-  bool _showDeleteOverlay = false;
   Timer? _syncContextTimer;
   final TextEditingController _searchController = TextEditingController();
   final ScrollController _sidebarScrollController = ScrollController();
@@ -73,6 +85,12 @@ class _CharacterLibraryPageState extends ConsumerState<CharacterLibraryPage> {
 
   static int _compareByRole(CharacterRecord a, CharacterRecord b) =>
       a.role.compareTo(b.role);
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedCharacterId = widget.initialCharacterId;
+  }
 
   @override
   void dispose() {
@@ -94,20 +112,16 @@ class _CharacterLibraryPageState extends ConsumerState<CharacterLibraryPage> {
     final current = _resolveSelectedCharacter(characters, visibleCharacters);
     return DesktopShellFrame(
       header: DesktopHeaderBar(
-        tabs: const ['设定资料', '编辑资料', '正文'],
-        activeTabIndex: 0,
+        showBackButton: true,
+        tabs: const ['书架', '作品资料', '编辑'],
+        activeTabIndex: 1,
         onTabChanged: (i) async {
+          final canNavigate = await AppNavTabs.confirmIfBlocked(context);
+          if (!context.mounted || !canNavigate) return;
+          Navigator.of(context).popUntil((route) => route.isFirst);
           if (i == 1) {
-            final canNavigate = await AppNavTabs.confirmIfBlocked(context);
-            if (!canNavigate) return;
-            if (!context.mounted) return;
-            Navigator.of(context).popUntil((route) => route.isFirst);
             AppNavigator.push(context, AppRoutes.workSettingsHub);
           } else if (i == 2) {
-            final canNavigate = await AppNavTabs.confirmIfBlocked(context);
-            if (!canNavigate) return;
-            if (!context.mounted) return;
-            Navigator.of(context).popUntil((route) => route.isFirst);
             AppNavigator.push(context, AppRoutes.workbench);
           }
         },
@@ -120,148 +134,49 @@ class _CharacterLibraryPageState extends ConsumerState<CharacterLibraryPage> {
           ),
         ],
       ),
-      body: LayoutBuilder(
-        builder: (context, constraints) {
-          final body = Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppDesignTokens.space24,
-              vertical: AppDesignTokens.space20,
+      body: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppDesignTokens.space24,
+          vertical: AppDesignTokens.space20,
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(
+              width: 260,
+              child: Container(
+                key: CharacterLibraryPage.sidebarPanelKey,
+                decoration: appPanelDecoration(context),
+                padding: const EdgeInsets.all(18),
+                child: _buildList(theme, visibleCharacters, current),
+              ),
             ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SizedBox(
-                  width: 260,
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(
-                      AppDesignTokens.radiusXLarge,
-                    ),
-                    child: BackdropFilter(
-                      filter: ImageFilter.blur(
-                        sigmaX: AppDesignTokens.glassBlurRadius,
-                        sigmaY: AppDesignTokens.glassBlurRadius,
-                      ),
-                      child: Container(
-                        decoration: frostedSidebarDecoration(context),
-                        padding: const EdgeInsets.all(18),
-                        child: _buildList(
-                          theme,
-                          characters,
-                          visibleCharacters,
-                          current,
-                        ),
-                      ),
-                    ),
-                  ),
+            const SizedBox(width: 24),
+            Expanded(
+              child: Container(
+                key: CharacterLibraryPage.detailPanelKey,
+                decoration: appPanelDecoration(context),
+                padding: const EdgeInsets.all(20),
+                child: _buildDetail(
+                  theme,
+                  resources,
+                  projectScenes,
+                  current,
+                  visibleCharacters,
                 ),
-                const SizedBox(width: 24),
-                Expanded(
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(
-                      AppDesignTokens.radiusXLarge,
-                    ),
-                    child: BackdropFilter(
-                      filter: ImageFilter.blur(
-                        sigmaX: AppDesignTokens.glassBlurRadius,
-                        sigmaY: AppDesignTokens.glassBlurRadius,
-                      ),
-                      child: Container(
-                        decoration: glassCardDecoration(context),
-                        padding: const EdgeInsets.all(20),
-                        child: _buildDetail(
-                          theme,
-                          resources,
-                          projectScenes,
-                          current,
-                          visibleCharacters,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
+              ),
             ),
-          );
-          return Stack(
-            children: [
-              if (_showDeleteOverlay)
-                IgnorePointer(child: Opacity(opacity: 0.55, child: body))
-              else
-                body,
-              if (_showDeleteOverlay && current != null)
-                Positioned.fill(
-                  child: CharacterDeleteOverlay(
-                    characterName: current.name,
-                    sceneLabel: _linkedSceneTag(projectScenes, current),
-                    onCancel: () => setState(() {
-                      _showDeleteOverlay = false;
-                    }),
-                    onForceDelete: () {
-                      final character = current;
-                      setState(() {
-                        resources.deleteCharacter(character.id);
-                        _showDeleteOverlay = false;
-                        final visible = _visibleCharacters(
-                          resources.characters,
-                        );
-                        _selectedCharacterId = visible.isEmpty
-                            ? null
-                            : visible.first.id;
-                      });
-                      if (!mounted) return;
-                      ref.read(appSceneContextStoreProvider).syncContext();
-                    },
-                  ),
-                ),
-            ],
-          );
-        },
+          ],
+        ),
       ),
-      statusBar: const BottomSpecBar(description: '作品设定 · 人物资料已保存'),
     );
   }
 
   Widget _buildList(
     ThemeData theme,
-    List<CharacterRecord> characters,
     List<CharacterRecord> visibleCharacters,
     CharacterRecord? current,
   ) {
-    if (widget.uiState == CharacterLibraryUiState.empty) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('角色列表', style: theme.textTheme.titleMedium),
-          const SizedBox(height: AppDesignTokens.space8),
-          Text('当前项目无角色', style: theme.textTheme.bodySmall),
-        ],
-      );
-    }
-    if (_showSearchNoResults(visibleCharacters)) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('搜索结果', style: theme.textTheme.titleMedium),
-          const SizedBox(height: AppDesignTokens.space8),
-          Text('0 个匹配', style: theme.textTheme.bodySmall),
-          const SizedBox(height: AppDesignTokens.space12),
-          const CharacterInfoBlock(
-            title: '没有找到匹配角色',
-            message: '试试更短的名字、别名或身份关键词。',
-          ),
-          const SizedBox(height: AppDesignTokens.space12),
-          SizedBox(
-            width: double.infinity,
-            child: OutlinedButton(
-              onPressed: () => setState(() {
-                _searchController.clear();
-              }),
-              child: const Text('清空搜索'),
-            ),
-          ),
-        ],
-      );
-    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -281,38 +196,64 @@ class _CharacterLibraryPageState extends ConsumerState<CharacterLibraryPage> {
           onChanged: (i) => setState(() => _sortIndex = i),
         ),
         const SizedBox(height: AppDesignTokens.space12),
-        if (visibleCharacters.isEmpty)
-          const Expanded(
-            child: AppEmptyState(title: '没有匹配角色', message: '换个关键词，或新建一个角色。'),
-          )
-        else
-          Expanded(
-            child: AppPremiumScrollbar(
-              controller: _sidebarScrollController,
-              child: SingleChildScrollView(
-                controller: _sidebarScrollController,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (final character in visibleCharacters) ...[
-                      CharacterListButton(
-                        buttonKey: character.name == '岳人'
-                            ? CharacterLibraryPage.yueRenKey
-                            : null,
-                        label: character.name,
-                        selected: current?.id == character.id,
-                        onPressed: () => setState(() {
-                          _selectedCharacterId = character.id;
-                        }),
-                      ),
-                      const SizedBox(height: AppDesignTokens.space8),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-          ),
+        Expanded(child: _buildListContent(visibleCharacters, current)),
       ],
+    );
+  }
+
+  Widget _buildListContent(
+    List<CharacterRecord> visibleCharacters,
+    CharacterRecord? current,
+  ) {
+    if (widget.uiState == CharacterLibraryUiState.empty) {
+      return const AppEmptyState(
+        title: '当前项目无角色',
+        message: '点击右上角“新建角色”创建第一个角色。',
+      );
+    }
+    if (_showSearchNoResults(visibleCharacters)) {
+      return AppEmptyState(
+        title: '没有找到匹配角色',
+        message: '当前 0 个匹配。试试更短的名字、别名或身份关键词。',
+        actions: [
+          OutlinedButton(
+            onPressed: () => setState(() {
+              _searchController.clear();
+            }),
+            child: const Text('清空搜索'),
+          ),
+        ],
+      );
+    }
+    if (visibleCharacters.isEmpty) {
+      return const AppEmptyState(
+        title: '还没有角色',
+        message: '点击右上角“新建角色”创建第一个角色。',
+      );
+    }
+    return AppPremiumScrollbar(
+      controller: _sidebarScrollController,
+      child: SingleChildScrollView(
+        controller: _sidebarScrollController,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final character in visibleCharacters) ...[
+              CharacterListButton(
+                buttonKey: character.name == '岳人'
+                    ? CharacterLibraryPage.yueRenKey
+                    : null,
+                label: character.name,
+                selected: current?.id == character.id,
+                onPressed: () => setState(() {
+                  _selectedCharacterId = character.id;
+                }),
+              ),
+              const SizedBox(height: AppDesignTokens.space8),
+            ],
+          ],
+        ),
+      ),
     );
   }
 
@@ -324,25 +265,15 @@ class _CharacterLibraryPageState extends ConsumerState<CharacterLibraryPage> {
     List<CharacterRecord> visibleCharacters,
   ) {
     if (widget.uiState == CharacterLibraryUiState.empty) {
-      return CharacterCallToActionState(
-        title: '创建第一个角色',
-        message: '先建立主要人物，再为其填写角色定位、Fear、Need 和引用场景。',
-        buttonLabel: '新建角色',
-        onPressed: () => _createCharacter(store),
-      );
+      return _buildEmptyCharacterCallToAction(store);
     }
-    if (_searchController.text.trim().isNotEmpty && visibleCharacters.isEmpty) {
+    if (_showSearchNoResults(visibleCharacters)) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text('角色详情', style: theme.textTheme.titleMedium),
           const SizedBox(height: AppDesignTokens.space12),
-          const Expanded(
-            child: CharacterCenteredPanelState(
-              title: '未选中角色',
-              message: '当前搜索没有结果，因此这里不显示角色详情。',
-            ),
-          ),
+          Text('没有匹配角色，请调整左侧搜索。', style: theme.textTheme.bodySmall),
         ],
       );
     }
@@ -359,7 +290,6 @@ class _CharacterLibraryPageState extends ConsumerState<CharacterLibraryPage> {
               const CharacterStateCard(
                 title: '缺少必填字段',
                 message: '当前人物还没有名字，因此这次暂不写入人物资料，也不会刷新写作工作台的人物摘要。',
-                accent: Color(0xFF51624D),
               ),
               if (current != null) ...[
                 const SizedBox(height: AppDesignTokens.space12),
@@ -372,21 +302,22 @@ class _CharacterLibraryPageState extends ConsumerState<CharacterLibraryPage> {
     }
 
     if (current == null) {
+      if (store.characters.isEmpty) {
+        return _buildEmptyCharacterCallToAction(store);
+      }
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text('角色详情', style: theme.textTheme.titleMedium),
           const SizedBox(height: AppDesignTokens.space12),
           const Expanded(
-            child: CharacterCenteredPanelState(
-              title: '没有可展示的角色',
-              message: '请先搜索或新建一个角色。',
-            ),
+            child: AppEmptyState(title: '没有可展示的角色', message: '请先搜索或新建一个角色。'),
           ),
         ],
       );
     }
 
+    final linkedScenes = _linkedScenes(projectScenes, current);
     return AppPremiumScrollbar(
       controller: _detailScrollController,
       child: SingleChildScrollView(
@@ -398,13 +329,25 @@ class _CharacterLibraryPageState extends ConsumerState<CharacterLibraryPage> {
               children: [
                 Text('角色详情', style: theme.textTheme.titleMedium),
                 const Spacer(),
-                IconButton(
-                  key: CharacterLibraryPage.deleteButtonKey,
-                  onPressed: () =>
-                      _confirmDeleteCharacter(context, store, current),
-                  tooltip: '删除角色',
-                  color: appDangerColor,
-                  icon: const Icon(Icons.delete_outline),
+                Semantics(
+                  button: true,
+                  label: '删除角色 ${current.name}',
+                  child: ExcludeSemantics(
+                    child: TextButton.icon(
+                      key: CharacterLibraryPage.deleteButtonKey,
+                      onPressed: () => _confirmDeleteCharacter(
+                        context,
+                        store,
+                        projectScenes,
+                        current,
+                      ),
+                      style: TextButton.styleFrom(
+                        foregroundColor: appDangerColor,
+                      ),
+                      icon: const Icon(Icons.delete_outline, size: 18),
+                      label: const Text('删除角色'),
+                    ),
+                  ),
                 ),
               ],
             ),
@@ -422,28 +365,86 @@ class _CharacterLibraryPageState extends ConsumerState<CharacterLibraryPage> {
             if (current.referenceSummary.isNotEmpty ||
                 current.summary.isNotEmpty)
               const SizedBox(height: AppDesignTokens.space12),
-            Text('引用场景', style: theme.textTheme.bodySmall),
-            const SizedBox(height: AppDesignTokens.space4),
-            Wrap(
-              spacing: AppDesignTokens.space8,
-              runSpacing: AppDesignTokens.space8,
+            Row(
               children: [
-                for (final scene in projectScenes.scenes)
-                  FilterChip(
-                    label: Text(scene.displayLocation),
-                    selected: current.linkedSceneIds.contains(scene.id),
-                    onSelected: (linked) => store.setCharacterSceneLinked(
-                      characterId: current.id,
-                      sceneId: scene.id,
-                      linked: linked,
-                    ),
-                  ),
+                Text('已关联场景', style: theme.textTheme.bodySmall),
+                const SizedBox(width: AppDesignTokens.space8),
+                TextButton.icon(
+                  key: CharacterLibraryPage.addLinkedSceneButtonKey,
+                  onPressed: () =>
+                      _addLinkedScenes(store, projectScenes, current),
+                  icon: const Icon(Icons.add, size: 16),
+                  label: const Text('添加关联场景'),
+                ),
               ],
             ),
+            const SizedBox(height: AppDesignTokens.space4),
+            if (linkedScenes.isEmpty)
+              Text('尚未关联场景', style: theme.textTheme.bodySmall)
+            else
+              Wrap(
+                spacing: AppDesignTokens.space8,
+                runSpacing: AppDesignTokens.space8,
+                children: [
+                  for (final scene in linkedScenes)
+                    InputChip(
+                      label: Text(scene.displayLocation),
+                      onDeleted: () => store.setCharacterSceneLinked(
+                        characterId: current.id,
+                        sceneId: scene.id,
+                        linked: false,
+                      ),
+                      deleteButtonTooltipMessage: '移除关联',
+                    ),
+                ],
+              ),
           ],
         ),
       ),
     );
+  }
+
+  Widget _buildEmptyCharacterCallToAction(
+    WorkspaceResourceLibraryFacade store,
+  ) {
+    return AppEmptyState(
+      style: AppEmptyStateStyle.prominent,
+      title: '创建第一个角色',
+      message: '先建立主要人物，再为其填写角色定位、Fear、Need 和引用场景。',
+      actions: [
+        FilledButton(
+          onPressed: () => _createCharacter(store),
+          child: const Text('新建角色'),
+        ),
+      ],
+    );
+  }
+
+  List<SceneRecord> _linkedScenes(
+    WorkspaceProjectSceneFacade projectScenes,
+    CharacterRecord character,
+  ) {
+    final linkedIds = character.linkedSceneIds.toSet();
+    if (linkedIds.isEmpty) {
+      return const [];
+    }
+    return [
+      for (final scene in projectScenes.scenes)
+        if (linkedIds.contains(scene.id)) scene,
+    ];
+  }
+
+  List<String> _linkedSceneLocations(
+    WorkspaceProjectSceneFacade projectScenes,
+    CharacterRecord character,
+  ) {
+    final scenesById = {
+      for (final scene in projectScenes.scenes) scene.id: scene,
+    };
+    return [
+      for (final sceneId in character.linkedSceneIds)
+        scenesById[sceneId]?.displayLocation ?? '未找到场景（$sceneId）',
+    ];
   }
 
   List<CharacterRecord> _visibleCharacters(List<CharacterRecord> characters) {
@@ -489,73 +490,108 @@ class _CharacterLibraryPageState extends ConsumerState<CharacterLibraryPage> {
   }
 
   Future<void> _createCharacter(WorkspaceResourceLibraryFacade store) async {
-    final name = await showAppTextInputDialog(
+    final name = await showDialog<String>(
       context: context,
-      title: '新建角色',
-      description: '为角色起个名字，创建后可以继续补充身份、需求和场景引用。',
-      hintText: '输入角色名',
-      confirmText: '创建',
+      barrierLabel: '关闭',
+      builder: (dialogContext) => const _CreateCharacterDialog(),
     );
-    if (name == null || name.trim().isEmpty) {
-      return;
-    }
-    if (!mounted) {
+    if (name == null || name.isEmpty || !mounted) {
       return;
     }
     setState(() {
       final newCharacter = store.createCharacter();
-      store.updateCharacter(characterId: newCharacter.id, name: name.trim());
+      store.updateCharacter(characterId: newCharacter.id, name: name);
       _selectedCharacterId = newCharacter.id;
       _searchController.clear();
     });
   }
 
+  Future<void> _addLinkedScenes(
+    WorkspaceResourceLibraryFacade store,
+    WorkspaceProjectSceneFacade projectScenes,
+    CharacterRecord current,
+  ) async {
+    final linkedIds = current.linkedSceneIds.toSet();
+    final candidates = [
+      for (final scene in projectScenes.scenes)
+        if (!linkedIds.contains(scene.id)) scene,
+    ];
+    final selectedSceneIds = await showDialog<List<String>>(
+      context: context,
+      barrierLabel: '关闭',
+      builder: (dialogContext) =>
+          CharacterSceneLinkPickerDialog(candidateScenes: candidates),
+    );
+    if (selectedSceneIds == null || selectedSceneIds.isEmpty || !mounted) {
+      return;
+    }
+    for (final sceneId in selectedSceneIds) {
+      store.setCharacterSceneLinked(
+        characterId: current.id,
+        sceneId: sceneId,
+        linked: true,
+      );
+    }
+  }
+
   Future<void> _confirmDeleteCharacter(
     BuildContext context,
     WorkspaceResourceLibraryFacade store,
+    WorkspaceProjectSceneFacade projectScenes,
     CharacterRecord character,
   ) async {
-    if (character.linkedSceneIds.isNotEmpty) {
-      setState(() {
-        _showDeleteOverlay = true;
-      });
+    final linkedLocations = _linkedSceneLocations(projectScenes, character);
+    final theme = Theme.of(context);
+    final hasLinkedScenes = linkedLocations.isNotEmpty;
+    final shouldDelete = await showAppConfirmDialog(
+      context: context,
+      title: hasLinkedScenes ? '删除被引用角色？' : '删除角色',
+      description: hasLinkedScenes
+          ? '角色“${character.name}”仍被以下 ${linkedLocations.length} 个场景引用。继续删除会导致相关场景失去角色绑定。'
+          : '删除后，角色资料和场景引用关系都会被移除。',
+      body: hasLinkedScenes
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '角色“${character.name}”',
+                  style: theme.textTheme.bodyMedium,
+                ),
+                const SizedBox(height: AppDesignTokens.space12),
+                Text(
+                  '受影响场景（${linkedLocations.length}）',
+                  style: theme.textTheme.bodySmall,
+                ),
+                const SizedBox(height: AppDesignTokens.space4),
+                for (final location in linkedLocations)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      vertical: AppDesignTokens.space4,
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('· '),
+                        Expanded(child: Text(location)),
+                      ],
+                    ),
+                  ),
+              ],
+            )
+          : Text(character.name, style: theme.textTheme.bodyMedium),
+      cancelText: '取消',
+      confirmText: hasLinkedScenes ? '确认删除' : '删除',
+      isDestructive: true,
+    );
+    if (!shouldDelete || !mounted) {
       return;
     }
-    final shouldDelete = await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      barrierLabel: '关闭',
-      builder: (dialogContext) {
-        return DesktopModalDialog(
-          title: '删除角色',
-          description: '删除后，角色资料和场景引用关系都会被移除。',
-          body: Text(
-            character.name,
-            style: Theme.of(dialogContext).textTheme.bodyMedium,
-          ),
-          actions: [
-            OutlinedButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: const Text('删除'),
-            ),
-          ],
-        );
-      },
-    );
-    if (shouldDelete == true) {
-      setState(() {
-        store.deleteCharacter(character.id);
-        final visible = _visibleCharacters(store.characters);
-        _selectedCharacterId = visible.isEmpty ? null : visible.first.id;
-      });
-      if (context.mounted) {
-        ref.read(appSceneContextStoreProvider).syncContext();
-      }
-    }
+    setState(() {
+      store.deleteCharacter(character.id);
+      final visible = _visibleCharacters(store.characters);
+      _selectedCharacterId = visible.isEmpty ? null : visible.first.id;
+    });
+    ref.read(appSceneContextStoreProvider).syncContext();
   }
 
   bool _showSearchNoResults(List<CharacterRecord> visibleCharacters) {
@@ -564,25 +600,6 @@ class _CharacterLibraryPageState extends ConsumerState<CharacterLibraryPage> {
     }
     return _searchController.text.trim().isNotEmpty &&
         visibleCharacters.isEmpty;
-  }
-
-  String _linkedSceneTag(
-    WorkspaceProjectSceneFacade store,
-    CharacterRecord? current,
-  ) {
-    if (current == null || current.linkedSceneIds.isEmpty) {
-      return '未找到关联场景';
-    }
-    SceneRecord? matchedScene;
-    for (final sceneId in current.linkedSceneIds) {
-      final candidate = store.scenes.where((scene) => scene.id == sceneId);
-      if (candidate.isEmpty) continue;
-      matchedScene ??= candidate.first;
-    }
-    if (matchedScene == null) {
-      return '未找到关联场景';
-    }
-    return matchedScene.displayLocation;
   }
 
   Widget _buildCharacterFields(
@@ -663,6 +680,50 @@ class _CharacterLibraryPageState extends ConsumerState<CharacterLibraryPage> {
           maxLines: 3,
           onChanged: (value) => onFieldChanged(current.id, summary: value),
         ),
+      ],
+    );
+  }
+}
+
+class _CreateCharacterDialog extends StatefulWidget {
+  const _CreateCharacterDialog();
+
+  @override
+  State<_CreateCharacterDialog> createState() => _CreateCharacterDialogState();
+}
+
+class _CreateCharacterDialogState extends State<_CreateCharacterDialog> {
+  final TextEditingController _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    Navigator.of(context).pop(_controller.text.trim());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return DesktopModalDialog(
+      title: '新建角色',
+      description: '为角色起个名字，创建后可以继续补充身份、需求和场景引用。',
+      width: 520,
+      body: TextField(
+        key: CharacterLibraryPage.createCharacterNameFieldKey,
+        controller: _controller,
+        autofocus: true,
+        decoration: const InputDecoration(labelText: '角色名', hintText: '输入角色名'),
+        onSubmitted: (_) => _submit(),
+      ),
+      actions: [
+        OutlinedButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(onPressed: _submit, child: const Text('创建')),
       ],
     );
   }

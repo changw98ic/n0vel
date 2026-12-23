@@ -407,14 +407,14 @@ void main() {
             brightness: brightness,
           ),
         );
-        expect(find.text('版本恢复点'), findsOneWidget);
+        expect(find.text('版本快照'), findsOneWidget);
         expect(find.text('2025-01-02 03:04'), findsOneWidget);
         expect(find.text('早期快照'), findsNWidgets(4));
         for (final label in ['手动', '自动', 'AI 改前', 'AI 采纳', '恢复前保护']) {
           expect(find.text(label), findsOneWidget);
         }
         expect(find.text('2 字'), findsNWidgets(5));
-        await tester.tap(find.text('立即保存快照'));
+        await tester.tap(find.text('保存快照'));
         expect(saveCount, 1);
 
         await tester.tap(find.text('对比改动').first);
@@ -445,9 +445,9 @@ void main() {
         await tester.pumpAndSettle();
         expect(restored, [entries.first]);
         expect(find.text('版本对比'), findsNothing);
-        await tester.tap(find.text('恢复').at(1));
+        await tester.tap(find.text('恢复到此版本').at(1));
         expect(restored, [entries.first, entries[1]]);
-        await tester.tap(find.byTooltip('关闭版本恢复点'));
+        await tester.tap(find.byTooltip('关闭版本快照'));
         expect(closed, isTrue);
       },
     );

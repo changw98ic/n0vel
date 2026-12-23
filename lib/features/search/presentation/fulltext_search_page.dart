@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,6 +11,7 @@ import '../../../app/state/fulltext_search_service.dart';
 import '../../../app/state/fulltext_search_storage.dart';
 import '../../../app/widgets/desktop_shell.dart';
 import '../../../domain/workspace_models.dart';
+import '../../reading/presentation/reading_target_locator.dart';
 
 /// 全文搜索 Riverpod 状态。
 class FulltextSearchState {
@@ -93,7 +96,7 @@ class FulltextSearchNotifier extends Notifier<FulltextSearchState> {
       final availableCharacters = _characterNames(workspace.characters);
       if (workspace.currentProjectId != projectId) {
         projectId = workspace.currentProjectId;
-        _changeSearch(
+        _changeFilterAndSearch(
           state.copyWith(
             page: 0,
             clearCharacterFilter: true,
@@ -104,7 +107,7 @@ class FulltextSearchNotifier extends Notifier<FulltextSearchState> {
       } else if (!listEquals(availableCharacters, state.availableCharacters)) {
         final filter = state.characterFilter;
         if (filter != null && !availableCharacters.contains(filter)) {
-          _changeSearch(
+          _changeFilterAndSearch(
             state.copyWith(
               page: 0,
               clearCharacterFilter: true,
@@ -140,7 +143,20 @@ class FulltextSearchNotifier extends Notifier<FulltextSearchState> {
     final projectId = _projectId;
     final request = ++_requestVersion;
     state = state.copyWith(isLoading: true, clearError: true);
+    await _runSearch(
+      options: options,
+      query: query,
+      projectId: projectId,
+      request: request,
+    );
+  }
 
+  Future<void> _runSearch({
+    required FulltextSearchState options,
+    required String query,
+    required String projectId,
+    required int request,
+  }) async {
     try {
       final result = await _service.search(
         projectId: projectId,
@@ -176,6 +192,29 @@ class FulltextSearchNotifier extends Notifier<FulltextSearchState> {
     );
   }
 
+  void _changeFilterAndSearch(FulltextSearchState options) {
+    final query = options.query.trim();
+    if (query.isEmpty) {
+      _changeSearch(options);
+      return;
+    }
+    final projectId = _projectId;
+    final request = ++_requestVersion;
+    state = options.copyWith(
+      clearResults: true,
+      clearError: true,
+      isLoading: true,
+    );
+    unawaited(
+      _runSearch(
+        options: options,
+        query: query,
+        projectId: projectId,
+        request: request,
+      ),
+    );
+  }
+
   /// 更新搜索关键词。
   void updateQuery(String query) {
     _changeSearch(state.copyWith(query: query, page: 0));
@@ -183,7 +222,7 @@ class FulltextSearchNotifier extends Notifier<FulltextSearchState> {
 
   /// 更新角色过滤。
   void updateCharacterFilter(String? filter) {
-    _changeSearch(
+    _changeFilterAndSearch(
       state.copyWith(
         characterFilter: filter,
         clearCharacterFilter: filter == null,
@@ -194,7 +233,7 @@ class FulltextSearchNotifier extends Notifier<FulltextSearchState> {
 
   /// 更新章节范围。
   void updateChapterRange({int? start, int? end}) {
-    _changeSearch(
+    _changeFilterAndSearch(
       state.copyWith(
         chapterRangeStart: start,
         chapterRangeEnd: end,
@@ -343,6 +382,7 @@ class _FulltextSearchPageState extends ConsumerState<FulltextSearchPage> {
   Future<void> _navigateToScene(FulltextResultRow row) async {
     final workspace = ref.read(appWorkspaceStoreProvider);
     final draftStore = ref.read(appDraftStoreProvider);
+    final query = ref.read(fulltextSearchProvider).query.trim();
     final project = workspace.currentProjectOrNull;
     if (project == null) {
       await AppNavigator.push(context, AppRoutes.reading);
@@ -366,14 +406,143 @@ class _FulltextSearchPageState extends ConsumerState<FulltextSearchPage> {
       await AppNavigator.push(context, AppRoutes.reading);
       return;
     }
-    final hasMatchedScene = documents.any((d) => d.sceneId == row.sceneId);
+    final matchedIndex = documents.indexWhere(
+      (document) => document.sceneId == row.sceneId,
+    );
+    final hasMatchedScene = matchedIndex != -1;
+    _SearchSnippetTarget? target;
+    if (hasMatchedScene) {
+      target = _resolveTargetFromSnippet(
+        documentText: documents[matchedIndex].text,
+        query: query,
+        snippet: row.snippet,
+      );
+    }
     final session = ReadingSessionData(
       projectTitle: project.title,
       initialSceneId: hasMatchedScene ? row.sceneId : documents.first.sceneId,
       documents: documents,
+      targetOffset: hasMatchedScene ? target?.offset : null,
+      targetMatchText: hasMatchedScene ? target?.matchText : null,
+      targetQuery: hasMatchedScene && query.isNotEmpty ? query : null,
     );
     await AppNavigator.push(context, AppRoutes.reading, arguments: session);
   }
+}
+
+class _SearchSnippetTarget {
+  const _SearchSnippetTarget({required this.offset, required this.matchText});
+
+  final int offset;
+  final String matchText;
+}
+
+_SearchSnippetTarget? _resolveTargetFromSnippet({
+  required String documentText,
+  required String query,
+  required String snippet,
+}) {
+  final parsed = _parseSnippet(snippet);
+  final trimmedQuery = query.trim();
+  if (parsed.plain.isNotEmpty) {
+    final plainRange = _findTextRange(documentText, parsed.plain);
+    if (plainRange != null) {
+      final base = plainRange.start;
+      final plainLength = plainRange.end - plainRange.start;
+      if (trimmedQuery.isNotEmpty) {
+        final queryRange = _findTextRange(parsed.plain, trimmedQuery);
+        if (queryRange != null) {
+          final offset = base + queryRange.start;
+          final length = queryRange.end - queryRange.start;
+          if (offset + length <= documentText.length) {
+            return _SearchSnippetTarget(
+              offset: offset,
+              matchText: documentText.substring(offset, offset + length),
+            );
+          }
+        }
+      }
+      if (parsed.marks.isNotEmpty) {
+        final mark = parsed.marks.first;
+        final offset = base + mark.start;
+        final length = mark.end - mark.start;
+        if (mark.end <= plainLength &&
+            offset >= 0 &&
+            offset + length <= documentText.length) {
+          return _SearchSnippetTarget(
+            offset: offset,
+            matchText: documentText.substring(offset, offset + length),
+          );
+        }
+      }
+    }
+  }
+  final markedText = parsed.marks.isNotEmpty
+      ? parsed.plain.substring(parsed.marks.first.start, parsed.marks.first.end)
+      : null;
+  final located = locateReadingTarget(
+    text: documentText,
+    query: trimmedQuery.isEmpty ? null : trimmedQuery,
+    matchText: markedText,
+  );
+  if (located == null) return null;
+  return _SearchSnippetTarget(offset: located.offset, matchText: located.text);
+}
+
+({String plain, List<({int start, int end})> marks}) _parseSnippet(
+  String snippet,
+) {
+  final buffer = StringBuffer();
+  final marks = <({int start, int end})>[];
+  final pattern = RegExp(r'<mark>(.*?)</mark>', dotAll: true);
+  var lastEnd = 0;
+  for (final match in pattern.allMatches(snippet)) {
+    if (match.start > lastEnd) {
+      buffer.write(snippet.substring(lastEnd, match.start));
+    }
+    final marked = match.group(1) ?? '';
+    final start = buffer.length;
+    buffer.write(marked);
+    if (marked.isNotEmpty) {
+      marks.add((start: start, end: buffer.length));
+    }
+    lastEnd = match.end;
+  }
+  if (lastEnd < snippet.length) {
+    buffer.write(snippet.substring(lastEnd));
+  }
+  var plain = buffer.toString();
+  var trimStart = 0;
+  var trimEnd = plain.length;
+  if (plain.startsWith('...')) trimStart += 3;
+  if (trimEnd - trimStart >= 3 && plain.endsWith('...')) trimEnd -= 3;
+  if (trimStart > 0 || trimEnd < plain.length) {
+    plain = plain.substring(trimStart, trimEnd);
+    final adjusted = <({int start, int end})>[];
+    for (final mark in marks) {
+      final start = mark.start - trimStart;
+      final end = mark.end - trimStart;
+      if (start >= 0 && end <= plain.length && end > start) {
+        adjusted.add((start: start, end: end));
+      }
+    }
+    marks
+      ..clear()
+      ..addAll(adjusted);
+  }
+  return (plain: plain, marks: marks);
+}
+
+({int start, int end})? _findTextRange(String text, String needle) {
+  if (needle.isEmpty) return null;
+  final index = text.indexOf(needle);
+  if (index >= 0) return (start: index, end: index + needle.length);
+  final match = RegExp(
+    RegExp.escape(needle),
+    caseSensitive: false,
+  ).firstMatch(text);
+  if (match == null) return null;
+  return (start: match.start, end: match.end);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -416,7 +585,8 @@ class _SearchCriteriaPanel extends StatelessWidget {
                   focusNode: searchFocus,
                   autofocus: true,
                   decoration: const InputDecoration(
-                    hintText: '输入关键词搜索章节正文或伏笔...',
+                    labelText: '搜索关键词',
+                    hintText: '输入关键词搜索章节正文或伏笔',
                     prefixIcon: Icon(Icons.search),
                     border: OutlineInputBorder(),
                     isDense: true,
@@ -562,55 +732,98 @@ class _ChapterRangeSelector extends StatelessWidget {
   }
 
   void _showRangeDialog(BuildContext context) {
-    final startController = TextEditingController(
-      text: start?.toString() ?? '',
-    );
-    final endController = TextEditingController(text: end?.toString() ?? '');
-
     showDialog<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('章节范围'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: startController,
-              decoration: const InputDecoration(
-                labelText: '起始章节',
-                hintText: '如: 1',
-                isDense: true,
-              ),
-              keyboardType: TextInputType.number,
+      builder: (ctx) => _ChapterRangeDialog(
+        initialStart: start,
+        initialEnd: end,
+        onConfirm: onChanged,
+      ),
+    );
+  }
+}
+
+class _ChapterRangeDialog extends StatefulWidget {
+  const _ChapterRangeDialog({
+    required this.initialStart,
+    required this.initialEnd,
+    required this.onConfirm,
+  });
+
+  final int? initialStart;
+  final int? initialEnd;
+  final void Function(int? start, int? end) onConfirm;
+
+  @override
+  State<_ChapterRangeDialog> createState() => _ChapterRangeDialogState();
+}
+
+class _ChapterRangeDialogState extends State<_ChapterRangeDialog> {
+  late final TextEditingController _startController;
+  late final TextEditingController _endController;
+
+  @override
+  void initState() {
+    super.initState();
+    _startController = TextEditingController(
+      text: widget.initialStart?.toString() ?? '',
+    );
+    _endController = TextEditingController(
+      text: widget.initialEnd?.toString() ?? '',
+    );
+  }
+
+  @override
+  void dispose() {
+    _startController.dispose();
+    _endController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return DesktopModalDialog(
+      title: '章节范围',
+      width: 420,
+      body: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _startController,
+            decoration: const InputDecoration(
+              labelText: '起始章节',
+              hintText: '如: 1',
+              isDense: true,
             ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: endController,
-              decoration: const InputDecoration(
-                labelText: '结束章节',
-                hintText: '如: 10',
-                isDense: true,
-              ),
-              keyboardType: TextInputType.number,
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('取消'),
+            keyboardType: TextInputType.number,
           ),
-          FilledButton(
-            onPressed: () {
-              final s = int.tryParse(startController.text);
-              final e = int.tryParse(endController.text);
-              onChanged(s, e);
-              Navigator.of(ctx).pop();
-            },
-            child: const Text('确定'),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _endController,
+            decoration: const InputDecoration(
+              labelText: '结束章节',
+              hintText: '如: 10',
+              isDense: true,
+            ),
+            keyboardType: TextInputType.number,
           ),
         ],
       ),
+      actions: [
+        OutlinedButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () {
+            final start = int.tryParse(_startController.text.trim());
+            final end = int.tryParse(_endController.text.trim());
+            widget.onConfirm(start, end);
+            Navigator.of(context).pop();
+          },
+          child: const Text('确定'),
+        ),
+      ],
     );
   }
 }
@@ -627,27 +840,30 @@ class _SortOrderDropdown extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return DropdownButton<FulltextSortOrder>(
-      value: value,
-      isDense: true,
-      underline: const SizedBox.shrink(),
-      items: const [
-        DropdownMenuItem(
-          value: FulltextSortOrder.relevance,
-          child: Text('相关度', style: TextStyle(fontSize: 13)),
-        ),
-        DropdownMenuItem(
-          value: FulltextSortOrder.chapterAsc,
-          child: Text('章节升序', style: TextStyle(fontSize: 13)),
-        ),
-        DropdownMenuItem(
-          value: FulltextSortOrder.chapterDesc,
-          child: Text('章节降序', style: TextStyle(fontSize: 13)),
-        ),
-      ],
-      onChanged: (v) {
-        if (v != null) onChanged(v);
-      },
+    return Semantics(
+      label: '排序方式',
+      child: DropdownButton<FulltextSortOrder>(
+        value: value,
+        isDense: true,
+        underline: const SizedBox.shrink(),
+        items: const [
+          DropdownMenuItem(
+            value: FulltextSortOrder.relevance,
+            child: Text('相关度', style: TextStyle(fontSize: 13)),
+          ),
+          DropdownMenuItem(
+            value: FulltextSortOrder.chapterAsc,
+            child: Text('章节升序', style: TextStyle(fontSize: 13)),
+          ),
+          DropdownMenuItem(
+            value: FulltextSortOrder.chapterDesc,
+            child: Text('章节降序', style: TextStyle(fontSize: 13)),
+          ),
+        ],
+        onChanged: (v) {
+          if (v != null) onChanged(v);
+        },
+      ),
     );
   }
 }
@@ -735,7 +951,7 @@ class _ResultCard extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // 第一行：章节号 + 场景标题 + 分数
+              // 第一行：章节号 + 场景标题
               Row(
                 children: [
                   Container(
@@ -764,22 +980,20 @@ class _ResultCard extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
-                  Text(
-                    '${(row.score * 100).toStringAsFixed(0)}%',
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: theme.colorScheme.outline,
-                    ),
-                  ),
                 ],
               ),
               const SizedBox(height: 4),
               // 章节标题 + 角色
               Row(
                 children: [
-                  Text(
-                    row.chapterTitle,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.outline,
+                  Flexible(
+                    child: Text(
+                      row.chapterTitle,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.outline,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
                   if (row.characterNames.isNotEmpty) ...[
@@ -790,13 +1004,15 @@ class _ResultCard extends StatelessWidget {
                       color: theme.colorScheme.outline,
                     ),
                     const SizedBox(width: 2),
-                    Text(
-                      row.characterNames,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.outline,
+                    Expanded(
+                      child: Text(
+                        row.characterNames,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.outline,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
                     ),
                   ],
                 ],
@@ -824,7 +1040,8 @@ class _HighlightedSnippet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final highlightColor = theme.colorScheme.primaryContainer;
+    final palette = desktopPalette(context);
+    final highlightColor = palette.primary.withValues(alpha: 0.24);
     final spans = _parseHighlight(snippet, highlightColor);
 
     return RichText(
@@ -833,7 +1050,7 @@ class _HighlightedSnippet extends StatelessWidget {
       text: TextSpan(
         style: theme.textTheme.bodyMedium?.copyWith(
           height: 1.5,
-          color: theme.colorScheme.onSurface,
+          color: palette.foregroundPrimary,
         ),
         children: spans,
       ),
@@ -1062,20 +1279,50 @@ class _ErrorDisplay extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final palette = desktopPalette(context);
     return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.error_outline, size: 48, color: theme.colorScheme.error),
-          const SizedBox(height: 12),
-          Text(
-            message,
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: theme.colorScheme.error,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.error_outline, size: 48, color: theme.colorScheme.error),
+            const SizedBox(height: 12),
+            Text(
+              '搜索失败，请稍后重试',
+              style: theme.textTheme.titleSmall?.copyWith(
+                color: theme.colorScheme.error,
+              ),
+              textAlign: TextAlign.center,
             ),
-            textAlign: TextAlign.center,
-          ),
-        ],
+            const SizedBox(height: 8),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 520),
+              child: Theme(
+                data: theme.copyWith(dividerColor: Colors.transparent),
+                child: ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  childrenPadding: const EdgeInsets.only(bottom: 8),
+                  title: Text(
+                    '查看错误详情',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: palette.secondaryText,
+                    ),
+                  ),
+                  children: [
+                    SelectableText(
+                      message,
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: palette.tertiaryText,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

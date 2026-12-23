@@ -65,123 +65,142 @@ Future<void> showProfileDialog({
   required AppSettingsStore store,
   AppLlmProviderProfile? existing,
 }) async {
-  final idController = TextEditingController(text: existing?.id);
-  final nameController = TextEditingController(text: existing?.providerName);
-  final urlController = TextEditingController(text: existing?.baseUrl);
-  final modelController = TextEditingController(text: existing?.model);
-  final keyController = TextEditingController(text: existing?.apiKey);
-  var profileKeyVisible = false;
-  final result = await showDialog<bool>(
+  final profile = await showDialog<AppLlmProviderProfile>(
     context: context,
     barrierLabel: '关闭',
-    builder: (dialogContext) {
-      return StatefulBuilder(
-        builder: (context, setDialogState) {
-          return DesktopModalDialog(
-            title: existing == null ? '添加模型服务' : '编辑模型服务',
-            width: 560,
-            body: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextField(
-                    controller: idController,
-                    readOnly: existing != null,
-                    decoration: const InputDecoration(
-                      labelText: '标识（英文，唯一）',
-                      hintText: '例如：glm-review',
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: nameController,
-                    decoration: const InputDecoration(
-                      labelText: '模型服务名称',
-                      hintText: '例如：智谱 GLM',
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: urlController,
-                    decoration: const InputDecoration(
-                      labelText: '接口地址',
-                      hintText: 'https://open.bigmodel.cn/api/paas/v4',
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: modelController,
-                    decoration: const InputDecoration(
-                      labelText: '模型',
-                      hintText: '例如：glm-5.1',
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: keyController,
-                    obscureText: !profileKeyVisible,
-                    decoration: InputDecoration(
-                      labelText: '密钥',
-                      hintText: '输入密钥',
-                      suffixIcon: IconButton(
-                        icon: Icon(
-                          profileKeyVisible
-                              ? Icons.visibility
-                              : Icons.visibility_off,
-                          size: 20,
-                        ),
-                        onPressed: () {
-                          setDialogState(() {
-                            profileKeyVisible = !profileKeyVisible;
-                          });
-                        },
-                        tooltip: profileKeyVisible ? '隐藏密钥' : '显示密钥',
-                      ),
-                    ),
-                  ),
-                ],
+    builder: (_) => _ProfileDialog(existing: existing),
+  );
+  if (profile == null || !context.mounted) return;
+  await store.upsertProviderProfile(profile);
+}
+
+class _ProfileDialog extends StatefulWidget {
+  const _ProfileDialog({required this.existing});
+
+  final AppLlmProviderProfile? existing;
+
+  @override
+  State<_ProfileDialog> createState() => _ProfileDialogState();
+}
+
+class _ProfileDialogState extends State<_ProfileDialog> {
+  late final TextEditingController _idController = TextEditingController(
+    text: widget.existing?.id,
+  );
+  late final TextEditingController _nameController = TextEditingController(
+    text: widget.existing?.providerName,
+  );
+  late final TextEditingController _urlController = TextEditingController(
+    text: widget.existing?.baseUrl,
+  );
+  late final TextEditingController _modelController = TextEditingController(
+    text: widget.existing?.model,
+  );
+  late final TextEditingController _keyController = TextEditingController(
+    text: widget.existing?.apiKey,
+  );
+  bool _keyVisible = false;
+
+  @override
+  void dispose() {
+    _idController.dispose();
+    _nameController.dispose();
+    _urlController.dispose();
+    _modelController.dispose();
+    _keyController.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final id = _idController.text.trim();
+    final name = _nameController.text.trim();
+    final url = _urlController.text.trim();
+    final model = _modelController.text.trim();
+    if (id.isEmpty || name.isEmpty || url.isEmpty || model.isEmpty) {
+      return;
+    }
+    Navigator.of(context).pop(
+      AppLlmProviderProfile(
+        id: id,
+        providerName: name,
+        baseUrl: url,
+        model: model,
+        apiKey: _keyController.text.trim(),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final existing = widget.existing;
+    return DesktopModalDialog(
+      title: existing == null ? '添加模型服务' : '编辑模型服务',
+      width: 560,
+      body: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: _idController,
+              readOnly: existing != null,
+              decoration: const InputDecoration(
+                labelText: '配置标识（英文，唯一，用于区分配置）',
+                hintText: '例如：glm-review',
               ),
             ),
-            actions: [
-              OutlinedButton(
-                onPressed: () => Navigator.of(dialogContext).pop(false),
-                child: const Text('取消'),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _nameController,
+              decoration: const InputDecoration(
+                labelText: '模型服务名称',
+                hintText: '例如：智谱 GLM',
               ),
-              FilledButton(
-                onPressed: () {
-                  final id = idController.text.trim();
-                  if (id.isEmpty ||
-                      nameController.text.trim().isEmpty ||
-                      urlController.text.trim().isEmpty ||
-                      modelController.text.trim().isEmpty) {
-                    return;
-                  }
-                  Navigator.of(dialogContext).pop(true);
-                },
-                child: const Text('保存'),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _urlController,
+              decoration: const InputDecoration(
+                labelText: '接口地址',
+                hintText: 'https://open.bigmodel.cn/api/paas/v4',
               ),
-            ],
-          );
-        },
-      );
-    },
-  );
-  final profileId = idController.text.trim();
-  final profileName = nameController.text.trim();
-  final profileUrl = urlController.text.trim();
-  final profileModel = modelController.text.trim();
-  final profileKey = keyController.text.trim();
-  if (result != true) return;
-  if (!context.mounted) return;
-  await store.upsertProviderProfile(
-    AppLlmProviderProfile(
-      id: profileId,
-      providerName: profileName,
-      baseUrl: profileUrl,
-      model: profileModel,
-      apiKey: profileKey,
-    ),
-  );
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _modelController,
+              decoration: const InputDecoration(
+                labelText: '模型',
+                hintText: '例如：glm-5.1',
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _keyController,
+              obscureText: !_keyVisible,
+              decoration: InputDecoration(
+                labelText: '密钥',
+                hintText: '输入密钥',
+                suffixIcon: IconButton(
+                  icon: Icon(
+                    _keyVisible ? Icons.visibility : Icons.visibility_off,
+                    size: 20,
+                  ),
+                  onPressed: () => setState(() => _keyVisible = !_keyVisible),
+                  tooltip: _keyVisible ? '隐藏密钥' : '显示密钥',
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        OutlinedButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(onPressed: _submit, child: const Text('保存')),
+      ],
+    );
+  }
 }
 
 Future<void> showRouteDialog({
@@ -217,34 +236,32 @@ Future<void> showRouteDialog({
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      '写作场景',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
                   SizedBox(
                     width: double.infinity,
-                    child: DropdownButton<String>(
-                      value: selectedPattern,
-                      isExpanded: true,
-                      items: kRoutePatternOptions
-                          .map(
-                            (opt) => DropdownMenuItem(
-                              value: opt.$1,
-                              child: Text(opt.$2),
-                            ),
-                          )
-                          .toList(),
-                      onChanged: (v) {
-                        if (v != null) {
-                          setDialogState(() {
-                            selectedPattern = v;
-                          });
-                        }
-                      },
+                    child: InputDecorator(
+                      decoration: const InputDecoration(labelText: '写作场景'),
+                      child: DropdownButtonHideUnderline(
+                        child: DropdownButton<String>(
+                          value: selectedPattern,
+                          isDense: true,
+                          isExpanded: true,
+                          items: kRoutePatternOptions
+                              .map(
+                                (opt) => DropdownMenuItem(
+                                  value: opt.$1,
+                                  child: Text(opt.$2),
+                                ),
+                              )
+                              .toList(),
+                          onChanged: (v) {
+                            if (v != null) {
+                              setDialogState(() {
+                                selectedPattern = v;
+                              });
+                            }
+                          },
+                        ),
+                      ),
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -272,7 +289,7 @@ Future<void> showRouteDialog({
                               Icon(
                                 selectedProfileId == profile.id
                                     ? Icons.radio_button_checked
-                                    : Icons.radio_button_off,
+                                    : Icons.radio_button_unchecked,
                                 size: 18,
                               ),
                               const SizedBox(width: 10),

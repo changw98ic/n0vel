@@ -70,9 +70,14 @@ class _AnnotationPlacementDialogState
       scrollableBody: false,
       description:
           '正文与备份中的批注位置不一致，以下批注无法自动判断对应哪一处文字。'
-          '请选择正确位置；不确定时可以选择不导入这条批注。',
+          '请选择正确位置；不确定时可以选择不导入这条批注，或使用“其余全部跳过”继续导入。',
       body: ConstrainedBox(
-        constraints: const BoxConstraints(maxHeight: 420),
+        constraints: BoxConstraints(
+          maxHeight: (MediaQuery.sizeOf(context).height * 0.7).clamp(
+            220.0,
+            420.0,
+          ),
+        ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -121,6 +126,13 @@ class _AnnotationPlacementDialogState
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
           child: const Text('取消本次导入'),
+        ),
+        OutlinedButton(
+          key: const ValueKey<String>(
+            'annotation-placement-skip-remaining-button',
+          ),
+          onPressed: allSelected ? null : _confirmSelection,
+          child: const Text('其余全部跳过'),
         ),
         FilledButton(
           key: const ValueKey<String>('annotation-placement-confirm-button'),
@@ -187,7 +199,7 @@ class _AnnotationPlacementDialogState
           if (!allSelected) ...[
             const SizedBox(height: 4),
             Text(
-              '还有 $remainingCount 条批注未选择，全部选择后才能导入。',
+              '还有 $remainingCount 条批注未选择，可逐条选择，或点击“其余全部跳过”直接导入。',
               key: const ValueKey<String>(
                 'annotation-placement-confirm-reason',
               ),

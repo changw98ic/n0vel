@@ -33,92 +33,68 @@ class _OnboardingSlide {
 
 const _onboardingSlides = <_OnboardingSlide>[
   _OnboardingSlide(
-    tabLabel: '1. 连上 AI',
-    title: '先连上 AI：自动探测或 30 秒手动配好',
-    summary: '未配置时启动会自动探测本机已登录的 AI 工具；也可以手动选常用预设、自动拉取模型列表。',
+    tabLabel: '1. 开书与写作',
+    title: '开书与写作',
+    summary: '两种方式新建作品，正文自带中文排版和专注写作。AI 是可选能力，需要时再连接。',
     steps: [
       _TutorialStepItem(
         num: '①',
-        action: '免配置自动连接',
-        detail:
-            '每次启动无配置时，按 AGY → WorkBuddy → DeepSeek Harness → Qoder → Codex → Claude Code → OpenCode → Cursor 顺序探测，已登录直接配好。',
+        action: '新建作品',
+        detail: '选「先写草稿」直接开写，或选「构建完整作品」先规划大纲和设定。',
       ),
       _TutorialStepItem(
         num: '②',
-        action: '手动填入 + 自动发现模型',
-        detail:
-            '点右上角设置图标 → 选 DeepSeek / OpenAI / Ollama 预设 → 粘贴密钥 → 点「自动发现模型」直接点选模型。',
+        action: '排版与专注',
+        detail: '顶栏「排版」统一首行缩进和段间距；「专注」隐藏边栏，按 Esc 退出。',
       ),
       _TutorialStepItem(
         num: '③',
-        action: '原稿隐私保护',
-        detail: 'AI 对话默认不联网，不会把未公开正文发给搜索引擎；需要查史实/资料时再手动开启输入框底部的「联网」开关。',
+        action: '按需连接 AI',
+        detail: '不连接也能正常写作；需要 AI 改稿时，再到设置里连接模型。',
       ),
     ],
   ),
   _OnboardingSlide(
-    tabLabel: '2. 开书写作',
-    title: '开书与正文写作：草稿直写或完整建书',
-    summary: '书架只有一个「新建作品」入口，按需选择建书深度；正文区自带中文排版与专注模式。',
+    tabLabel: '2. 划词批改',
+    title: '划词批改',
+    summary: '在正文里标出想改的句子，让 AI 给出逐条建议，确认后再写回正文。',
     steps: [
       _TutorialStepItem(
         num: '①',
-        action: '新建作品入口',
-        detail: '点首页「新建作品」大卡片，在弹窗里选「构建完整作品」（AI 协助规划大纲与设定）或「先写草稿」（直接开写）。',
+        action: '添加标注',
+        detail: '选中句子后右键或 Control+点击，选「快速标注」，写下修改意见。',
       ),
       _TutorialStepItem(
         num: '②',
-        action: '一键中文排版',
-        detail: '输入回车自动首行空两格；粘贴外部稿件后点顶栏「排版」，一键统一首行缩进与段落空行。',
-      ),
-      _TutorialStepItem(
-        num: '③',
-        action: '目录与专注切换',
-        detail: '点左上角章节名（或按 ⌘\\）展开章节目录；点顶栏「专注」隐藏所有边栏，按 Esc 随时退出。',
-      ),
-    ],
-  ),
-  _OnboardingSlide(
-    tabLabel: '3. 划词改稿',
-    title: '划词批注 + AI 批量修订（最常用功能）',
-    summary: '像编辑用红笔改稿一样标出问题，再让 AI 一次性给出逐条修改建议，看清前后改动后再决定采纳。',
-    steps: [
-      _TutorialStepItem(
-        num: '①',
-        action: '拖选句子写批注',
-        detail: '在正文里拖选想改的句子 → 右键选「快速标注」（macOS 也可 Control+点击）→ 写下修改要求。',
-      ),
-      _TutorialStepItem(
-        num: '②',
-        action: '批量交给 AI 修订',
-        detail: '点最右侧工具栏「批改」图标 → 点「AI 批量修订」，所有未处理批注会结合上下文一次生成改稿方案。',
+        action: 'AI 批量修订',
+        detail: '打开右侧「批改」，点「AI 批量修订」生成修改方案。',
       ),
       _TutorialStepItem(
         num: '③',
         action: '逐条对比采纳',
-        detail: '红删绿增对照原文，勾选满意的改动后点「接受变更」精准写回，或点「拒绝变更」保留原稿，绝不擅自覆盖。',
+        detail: '红删绿增对照原文，勾选满意改动后点「接受变更」写回。',
       ),
     ],
   ),
   _OnboardingSlide(
-    tabLabel: '4. 对照与精修',
-    title: '多章对照、设定随查与对白精修',
-    summary: '写长篇最怕忘前文、前后设定矛盾、对白千篇一律，右侧功能栏把这三个工具都放在一键可达的位置。',
+    tabLabel: '3. 对照、资料与快照',
+    title: '对照、资料与快照',
+    summary: '长篇常用的对照、上下文、对白和版本快照，都在右侧工具栏和「更多」菜单里。',
     steps: [
       _TutorialStepItem(
         num: '①',
-        action: '左右分屏多章对照',
-        detail: '点右侧「对照」图标（或在章节目录点对照按钮），左边写当前章，右边同步翻看前文任意章节。',
+        action: '分屏对照',
+        detail: '打开右侧「对照」，一边写当前章，一边翻看前文。',
       ),
       _TutorialStepItem(
         num: '②',
-        action: '本场目标与设定',
-        detail: '点右侧「设定」随时编辑本场目标并查看人物卡与世界观设定，AI 续写和改稿时会自动带入这些设定。',
+        action: '上下文、对白与分场',
+        detail: '「上下文」随时查人物、世界观和本场目标；「更多」里的「对白」按角色筛选台词，「分场」保存局部审阅。',
       ),
       _TutorialStepItem(
         num: '③',
-        action: '对白筛选与快照回退',
-        detail: '点「对白」按角色筛选台词单独打磨；大改前按 ⌘S 存快照，随时查看历史对比并恢复。',
+        action: '版本快照',
+        detail: '按 ⌘S 或打开「更多」里的「版本快照」保存当前正文，可对比改动并恢复。',
       ),
     ],
   ),
@@ -511,129 +487,10 @@ class _SlideIllustration extends StatelessWidget {
         border: Border.all(color: palette.border),
       ),
       child: switch (index) {
-        0 => _buildConnectAiMock(context, palette),
-        1 => _buildCreateAndWriteMock(context, palette),
-        2 => _buildQuickMarkDiffMock(context, palette),
+        0 => _buildCreateAndWriteMock(context, palette),
+        1 => _buildQuickMarkDiffMock(context, palette),
         _ => _buildCompareDialogueMock(context, palette),
       },
-    );
-  }
-
-  Widget _buildConnectAiMock(BuildContext context, DesktopPalette palette) {
-    final theme = Theme.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _windowBar(palette, theme, title: '设置 · AI 连接', badge: '① 自动探测已内置'),
-        const SizedBox(height: 12),
-        Expanded(
-          child: Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: palette.elevated,
-              borderRadius: AppDesignTokens.borderRadiusSmall,
-              border: Border.all(color: palette.border),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    _calloutPin('②'),
-                    const SizedBox(width: 6),
-                    Text(
-                      '选常用预设 + 一键自动发现模型',
-                      style: theme.textTheme.labelMedium?.copyWith(
-                        fontWeight: AppDesignTokens.weightSemibold,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    _chip(palette, theme, 'DeepSeek', active: true),
-                    _chip(palette, theme, 'OpenAI', active: false),
-                    _chip(palette, theme, 'Moonshot', active: false),
-                    _chip(palette, theme, 'Ollama 本地', active: false),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _mockInput(
-                        palette,
-                        theme,
-                        '接口地址',
-                        'https://api.deepseek.com/v1',
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: _mockInput(
-                        palette,
-                        theme,
-                        '密钥',
-                        'sk-••••••••••••',
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    _chip(palette, theme, '自动发现模型', active: true),
-                    Text(
-                      '→ deepseek-chat · deepseek-reasoner',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: palette.success,
-                      ),
-                    ),
-                  ],
-                ),
-                const Spacer(),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: palette.subtle,
-                    borderRadius: AppDesignTokens.borderRadiusSmall,
-                    border: Border.all(color: palette.border),
-                  ),
-                  child: Row(
-                    children: [
-                      _calloutPin('③'),
-                      const SizedBox(width: 8),
-                      Icon(
-                        Icons.lock_outline,
-                        size: 14,
-                        color: palette.success,
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          '默认离线保护原稿，需要查资料时再手动开「联网查证」',
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: palette.secondaryText,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ],
     );
   }
 
@@ -648,7 +505,7 @@ class _SlideIllustration extends StatelessWidget {
         _windowBar(
           palette,
           theme,
-          title: '③ 章节目录 (⌘\\) · 第 1 章',
+          title: '第 1 章 · 正文',
           badge: '② 一键排版 · 专注 (Esc)',
         ),
         const SizedBox(height: 12),
@@ -671,10 +528,12 @@ class _SlideIllustration extends StatelessWidget {
                         children: [
                           _calloutPin('②'),
                           const SizedBox(width: 6),
-                          Text(
-                            '自动首行空两格排版',
-                            style: theme.textTheme.labelMedium?.copyWith(
-                              fontWeight: AppDesignTokens.weightSemibold,
+                          Expanded(
+                            child: Text(
+                              '自动首行空两格排版',
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                fontWeight: AppDesignTokens.weightSemibold,
+                              ),
                             ),
                           ),
                         ],
@@ -694,10 +553,12 @@ class _SlideIllustration extends StatelessWidget {
                         children: [
                           _calloutPin('③'),
                           const SizedBox(width: 6),
-                          Text(
-                            '⌘\\ 切章节 · 顶栏「专注」沉浸写作',
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: palette.tertiaryText,
+                          Expanded(
+                            child: Text(
+                              'AI 可选，需要时到设置里连接',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: palette.tertiaryText,
+                              ),
                             ),
                           ),
                         ],
@@ -723,10 +584,12 @@ class _SlideIllustration extends StatelessWidget {
                         children: [
                           _calloutPin('①'),
                           const SizedBox(width: 6),
-                          Text(
-                            '新建作品两种模式',
-                            style: theme.textTheme.labelMedium?.copyWith(
-                              fontWeight: AppDesignTokens.weightSemibold,
+                          Expanded(
+                            child: Text(
+                              '新建作品两种模式',
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                fontWeight: AppDesignTokens.weightSemibold,
+                              ),
                             ),
                           ),
                         ],
@@ -789,10 +652,12 @@ class _SlideIllustration extends StatelessWidget {
                         children: [
                           _calloutPin('①'),
                           const SizedBox(width: 6),
-                          Text(
-                            '拖选句子写下批注',
-                            style: theme.textTheme.labelMedium?.copyWith(
-                              fontWeight: AppDesignTokens.weightSemibold,
+                          Expanded(
+                            child: Text(
+                              '选中句子添加标注',
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                fontWeight: AppDesignTokens.weightSemibold,
+                              ),
                             ),
                           ),
                         ],
@@ -822,7 +687,7 @@ class _SlideIllustration extends StatelessWidget {
                           border: Border.all(color: appImpastoVermilion),
                         ),
                         child: Text(
-                          '批注：动作太松散，改成克制但紧绷的反应',
+                          '标注：动作太松散，改成克制但紧绷的反应',
                           style: theme.textTheme.labelSmall?.copyWith(
                             color: appImpastoVermilion,
                             height: 1.4,
@@ -850,10 +715,12 @@ class _SlideIllustration extends StatelessWidget {
                         children: [
                           _calloutPin('②'),
                           const SizedBox(width: 6),
-                          Text(
-                            'AI 批量修订 · 修改前后对比',
-                            style: theme.textTheme.labelMedium?.copyWith(
-                              fontWeight: AppDesignTokens.weightSemibold,
+                          Expanded(
+                            child: Text(
+                              'AI 批量修订 · 修改前后对比',
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                fontWeight: AppDesignTokens.weightSemibold,
+                              ),
                             ),
                           ),
                         ],
@@ -891,12 +758,13 @@ class _SlideIllustration extends StatelessWidget {
                         ),
                       ),
                       const Spacer(),
-                      Row(
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           _calloutPin('③'),
-                          const SizedBox(width: 6),
                           _chip(palette, theme, '采纳写回', active: true),
-                          const SizedBox(width: 6),
                           _chip(palette, theme, '跳过保留原稿', active: false),
                         ],
                       ),
@@ -922,8 +790,8 @@ class _SlideIllustration extends StatelessWidget {
         _windowBar(
           palette,
           theme,
-          title: '右侧工具栏：对照 · 设定 · 对白 · 快照',
-          badge: '⌘S 存快照',
+          title: '右侧工具栏：对照 · 上下文 · 更多',
+          badge: '版本快照 · ⌘S',
         ),
         const SizedBox(height: 12),
         Expanded(
@@ -944,10 +812,12 @@ class _SlideIllustration extends StatelessWidget {
                         children: [
                           _calloutPin('①'),
                           const SizedBox(width: 6),
-                          Text(
-                            '分屏对照前文',
-                            style: theme.textTheme.labelMedium?.copyWith(
-                              fontWeight: AppDesignTokens.weightSemibold,
+                          Expanded(
+                            child: Text(
+                              '分屏对照前文',
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                fontWeight: AppDesignTokens.weightSemibold,
+                              ),
                             ),
                           ),
                         ],
@@ -965,10 +835,12 @@ class _SlideIllustration extends StatelessWidget {
                         children: [
                           _calloutPin('②'),
                           const SizedBox(width: 6),
-                          Text(
-                            '本场目标与设定卡',
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              fontWeight: AppDesignTokens.weightSemibold,
+                          Expanded(
+                            child: Text(
+                              '本场目标与设定卡',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                fontWeight: AppDesignTokens.weightSemibold,
+                              ),
                             ),
                           ),
                         ],
@@ -1003,10 +875,12 @@ class _SlideIllustration extends StatelessWidget {
                         children: [
                           _calloutPin('③'),
                           const SizedBox(width: 6),
-                          Text(
-                            '按角色筛选对白',
-                            style: theme.textTheme.labelMedium?.copyWith(
-                              fontWeight: AppDesignTokens.weightSemibold,
+                          Expanded(
+                            child: Text(
+                              '按角色筛选对白',
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                fontWeight: AppDesignTokens.weightSemibold,
+                              ),
                             ),
                           ),
                         ],
@@ -1037,7 +911,7 @@ class _SlideIllustration extends StatelessWidget {
                       ),
                       const Spacer(),
                       Text(
-                        '大改前按 ⌘S 存快照，随时查看历史版本对比并恢复',
+                        '大改前按 ⌘S 存版本快照，随时查看历史版本对比并恢复',
                         style: theme.textTheme.labelSmall?.copyWith(
                           color: palette.tertiaryText,
                         ),
@@ -1061,14 +935,18 @@ class _SlideIllustration extends StatelessWidget {
   }) {
     return Row(
       children: [
-        Text(
-          title,
-          style: theme.textTheme.labelMedium?.copyWith(
-            color: palette.foregroundPrimary,
-            fontWeight: AppDesignTokens.weightSemibold,
+        Expanded(
+          child: Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.labelMedium?.copyWith(
+              color: palette.foregroundPrimary,
+              fontWeight: AppDesignTokens.weightSemibold,
+            ),
           ),
         ),
-        const Spacer(),
+        const SizedBox(width: 8),
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
           decoration: BoxDecoration(
@@ -1130,42 +1008,6 @@ class _SlideIllustration extends StatelessWidget {
               ? AppDesignTokens.weightSemibold
               : AppDesignTokens.weightRegular,
         ),
-      ),
-    );
-  }
-
-  Widget _mockInput(
-    DesktopPalette palette,
-    ThemeData theme,
-    String label,
-    String value,
-  ) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-      decoration: BoxDecoration(
-        color: palette.subtle,
-        borderRadius: BorderRadius.circular(4),
-        border: Border.all(color: palette.border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            label,
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: palette.tertiaryText,
-              fontSize: 10,
-            ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            value,
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: palette.foregroundPrimary,
-            ),
-            overflow: TextOverflow.ellipsis,
-          ),
-        ],
       ),
     );
   }

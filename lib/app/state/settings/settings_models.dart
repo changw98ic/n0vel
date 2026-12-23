@@ -92,18 +92,21 @@ class AppSettingsConnectionTestState {
     required this.outcome,
     this.title,
     this.message,
+    this.providerName,
   });
 
   const AppSettingsConnectionTestState.idle()
     : status = AppSettingsConnectionTestStatus.idle,
       outcome = AppSettingsConnectionTestOutcome.none,
       title = null,
-      message = null;
+      message = null,
+      providerName = null;
 
   final AppSettingsConnectionTestStatus status;
   final AppSettingsConnectionTestOutcome outcome;
   final String? title;
   final String? message;
+  final String? providerName;
 }
 
 class AppSettingsDiagnostic {

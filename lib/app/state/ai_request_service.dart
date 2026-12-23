@@ -470,6 +470,7 @@ class AiRequestService {
     required String baseUrl,
     required String model,
     required AppLlmChatResult result,
+    String? providerName,
   }) {
     if (result.succeeded) {
       return AppSettingsConnectionTestState(
@@ -477,24 +478,27 @@ class AiRequestService {
         outcome: AppSettingsConnectionTestOutcome.success,
         title: '连接测试成功',
         message: '$model · ${result.latencyMs ?? 0}ms',
+        providerName: providerName,
       );
     }
 
     final host = Uri.tryParse(baseUrl.trim())?.host ?? baseUrl.trim();
     switch (result.failureKind) {
       case AppLlmFailureKind.unauthorized:
-        return const AppSettingsConnectionTestState(
+        return AppSettingsConnectionTestState(
           status: AppSettingsConnectionTestStatus.error,
           outcome: AppSettingsConnectionTestOutcome.unauthorized,
           title: '连接测试失败：鉴权失败',
           message: '401 / 403：请检查密钥、组织权限或账号状态。',
+          providerName: providerName,
         );
       case AppLlmFailureKind.timeout:
-        return const AppSettingsConnectionTestState(
+        return AppSettingsConnectionTestState(
           status: AppSettingsConnectionTestStatus.error,
           outcome: AppSettingsConnectionTestOutcome.timeout,
           title: '连接测试失败：连接超时',
           message: '最小化请求超时，请检查接口响应时间或调大等待时间。',
+          providerName: providerName,
         );
       case AppLlmFailureKind.modelNotFound:
         return AppSettingsConnectionTestState(
@@ -504,6 +508,7 @@ class AiRequestService {
           message: result.detail?.trim().isNotEmpty == true
               ? result.detail
               : '未找到模型 "$model"。请检查模型名拼写或改用可用模型。',
+          providerName: providerName,
         );
       case AppLlmFailureKind.network:
         return AppSettingsConnectionTestState(
@@ -513,6 +518,7 @@ class AiRequestService {
           message: result.detail?.trim().isNotEmpty == true
               ? result.detail
               : '无法连接到 $host。请检查网络环境、代理或接口可达性。',
+          providerName: providerName,
         );
       case AppLlmFailureKind.insecureScheme:
         return AppSettingsConnectionTestState(
@@ -522,6 +528,7 @@ class AiRequestService {
           message: result.detail?.trim().isNotEmpty == true
               ? result.detail
               : '请使用 https:// 地址；本地调试仅允许 localhost 或 127.0.0.1 使用 http://。',
+          providerName: providerName,
         );
       case AppLlmFailureKind.rateLimited:
         return AppSettingsConnectionTestState(
@@ -531,6 +538,7 @@ class AiRequestService {
           message: result.detail?.trim().isNotEmpty == true
               ? result.detail
               : '模型服务返回 429，请稍后重试。',
+          providerName: providerName,
         );
       case AppLlmFailureKind.invalidResponse:
       case AppLlmFailureKind.server:
@@ -543,6 +551,7 @@ class AiRequestService {
           message: result.detail?.trim().isNotEmpty == true
               ? result.detail
               : '模型服务返回了无法解析的响应。',
+          providerName: providerName,
         );
     }
   }

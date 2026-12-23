@@ -21,25 +21,30 @@ class SceneListButton extends StatelessWidget {
     final palette = desktopPalette(context);
     final fill = selected ? palette.canvas : palette.surface;
     final border = selected ? palette.borderStrong : palette.border;
-    return SizedBox(
-      width: double.infinity,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(8),
-          onTap: onPressed,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            decoration: BoxDecoration(
-              color: fill,
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: border),
-            ),
-            child: Text(
-              label,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurface,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+    return Tooltip(
+      message: label,
+      child: SizedBox(
+        width: double.infinity,
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: onPressed,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: fill,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: border),
+              ),
+              child: Text(
+                label,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurface,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                ),
               ),
             ),
           ),
@@ -50,20 +55,20 @@ class SceneListButton extends StatelessWidget {
 }
 
 class SceneDetailField extends StatelessWidget {
-  const SceneDetailField({
-    super.key,
-    required this.label,
-    required this.value,
-    this.multiline = false,
-  });
+  const SceneDetailField({super.key, required this.label, required this.value});
 
   final String label;
   final String value;
-  final bool multiline;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final valueText = Text(
+      value,
+      style: theme.textTheme.bodyMedium,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(12),
@@ -76,38 +81,10 @@ class SceneDetailField extends StatelessWidget {
         children: [
           Text(label, style: theme.textTheme.bodySmall),
           const SizedBox(height: 6),
-          Text(
-            value,
-            style: theme.textTheme.bodyMedium,
-            maxLines: multiline ? null : 1,
-            overflow: multiline ? TextOverflow.visible : TextOverflow.ellipsis,
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class SceneActionRow extends StatelessWidget {
-  const SceneActionRow({super.key, required this.label, required this.value});
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: appPanelDecoration(
-        context,
-        color: desktopPalette(context).elevated,
-      ),
-      child: Row(
-        children: [
-          Expanded(child: Text(label, style: theme.textTheme.bodyMedium)),
-          Text(value, style: theme.textTheme.bodySmall),
+          if (value.isEmpty)
+            valueText
+          else
+            Tooltip(message: value, child: valueText),
         ],
       ),
     );

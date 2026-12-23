@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:novel_writer/app/state/story_generation_run_store.dart';
+import 'package:novel_writer/app/theme/app_theme.dart';
 import 'package:novel_writer/features/story_generation/data/generation_ledger_candidate_finalizer.dart';
 import 'package:novel_writer/features/workbench/domain/workbench_orchestrator.dart';
 import 'package:novel_writer/features/workbench/presentation/workbench_candidate_panel.dart';
@@ -187,6 +188,7 @@ void main() {
       (tester) async {
         await tester.pumpWidget(
           MaterialApp(
+            theme: AppTheme.light(),
             home: Scaffold(
               body: WorkbenchCandidatePanel(
                 presentation: _readySnapshot().candidatePresentation,
@@ -217,6 +219,7 @@ Future<void> _pumpPanel(
 }) {
   return tester.pumpWidget(
     MaterialApp(
+      theme: AppTheme.light(),
       home: Scaffold(
         body: WorkbenchCandidatePanel(
           presentation: snapshot.candidatePresentation,

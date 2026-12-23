@@ -8,11 +8,18 @@ import '../../../app/widgets/desktop_theme.dart';
 import '../../../domain/scene_location_parts.dart';
 
 import 'reading_mode_components.dart';
+import 'reading_target_locator.dart';
 
 class ReadingModePage extends ConsumerStatefulWidget {
   const ReadingModePage({super.key, this.session});
 
+  static const double maxContentWidth = 720;
   static const pageBodyKey = ValueKey<String>('reading-mode-page-body');
+  static const contentColumnKey = ValueKey<String>(
+    'reading-mode-content-column',
+  );
+  static const contentTextKey = ValueKey<String>('reading-mode-content-text');
+  static const footerBarKey = ValueKey<String>('reading-mode-footer-bar');
   static const closeButtonKey = ValueKey<String>('reading-mode-close-button');
   static const pageIndicatorKey = ValueKey<String>(
     'reading-mode-page-indicator',
@@ -31,17 +38,24 @@ class ReadingModePage extends ConsumerStatefulWidget {
 
 class _ReadingModePageState extends ConsumerState<ReadingModePage> {
   static const int _pageCharThreshold = 220;
+  static const double _highlightAlpha = 0.24;
 
   final FocusNode _pageFocusNode = FocusNode();
+  final ScrollController _pageScrollController = ScrollController();
   ReadingSessionData? _activeSession;
   List<ReadingDocumentPages> _documents = const [];
   int _sceneIndex = 0;
   int _pageIndex = 0;
   String? _edgeFeedback;
+  int? _targetSceneIndex;
+  int? _targetHighlightStart;
+  int? _targetHighlightEnd;
+  bool _shouldScrollToHighlight = false;
 
   @override
   void dispose() {
     _pageFocusNode.dispose();
+    _pageScrollController.dispose();
     super.dispose();
   }
 
@@ -55,15 +69,17 @@ class _ReadingModePageState extends ConsumerState<ReadingModePage> {
     final currentDocument = _documents[_sceneIndex];
     final currentPage = currentDocument.pages[_pageIndex];
     final footerHint = _edgeFeedback ?? _defaultFooterHint();
-    final inlineNotice = _inlineNoticeData();
     final previousLabel = _previousHotzoneLabel();
     final nextLabel = _nextHotzoneLabel();
-
-    const warmPaperBg = Color(0xFFF5F0E8);
-    const warmPaperSurface = Color(0xFFFAF6EF);
+    final paperStyle = theme.textTheme.bodyLarge?.copyWith(
+      color: palette.foregroundPrimary,
+      height: 1.72,
+    );
+    final highlightRange = _highlightRangeForCurrentPage(currentPage);
+    final highlightColor = palette.primary.withValues(alpha: _highlightAlpha);
 
     return Scaffold(
-      backgroundColor: warmPaperBg,
+      backgroundColor: palette.canvas,
       body: SafeArea(
         child: Focus(
           autofocus: true,
@@ -90,39 +106,48 @@ class _ReadingModePageState extends ConsumerState<ReadingModePage> {
             padding: const EdgeInsets.fromLTRB(20, 4, 20, 6),
             child: Column(
               children: [
-                Row(
-                  children: [
-                    OutlinedButton(
-                      key: ReadingModePage.closeButtonKey,
-                      onPressed: () => Navigator.of(context).pop(),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: palette.primary,
-                        side: BorderSide(color: palette.border),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 10,
-                        ),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                      ),
-                      child: const Text('返回写作'),
-                    ),
-                    Expanded(
-                      child: Semantics(
-                        header: true,
-                        child: Center(
+                SizedBox(
+                  height: 40,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 104),
+                        child: Semantics(
+                          header: true,
                           child: Text(
                             '${session.projectTitle} · ${chapterLocationLabel(currentDocument.locationLabel)}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
                             style: theme.textTheme.titleMedium?.copyWith(
                               fontWeight: FontWeight.w600,
+                              color: palette.foregroundPrimary,
                             ),
                           ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 120),
-                  ],
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: OutlinedButton(
+                          key: ReadingModePage.closeButtonKey,
+                          onPressed: () => Navigator.of(context).pop(),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: palette.primary,
+                            side: BorderSide(color: palette.border),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 10,
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                          ),
+                          child: const Text('返回写作'),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 4),
                 Expanded(
@@ -142,33 +167,46 @@ class _ReadingModePageState extends ConsumerState<ReadingModePage> {
                           child: Container(
                             key: ReadingModePage.pageBodyKey,
                             width: double.infinity,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 36,
-                              vertical: 28,
-                            ),
                             decoration: BoxDecoration(
-                              color: warmPaperSurface,
-                              border: Border.all(
-                                color: palette.border.withValues(alpha: 0.4),
-                              ),
+                              color: palette.surface,
+                              border: Border.all(color: palette.border),
                               borderRadius: BorderRadius.circular(8),
                             ),
-                            child: SingleChildScrollView(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    currentPage,
-                                    style: theme.textTheme.bodyLarge?.copyWith(
-                                      color: theme.colorScheme.onSurface,
-                                      height: 1.72,
+                            child: Align(
+                              alignment: Alignment.topCenter,
+                              child: ConstrainedBox(
+                                key: ReadingModePage.contentColumnKey,
+                                constraints: const BoxConstraints(
+                                  maxWidth: ReadingModePage.maxContentWidth,
+                                ),
+                                child: SizedBox(
+                                  width: double.infinity,
+                                  child: SingleChildScrollView(
+                                    controller: _pageScrollController,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 36,
+                                      vertical: 28,
+                                    ),
+                                    child: LayoutBuilder(
+                                      builder: (context, constraints) {
+                                        _scheduleHighlightScroll(
+                                          context: context,
+                                          text: currentPage,
+                                          style: paperStyle,
+                                          maxWidth: constraints.maxWidth,
+                                          highlightRange: highlightRange,
+                                          highlightColor: highlightColor,
+                                        );
+                                        return _buildPageText(
+                                          text: currentPage,
+                                          style: paperStyle,
+                                          highlightRange: highlightRange,
+                                          highlightColor: highlightColor,
+                                        );
+                                      },
                                     ),
                                   ),
-                                  if (inlineNotice != null) ...[
-                                    const SizedBox(height: 18),
-                                    ReadingInlineNoticeCard(data: inlineNotice),
-                                  ],
-                                ],
+                                ),
                               ),
                             ),
                           ),
@@ -186,13 +224,14 @@ class _ReadingModePageState extends ConsumerState<ReadingModePage> {
                 ),
                 const SizedBox(height: 4),
                 Container(
+                  key: ReadingModePage.footerBarKey,
                   width: double.infinity,
                   padding: const EdgeInsets.symmetric(
                     horizontal: 16,
                     vertical: 8,
                   ),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFEDE7DC),
+                    color: palette.subtle,
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: Row(
@@ -209,7 +248,7 @@ class _ReadingModePageState extends ConsumerState<ReadingModePage> {
                           ),
                         ),
                       ),
-                      const Spacer(),
+                      const SizedBox(width: 12),
                       Expanded(
                         key: ReadingModePage.boundaryHintKey,
                         child: AnimatedSwitcher(
@@ -238,25 +277,114 @@ class _ReadingModePageState extends ConsumerState<ReadingModePage> {
     );
   }
 
+  Widget _buildPageText({
+    required String text,
+    required TextStyle? style,
+    required ({int start, int end})? highlightRange,
+    required Color highlightColor,
+  }) {
+    if (highlightRange == null) {
+      return Text(text, key: ReadingModePage.contentTextKey, style: style);
+    }
+    final spans = <InlineSpan>[];
+    if (highlightRange.start > 0) {
+      spans.add(TextSpan(text: text.substring(0, highlightRange.start)));
+    }
+    spans.add(
+      TextSpan(
+        text: text.substring(highlightRange.start, highlightRange.end),
+        style: TextStyle(
+          backgroundColor: highlightColor,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+    if (highlightRange.end < text.length) {
+      spans.add(TextSpan(text: text.substring(highlightRange.end)));
+    }
+    return Text.rich(
+      TextSpan(children: spans),
+      key: ReadingModePage.contentTextKey,
+      style: style,
+    );
+  }
+
+  void _scheduleHighlightScroll({
+    required BuildContext context,
+    required String text,
+    required TextStyle? style,
+    required double maxWidth,
+    required ({int start, int end})? highlightRange,
+    required Color highlightColor,
+  }) {
+    if (!_shouldScrollToHighlight || highlightRange == null) return;
+    _shouldScrollToHighlight = false;
+    final direction = Directionality.of(context);
+    final textScaler = MediaQuery.textScalerOf(context);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_pageScrollController.hasClients) return;
+      final spans = <InlineSpan>[];
+      if (highlightRange.start > 0) {
+        spans.add(TextSpan(text: text.substring(0, highlightRange.start)));
+      }
+      spans.add(
+        TextSpan(
+          text: text.substring(highlightRange.start, highlightRange.end),
+          style: TextStyle(
+            backgroundColor: highlightColor,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      );
+      if (highlightRange.end < text.length) {
+        spans.add(TextSpan(text: text.substring(highlightRange.end)));
+      }
+      final painter = TextPainter(
+        text: TextSpan(style: style, children: spans),
+        textDirection: direction,
+        textScaler: textScaler,
+        maxLines: null,
+      )..layout(maxWidth: maxWidth);
+      final caretOffset = painter.getOffsetForCaret(
+        TextPosition(offset: highlightRange.start),
+        Rect.zero,
+      );
+      painter.dispose();
+      final position = _pageScrollController.position;
+      final target = (caretOffset.dy - 16)
+          .clamp(0.0, position.maxScrollExtent)
+          .toDouble();
+      if (target > 0 && (target - position.pixels).abs() > 0.5) {
+        _pageScrollController.jumpTo(target);
+      }
+    });
+  }
+
   void _synchronizeSession(ReadingSessionData session) {
     if (_activeSession?.signature == session.signature) {
       return;
     }
     _activeSession = session;
-    _documents = [
-      for (final document in session.documents)
+    final documents = <ReadingDocumentPages>[];
+    for (final document in session.documents) {
+      final paginated = _paginate(document.text);
+      documents.add(
         ReadingDocumentPages(
           sceneId: document.sceneId,
           locationLabel: document.locationLabel,
-          pages: _paginate(document.text),
+          pages: paginated.pages,
+          pageStartOffsets: paginated.starts,
         ),
-    ];
+      );
+    }
+    _documents = documents;
     if (_documents.isEmpty) {
       _documents = const [
         ReadingDocumentPages(
           sceneId: '',
           locationLabel: '暂无章节',
           pages: ['当前作品暂无章节。'],
+          pageStartOffsets: [0],
         ),
       ];
     }
@@ -266,6 +394,80 @@ class _ReadingModePageState extends ConsumerState<ReadingModePage> {
     _sceneIndex = initialIndex == -1 ? 0 : initialIndex;
     _pageIndex = 0;
     _edgeFeedback = null;
+    _targetSceneIndex = null;
+    _targetHighlightStart = null;
+    _targetHighlightEnd = null;
+    _shouldScrollToHighlight = false;
+
+    if (initialIndex != -1 && session.documents.isNotEmpty) {
+      final documentText = session.documents[initialIndex].text;
+      final match = locateReadingTarget(
+        text: documentText,
+        query: session.targetQuery,
+        matchText: session.targetMatchText,
+        preferredOffset: session.targetOffset,
+      );
+      if (match != null) {
+        final leadingTrim =
+            documentText.length - documentText.trimLeft().length;
+        final normalized = documentText.trim();
+        final start = match.offset - leadingTrim;
+        final rawEnd = start + match.text.length;
+        final end = rawEnd > normalized.length ? normalized.length : rawEnd;
+        if (start >= 0 && start < normalized.length && end > start) {
+          _targetSceneIndex = initialIndex;
+          _targetHighlightStart = start;
+          _targetHighlightEnd = end;
+          _pageIndex = _findPageForRange(initialIndex, start, end);
+          _shouldScrollToHighlight = true;
+        }
+      }
+    }
+  }
+
+  int _findPageForRange(int sceneIndex, int start, int end) {
+    final document = _documents[sceneIndex];
+    if (document.pageStartOffsets.length != document.pages.length) return 0;
+    var bestPage = 0;
+    var bestOverlap = 0;
+    var containingPage = 0;
+    for (var index = 0; index < document.pages.length; index += 1) {
+      final pageStart = document.pageStartOffsets[index];
+      final pageEnd = pageStart + document.pages[index].length;
+      if (start >= pageStart && start < pageEnd) {
+        containingPage = index;
+      }
+      final overlapStart = start > pageStart ? start : pageStart;
+      final overlapEnd = end < pageEnd ? end : pageEnd;
+      final overlap = overlapEnd - overlapStart;
+      if (overlap > bestOverlap) {
+        bestOverlap = overlap;
+        bestPage = index;
+      }
+    }
+    return bestOverlap > 0 ? bestPage : containingPage;
+  }
+
+  ({int start, int end})? _highlightRangeForCurrentPage(String currentPage) {
+    final targetSceneIndex = _targetSceneIndex;
+    final highlightStart = _targetHighlightStart;
+    final highlightEnd = _targetHighlightEnd;
+    if (targetSceneIndex != _sceneIndex ||
+        highlightStart == null ||
+        highlightEnd == null) {
+      return null;
+    }
+    final document = _documents[_sceneIndex];
+    if (document.pageStartOffsets.length != document.pages.length) return null;
+    final pageStart = document.pageStartOffsets[_pageIndex];
+    final pageEnd = pageStart + currentPage.length;
+    final start = highlightStart > pageStart ? highlightStart : pageStart;
+    final end = highlightEnd < pageEnd ? highlightEnd : pageEnd;
+    if (end <= start) return null;
+    final localStart = start - pageStart;
+    final localEnd = end - pageStart;
+    if (localStart < 0 || localEnd > currentPage.length) return null;
+    return (start: localStart, end: localEnd);
   }
 
   ReadingSessionData _fallbackSession(BuildContext context) {
@@ -284,72 +486,99 @@ class _ReadingModePageState extends ConsumerState<ReadingModePage> {
     );
   }
 
-  List<String> _paginate(String text) {
+  ({List<String> pages, List<int> starts}) _paginate(String text) {
     final normalized = text.trim();
     if (normalized.isEmpty) {
-      return const ['当前章节正文为空。'];
+      return (pages: const ['当前章节正文为空。'], starts: const [0]);
     }
     if (normalized.length <= _pageCharThreshold) {
-      return [normalized];
+      return (pages: [normalized], starts: const [0]);
     }
 
     final pages = <String>[];
+    final starts = <int>[];
     var index = 0;
     while (index < normalized.length) {
       final end = index + _pageCharThreshold;
+      var pageEnd = end;
       if (end >= normalized.length) {
-        pages.add(normalized.substring(index).trim());
-        break;
-      }
-      var splitIndex = normalized.lastIndexOf(RegExp(r'[\s，。！？,.!?]'), end);
-      if (splitIndex <= index + (_pageCharThreshold ~/ 2)) {
-        splitIndex = end;
+        pageEnd = normalized.length;
       } else {
-        splitIndex += 1;
+        var splitIndex = normalized.lastIndexOf(RegExp(r'[\s，。！？,.!?]'), end);
+        if (splitIndex <= index + (_pageCharThreshold ~/ 2)) {
+          splitIndex = end;
+        } else {
+          splitIndex += 1;
+        }
+        pageEnd = splitIndex;
       }
-      pages.add(normalized.substring(index, splitIndex).trim());
-      index = splitIndex;
+      final rawChunk = normalized.substring(index, pageEnd);
+      final trimmed = rawChunk.trim();
+      if (trimmed.isNotEmpty) {
+        final leadingWhitespace = rawChunk.length - rawChunk.trimLeft().length;
+        pages.add(trimmed);
+        starts.add(index + leadingWhitespace);
+      }
+      if (pageEnd >= normalized.length) break;
+      index = pageEnd;
       while (index < normalized.length &&
           normalized.substring(index, index + 1).trim().isEmpty) {
         index += 1;
       }
     }
-    return pages.where((page) => page.isNotEmpty).toList(growable: false);
+    if (pages.isEmpty) {
+      return (pages: const ['当前章节正文为空。'], starts: const [0]);
+    }
+    return (pages: pages, starts: starts);
   }
 
   void _goPreviousPage() {
+    var pageChanged = false;
     setState(() {
       if (_pageIndex > 0) {
         _pageIndex -= 1;
+        pageChanged = true;
         _edgeFeedback = _defaultFooterHint();
         return;
       }
       if (_sceneIndex > 0) {
         _sceneIndex -= 1;
         _pageIndex = _documents[_sceneIndex].pages.length - 1;
+        pageChanged = true;
         _edgeFeedback = _defaultFooterHint();
         return;
       }
       _edgeFeedback = '已到第一章起点 · 再向前翻页无效';
     });
+    if (pageChanged) _resetPageScroll();
   }
 
   void _goNextPage() {
+    var pageChanged = false;
     setState(() {
       final currentDocument = _documents[_sceneIndex];
       if (_pageIndex < currentDocument.pages.length - 1) {
         _pageIndex += 1;
+        pageChanged = true;
         _edgeFeedback = _defaultFooterHint();
         return;
       }
       if (_sceneIndex < _documents.length - 1) {
         _sceneIndex += 1;
         _pageIndex = 0;
+        pageChanged = true;
         _edgeFeedback = _defaultFooterHint();
         return;
       }
       _edgeFeedback = '已到章节终点 · 再向后翻页无效';
     });
+    if (pageChanged) _resetPageScroll();
+  }
+
+  void _resetPageScroll() {
+    if (_pageScrollController.hasClients) {
+      _pageScrollController.jumpTo(0);
+    }
   }
 
   String _pageIndicatorText() {
@@ -393,47 +622,6 @@ class _ReadingModePageState extends ConsumerState<ReadingModePage> {
       return '再翻一页进入下一章第一页';
     }
     return '末页后进入下一章 · 退出后回到进入前位置';
-  }
-
-  ReadingInlineNoticeData? _inlineNoticeData() {
-    final currentDocument = _documents[_sceneIndex];
-    final isSinglePage = currentDocument.pages.length == 1;
-    final isFirstPage = _pageIndex == 0;
-    final isLastPage = _pageIndex == currentDocument.pages.length - 1;
-    final hasPreviousScene = _sceneIndex > 0;
-    final hasNextScene = _sceneIndex < _documents.length - 1;
-
-    if (isSinglePage) {
-      return const ReadingInlineNoticeData(
-        title: '单页阅读',
-        message: '当前章节内容较短或无需拆分页，因此以整章单页方式展示。',
-      );
-    }
-    if (isFirstPage && hasPreviousScene) {
-      return const ReadingInlineNoticeData(
-        title: '章节边界',
-        message: '当前为本章第一页。继续向左翻页时，将进入上一章最后一页。',
-      );
-    }
-    if (isLastPage && hasNextScene) {
-      return const ReadingInlineNoticeData(
-        title: '章节边界',
-        message: '当前为本章最后一页。继续向右翻页时，将进入下一章第一页。',
-      );
-    }
-    if (isFirstPage && !hasPreviousScene) {
-      return const ReadingInlineNoticeData(
-        title: '章节边界',
-        message: '当前已是整部作品的第一章第一页，再向前翻页不会继续跳转。',
-      );
-    }
-    if (isLastPage && !hasNextScene) {
-      return const ReadingInlineNoticeData(
-        title: '章节边界',
-        message: '当前已是整部作品的最后一章最后一页，再向后翻页不会继续跳转。',
-      );
-    }
-    return null;
   }
 
   bool _canGoPrevious() => _pageIndex > 0 || _sceneIndex > 0;
